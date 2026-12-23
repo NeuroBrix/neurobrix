@@ -18,9 +18,9 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.resolution import denoiser_step as DS
 
 FLUX = {"timestep_dtype": "float32", "timestep_scale": 0.001, "timestep_convention": "identity", "output_sign": 1,
-        "cfg_formula": "uncond_plus_scale_diff"}
+        "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant"}
 ZIMAGE = {"timestep_dtype": "float32", "timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
-          "cfg_formula": "pos_plus_scale_diff"}
+          "cfg_formula": "pos_plus_scale_diff", "guidance_schedule": "constant"}
 
 
 def _container(tmp_path, config, component="transformer"):
@@ -35,7 +35,8 @@ def test_the_convention_is_read_as_declared(tmp_path, config):
     assert DS.denoiser_step_convention(_container(tmp_path, config), "transformer") == config
 
 
-@pytest.mark.parametrize("key", ["timestep_dtype", "timestep_scale", "timestep_convention", "output_sign", "cfg_formula"])
+@pytest.mark.parametrize("key", ["timestep_dtype", "timestep_scale", "timestep_convention", "output_sign", "cfg_formula",
+                                 "guidance_schedule"])
 def test_each_missing_key_is_refused_by_name(tmp_path, key):
     config = {k: v for k, v in FLUX.items() if k != key}
     with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
@@ -48,6 +49,7 @@ def test_each_missing_key_is_refused_by_name(tmp_path, key):
     ({"output_sign": 0}, "output_sign"),
     ({"output_sign": True}, "output_sign"),
     ({"cfg_formula": "standard"}, "cfg_formula"),
+    ({"guidance_schedule": "cosine"}, "guidance_schedule"),
     ({"timestep_scale": 0.0}, "positive multiplier"),
     ({"timestep_scale": -1.0}, "positive multiplier"),
     ({"timestep_scale": "1000"}, "timestep_scale"),
@@ -125,14 +127,6 @@ def test_the_loop_reads_the_convention_from_the_denoiser_s_profile(tmp_path):
     steps.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=_container(tmp_path, FLUX), topology={}))
     (value, dtype), list_spec, conv = steps._step_timestep_and_convention("transformer", 250.0)
     assert (value, dtype, list_spec, conv) == (pytest.approx(0.25), "float32", None, FLUX)
-
-
-def test_the_vae_decodes_the_latents_scaled_and_shifted_as_declared():
-    """The unified image leg hands the VAE `latents / scaling_factor + shift_factor`, the shift only when declared."""
-    from neurobrix.core.flow.image_gen import decoded_latents
-    z = np.array([0.5, -1.0])
-    np.testing.assert_allclose(decoded_latents(z, {"scaling_factor": 0.5, "shift_factor": 0.25}), [1.25, -1.75])
-    np.testing.assert_allclose(decoded_latents(z, {"scaling_factor": 0.5, "shift_factor": None}), [1.0, -2.0])
 
 
 def test_no_engine_file_guesses_a_step_convention():

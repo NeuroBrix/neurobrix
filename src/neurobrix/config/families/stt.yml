@@ -10,7 +10,11 @@ output_processing:
 inputs:
   required: ["--audio"]
   optional:
-    - flag: "--prompt"  # rare: transcription context hint
+    - flag: "--prompt"
+    - flag: "--language"
+    - flag: "--task"
+    - flag: "--temperature"
+    - flag: "--repetition-penalty"
 
 modes:
   supported: ["text"]

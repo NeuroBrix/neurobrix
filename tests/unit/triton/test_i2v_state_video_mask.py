@@ -82,7 +82,7 @@ def _latent_np() -> np.ndarray:
 
 def _spec(**overrides) -> dict:
     spec = {"style": "state_video_mask", "condition_component": "vae_encoder",
-            "channel_dim": 1, "cond_frame_indices": [0], "mask_channels": _RATIO}
+            "channel_dim": 1, "cond_frame_indices": [0], "mask_channels": _RATIO, "image_required": True, "restore_latents": False}
     spec.update(overrides)
     return spec
 

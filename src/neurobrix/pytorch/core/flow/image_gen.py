@@ -33,7 +33,8 @@ from typing import Any, Dict
 import torch
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.pytorch import run_stream
-from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts, log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.image_gen import guided_prediction, image_gen_facts, log  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents
 
 
 class ImageGenLeg(FlowLeg):
@@ -68,7 +69,7 @@ class ImageGenLeg(FlowLeg):
         dtype = self.ctx.compute_dtype(facts["denoiser"])
         steps, vae_scale = facts["steps"], facts["vae_scale_factor"]
         latents = run_stream.next_normal(
-            (1, facts["latent_channels"], facts["height"] // vae_scale, facts["width"] // vae_scale),
+            (1, facts["latents"].channels, facts["height"] // vae_scale, facts["width"] // vae_scale),
             getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=getattr(torch, scheduler.latents_dtype))
         scheduler.set_timesteps(steps)
         # F1 step cache (drift tier, opt-in) - the shared brick, same
@@ -90,7 +91,7 @@ class ImageGenLeg(FlowLeg):
                 if isinstance(noise_pred, (tuple, list)):
                     noise_pred = noise_pred[0]
                 uncond, text = noise_pred.chunk(2)
-                guided = guided_prediction(uncond, text, facts)
+                guided = guided_prediction(uncond, text, facts, i, t)
                 if sc is not None:
                     sc.observe(guided)
             latents = scheduler.step(guided, latents)
@@ -119,7 +120,7 @@ class ImageGenLeg(FlowLeg):
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         latents = self._denoise_image_latents(facts, cond, device)
         # ── 6. VAE decode ─────────────────────────────────────────────
-        z = decoded_latents(latents.float(), facts)
+        z = decoded_latents(latents.float(), facts["latents"])
         image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image
         log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")

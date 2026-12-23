@@ -11,7 +11,7 @@
   6. `--ephemeral`, `--explain-plan`, `--certified-only`, `NBX_CENSUS=1`,
      `NBX_AUTOTUNE_CERTIFIED_ONLY=1`, and flags not forwarded by `_try_warm_path`
      (`--input-image`, `--input-video`, `--mask-image`, `--video`, `--fps`, `--num-frames`,
-     `--system`, `--set`, `--no-resolution-binning`) bypass the warm path so zero flags are dropped.
+     `--set`, `--no-resolution-binning`) bypass the warm path so zero flags are dropped.
   7. Explicit `neurobrix serve` compatibility is preserved (refuses if already running).
   8. CLI parser exposes `--ephemeral` on `run` and `--model`/`--hardware`/engine flags on `chat`.
 """
@@ -282,7 +282,7 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
     assert run_mod._should_use_ephemeral(_args(video="in.mp4")) is True
     assert run_mod._should_use_ephemeral(_args(fps=24)) is True
     assert run_mod._should_use_ephemeral(_args(num_frames=16)) is True
-    assert run_mod._should_use_ephemeral(_args(system="You are helpful.")) is True
+    assert run_mod._should_use_ephemeral(_args(system="You are helpful.")) is False      # the daemon reads it too
     assert run_mod._should_use_ephemeral(_args(set=["global.cfg=7.5"])) is True
     assert run_mod._should_use_ephemeral(_args(no_resolution_binning=True)) is True
 
@@ -298,8 +298,7 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
     st = _FakeDaemonState(initial_model=None).install(monkeypatch)
     warm_calls = []
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
-    monkeypatch.setattr(run_mod, "refuse_unread_flags", lambda a: None)
-    monkeypatch.setattr(run_mod, "load_turns", lambda a: None)
+    monkeypatch.setattr(run_mod, "_settle_before_any_work", lambda a: None)
     monkeypatch.setattr(run_mod, "_try_warm_path", lambda a: (warm_calls.append(a.model), True)[1])
 
     with pytest.raises(SystemExit) as exc_info:
@@ -314,7 +313,6 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
         {"ephemeral": True},
         {"input_image": "img.png"},
         {"num_frames": 16},
-        {"system": "Be brief."},
         {"set": ["global.cfg=7.5"]},
     ):
         st2 = _FakeDaemonState(initial_model=None).install(monkeypatch)

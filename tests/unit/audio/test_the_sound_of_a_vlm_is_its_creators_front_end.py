@@ -9,12 +9,13 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio.vlm_sound import FRAMES as FRAME_TYPES, one_window, read_sound, sound_facts, whisper_windows
+from tests.unit.sound_facts import loading
 from tests.unit.vlm_container import FRONT_ENDS, front_end
 
 MEL = {"type": "semicausal_log_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 320, "hop_length": 160,
        "n_mels": 128, "dither": 0.0, "preemphasis": 0.0, "mel_floor": 0.001, "fmin": 0.0, "fmax": 8000.0,
-       "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128}
-RAW = {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640}
+       "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128, "sound_loading": loading()}
+RAW = {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640, "sound_loading": loading()}
 SAMPLES = 3340
 AT = ((0, 1, 10, 19, 20), (0, 3, 17, 40, 99))            # the frames and the mel bins of FRAMES
 FRAMES = {
@@ -134,3 +135,42 @@ def test_every_fact_of_the_windows_is_refused_when_absent(key, tmp_path):
     front_end(tmp_path, "minicpm", audio={k: v for k, v in FRONT_ENDS["minicpm"]["audio"].items() if k != key})
     with pytest.raises(ContractRefusal, match=f"'{key}'"):
         whisper_windows(tmp_path, str(_clip(tmp_path)))
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_plan_sizes_the_tower_at_the_request_s_own_sound(branch, tmp_path):
+    """A tower whose graph leaves the time open was priced at its build's extent, whatever the sound given."""
+    import importlib
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    Bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
+    topology = {"flow": {"type": "vlm", "vlm": {"audio_component": "ears", "vision_component": "eyes"},
+                         "generation": {"lm_component": "language_model", "head_component": None}}, "components": {"language_model": {}}}
+    root, clip = _container(tmp_path, MEL), str(_clip(tmp_path))
+    facts = {"components/ears/graph.json": {"tensors": {"w": {"input_name": "samples", "is_input": True}}},
+             "components/eyes/graph.json": {"tensors": {}}, "components/language_model/graph.json": {"tensors": {}},
+             "runtime/defaults.json": {}}
+    for place, held in facts.items():
+        (root / place).parent.mkdir(parents=True, exist_ok=True)
+        (root / place).write_text(json.dumps(held))
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {
+        "input_features": (1, 21, 128), "input_features_mask": (1, 21)}
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("language_model") == {}
+    assert Bindings(topology, root, "m").sound_inputs("ears") == {}
+    _container(tmp_path, RAW)
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {"samples": (1, 6, 640)}
+
+
+def test_a_way_to_window_no_creator_has_is_refused(tmp_path):
+    front_end(tmp_path, "minicpm", audio={**FRONT_ENDS["minicpm"]["audio"], "windowing": "third"})
+    with pytest.raises(ContractRefusal, match="'windowing' = 'third'"):
+        whisper_windows(tmp_path, str(_clip(tmp_path)))
+
+
+def test_the_last_window_is_filled_up_to_the_windows_length(tmp_path, monkeypatch):
+    from neurobrix.core.module.audio import vlm_sound
+    front_end(tmp_path, "minicpm")
+    handed = []
+    monkeypatch.setattr(vlm_sound.mel_dsp, "whisper_log_mel", lambda samples, *_a: handed.append(samples) or np.zeros((80, 3000)))
+    whisper_windows(tmp_path, str(_clip(tmp_path, 480100)))
+    assert [len(samples) for samples in handed] == [480000, 480000] and not handed[1][100:].any()

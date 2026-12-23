@@ -9,7 +9,7 @@ drops the fraction of a flow-matching step); the denoiser then receives:
 - `timestep_convention: one_minus_t_over_1000`: `(1000 - t) / 1000`, which the contract allows only with
   `timestep_scale == 1.0` (Z-Image's creator pipeline).
 Its prediction is multiplied by `output_sign` (-1 or 1) before the scheduler steps, and its guidance passes combine
-by `cfg_formula`. A denoiser that declares none of these is refused by name: no default convention, no guess from
+by `cfg_formula`, at the scale `guidance_schedule` gives the step. A denoiser that declares none of these is refused by name: no default convention, no guess from
 the graph, the model family or the scheduler class.
 
 Pure Python (no tensor import): one copy for both engine branches. The arithmetic runs on either branch's tensors
@@ -44,8 +44,8 @@ def timestep_in(dtype: str, timestep: float) -> float:
 
 def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
     """The step convention `component` declares: `timestep_dtype`, `timestep_scale`, `timestep_convention`,
-    `output_sign`, `cfg_formula`, each refused by name when absent, mistyped or outside its closed set."""
-    from neurobrix.core.cfg_steps import cfg_formula_of
+    `output_sign`, `cfg_formula`, `guidance_schedule`, each refused by name when absent, mistyped or outside its closed set."""
+    from neurobrix.core.cfg_steps import cfg_formula_of, guidance_schedule_of
     from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
     config, where = component_config(cache_path, component)
     scale = float(read_fact(config, "timestep_scale", where=where, kind=float))
@@ -62,6 +62,7 @@ def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
         "timestep_convention": convention,
         "output_sign": read_fact(config, "output_sign", where=where, kind=int, allowed=OUTPUT_SIGNS),
         "cfg_formula": cfg_formula_of(cache_path, component),
+        "guidance_schedule": guidance_schedule_of(cache_path, component),
     }
 
 

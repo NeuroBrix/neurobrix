@@ -1,9 +1,9 @@
 """A common module that only the PyTorch branch uses serves the PyTorch branch alone, and the Triton branch holds no
 torch copy of it.
 
-The common speech, speech-CFM, audio-frontend and image-to-video conditioning modules forwarded each missing name to
+The common speech, speech-CFM and image-to-video conditioning modules forwarded each missing name to
 the branch the process runs. Only PyTorch-branch code imports them, and the Triton branch has its own torch-free
-versions (`neurobrix.triton.flow.speech`, `.speech_cfm`, `neurobrix.triton.audio_frontend`,
+versions (`neurobrix.triton.flow.speech`, `.speech_cfm`,
 `neurobrix.triton.i2v_conditioning`), so their torch copies under `triton/core/` were dead code. A Triton run that
 read one of those names would still have loaded torch. The tensor validator's copy was imported by nothing.
 
@@ -26,8 +26,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
-PYTORCH_ONLY = ["core/audio_frontend.py",
-                "core/runtime/resolution/i2v_conditioning.py", "core/flow/audio_llm.py", "core/flow/autoregressive.py",
+PYTORCH_ONLY = ["core/runtime/resolution/i2v_conditioning.py", "core/flow/audio_llm.py", "core/flow/autoregressive.py",
                 "core/flow/dual_ar.py", "core/flow/encoder_decoder.py", "core/flow/tts_llm.py",
                 "core/module/cache/factory.py", "core/module/autoregressive/samplers.py"]
 NO_TRITON_COPY = PYTORCH_ONLY + ["core/flow/speech.py", "core/flow/speech_cfm.py",

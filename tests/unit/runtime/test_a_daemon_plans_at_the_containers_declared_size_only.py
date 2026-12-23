@@ -19,7 +19,7 @@ def _container(tmp_path, defaults, vae_config):
 
 
 def test_the_daemon_plans_at_the_declared_size_and_scale(tmp_path):
-    defaults, cache = _container(tmp_path, {"size_policy": "default", "height": 480, "width": 720},
+    defaults, cache = _container(tmp_path, {"size_policy": "fixed", "height": 480, "width": 720},
                                  {"vae_scale_factor": 8, "temporal_compression_ratio": 4})
     assert (*planned_size(None, defaults, cache), vae_scale_factor(cache)) == (480, 720, 8)
     assert engine._temporal_axis({"num_frames": 81}, cache) == (81, 4)

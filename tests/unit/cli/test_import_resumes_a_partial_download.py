@@ -67,12 +67,13 @@ def test_a_full_download_lands_under_its_final_name_only(tmp_path):
         srv.shutdown()
 
 
-def test_a_cut_keeps_the_partial_and_never_writes_the_final_name(tmp_path):
+def test_a_cut_keeps_the_partial_and_never_writes_the_final_name(tmp_path, monkeypatch):
+    monkeypatch.setattr("neurobrix.cli.commands.registry.DOWNLOAD_ATTEMPTS", 1)
     srv, url = _server(range_support=True, cut_after=300_000)
     try:
         dest = tmp_path / "m.nbx"
         with pytest.raises(IncompleteDownload):
-            download_resumable(url, dest, get=requests.get, chunk_size=65536, attempts=1)
+            download_resumable(url, dest, get=requests.get, chunk_size=65536)
         assert not dest.exists(), "a fragment must never carry the container's name"
         part = partial_path(dest)
         assert part.exists() and 0 < part.stat().st_size < len(PAYLOAD)
@@ -160,7 +161,7 @@ def test_a_stalled_stream_resumes_by_itself_from_the_partial(tmp_path, stall_at,
     pauses, retries = [], []
     monkeypatch.setattr(time, "sleep", pauses.append)
     dest = tmp_path / "m.nbx"
-    assert download_resumable(url := "https://cdn.example/m.nbx", dest, get=get, chunk_size=65536,
+    assert download_resumable("https://cdn.example/m.nbx", dest, get=get, chunk_size=65536,
                               on_retry=lambda *a: retries.append(a)) == len(PAYLOAD)
     assert _sha(dest) == hashlib.sha256(PAYLOAD).hexdigest() and not partial_path(dest).exists()
     assert calls == [0, stall_at] if stall_at else calls == [0, 0]

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from neurobrix.cli.utils import find_model, refuse_unread_flags, plan_why_unsaid
+from neurobrix.cli.utils import find_model, plan_why_unsaid
 
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -101,12 +101,13 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "profile_kernels", None) is not None
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
+        or getattr(args, "last_image", None) is not None
+        or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
         or getattr(args, "mask_image", None) is not None
         or getattr(args, "video", None) is not None
         or getattr(args, "fps", None) is not None
         or getattr(args, "num_frames", None) is not None
-        or getattr(args, "system", None) is not None
         or bool(getattr(args, "set", None))
         or bool(getattr(args, "no_resolution_binning", False))
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
@@ -168,53 +169,26 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
 
-def _bind_warm_audio_flags(args, family: str, mode, kwargs: dict) -> None:
-    from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
-    validate_audio_speech_request_flags(
-        family,
-        language=getattr(args, "language", None),
-        task=getattr(args, "task", None),
-        reference_audio=getattr(args, "reference_audio", None),
-        mode=mode,
-    )
-    for attr in ("speaker", "language", "task", "reference_audio"):
-        val = getattr(args, attr, None)
-        if val is not None:
-            kwargs[attr] = val
+def _bind_draws(args, inputs: dict) -> None:
+    """What the request says of the draws and of the guidance, under the engine's names."""
+    for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
+                           ("repetition_penalty", "repetition_penalty"), ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
+        value = getattr(args, name, None)
+        if value is not None:
+            inputs[f"global.{variable}"] = value
 
 
-def _phoneme_prompt_len(args, prompt: str, cached_defaults: dict, cache_path, vocab) -> int:
-    from neurobrix.core.module.audio.g2p import phoneme_ids, phoneme_lang_of, request_voice
-    from neurobrix.core.flow.audio_utils import apply_tts_template, has_shipped_voicepack
-    has_vp = has_shipped_voicepack(cache_path)
-    text = apply_tts_template(
-        prompt, cached_defaults.get("tts_prompt_template"),
-        voice=getattr(args, "speaker", None), defaults=cached_defaults,
-        has_voicepack=has_vp,
-    )
-    voice = request_voice({"speaker": getattr(args, "speaker", None)}, cached_defaults)
-    return len(phoneme_ids(text, str(cache_path), vocab, phoneme_lang_of(cached_defaults), voice)[1])
-
-
-def _bind_and_validate_audio_speech_inputs(args, family, inputs: dict) -> None:
-    from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
-    if getattr(args, "speaker", None) is not None:
-        inputs["global.speaker"] = args.speaker
-    lang = getattr(args, "language", None)
-    task = getattr(args, "task", None)
-    ref_audio = getattr(args, "reference_audio", None)
-    mode = inputs.get("global.mode") or getattr(args, "mode", None)
-    validate_audio_speech_request_flags(family, language=lang, task=task, reference_audio=ref_audio, mode=mode)
-    if lang is not None:
-        inputs["global.language"] = lang
-    if task is not None:
-        inputs["global.task"] = task
-    if ref_audio is not None:
-        inputs["global.reference_audio"] = ref_audio
+def _bind_audio_speech_inputs(args, inputs: dict) -> None:
+    for name in ("speaker", "language", "task", "reference_audio", "reference_text"):
+        value = getattr(args, name, None)
+        if value is not None:
+            inputs[f"global.{name}"] = value
 
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
-    for attr, key in (('speaker', 'speaker'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+    for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
@@ -289,12 +263,11 @@ def _try_warm_path(args) -> bool:
         client.close()
         raise RuntimeError(f"ZERO FALLBACK: the daemon serving {args.model} states no family; its output format cannot "
                            f"be resolved. Restart it: neurobrix stop && neurobrix serve --model {args.model}")
-    from neurobrix.core.runtime.output_dispatch import get_output_format, route_and_resolve_mode
-    mode = route_and_resolve_mode(family, args)
+    from neurobrix.core.runtime.output_dispatch import get_output_format, resolve_mode
+    mode = resolve_mode(family, args)
     fmt = get_output_format(family)
     if mode is not None:
         kwargs["mode"] = mode
-    _bind_warm_audio_flags(args, family, mode, kwargs)
     _attach_optional_warm_kwargs(args, kwargs)
     # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
     if getattr(args, "accept_slow", False):
@@ -351,8 +324,7 @@ def _try_warm_path(args) -> bool:
 def load_turns(args):
     """The `--turns` file: a JSON list of user messages (strings), or None when the run names none. Anything else is
     refused by name, as is a --prompt beside it (the turns ARE the prompts): the command line alone decides it, before
-    the container loads. Whether the family plays turns at all is its input gate's to say once the family is known
-    (output_dispatch.validate_required_inputs)."""
+    the container loads. Read for a family that plays turns alone (`settle_request` drops them for any other)."""
     path = getattr(args, "turns", None)
     if path is None:
         return None
@@ -452,6 +424,9 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     unread = ('audio', 'reference_audio') + (('input_image', 'input_video') if flow is None else ())
     if not asked or any(getattr(args, a, None) for a in unread):
         return None
+    from neurobrix.core.flow.base import hears_its_voice
+    if hears_its_voice((getattr(flow, 'flow', None) or {}).get('speech'), _mode):      # the voice is a sound too
+        return None
     return (int(asked) + request_visual_positions(flow)
             + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system')))
 
@@ -539,7 +514,7 @@ def _request_image_hw(args, cache_path):
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
     read, REFUSE: planning on a declared default for a request of unknown size is how that plan came out."""
-    _img_path = getattr(args, 'input_image', None)
+    _img_path = getattr(args, 'input_image', None) or getattr(args, 'last_image', None)
     if not _img_path:
         return None
     from neurobrix.core.module.vision.input_processor import (
@@ -651,39 +626,35 @@ def request_input_config(args, manifest: dict, family, cache_path):
     request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
     batch_size, guidance_passes = request_batch(args, cached_defaults, _single, _topology, cache_path)
 
-    # The text's length where the flow's own preprocessing makes it without a tokenizer:
-    # a phonemizer container (the audio flow's condition - `phoneme_vocab` declared, no
-    # tokenizer module) runs its text components at len(phoneme ids), computed by the SAME
-    # function the flow calls (`g2p.phoneme_ids`). Without it every `seq_len` symbol bound to
-    # its build extent: Kokoro planned 23 phonemes and ran 94 (census 2026-09-28).
-    seq_len = None
-    _vocab = cached_defaults.get("phoneme_vocab")
+    from neurobrix.core.components.text_to_phonemes import longest_segment
+    seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
-    if _vocab and _prompt is not None and "tokenizer" not in (manifest.get("modules") or {}):
-        seq_len = _phoneme_prompt_len(args, _prompt, cached_defaults, cache_path, _vocab)
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
     # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
     # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
     # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
-    elif (_prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
+    if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
           and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None))
+        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
+                                    system=getattr(args, "system", None))
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
-                          sound_path=getattr(args, "audio", None))
+                          sound_path=getattr(args, "audio", None),
+                          voice={"global.mode": resolve_mode(family, args), **{f"global.{name}": given for name in (
+                              "reference_audio", "speaker") if (given := getattr(args, name, None)) is not None}})
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
-    from neurobrix.core.runtime.output_dispatch import resolve_mode
     input_config = InputConfig(
         batch_size=batch_size,
         height=height,
@@ -700,7 +671,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
         guidance_passes=guidance_passes,
         mode=resolve_mode(family, args),
         # the input modalities the request carries (the CLI's --input-image, --input-video, --audio)
-        inputs=frozenset(m for m, flag in (("image", "input_image"), ("video", "input_video"), ("audio", "audio"))
+        inputs=frozenset(m for m, flag in (("image", "input_image"), ("image", "last_image"), ("video", "input_video"),
+                                          ("audio", "audio"))
                          if getattr(args, flag, None)),
         vae_scale=vae_scale,
         num_frames=num_frames,
@@ -958,14 +930,39 @@ def _solve(container, hw_profile, input_config, execution_mode: str, replan: boo
                                          replan=replan), input_config
 
 
-def _validate_plan_bricks(cache_path: Path, family: str, mode, args, manifest: dict) -> None:
-    from neurobrix.core.flow.latent_conditioning import validate_plan_diffusion_gates
-    from neurobrix.core.module.tokenizer.chat_template import validate_container_thinking_upfront
-    validate_plan_diffusion_gates(cache_path, family, mode, args, model_name=manifest.get("model_name"))
-    if getattr(args, "thinking", None) is not None:
-        def_f = cache_path / "runtime" / "defaults.json"
-        defaults = json.loads(def_f.read_text(encoding="utf-8")) if def_f.is_file() else None
-        validate_container_thinking_upfront(cache_path, args.thinking, defaults=defaults)
+def settle_request(args, model, *, required: bool = True, waived: tuple = ()) -> Optional[str]:
+    """The mode the request runs as on `model`. `--input` is put on the option it stands for; what the model does not
+    read is taken off the request and said in one line (`core/runtime/request_options`); with `required`, an input the
+    model cannot run without is refused by the name of its option. A request already settled comes out the same."""
+    from neurobrix.core.runtime.output_dispatch import route_generic_input, validate_required_inputs
+    from neurobrix.core.runtime.request_options import refuse_a_missing_input, settle
+    if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
+        log.info(f"--input is not read by {model.name}: ignored")
+    settled = settle(model, vars(args))
+    for name in settled.unread:
+        setattr(args, name, None)
+    if settled.said:
+        log.info(settled.said)
+    if required:
+        validate_required_inputs(model.family, args, waived=waived)
+        refuse_a_missing_input(model, vars(args), settled.mode)
+    return settled.mode
+
+
+def _settle_before_any_work(args) -> Optional[list]:
+    """The request settled on its installed model before a daemon starts or a weight loads, whichever path answers it;
+    returns its `--turns`, read before a first run unpacks the container. A dry plan's missing inputs are its own to
+    judge (`plan_container`)."""
+    from neurobrix.core.runtime.capabilities import declared_flags
+    from neurobrix.core.config import get_family_config
+    from neurobrix.core.runtime.request_options import installed_model
+    from neurobrix.nbx.cache import ensure_extracted, manifest_of
+    path = find_model(args.model)
+    manifest = manifest_of(path)
+    plays_turns = "--turns" in declared_flags((get_family_config(manifest.get("family")).get("inputs") or {}).get("required"))
+    turns = load_turns(args) if plays_turns else None
+    settle_request(args, installed_model(ensure_extracted(path), manifest), required=not getattr(args, "explain_plan", False))
+    return turns
 
 
 def plan_container(
@@ -977,7 +974,6 @@ def plan_container(
     hw_profile=None,
     validate_inputs: bool = True,
     replan: bool = False,
-    open_processors: bool = True,
     check_execution_door: bool = False,
     context_without_prompt: bool = False,
 ) -> dict:
@@ -985,9 +981,9 @@ def plan_container(
     `context_without_prompt` (--explain-plan): a request with no --prompt nor --turns on a model that declares a context
     window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
     refused for its missing prompt; the result's "context" names it (None otherwise)."""
-    from neurobrix.core.runtime.output_dispatch import route_and_resolve_mode, validate_required_inputs
+    from neurobrix.core.flow.latent_conditioning import refuse_an_unserved_mode
+    from neurobrix.core.runtime.request_options import installed_model
     from neurobrix.nbx import NBXContainer
-    from neurobrix.processors import open_declared
 
     container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
     manifest = whole_manifest(container)        # a partial install is refused by name before any plan
@@ -1002,18 +998,15 @@ def plan_container(
     context = model_context(cache_path, neural_components, args) if context_without_prompt else None
 
     try:
-        mode = route_and_resolve_mode(family, args)
-        if validate_inputs:
-            validate_required_inputs(family, args, waived=("--prompt",) if context else ())
-        _validate_plan_bricks(cache_path, family, mode, args, manifest)
+        model = installed_model(cache_path, manifest)
+        mode = settle_request(args, model, required=validate_inputs, waived=("--prompt",) if context else ())
+        refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None))
     except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
 
     log.debug(f"   Components: {[c.name for c in neural_components]}")
-    if open_processors:
-        open_declared(manifest, cache_path, [c.name for c in neural_components])
 
     log.debug("[2/4] Solving hardware allocation...")
     if hw_profile is None:
@@ -1124,6 +1117,8 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         inputs["global.prompt"] = args.prompt
     if getattr(args, 'audio', None):
         inputs["global.audio_path"] = args.audio
+    if getattr(args, "system", None):
+        inputs["global.system"] = args.system
     if getattr(args, "negative_prompt", None) is not None:
         inputs["global.negative_prompt"] = args.negative_prompt
     if getattr(args, "strength", None) is not None:
@@ -1148,7 +1143,6 @@ def cmd_run(args):
     # A confirmation run serves the certified directory only (the owner's method, 2026-09-28):
     # said to the engine before any kernel is defined, and never answered by a daemon, whose
     # process keeps its own autotune state.
-    refuse_unread_flags(args)
     if getattr(args, "certified_only", False):
         _os_dbg.environ["NBX_AUTOTUNE_CERTIFIED_ONLY"] = "1"
 
@@ -1175,7 +1169,11 @@ def cmd_run(args):
             sys.exit(1)
 
     # A session of turns is played here, through the engine's own session code (never by a daemon's generate)
-    turns = load_turns(args)
+    try:
+        turns = _settle_before_any_work(args)
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        log.error(f"Error: {e}")
+        sys.exit(1)
 
     _dispatch_served_or_guard_ephemeral(args, turns)
 
@@ -1211,7 +1209,6 @@ def cmd_run(args):
             model_label=args.model,
             validate_inputs=True,
             replan=not getattr(args, "explain_plan", False),
-            open_processors=True,
             check_execution_door=not getattr(args, "explain_plan", False),
             context_without_prompt=bool(getattr(args, "explain_plan", False)),
         )
@@ -1286,7 +1283,7 @@ def cmd_run(args):
         inputs["global.num_frames"] = int(num_frames)
     if getattr(args, 'fps', None) is not None:
         inputs["global.fps"] = args.fps
-    if getattr(args, 'input_image', None):
+    if getattr(args, 'input_image', None) or getattr(args, 'last_image', None):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
@@ -1308,7 +1305,7 @@ def cmd_run(args):
             # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
             # refused the extent-1 clip outright; the others simply conditioned
             # on one frame.
-            num_frames=int(num_frames or 0)))
+            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
@@ -1350,27 +1347,14 @@ def cmd_run(args):
         log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(_mask.shape)}")
 
-    if args.cfg is not None:
-        inputs["global.guidance_scale"] = args.cfg
-    if args.temperature is not None:
-        inputs["global.temperature"] = args.temperature
-    if args.repetition_penalty is not None:
-        inputs["global.repetition_penalty"] = args.repetition_penalty
-    if getattr(args, 'top_k', None) is not None:
-        inputs["global.top_k"] = args.top_k
-    if getattr(args, 'top_p', None) is not None:
-        inputs["global.top_p"] = args.top_p
-    if getattr(args, 'max_tokens', None) is not None:
-        inputs["global.max_tokens"] = args.max_tokens
-    if args.chat_mode is not None:
-        inputs["global.chat_mode"] = args.chat_mode
+    _bind_draws(args, inputs)
     # Resolved output mode travels to the flow handlers (the speech leg
     # activates on global.mode == "audio" + topology.flow.speech; every
     # other handler ignores the key). Speaker preset rides along for
     # speech-capable builds.
     if mode is not None:
         inputs["global.mode"] = mode
-    _bind_and_validate_audio_speech_inputs(args, family, inputs)
+    _bind_audio_speech_inputs(args, inputs)
 
     log.debug(f"   CLI inputs: {list(inputs.keys())}")
 

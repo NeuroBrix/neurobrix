@@ -65,7 +65,7 @@ def test_the_activation_walk_skips_an_unloaded_component():
 def test_the_run_states_the_request_inputs():
     from neurobrix.cli.commands import run
     src = inspect.getsource(run)
-    assert '("image", "input_image"), ("video", "input_video"), ("audio", "audio")' in src
+    assert '(("image", "input_image"), ("image", "last_image"), ("video", "input_video"),' in src
 
 
 def test_an_unloaded_tower_hands_no_output_to_the_later_phases(monkeypatch):

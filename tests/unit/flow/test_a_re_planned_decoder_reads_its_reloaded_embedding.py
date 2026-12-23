@@ -87,7 +87,7 @@ def _record_head(monkeypatch, flow):
 
 AUDIO_STAGES = [{"component": "proj", "execution": "forward", "length_output": None},
                 {"component": "lm", "execution": "autoregressive"}]
-AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": []}
+AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": [5, 6]}
 
 
 def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
@@ -115,7 +115,7 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, dtype: (run.read.append((w.name, ids)), T())[1])
     heads = _record_head(monkeypatch, flow)
     engine.execute()
-    assert run.calls == 2 and run.read == [("old", [[7]]), ("new", [[1]])], run.read
+    assert run.calls == 2 and run.read == [("old", [[7]]), ("old", [[5, 6]]), ("new", [[1]])], run.read
     assert heads == [("lm_head", 1)] * 2, "the last position alone, through the head the container names"
 
 
@@ -144,5 +144,5 @@ def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch
     engine = flow.AudioLLMEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
     engine._get_component_output = lambda name: ctx.variable_resolver.resolved.get(f"{name}.output_0")
     engine.execute()
-    assert run.calls == 2 and run.read == [("old", [[7]]), ("new", [[1]])], run.read
+    assert run.calls == 2 and run.read == [("old", [[7]]), ("old", [[5, 6]]), ("new", [[1]])], run.read
     assert heads == [("lm_head", 1)] * 2, "the last position alone, through the head the container names"

@@ -17,7 +17,7 @@ from pathlib import Path
 import json
 import re
 
-from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.module.tokenizer.contract import (
     TokenizerFacts, read_tokenizer_config, tokenizer_facts,
 )
@@ -776,14 +776,16 @@ class TiktokenTokenizer:
 
         # R34 (Zero Outsider): pure-Python tiktoken BPE - no `tiktoken` lib.
         # PyTiktoken parses the .tiktoken ranks + special_tokens.json and runs
-        # the Qwen2 byte-level BPE, byte-exact vs tiktoken.
+        # the byte-level BPE over the creator's chunks, byte-exact vs tiktoken.
         from .tiktoken_bpe import PyTiktoken
         st_json = tokenizer_dir / "special_tokens.json"
         self._special_tokens = {}
         if st_json.exists():
             with open(st_json, encoding="utf-8") as f:
                 self._special_tokens = json.load(f)
-        self._enc = PyTiktoken.from_file(str(tiktoken_path),
+        # a `.tiktoken` file holds the merges alone: how the text is cut before them is the container's (amendment 39)
+        pattern = read_fact(facts.config, "split_pattern", where=facts.where, kind=str)
+        self._enc = PyTiktoken.from_file(str(tiktoken_path), pattern,
                                          special_tokens_path=str(st_json) if st_json.exists() else None)
         # the special ids are the container's (contract 2.3), checked against the special-token table
         _check_ids_against_vocab(facts, lambda tok: _table_id(self._special_tokens.get(tok)))

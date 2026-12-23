@@ -33,7 +33,8 @@ from nbxtensor import DType, Tensor
 from neurobrix.triton import run_stream
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
-from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts
+from neurobrix.core.flow.image_gen import guided_prediction, image_gen_facts
+from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents
 import logging
 _log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ class ImageGenLeg(FlowLeg):
         from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
         scheduler = TritonSchedulerFactory.create(*facts["scheduler"])
-        vae_scale, lat_ch = facts["vae_scale_factor"], facts["latent_channels"]
+        vae_scale, lat_ch = facts["vae_scale_factor"], facts["latents"].channels
         h_lat, w_lat = facts["height"] // vae_scale, facts["width"] // vae_scale
         latents = run_stream.normal((1, lat_ch, h_lat, w_lat), getattr(DType, scheduler.noise_dtype), self._dev).to(
             getattr(DType, scheduler.latents_dtype))
@@ -121,7 +122,7 @@ class ImageGenLeg(FlowLeg):
             half = int(noise_pred.shape[0]) // 2
             uncond = noise_pred.narrow(0, 0, half).contiguous()
             text = noise_pred.narrow(0, half, half).contiguous()
-            guided = guided_prediction(uncond, text, facts)
+            guided = guided_prediction(uncond, text, facts, i, t)
             if _sc is not None:
                 _sc.observe(guided)
             latents = scheduler.step(guided, latents)
@@ -131,7 +132,7 @@ class ImageGenLeg(FlowLeg):
             _sc.report()
 
         # ── 3. VAE decode ─────────────────────────────────────────────
-        z = decoded_latents(latents.to("float32"), facts)
+        z = decoded_latents(latents.to("float32"), facts["latents"])
         image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image
         dt = time.perf_counter() - t0

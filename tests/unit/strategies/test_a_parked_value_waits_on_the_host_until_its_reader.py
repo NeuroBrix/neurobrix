@@ -9,6 +9,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
+from neurobrix.core.runtime import tensor_compat
+from neurobrix.pytorch.core.runtime import card_handoff
 from neurobrix.pytorch.strategies import value_parking as VP
 from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
@@ -62,6 +64,8 @@ def _run(swapped, monkeypatch):
     # the per-piece memory report reads a real device; what it prints is not what is judged here
     monkeypatch.setattr(LS, "_segment_memory_line", lambda seg: "")
     monkeypatch.setattr(LS, "_reset_segment_peak", lambda seg: None)
+    monkeypatch.setattr(tensor_compat, "is_torch_tensor", lambda v: isinstance(v, _Tensor))
+    monkeypatch.setattr(card_handoff, "to_card", lambda v, device, *_: v.to(device))
     parked = []
     real = VP.to_host
 

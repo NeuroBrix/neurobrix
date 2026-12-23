@@ -422,11 +422,6 @@ already on the machine, checked against the sha256 the hub serves, and never del
 (`info`, `list`, `hub`, `inspect`, `doctor`, `run --explain-plan`) accept `--json` for
 scripting; so do `import` (one event per phase), `remove` and `config`.
 
-A model may declare sub-components (a text front end, for one). They are downloaded once, at its first run, and
-checked against the checksum its container states. `neurobrix processor fetch <model> [--to FOLDER]`,
-`neurobrix processor install <file> [--for <model>]` and `neurobrix processor list` do it ahead of time, for
-example to carry them to an offline machine.
-
 ### Certify your GPU and share it
 
 nbxtensor's kernel settings, which the Triton engine runs, are certified per launch key (the kernel, its shape class

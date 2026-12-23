@@ -100,9 +100,7 @@ def test_enable_thinking_merge_and_refusals():
     tpl_think = "{% if enable_thinking %}<think>{% endif %}{{ messages }}"
     tpl_plain = "{{ messages }}"
     assert routes._parse_chat_template_kwargs({"enable_thinking": True}, tpl_think) == {"enable_thinking": True}
-    with pytest.raises(errors.ApiError) as exc:
-        routes._parse_chat_template_kwargs({"enable_thinking": True}, tpl_plain)
-    assert exc.value.status == 400
+    assert routes._parse_chat_template_kwargs({"enable_thinking": True}, tpl_plain) == {}
     with pytest.raises(errors.ApiError) as exc2:
         routes._parse_chat_template_kwargs(
             {"enable_thinking": True, "chat_template_kwargs": {"enable_thinking": False}}, tpl_think
@@ -114,18 +112,14 @@ def test_images_generations_img2img_upscaler_and_refusals(tmp_path, monkeypatch)
     b64_png = "data:image/png;base64," + base64.b64encode(b"PNGDATA").decode("ascii")
     monkeypatch.setattr(routes, "_run", lambda door, handler, m, fn, **kw: (SimpleNamespace(op_id="1"), fn()))
 
-    # Image without vae_encoder refuses img2img and strength
-    door_no, h_no, _ = _fake_door(
+    # Image without vae_encoder reads neither the image nor its strength
+    door_no, h_no, calls_no = _fake_door(
         tmp_path / "no",
         family="image",
         topology=_diffusion(("dit", "vae_decoder"), "cfg"),
     )
-    with pytest.raises(errors.ApiError) as exc:
-        routes.images_generations(door_no, h_no, {"model": "demo-image", "prompt": "cat", "input_image": b64_png})
-    assert exc.value.status == 400
-    with pytest.raises(errors.ApiError) as exc2:
-        routes.images_generations(door_no, h_no, {"model": "demo-image", "prompt": "cat", "strength": 0.5})
-    assert exc2.value.status == 400
+    routes.images_generations(door_no, h_no, {"model": "demo-image", "prompt": "cat", "input_image": b64_png, "strength": 0.5})
+    assert set(calls_no[-1][1]) == {"prompt", "output_path"}
 
     # Image with vae_encoder accepts img2img + negative_prompt + strength
     door_yes, h_yes, calls = _fake_door(
@@ -153,11 +147,9 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     b64_vid = "data:video/mp4;base64," + base64.b64encode(b"MP4DATA").decode("ascii")
     monkeypatch.setattr(routes, "_run", lambda door, handler, m, fn, **kw: (SimpleNamespace(op_id="1"), fn()))
 
-    door_v, h_v, calls = _fake_door(
-        tmp_path / "vid",
-        family="video",
-        topology=_diffusion(("dit", "vae_encoder", "vae_decoder"), "cfg"),
-    )
+    topology = _diffusion(("dit", "vae_encoder", "vae_decoder"), "cfg")
+    topology["flow"]["v2v"] = True
+    door_v, h_v, calls = _fake_door(tmp_path / "vid", family="video", topology=topology)
     # t2v succeeds and forwards num_frames + fps
     resp = routes.videos_generations(
         door_v, h_v,
@@ -176,26 +168,24 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
         )
     assert exc_v2v.value.status == 400
 
-    # Without vae_encoder, v2v is refused 400
-    door_no, h_no, _ = _fake_door(
+    # A model that reads no video ignores it
+    door_no, h_no, calls_no = _fake_door(
         tmp_path / "vid_no",
         family="video",
         topology=_diffusion(("dit", "vae_decoder"), "cfg"),
     )
-    with pytest.raises(errors.ApiError) as exc:
-        routes.videos_generations(door_no, h_no, {"model": "demo-video", "prompt": "waves", "input_video": b64_vid})
-    assert exc.value.status == 400
+    routes.videos_generations(door_no, h_no, {"model": "demo-video", "prompt": "waves", "input_video": b64_vid})
+    assert set(calls_no[-1][1]) == {"prompt", "mode", "output_path"}
 
 
 def test_speech_reference_audio_and_stt_translations_refusals(tmp_path, monkeypatch):
     b64_wav = "data:audio/wav;base64," + base64.b64encode(b"RIFFWAVE").decode("ascii")
     monkeypatch.setattr(routes, "_run", lambda door, handler, m, fn, **kw: (SimpleNamespace(op_id="1"), fn()))
 
-    # Preset-only TTS refuses reference_audio 400
-    door_tts, h_tts, _ = _fake_door(tmp_path / "tts", family="tts", defaults={"voices": ["tara", "leo"], "voice": "tara"})
-    with pytest.raises(errors.ApiError) as exc:
-        routes.audio_speech(door_tts, h_tts, {"model": "demo-tts", "input": "hello", "reference_audio": b64_wav})
-    assert exc.value.status == 400
+    # Preset-only TTS ignores reference_audio
+    door_tts, h_tts, calls_tts = _fake_door(tmp_path / "tts", family="tts", defaults={"voices": ["tara", "leo"], "voice": "tara"})
+    routes.audio_speech(door_tts, h_tts, {"model": "demo-tts", "input": "hello", "reference_audio": b64_wav})
+    assert set(calls_tts[-1][1]) == {"prompt", "output_path"}
 
     # STT without <|translate|> refuses /v1/audio/translations 400
     door_stt, h_stt, _ = _fake_door(tmp_path / "stt", family="stt")
@@ -207,6 +197,7 @@ def test_speech_reference_audio_and_stt_translations_refusals(tmp_path, monkeypa
     door_tr, h_tr, calls_tr = _fake_door(
         tmp_path / "stt_tr",
         family="stt",
+        topology={"flow": {"type": "encoder_decoder"}},
         added_tokens={"<|en|>": 50259, "<|fr|>": 50265, "<|transcribe|>": 50359, "<|translate|>": 50358},
     )
     res = routes.audio_transcriptions(door_tr, h_tr, {"model": "demo-stt", "file": ("a.wav", b"RIFF")}, default_task="translate", endpoint="/v1/audio/translations")
@@ -218,13 +209,14 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     from neurobrix.serving.engine import InferenceEngine, _ReadKeys
 
     # 3427-10: real InferenceEngine._request_inputs accepts every HTTP-mapped key and maps to real flow globals
-    eng_img = InferenceEngine.__new__(InferenceEngine)
-    eng_img._family = "image"
-    eng_img._pkg = SimpleNamespace(
-        topology={"flow": {"type": "iterative_process"}},
-        defaults={},
-    )
-    inp, _ = eng_img._request_inputs(
+    def _real(name, family, **kw):
+        door, _, _ = _fake_door(tmp_path / name, family=family, **kw)
+        eng = InferenceEngine.__new__(InferenceEngine)
+        eng._family, eng._pkg = family, door.daemon._engine.package
+        eng._container = SimpleNamespace(_cache_path=eng._pkg.cache_path)
+        return eng
+
+    inp, _ = _real("img", "image", topology=_diffusion(("dit", "vae_encoder"), "cfg"))._request_inputs(
         "sunset",
         _ReadKeys({"steps": 4, "cfg": 7.0, "negative_prompt": "blur", "strength": 0.6, "mode": "img2img"}),
     )
@@ -233,23 +225,18 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert inp["global.num_inference_steps"] == 4
     assert inp["global.guidance_scale"] == 7.0
 
-    eng_vid = InferenceEngine.__new__(InferenceEngine)
-    eng_vid._family = "video"
-    eng_vid._pkg = SimpleNamespace(topology={"flow": {"type": "iterative_process"}}, defaults={})
+    eng_vid = _real("vid", "video", topology=_diffusion(("dit",), "cfg"))
     inp_v, _ = eng_vid._request_inputs("waves", _ReadKeys({"num_frames": 17, "fps": 16, "mode": "t2v"}))
     assert inp_v["global.num_frames"] == 17
     assert inp_v["global.fps"] == 16
 
-    eng_stt = InferenceEngine.__new__(InferenceEngine)
-    eng_stt._family = "stt"
-    eng_stt._pkg = SimpleNamespace(topology={}, defaults={})
+    eng_stt = _real("stt", "stt", topology={"flow": {"type": "encoder_decoder"}},
+                    defaults={"language_tokens": {"fr": 1}, "task_tokens": {"translate": 2}})
     inp_s, _ = eng_stt._request_inputs("", _ReadKeys({"language": "fr", "task": "translate"}))
     assert inp_s["global.language"] == "fr"
     assert inp_s["global.task"] == "translate"
 
-    eng_tts = InferenceEngine.__new__(InferenceEngine)
-    eng_tts._family = "tts"
-    eng_tts._pkg = SimpleNamespace(topology={}, defaults={})
+    eng_tts = _real("tts", "tts", topology={"flow": {}, "components": {"voice_encoder": {}}}, defaults={"voices": ["af_bella"]})
     inp_t, _ = eng_tts._request_inputs("hi", _ReadKeys({"speaker": "af_bella", "reference_audio": "/tmp/r.wav"}))
     assert inp_t["global.speaker"] == "af_bella"
     assert inp_t["global.reference_audio"] == "/tmp/r.wav"
@@ -283,11 +270,11 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert c1["family"] == "llm"
 
 
-def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_refused(tmp_path, monkeypatch):
+def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_ignored(tmp_path, monkeypatch):
     from neurobrix.core.runtime.capabilities import describe_container_capabilities
     monkeypatch.setattr(routes, "_run", lambda door, handler, m, fn, **kw: (SimpleNamespace(op_id="1"), fn()))
 
-    # 449-2a & 449-2b: audio_llm never advertises stt.tasks or thinking, and refuses task / enable_thinking with 400
+    # 449-2a & 449-2b: audio_llm never advertises stt.tasks or thinking, and does not serve /v1/audio/translations
     c_al = tmp_path / "audio_llm_c"
     c_al.mkdir()
     (c_al / "manifest.json").write_text(json.dumps({"family": "audio_llm", "components": {"audio_encoder": {}, "lm": {}}}))
@@ -308,7 +295,7 @@ def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_re
         )
     assert exc_t.value.status == 400
 
-    # 449-3: non-CFG video reports negative_prompt=False and videos_generations refuses negative_prompt with 400
+    # 449-3: non-CFG video reports negative_prompt=False and videos_generations ignores negative_prompt
     c_v = tmp_path / "vid_nocfg"
     c_v.mkdir()
     (c_v / "manifest.json").write_text(json.dumps({"family": "video", "components": {"dit": {}, "vae_decoder": {}}}))
@@ -318,14 +305,13 @@ def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_re
     caps_v = describe_container_capabilities(c_v)
     assert caps_v["controls"]["negative_prompt"] is False
 
-    door_vn, h_vn, _ = _fake_door(
+    door_vn, h_vn, calls_vn = _fake_door(
         tmp_path / "vn_door", family="video",
         topology=_diffusion(("dit", "vae_decoder"), "none"),
         defaults={"guidance_scale": 1.0},
     )
-    with pytest.raises(errors.ApiError) as exc_neg:
-        routes.videos_generations(door_vn, h_vn, {"model": "demo-video", "prompt": "waves", "negative_prompt": "blur"})
-    assert exc_neg.value.status == 400
+    routes.videos_generations(door_vn, h_vn, {"model": "demo-video", "prompt": "waves", "negative_prompt": "blur"})
+    assert "negative_prompt" not in calls_vn[-1][1]
 
     with pytest.raises(errors.ApiError) as exc_type:
         routes.videos_generations(door_vn, h_vn, {"model": "demo-video", "prompt": "waves", "negative_prompt": 123})

@@ -1,48 +1,24 @@
-"""Long-form STT rules shared by BOTH engines - numpy + stdlib only (R34).
+"""How a Whisper-class model writes down a recording, for both branches - numpy and the standard library alone.
 
-Same house pattern as `mel_dsp`: the compiled flow and its triton mirror
-import these functions and differ only at the tensor boundary (a torch
-row or an NBXTensor row becomes one numpy vector here). No torch, no
-vendor package.
+The creator's own program (openai/whisper `transcribe.py` and `decoding.py`), whole: the recording is read in windows of
+one length, each decoded WITH timestamps after the text already written, decoded again at the next temperature when it
+came out repetitive or unlikely, skipped when nobody speaks, and the next window starts at the end of the last complete
+segment. The flow of each branch gives three tensor operations (`Decoder`); every rule is here, once.
 
-Whisper class (`encoder_decoder` flow) - the vendor's own long-form
-algorithm: decode one fixed window WITH timestamps, seek to the end of
-the last complete segment, decode again from there. Ported from the
-vendor sources read on 2026-09-02:
-
-  transformers/models/whisper/generation_whisper.py  `_retrieve_segment`,
-      the init-token handling of `no_timestamps_token_id`
-  transformers/generation/logits_process.py          `WhisperTimeStampLogitsProcessor`
-  (openai/whisper `transcribe.py` carries the same rule set)
-
-Every identifier is DATA carried by the build: the timestamp base is
-`no_timestamps_token_id + 1` (the vendor's definition), the suppression
-lists and the initial-timestamp cap come from generation_config.json,
-copied into defaults.json by the build toolchain. The seconds per
-timestamp index is `input_stride * hop / sr`, with `input_stride` the
-mel frames per encoder frame - both measured on the run, never assumed.
-"""
+Every number is the container's (contract 2.7.3 to 2.7.5): the `transcription` block, the start and suppressed tokens,
+the languages. The mel frames per timestamp come from the run: the window's frames over the encoder's."""
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence, Tuple
+import zlib
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Protocol, Sequence, Tuple
 
 import numpy as np
 
+from neurobrix import decode_progress, decode_stop
+from neurobrix.core.config.container_contract import read_fact
+
 _NEG = -float("inf")
-
-
-# ---------------------------------------------------------------------------
-# Whisper class
-# ---------------------------------------------------------------------------
-def whisper_timestamp_ids(defaults: dict) -> Optional[Tuple[int, int]]:
-    """`(no_timestamps_token_id, timestamp_begin)` from the build's
-    defaults, or None when the build carries no timestamp data (a
-    container built before the toolchain copied it: long-form refuses
-    loudly at the flow, short clips are unaffected)."""
-    no_ts = defaults.get("no_timestamps_token_id")
-    if no_ts is None:
-        return None
-    return int(no_ts), int(no_ts) + 1
+_WHERE = "runtime/defaults.json"
 
 
 def _lookup_special_token_id(token_str: str, tokenizer) -> Optional[int]:
@@ -84,188 +60,300 @@ def _resolve_stt_control_token(name: str, table, tokenizer, *, kind: str) -> int
     )
 
 
-def _container_declares_multilingual(defaults: dict, tokenizer) -> bool:
-    if isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]:
-        return True
-    if _lookup_special_token_id("<|en|>", tokenizer) is not None:
-        return True
-    if any(int(pos) == 1 and tid is not None for pos, tid in (defaults.get("forced_decoder_ids") or [])):
-        return True
-    return False
+class Rules(NamedTuple):
+    """What one transcription follows, read once from the container and the request."""
+    start: Tuple[int, ...]                    # the start token, then the language's and the task's
+    languages: Optional[Dict[str, int]]       # the tokens the language is chosen among, None once it is known
+    eos: int
+    no_timestamps: int
+    suppress: np.ndarray
+    begin_suppress: np.ndarray
+    max_initial_timestamp: int
+    max_tokens: int                           # sampled in one window
+    positions: int                            # the decoder's context
+    temperatures: Tuple[float, ...]
+    repetition_penalty: float
+    compression_ratio_threshold: float
+    logprob_threshold: float
+    no_speech_threshold: float
+    no_speech: int
+    keeps_text: bool
+    previous: int
+    previous_max: int
+    previous_max_temperature: float
+
+    timestamps = property(lambda self: self.no_timestamps + 1, doc="The first timestamp's id.")
+
+    @property
+    def cache_positions(self) -> int:
+        """The positions one window may hold: the text before it, its start, what it samples."""
+        return min(self.positions, prompt_positions(self.previous_max) + len(self.start) + self.max_tokens)
 
 
-def refuse_unsupported_stt_language_task(resolved: dict, defaults: dict, flow_name: str) -> None:
-    """Honesty gate for monolingual STT flows (CTC/RNNT/TDT) that declare no language/task tokens."""
-    lang = (resolved.get("global.language") or resolved.get("language") or "").strip()
-    task = (resolved.get("global.task") or resolved.get("task") or "").strip().lower()
-    if lang and not (isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]):
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {lang!r} is not supported by this {flow_name} container "
-            f"(no language_tokens declared in runtime/defaults.json)."
-        )
-    if task == "translate" and not (isinstance(defaults.get("task_tokens"), dict) and "translate" in defaults["task_tokens"]):
-        raise RuntimeError(
-            f"ZERO FALLBACK: --task translate is not supported by this {flow_name} container "
-            f"(no translate task_tokens declared in runtime/defaults.json)."
-        )
+def prompt_positions(previous_max: int) -> int:
+    """The positions the text of the windows before takes at most, its own marker included."""
+    return 1 + int(previous_max)
 
 
-def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
-                       *, timestamps: bool, language: Optional[str] = None,
-                       task: Optional[str] = None, tokenizer=None) -> Dict[int, int]:
-    """Forced decoder positions (`forced_decoder_ids`) as {position: id}.
+def prompt_margin(defaults: Mapping[str, Any]) -> int:
+    """The positions a window's prompt takes before what it samples: what a plan adds to the declared `max_tokens` for a
+    model that carries its text from window to window; 0 for every other."""
+    block = defaults.get("transcription")
+    if block is None:
+        return 0
+    return (prompt_positions(read_fact(block, "previous_text_max_tokens", where=f"{_WHERE} transcription", kind=int))
+            + 1 + len(read_fact(defaults, "forced_decoder_ids", where=_WHERE, kind=list)))
 
-    With timestamps on, the vendor removes `<|notimestamps|>` from the
-    prompt (generation_whisper.py: the init tokens drop
-    `no_timestamps_token_id` when timestamps are returned) - a forced
-    `<|notimestamps|>` followed by a forced timestamp would be
-    out-of-distribution decoding. Positions whose id is None (the
-    vendor's "let the model choose") are left to the model.
 
-    When `language` or `task` is provided, positions 1 (language) and 2 (task)
-    are resolved dynamically from the container's `language_tokens` / `task_tokens`
-    or embedded tokenizer vocabulary (`<|{lang}|>` / `<|{task}|>`). `language="auto"`
-    omits position 1 so the decoder predicts the language itself."""
-    forced = {int(pos): int(tid) for pos, tid in (defaults.get("forced_decoder_ids") or [])
-              if tid is not None}
-    if language is not None and str(language).strip():
-        lang_norm = str(language).strip().lower()
-        if lang_norm == "auto":
-            if not _container_declares_multilingual(defaults, tokenizer):
-                raise RuntimeError(
-                    "ZERO FALLBACK: --language auto requires a multilingual container "
-                    "(no language tokens declared in tokenizer or runtime/defaults.json)."
-                )
-            forced.pop(1, None)
+def rules_of(defaults: Mapping[str, Any], asked: Mapping[str, Any], tokenizer) -> Rules:
+    """The rules the container declares, with the language, the task, the temperature and the repetition penalty the
+    request asks for (`asked`, the resolved `global.*` inputs)."""
+    from neurobrix.core.module.sampling_contract import sampling_value
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    from neurobrix.core.runtime.decode_bound import decode_bound
+    facts = facts_of(tokenizer, "encoder_decoder")
+    block = read_fact(defaults, "transcription", where=_WHERE, kind=dict)
+
+    def fact(key, kind):
+        return read_fact(defaults, key, where=_WHERE, kind=kind)
+
+    def said(key, kind):
+        return read_fact(block, key, where=f"{_WHERE} transcription", kind=kind)
+
+    no_timestamps = fact("no_timestamps_token_id", int)
+    start, languages = start_tokens(defaults, no_timestamps, language=asked.get("global.language"),
+                                    task=asked.get("global.task"), tokenizer=tokenizer)
+    temperature = asked.get("global.temperature")
+    temperatures = ((fact("temperature", float), *said("retry_temperatures", list)) if temperature is None
+                    else (temperature,))                    # one the user chose is alone: no retry
+    return Rules(
+        start=start, languages=languages, eos=facts.require("eos_token_id"), no_timestamps=no_timestamps,
+        suppress=np.asarray(fact("suppress_tokens", list), dtype=np.int64),
+        begin_suppress=np.asarray(fact("begin_suppress_tokens", list), dtype=np.int64),
+        max_initial_timestamp=fact("max_initial_timestamp_index", int), max_tokens=int(decode_bound(fact("max_tokens", int))),
+        positions=facts.require("model_max_length"), temperatures=tuple(float(t) for t in temperatures),
+        repetition_penalty=float(sampling_value(asked, defaults, "repetition_penalty", "encoder_decoder")),
+        compression_ratio_threshold=said("compression_ratio_threshold", float),
+        logprob_threshold=said("logprob_threshold", float), no_speech_threshold=said("no_speech_threshold", float),
+        no_speech=said("no_speech_token_id", int), keeps_text=said("condition_on_previous_text", bool),
+        previous=said("previous_text_token_id", int), previous_max=said("previous_text_max_tokens", int),
+        previous_max_temperature=said("previous_text_max_temperature", float))
+
+
+def start_tokens(defaults: Mapping[str, Any], no_timestamps: int, *, language: Optional[str], task: Optional[str],
+                 tokenizer) -> Tuple[Tuple[int, ...], Optional[Dict[str, int]]]:
+    """(the tokens a window's text starts after, the languages to choose among). The container's `forced_decoder_ids`
+    place them, `<|notimestamps|>` left out: every window is decoded with timestamps. An unnamed language (null, or
+    `auto` in the request) is chosen among `language_tokens`: its place holds a language's id until then."""
+    placed = {int(pos): tid for pos, tid in read_fact(defaults, "forced_decoder_ids", where=_WHERE, kind=list, nullable=True) or ()
+              if tid != no_timestamps}
+    language, task = (str(v).strip().lower() if v else None for v in (language, task))
+    if language is not None:
+        placed[1] = None if language == "auto" else _resolve_stt_control_token(
+            language, defaults.get("language_tokens"), tokenizer, kind="language")
+    if task is not None:
+        if task not in ("transcribe", "translate"):
+            raise RuntimeError(f"ZERO FALLBACK: unsupported --task {task!r} (expected 'transcribe' or 'translate').")
+        placed[2] = _resolve_stt_control_token(task, defaults.get("task_tokens"), tokenizer, kind="task")
+    unknown = sorted(pos for pos, tid in placed.items() if tid is None and pos != 1)
+    if unknown or sorted(placed) != list(range(1, len(placed) + 1)):
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {_WHERE} 'forced_decoder_ids' gives the start tokens "
+                           f"{sorted(placed.items())}: one is needed at each place, the language's alone may be null.")
+    languages = None
+    if 1 in placed and placed[1] is None:
+        languages = read_fact(defaults, "language_tokens", where=_WHERE, kind=dict)
+        placed[1] = next(iter(languages.values()))
+    start = read_fact(defaults, "decoder_start_token_id", where=_WHERE, kind=int)
+    return (start, *(int(placed[pos]) for pos in sorted(placed))), languages
+
+
+class Decoder(Protocol):
+    """The tensor operations a branch gives, one window at a time."""
+
+    def encode(self, mel: np.ndarray) -> int:
+        """Run the encoder on one window's mel [n_mels, frames]; returns how many frames it gave."""
+
+    def begin(self) -> None:
+        """Start a sequence of the decoder: nothing of the one before is kept."""
+
+    def logits(self, ids: Sequence[int], at: Sequence[int]) -> np.ndarray:
+        """The float32 rows of logits at the positions `at` of the sequence `ids`, which grows from one call to the next."""
+
+    def draw(self, row: np.ndarray, temperature: float) -> int:
+        """One token of `softmax(row / temperature)`."""
+
+
+class Attempt(NamedTuple):
+    """One window decoded once: its tokens, the start and the end marker left out."""
+    tokens: List[int]
+    temperature: float
+    avg_logprob: float
+    no_speech_prob: float
+    compression_ratio: float
+
+
+def _log_softmax(row: np.ndarray) -> np.ndarray:
+    wide = row.astype(np.float64)
+    wide -= wide.max()
+    return wide - np.log(np.exp(wide).sum())
+
+
+def compression_ratio(text: str) -> float:
+    """How repetitive a text is: its bytes over those zlib writes it in."""
+    raw = text.encode("utf-8")
+    return len(raw) / len(zlib.compress(raw))
+
+
+def written(tokens: Sequence[int], rules: Rules, tokenizer) -> str:
+    """The text of `tokens`, their timestamps left out."""
+    return tokenizer.decode([t for t in tokens if t < rules.timestamps], skip_special_tokens=True)
+
+
+def apply_logit_rules(row: np.ndarray, sampled: Sequence[int], rules: Rules) -> np.ndarray:
+    """The creator's logit filters, in place on one float row, after the tokens `sampled` in this window: the suppressed
+    tokens; then stamps in pairs that never decrease, the first one bounded, and a stamp whenever the stamps together
+    are likelier than the best text token."""
+    if not sampled:
+        row[rules.begin_suppress] = _NEG
+    row[rules.suppress] = _NEG
+    row[rules.no_timestamps] = _NEG
+    first = rules.timestamps
+    last_was_stamp = len(sampled) >= 1 and sampled[-1] >= first
+    before_was_stamp = len(sampled) < 2 or sampled[-2] >= first
+    if last_was_stamp:
+        if before_was_stamp:        # a segment starts: text follows
+            row[first:] = _NEG
+        else:                       # a segment ends: no text follows
+            row[:rules.eos] = _NEG
+    stamps = [t for t in sampled if t >= first]
+    if stamps:                      # a segment has a length: its end is past its start
+        row[first:stamps[-1] + (0 if last_was_stamp and not before_was_stamp else 1)] = _NEG
+    if not sampled:
+        row[:first] = _NEG
+        row[first + rules.max_initial_timestamp + 1:] = _NEG
+    likely = _log_softmax(row)
+    if np.logaddexp.reduce(likely[first:]) > likely[:first].max():
+        row[:first] = _NEG
+    return row
+
+
+def _penalize(row: np.ndarray, ids: Sequence[int], penalty: float) -> None:
+    if penalty != 1.0:
+        seen = np.unique(np.asarray(ids, dtype=np.int64))
+        row[seen] = np.where(row[seen] > 0, row[seen] / penalty, row[seen] * penalty)
+
+
+def decode_once(decoder: Decoder, rules: Rules, start: Sequence[int], before: Sequence[int], temperature: float,
+                tokenizer) -> Attempt:
+    """One window decoded at one temperature, after the text `before` it (`[previous, its last tokens, start]`)."""
+    prompt = [*((rules.previous, *before[-rules.previous_max:]) if before else ()), *start]
+    ids, total, silence = list(prompt), 0.0, 0.0
+    decoder.begin()
+    for step in range(rules.max_tokens):
+        at = [len(ids) - 1] if step else [len(prompt) - len(start), len(prompt) - 1]
+        rows = decoder.logits(ids, at)
+        if not step:                # before any rule, where the text starts
+            silence = float(np.exp(_log_softmax(rows[0])[rules.no_speech]))
+        row = np.array(rows[-1], dtype=np.float32)
+        _penalize(row, ids, rules.repetition_penalty)
+        apply_logit_rules(row, ids[len(prompt):], rules)
+        token = int(row.argmax()) if temperature == 0 else int(decoder.draw(row, temperature))
+        total += float(_log_softmax(row)[token])      # the temperature moves the draw, never the likelihood
+        ids.append(token)
+        decode_progress.record(step, step + 1, token, token == rules.eos)
+        if token == rules.eos or len(ids) > rules.positions or decode_stop.requested(step + 1):
+            break
+    tokens = [t for t in ids[len(prompt):] if t != rules.eos]
+    return Attempt(tokens, temperature, total / (len(tokens) + 1), silence,
+                   compression_ratio(written(tokens, rules, tokenizer).strip()))
+
+
+def missed(attempt: Attempt, rules: Rules) -> bool:
+    """Whether a window came out repetitive or unlikely, and is no silence."""
+    unlikely = attempt.avg_logprob < rules.logprob_threshold
+    if unlikely and attempt.no_speech_prob > rules.no_speech_threshold:
+        return False
+    return unlikely or attempt.compression_ratio > rules.compression_ratio_threshold
+
+
+def nobody_speaks(attempt: Attempt, rules: Rules) -> bool:
+    """Whether a window is passed over: silent, and its text no likelier than the threshold."""
+    return attempt.no_speech_prob > rules.no_speech_threshold and not attempt.avg_logprob > rules.logprob_threshold
+
+
+def segments_of(tokens: Sequence[int], first_stamp: int) -> Tuple[List[Tuple[int, ...]], Optional[int]]:
+    """(the window's segments, where the next window starts, in stamps; None: past this window). Two stamps in a row
+    close a segment and open the next: what follows the last pair is unfinished and is decoded again from there, unless
+    the window ends on one stamp, after which nobody speaks. Without a pair the window is one segment."""
+    stamp = [t >= first_stamp for t in tokens]
+    ends = [i for i in range(1, len(tokens)) if stamp[i - 1] and stamp[i]]
+    if not ends:
+        return [tuple(tokens)], None
+    alone_at_the_end = stamp[-2:] == [False, True]
+    cuts = [0, *ends, *([len(tokens)] if alone_at_the_end else [])]
+    return ([tuple(tokens[a:b]) for a, b in zip(cuts, cuts[1:])],
+            None if alone_at_the_end else tokens[ends[-1] - 1] - first_stamp)
+
+
+def _says_something(segment: Sequence[int], paired: bool, rules: Rules, tokenizer) -> bool:
+    """Whether a segment has a length and a text. `paired`: its first and last tokens are its stamps."""
+    if paired and segment[0] == segment[-1]:
+        return False
+    return bool(tokenizer.decode([t for t in segment if t < rules.eos], skip_special_tokens=True).strip())
+
+
+def language_of(decoder: Decoder, rules: Rules) -> int:
+    """The language's token the encoded window is likeliest in, among the languages the model declares."""
+    decoder.begin()
+    row = decoder.logits([rules.start[0]], [0])[0]
+    return max(rules.languages.values(), key=lambda token: row[token])
+
+
+def transcribe(decoder: Decoder, sound: Mapping[str, Any], rules: Rules, tokenizer, *, prompt: Optional[str] = None,
+               log: Callable[[str], None] = lambda line: None) -> Tuple[List[int], str]:
+    """(the tokens written, their text) of a whole recording (`mel_dsp.whisper_sound`). `prompt`: a text the first
+    window is decoded after, as if it had just been written."""
+    from neurobrix.core.module.audio.mel_dsp import whisper_window
+    start, heard, frames = rules.start, None, 0
+    if rules.languages is not None:
+        heard = sound["mel"][:, :sound["frames"]]
+        frames = decoder.encode(heard)
+        start = (start[0], language_of(decoder, rules), *start[2:])
+        log(f"language token {start[1]}")
+    tokens: List[int] = list(tokenizer.encode(" " + prompt.strip(), add_special_tokens=False)) if prompt else []
+    given, kept_from = len(tokens), 0
+    seek, content = 0, sound["content"]
+    while seek < content:
+        mel, size = whisper_window(sound, seek)
+        if heard is None or not np.array_equal(mel, heard):
+            heard, frames = mel, decoder.encode(mel)
+        stride = _frames_a_stamp(sound["frames"], frames)
+        for temperature in rules.temperatures:
+            attempt = decode_once(decoder, rules, start, tokens[kept_from:], temperature, tokenizer)
+            if decode_stop.honoured_at() is not None or not missed(attempt, rules):
+                break
+        log(f"window at frame {seek}: {len(attempt.tokens)} tokens at temperature {attempt.temperature}, average "
+            f"log-probability {attempt.avg_logprob:.3f}, no speech {attempt.no_speech_prob:.3f}, compression "
+            f"{attempt.compression_ratio:.2f}")
+        if nobody_speaks(attempt, rules):
+            seek += size
         else:
-            forced[1] = _resolve_stt_control_token(
-                lang_norm, defaults.get("language_tokens"), tokenizer, kind="language"
-            )
-    if task is not None and str(task).strip():
-        task_norm = str(task).strip().lower()
-        if task_norm not in ("transcribe", "translate"):
-            raise RuntimeError(
-                f"ZERO FALLBACK: unsupported --task {task!r} (expected 'transcribe' or 'translate')."
-            )
-        forced[2] = _resolve_stt_control_token(
-            task_norm, defaults.get("task_tokens"), tokenizer, kind="task"
-        )
-    if timestamps:
-        if ts_ids is not None:
-            forced = {pos: tid for pos, tid in forced.items() if int(tid) != ts_ids[0]}
-        if not forced and not (language and str(language).strip().lower() == "auto"):
-            raise RuntimeError(
-                "ZERO FALLBACK: long-form decoding needs the model's prompt "
-                "(forced_decoder_ids: language/task tokens) in defaults.json - the "
-                "vendor never decodes with timestamps from a bare start token.")
-    return forced
+            segments, advance = segments_of(attempt.tokens, rules.timestamps)
+            paired = len(segments) > 1 or advance is not None
+            for segment in segments:
+                if _says_something(segment, paired, rules, tokenizer):
+                    tokens.extend(segment)
+            seek += size if advance is None else advance * stride
+            if not rules.keeps_text or attempt.temperature > rules.previous_max_temperature:
+                kept_from = len(tokens)
+        if decode_stop.honoured_at() is not None:
+            break                   # no further window is decoded
+    return tokens[given:], written(tokens[given:], rules, tokenizer)
 
 
-def whisper_begin_index(forced_map: Dict[int, int]) -> int:
-    """Length of the decoder prompt: the start token plus every forced
-    position, i.e. the index of the first token the model chooses -
-    the vendor's `begin_index`."""
-    return 1 + max(forced_map, default=0)
-
-
-def apply_whisper_logit_rules(logits: np.ndarray, generated: Sequence[int],
-                              defaults: dict, ts_ids: Optional[Tuple[int, int]],
-                              begin: int, *, timestamps: bool, eos_token_id: int) -> np.ndarray:
-    """Vendor logit rules, in place on one float row (the last position).
-
-    `eos_token_id` is the tokenizer's EOS fact (contract 2.3): the timestamp grammar bounds plain text below it.
-
-    Always: `suppress_tokens`, and `begin_suppress_tokens` at the first
-    free position - when the build carries them. In long-form
-    (`timestamps=True`): the timestamp grammar of
-    `WhisperTimeStampLogitsProcessor` - no `<|notimestamps|>`, stamps in
-    pairs, non-decreasing, an initial stamp bounded by
-    `max_initial_timestamp_index`, and a stamp whenever the timestamp
-    mass beats the best text token. `generated` is the whole decoder
-    sequence so far (start token, forced tokens, sampled tokens);
-    `begin` its prompt length.
-    """
-    at_begin = len(generated) == begin
-    sup = defaults.get("suppress_tokens") or []
-    if sup:
-        logits[np.asarray(sup, dtype=np.int64)] = _NEG
-    if at_begin:
-        bsup = defaults.get("begin_suppress_tokens") or []
-        if bsup:
-            logits[np.asarray(bsup, dtype=np.int64)] = _NEG
-    if not timestamps or ts_ids is None:
-        return logits
-
-    no_ts, ts_begin = ts_ids
-    eos = int(eos_token_id)
-    logits[no_ts] = _NEG
-
-    seq = list(generated[begin:])
-    last_was_ts = len(seq) >= 1 and seq[-1] >= ts_begin
-    penultimate_was_ts = len(seq) < 2 or seq[-2] >= ts_begin
-    if last_was_ts:
-        if penultimate_was_ts:      # a segment start: text must follow
-            logits[ts_begin:] = _NEG
-        else:                       # a segment end: no plain text next
-            logits[:eos] = _NEG
-    stamps = [t for t in seq if t >= ts_begin]
-    if stamps:
-        if last_was_ts and not penultimate_was_ts:
-            last_allowed = stamps[-1]
-        else:
-            last_allowed = stamps[-1] + 1   # never the same stamp twice
-        logits[ts_begin:last_allowed] = _NEG
-    if at_begin:
-        logits[:ts_begin] = _NEG
-        max_initial = defaults.get("max_initial_timestamp_index")
-        if max_initial is not None:
-            logits[ts_begin + int(max_initial) + 1:] = _NEG
-
-    # A stamp whenever the timestamp mass beats the best text token
-    # (log-softmax over the masked row, as the vendor does it).
-    lp = logits.astype(np.float64)
-    lp = lp - lp.max()
-    lp = lp - np.log(np.exp(lp).sum())
-    ts_mass = np.logaddexp.reduce(lp[ts_begin:])
-    if ts_mass > lp[:ts_begin].max():
-        logits[:ts_begin] = _NEG
-    return logits
-
-
-def whisper_seek(generated: Sequence[int], begin: int, ts_begin: int,
-                 eos: int) -> Tuple[Optional[int], int]:
-    """The vendor's seek rule on one decoded window.
-
-    Returns `(advance, keep)`: `advance` in TIMESTAMP INDEX units
-    (None = consume the whole window), `keep` = how many tokens of
-    `generated` belong to complete segments. With consecutive stamps
-    (`…text <|t|><|t|> text…`) and no single stamp at the very end, the
-    unfinished trailing segment is dropped and the next window starts
-    at the last complete segment's end; a single stamp at the end means
-    no speech after it (whole window); no pairs at all: whole window.
-    """
-    seq = list(generated[begin:])
-    if seq and seq[-1] == eos:
-        seq = seq[:-1]
-    is_ts = [t >= ts_begin for t in seq]
-    single_ending = is_ts[-2:] == [False, True]
-    consecutive = [i + 1 for i in range(len(seq) - 1) if is_ts[i] and is_ts[i + 1]]
-    if consecutive and not single_ending:
-        last_slice = consecutive[-1] + 1
-        advance = seq[last_slice - 2] - ts_begin
-        return advance, begin + last_slice
-    return None, len(generated)
-
-
-def whisper_advance_samples(advance_index: int, mel_frames_window: int,
-                            encoder_frames: int, hop: int) -> int:
-    """Timestamp index -> audio samples: one index is `input_stride` mel
-    frames, `input_stride` being the mel frames per encoder frame
-    (measured: window mel frames / encoder output frames)."""
-    if encoder_frames <= 0 or mel_frames_window % encoder_frames:
-        raise RuntimeError(
-            f"ZERO FALLBACK: {mel_frames_window} mel frames per window is not a whole "
-            f"multiple of the {encoder_frames} encoder frames - the vendor's input "
-            "stride is an integer by construction (conv strides).")
-    input_stride = mel_frames_window // encoder_frames
-    return advance_index * input_stride * hop
+def _frames_a_stamp(mel_frames: int, encoder_frames: int) -> int:
+    """The mel frames one stamp stands for."""
+    if encoder_frames <= 0 or mel_frames % encoder_frames:
+        raise RuntimeError(f"ZERO FALLBACK: a window of {mel_frames} mel frames is no whole multiple of the "
+                           f"{encoder_frames} frames its encoder gives.")
+    return mel_frames // encoder_frames

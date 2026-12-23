@@ -12,6 +12,10 @@ one. The closed set, each value a copy of the creator function it names, line fo
   copied there from diffusers ``IFPipeline``).
 - ``wan_whitespace_clean``: ``whitespace_clean(basic_clean(text))`` (Wan-Video/Wan2.1 9737cba9
   ``wan/modules/tokenizers.py:12-21`` and ``:75-77``, chosen by ``wan/modules/t5.py:503`` ``clean='whitespace'``).
+- ``empty_masked``: the prompt as given; an empty one has every token id 0 and no token its mask keeps, the end mark
+  included (xdit-project/mochi-xdit 81f28ba9 ``src/genmo/mochi_preview/pipelines.py:237-240``, `masked_tokens`).
+- ``empty_masked``: the prompt as given; an empty one has every token id 0 and no token its mask keeps, the end mark
+  included (xdit-project/mochi-xdit 81f28ba9 ``src/genmo/mochi_preview/pipelines.py:237-240``, `masked_tokens`).
 
 The creators compute with ``ftfy.fix_text`` and BeautifulSoup; the engine declares both (``pyproject.toml``) and
 imports them here only, so the text is the creator's to the byte. A missing library is a refusal, never a pass
@@ -26,7 +30,7 @@ from typing import Any, Mapping
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
-TEXT_NORMALIZATIONS = ("none", "strip_lower", "deepfloyd_clean_caption", "wan_whitespace_clean")
+TEXT_NORMALIZATIONS = ("none", "strip_lower", "deepfloyd_clean_caption", "wan_whitespace_clean", "empty_masked")
 
 
 def _refusal(name: str, policy: str, exc: ImportError) -> ContractRefusal:
@@ -169,7 +173,7 @@ def _wan_whitespace_clean(text: str) -> str:
 
 def normalize_prompt(text: str, policy: str) -> str:
     """The prompt as the creator hands it to its tokenizer, under the model's declared `text_normalization`."""
-    if policy == "none":
+    if policy in ("none", "empty_masked"):
         return text
     if policy == "strip_lower":
         return text.lower().strip()
@@ -179,6 +183,14 @@ def normalize_prompt(text: str, policy: str) -> str:
         return _wan_whitespace_clean(text)
     raise ContractRefusal(f"ZERO FALLBACK (red line 23): text_normalization {policy!r} is not one of "
                           f"{TEXT_NORMALIZATIONS}.")
+
+
+def masked_tokens(tokens: Mapping[str, Any], text: str, policy: str) -> Mapping[str, Any]:
+    """The `input_ids` and `attention_mask` the creator's encoder reads for `text`: under ``empty_masked`` an empty
+    text is zeros in both, whatever marks its tokenizer framed it with."""
+    if policy != "empty_masked" or text != "":
+        return tokens
+    return {name: [0] * len(tokens[name]) for name in ("input_ids", "attention_mask")}
 
 
 def text_normalization(tokenizer_config: Mapping[str, Any], where: str) -> str:

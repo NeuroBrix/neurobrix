@@ -18,9 +18,19 @@ def table(component, weight=TABLE, scale=1.0):
     return {"component": component, "weight": weight, "scale": scale}
 
 
+#: the parts a next-token diffusion runs beside its decoder, as VibeVoice's container names them (amendment 39)
+NEXT_TOKEN_PARTS = {"diffusion_head": "model.prediction_head", "acoustic_tokenizer": "model.acoustic_tokenizer",
+                    "semantic_tokenizer": "model.semantic_tokenizer", "acoustic_connector": "model.acoustic_connector",
+                    "semantic_connector": "model.semantic_connector"}
+
+
 def decoding(kind, lm, *, head=None, rows=None, layer_rows=None, components=(), generation=None, **flow):
     """topology.json of a `kind` flow whose decoder is `lm`: its text head (None: the decoder's graph gives the
-    logits), the table its rows come from (its own by default), the table every layer reads, the other components."""
+    logits), the table its rows come from (its own by default), the table every layer reads, the other components. A next-token diffusion
+    also names its five parts."""
+    if kind == "next_token_diffusion":
+        components = (*components, *NEXT_TOKEN_PARTS.values())
+        flow = {"next_token_diffusion": {"components": dict(NEXT_TOKEN_PARTS)}, **flow}
     declared = {name: {} for name in (*components, *([head] if head else []))}
     declared[lm] = {"token_embedding": rows or table(lm), "per_layer_token_embedding": layer_rows}
     return {"components": declared,

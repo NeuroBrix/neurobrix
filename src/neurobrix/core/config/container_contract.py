@@ -65,6 +65,14 @@ def read_fact(member: Mapping[str, Any], key: str, *, where: str, kind: TypeSpec
     return value
 
 
+def read_count(member: Mapping[str, Any], key: str, where: str) -> int:
+    """A fact that counts something: a whole number above zero."""
+    value = read_fact(member, key, where=where, kind=int)
+    if value <= 0:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value}; it is a count.")
+    return value
+
+
 def read_member(path: Union[str, Path]) -> dict:
     """One container member (a JSON file the contract places values in), parsed, or a refusal naming the file: a
     member the run needs is never replaced by an empty object."""

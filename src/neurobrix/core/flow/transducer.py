@@ -81,9 +81,7 @@ class TransducerSteps:
     back end (`_write_text`)."""
 
     def execute(self) -> Dict[str, Any]:
-        from neurobrix.core.module.audio.stt_longform import refuse_unsupported_stt_language_task
         resolved = self.ctx.variable_resolver.resolved
-        refuse_unsupported_stt_language_task(resolved, self.ctx.pkg.defaults, "rnnt")
         flow = self.ctx.pkg.topology["flow"]
         parts, search = transducer_of(flow), search_of(self.ctx.pkg.defaults)
         self._read_sound(flow["audio"], [parts.encoder])

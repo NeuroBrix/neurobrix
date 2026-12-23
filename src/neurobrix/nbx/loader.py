@@ -96,15 +96,6 @@ class FastNBXLoader:
                 runtime[f.stem] = json.loads(f.read_text(encoding="utf-8"))
         return runtime
 
-    def load_component_config(self, component: str) -> Dict[str, Any]:
-        """Load component's runtime.json config."""
-        config_path = self.cache_path / "components" / component / "runtime.json"
-        if config_path.exists():
-            with open(config_path, encoding="utf-8") as f:
-                return json.load(f)
-        return {}
-
-
     def find_weight_files(self, component: str) -> List[Path]:
         """Find all weight files for a component."""
         # Primary location

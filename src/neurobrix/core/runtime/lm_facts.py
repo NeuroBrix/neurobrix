@@ -23,9 +23,8 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], lm_name: Optional[str]) 
 
 def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]]) -> Optional[int]:
     """The context window the model declares: its config's `max_position_embeddings`, read by `lm_config_of` for the
-    decoder its flow opens a decode session with (`decode_lm_component`). None when the flow decodes nothing or its
-    decoder declares no window."""
-    lm = decode_lm_component(topology)
+    decoder that config describes (`configured_decoder`). None when it describes none or declares no window."""
+    lm = configured_decoder(topology)
     if lm is None:
         return None
     window = lm_config_of(defaults, lm).get("max_position_embeddings")
@@ -80,6 +79,31 @@ def head_component(topology: Mapping[str, Any]) -> Optional[str]:
     return _component(topology, decoder_names(flow)[1], "topology.json flow 'head_component'")
 
 
+class NextTokenParts(NamedTuple):
+    """The components a next-token diffusion runs beside its decoder: the head that denoises one sound latent, the
+    tokenizer that turns latents into sound and the one that reads features of a sound, and the connector of each to
+    the decoder's width."""
+    diffusion_head: str
+    acoustic_tokenizer: str
+    semantic_tokenizer: str
+    acoustic_connector: str
+    semantic_connector: str
+
+
+def next_token_parts(topology: Mapping[str, Any]) -> NextTokenParts:
+    """The parts the container names (contract 2.6 `flow.next_token_diffusion.components`, amendment 39)."""
+    where = "topology.json flow.next_token_diffusion"
+    flow = read_fact(topology, "flow", where="topology.json", kind=dict)
+    block = read_fact(flow, "next_token_diffusion", where="topology.json flow", kind=dict)
+    named = read_fact(block, "components", where=where, kind=dict)
+    parts = NextTokenParts._fields
+    if more := sorted(set(named) - set(parts)):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where}.components names {more}, no part of this flow "
+                              f"({', '.join(parts)}).")
+    return NextTokenParts(*(_component(topology, read_fact(named, part, where=f"{where}.components", kind=str),
+                                       f"{where}.components {part!r}") for part in parts))
+
+
 def _table(topology: Mapping[str, Any], component: str, key: str, nullable: bool = False) -> Optional[TokenTable]:
     where = f"topology.json components.{component}"
     entry = read_fact(read_fact(topology, "components", where="topology.json", kind=dict), component,
@@ -128,6 +152,14 @@ def decode_lm_component(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
     return lm_component(topology)
 
 
+def configured_decoder(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The decoder `lm_config` describes, or None: a flow that decodes nothing, or an encoder-decoder, whose package
+    carries no `lm_config` (contract 2.7.2) - its cache is sized from the decoder's graph (`decoder_cache_facts`)."""
+    if ((topology or {}).get("flow") or {}).get("type") == "encoder_decoder":
+        return None
+    return decode_lm_component(topology)
+
+
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
                      resolved: Optional[Mapping[str, Any]] = None, cache_path: Any = None) -> int:
     """How many sequences the decode cache holds at once: an image-AR generation under guidance
@@ -156,12 +188,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         # the request's, else the container's `guidance_scale` (contract 2.7.4; its `cfg_scale` copy is gone)
         scale = float(cli) if cli is not None else read_fact(defaults or {}, "guidance_scale", kind=float,
                                                              where="runtime/defaults.json")
-        heads = [st.get("component") for st in (flow.get("stages") or []) if st.get("diffusion")]
-        if len(heads) != 1 or not heads[0]:
-            raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.stages of the next_token_diffusion "
-                                  f"flow name {len(heads)} diffusion head stage(s); contract 2.2 reads the "
-                                  "guidance combination of exactly one.")
-        return 2 if float(scale) != neutral_scale_of(cache_path, heads[0]) else 1
+        return 2 if float(scale) != neutral_scale_of(cache_path, next_token_parts(topology).diffusion_head) else 1
     return 1
 
 
@@ -185,10 +212,10 @@ def decoder_cache_facts(dag: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
 
 def decoder_masks(pkg, dec_name: str, num_layers: int):
     """Each self-attention's read pattern of the decoder a flow opens a cache on (`kv_mask_facts.layer_masks`), from the
-    package's `lm_config`. Those facts are the decode LM's (`decode_lm_component`): another decoder the flow opens has
+    package's `lm_config`. Those facts are the decode LM's (`configured_decoder`): another decoder the flow opens has
     causal layers, and its graph's own mask is checked against that at the prefill."""
     from neurobrix.core.runtime.kv_mask_facts import CAUSAL, layer_masks
-    if decode_lm_component(pkg.topology) != dec_name:
+    if configured_decoder(pkg.topology) != dec_name:
         return (CAUSAL,) * int(num_layers)
     return layer_masks(lm_config_of(pkg.defaults, dec_name), num_layers, "runtime/defaults.json 'lm_config'")
 

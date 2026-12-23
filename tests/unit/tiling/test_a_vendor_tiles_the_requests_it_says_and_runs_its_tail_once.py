@@ -1,6 +1,7 @@
-"""A vendor's tiling says which requests it tiles (`tiles_when`) and what it runs once on the joined tiles
+"""A vendor's tiling says which requests it tiles (`tiles_when`) and what it runs once on the whole output
 (`tail_component`). CogVideoX tiles a latent larger than a tile and decodes any other whole, in its chunks of time;
-Allegro tiles every request, and its encoder's last layer reads the sum of the tiles, never one tile.
+Allegro tiles every request, and its encoder's last layer reads the sum of the tiles, never one tile. Open-Sora tiles
+only a large picture, and what follows its encoder runs on a small one too.
 
 The engine tiled every request of a component that declares a tiling and ran nothing after the join. The plan and the
 run each read the two facts, on both branches; a declaration without them is refused by name.
@@ -45,7 +46,6 @@ def _module(branch, path):
     ({"tiles_when": "always"}, "no 'tail_component'"),
     ({"tiles_when": "sometimes", "tail_component": None}, "'tiles_when' = 'sometimes'"),
     ({"tiles_when": "always", "tail_component": 3}, "'tail_component' = 3"),
-    ({"tiles_when": "latent_extent_above_tile", "tail_component": "tail"}, "tiles only some requests"),
 ])
 def test_a_declaration_that_does_not_say_is_refused_by_name(branch, facts, said, tmp_path):
     ts = _module(branch, "prism.temporal_stream")
@@ -124,6 +124,14 @@ def test_a_tensor_fed_to_a_component_binds_its_symbols_or_is_refused():
     assert cut.fed_symbols(two, "tail", [2, 4, 5, 6, 7])["width"] == 7
 
 
+def test_the_ends_of_a_component_are_its_output_and_what_it_is_fed():
+    clip = _graph(scale=8)
+    clip["input_tensor_ids"].append("param::w")
+    clip["tensors"]["param::w"] = {"is_parameter": True, "symbolic_shape": {"dims": [1000]}}               # a weight is not fed
+    out, given = 4 * 2 * 40 * 48, 4 * 2 * 5 * 6
+    assert cut.ends_of(clip, {"s0": 1, "s1": 2, "s2": 5, "s3": 6}, 2) == ([1, 4, 2, 40, 48], out * 2, given * 2)
+
+
 def test_the_tiles_are_summed_into_the_extent_the_vendor_states():
     decl = dict(SUM, out_axes=[1, 3, 4], out_scale=[[1, 4], [1, 8], [2, 8]])
     assert cut.summed_shape(decl, [1, 9, 4, 9, 9], [88, 720, 1280]) == [1, 22, 4, 90, 320]
@@ -137,7 +145,7 @@ def _solver(branch, root, monkeypatch, latent, frames=16, held=()):
     s._mode = "compiled" if branch == "pytorch" else "triton"
     s._input_config = _module(branch, "prism.profiler").InputConfig(
         batch_size=1, height=latent[0] * 8, width=latent[1] * 8, num_frames=frames, vae_scale=8, temporal_compression=4)
-    s._component_tiling, s._component_stream = {}, {}
+    s._component_tiling, s._component_stream, s._component_tails = {}, {}, {}
     monkeypatch.setattr(s, "_run_dtype", lambda name: "float16")
     monkeypatch.setattr(s, "_activation_widths", lambda *a, **k: None)
     monkeypatch.setattr(s, "_overhead_bytes", lambda *a: 0)
@@ -159,7 +167,8 @@ def test_the_plan_tiles_the_requests_the_vendor_tiles(branch, latent, tiled, tmp
     assert bool(spec) is tiled, s._tiling_declined
     assert s._tiling_exactness["vae"]["exact"] is tiled
     if tiled:
-        assert spec["vendor"] == "ramp_crop" and spec["tail"] is None
+        assert spec["vendor"] == "ramp_crop"
+        assert s._component_tails == {}
         assert spec["tiled_activation_bytes"] == s._component_tiling["vae"]["tiled_activation_bytes"]
     else:                                # its group norm couples space: no tile the engine sizes takes the vendor's place
         assert "not the untiled component" in s._tiling_exactness["vae"]["why"]
@@ -177,9 +186,33 @@ def test_a_request_the_vendor_does_not_tile_runs_in_its_chunks_of_time(branch, l
     spec = s._spatial_component_tiling(container, "vae", memory["vae"], 16384)
     if tiled:                            # each tile in its chunks, and the component is no stream of its own
         assert "vae" not in s._component_stream and spec["vendor"] == "ramp_crop" and spec["tile_stream"] == [3, 2]
+        joined, fed = 4 * 4 * 240 * 368 * 2, 4 * 4 * 30 * 46 * 2             # float16
+        overlapping = int(joined * (30 / 25) * (45 / 36))                    # every decoded tile, kept until the blend
+        assert spec["tiled_activation_bytes"] == 70 * MB + joined + fed + overlapping
     else:
         assert "vae" not in s._component_tiling and s._component_stream["vae"]["schedule"] == [3, 2]
         assert spec == {"stream": True, "tiled_activation_bytes": 70 * MB, "schedule": [3, 2]}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_stream_no_vendor_asks_for_is_left_to_the_rung_that_needs_it(branch, tmp_path, monkeypatch):
+    _write(tmp_path, "vae", _graph(coupled=True, scale=8), dict(RAMP, **ABOVE))
+    s, container, memory = _solver(branch, tmp_path, monkeypatch, (30, 45))
+    monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"min_length": 2})
+    monkeypatch.setattr(s, "_temporal_stream", lambda *a, **k: pytest.fail("streamed before any rung needs it"))
+    s._declared_streams(container, memory, None)
+    assert s._component_stream == {} and memory["vae"].activation_bytes == 9000 * MB
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_vendor_s_chunks_with_no_schedule_refuse_the_plan(branch, tmp_path, monkeypatch):
+    _write(tmp_path, "vae", _graph(coupled=True, scale=8), dict(RAMP, **ABOVE))
+    s, container, memory = _solver(branch, tmp_path, monkeypatch, (30, 45))
+    monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"vendor_chunks": {"length": 2}})
+    monkeypatch.setattr(s, "_temporal_stream", lambda *a, **k: None)
+    s._stream_declined = {"vae": "an odd clip"}
+    with pytest.raises(RuntimeError, match="'?vae'?s vendor runs it in temporal chunks.*an odd clip"):
+        s._declared_streams(container, memory, None)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -203,14 +236,35 @@ def test_the_plan_prices_the_tail_at_the_joined_tiles_with_its_weights(branch, t
         s, container, memory = _solver(branch, tmp_path, monkeypatch, (90, 160), frames=85, held={"vae": 1, "tail": weight})
         s._declared_streams(container, memory, None)
         spec = s._component_tiling["vae"]
-        assert spec["tail"]["component"] == "tail"
-        assert spec["tail"]["extents"] == {"batch": 1, "time": 88, "height": 90, "width": 160}     # 22 latent frames, 4 out
-        prices[weight] = (spec["tiled_activation_bytes"], spec["tail"]["bytes"])
+        tail = s._component_tails["vae"]
+        assert tail["component"] == "tail"
+        assert tail["extents"] == {"batch": 1, "time": 88, "height": 90, "width": 160}     # 22 latent frames, 4 out
+        prices[weight] = (spec["tiled_activation_bytes"], tail["bytes"])
     joined, fed = 4 * 88 * 90 * 160 * 2, 4 * 22 * 90 * 160 * 2                                      # float16
     run = prices[5][1] - 5 * MB
     assert run >= joined and prices[9000][1] == 9000 * MB + run
     assert prices[9000][0] == 9000 * MB + run + joined + fed
     assert prices[5][0] == max(prices[5][1] + joined + fed, prices[5][0]) < prices[9000][0]
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("weight, chunks, dearest", [(9000, 0, "tail"), (5, 0, "whole"), (9000, 70, "tail"), (5, 8000, "chunks")])
+def test_the_plan_prices_the_tail_of_a_request_the_vendor_does_not_tile(branch, weight, chunks, dearest, tmp_path, monkeypatch):
+    """The tail follows a component run whole as it follows its tiles: at the extent the component gives, beside that
+    output and its input, or the component's own run when that is dearer."""
+    _write(tmp_path, "vae", _graph(scale=8), dict(RAMP, tiles_when="latent_extent_above_tile", tail_component="tail"))
+    _write(tmp_path, "tail", _graph())
+    s, container, memory = _solver(branch, tmp_path, monkeypatch, (30, 45), held={"vae": 1, "tail": weight})
+    if chunks:
+        monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"vendor_chunks": {"length": 2}} if name == "vae" else None)
+        monkeypatch.setattr(s, "_temporal_stream", lambda *a, **k: {"schedule": [3, 2], "activation_bytes": chunks * MB})
+    s._declared_streams(container, memory, None)
+    assert "vae" not in s._component_tiling
+    tail = s._component_tails["vae"]
+    assert tail["component"] == "tail" and tail["extents"] == {"batch": 1, "time": 4, "height": 240, "width": 360}
+    ends = 4 * 4 * 240 * 360 * 2 + 4 * 4 * 30 * 45 * 2                                                # float16
+    assert tail["bytes"] > weight * MB
+    assert memory["vae"].activation_bytes == {"tail": tail["bytes"] + ends, "whole": 9000 * MB, "chunks": 8000 * MB}[dearest]
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -288,6 +342,20 @@ def test_an_input_the_vendor_does_not_tile_runs_whole(branch, monkeypatch):
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
+def test_the_tail_runs_once_on_the_output_of_an_input_the_vendor_does_not_tile(branch, monkeypatch):
+    decl = dict(RAMP, tiles_when="latent_extent_above_tile", tail_component="tail")
+    fed = _Fed(1, 4, 22, 30, 45)
+    rt, did = _executor(branch, monkeypatch, decl, planned=False)
+    assert _run(rt, z=fed) == "tail's output"
+    after = [("load", "tail"), ("tail", {"z": "vae's output"}), ("unload", "tail")]
+    assert did == [("declaration", "vae"), ("vae", {"z": fed}), *after]
+    rt, did = _executor(branch, monkeypatch, decl, planned=False)          # in its chunks of time: a tensor, no dictionary
+    rt.plan.component_stream = {"vae": {"schedule": [3, 2]}}
+    rt._run_temporal_stream = lambda name, executor, inputs, stream: "the stream's output"
+    assert _run(rt, z=fed) == "tail's output" and ("tail", {"z": "the stream's output"}) in did
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
 @pytest.mark.parametrize("planned, shape, said", [
     (True, (1, 4, 22, 30, 45), r"runs 'vae' in its vendor's tiles and its vendor does not tile an input of \[30, 45\]"),
     (False, (1, 4, 22, 30, 46), r"runs 'vae' without its vendor's tiles and its vendor tiles an input of \[30, 46\]")])
@@ -314,7 +382,7 @@ def test_what_the_cut_cannot_hand_over_is_refused_by_name(branch, monkeypatch):
     with pytest.raises(RuntimeError, match=r"tiles one input, 'z'; the run gives \['t', 'z'\]"):
         _run(rt, z=fed, t=fed)
     rt, did = _executor(branch, monkeypatch, decl, held=("vae",))
-    with pytest.raises(RuntimeError, match=r"runs 'tail' on its joined tiles .* \(it holds \['vae'\]\)"):
+    with pytest.raises(RuntimeError, match=r"runs 'tail' on the whole output of a component .* \(it holds \['vae'\]\)"):
         _run(rt, z=fed)
     for name in ("vae", "tail"):
         rt, _ = _executor(branch, monkeypatch, decl)
@@ -325,13 +393,14 @@ def test_what_the_cut_cannot_hand_over_is_refused_by_name(branch, monkeypatch):
 
 # ---- the census
 
-def test_the_census_walks_the_tail_at_the_joined_tiles(monkeypatch):
+def test_the_census_walks_the_tail_at_the_shape_of_the_whole_output(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
     had = set(sys.modules)
     census = importlib.import_module("derived_census")
     try:
-        plan = {"component_tiling": {"vae": {"vendor": "mask_sum", "tail": {
-            "component": "tail", "extents": {"batch": 1, "time": 88, "height": 90, "width": 160}}}, "up": {"tile_size": 64}}}
+        plan = {"component_tails": {"vae": {"component": "tail",
+                                            "extents": {"batch": 1, "time": 88, "height": 90, "width": 160}}},
+                "component_tiling": {"up": {"tile_size": 64}}}
         syms = {"s0": 1, "s1": 22, "s2": 7, "s3": 7}
         assert census.cut_bindings("model", "tail", _graph(), syms, plan) == [
             ("tail", {"s0": 1, "s1": 88, "s2": 90, "s3": 160})]

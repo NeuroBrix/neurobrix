@@ -9,9 +9,9 @@ No torch imports in this file.
 from typing import Any, Dict
 
 from nbxtensor.memory import release_flow_memory
+from neurobrix.core.flow.iterative_steps import IterativeSteps
 from neurobrix.core.flow.shared_steps import ForwardPassSteps   # the step both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-import neurobrix.triton.kernels.torch_interop as _torch_interop
 
 
 class TritonForwardPassHandler(ForwardPassSteps, ComponentFlowHandler):
@@ -105,49 +105,4 @@ class TritonForwardPassHandler(ForwardPassSteps, ComponentFlowHandler):
         from nbxtensor import Tensor
         return Tensor.from_numpy(np.ascontiguousarray(arr), dtype=ref.nbx_dtype, device=ref.device)
 
-    def _preprocess_inputs(self) -> None:
-        """
-        Preprocess user inputs for forward_pass models.
-
-        Delegates to TextProcessor for unified tokenization.
-        Tokenizer output converted to Tensor for triton mode.
-        """
-        prompt = None
-        for key in ["global.prompt", "prompt"]:
-            if key in self.ctx.variable_resolver.resolved:
-                prompt = self.ctx.variable_resolver.resolved[key]
-                break
-
-        if prompt is None:
-            return
-
-        if "tokenizer" not in self.ctx.modules:
-            return
-
-        from neurobrix.triton.core.module.text.processor import TextProcessor
-
-        tp = TextProcessor(
-            tokenizer=self.ctx.modules["tokenizer"],
-            defaults=self.ctx.pkg.defaults,
-            topology=self.ctx.pkg.topology,
-            variable_resolver=self.ctx.variable_resolver,
-        )
-
-        device = self.ctx.primary_device
-
-        try:
-            # TextProcessor returns torch tensors; convert to Tensor
-            input_ids, attention_mask = tp.tokenize_for_diffusion(prompt, device)
-
-            # Convert torch tensors to Tensor if needed
-            input_ids = _torch_interop.torch_to_nbx(input_ids)
-            self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
-            self.ctx.variable_resolver.resolved["input_ids"] = input_ids
-
-            if attention_mask is not None:
-                attention_mask = _torch_interop.torch_to_nbx(attention_mask)
-                self.ctx.variable_resolver.resolved["global.attention_mask"] = attention_mask
-                self.ctx.variable_resolver.resolved["attention_mask"] = attention_mask
-
-        except Exception as e:
-            raise RuntimeError(f"Tokenization failed: {e}") from e
+    _preprocess_inputs = IterativeSteps._preprocess_inputs

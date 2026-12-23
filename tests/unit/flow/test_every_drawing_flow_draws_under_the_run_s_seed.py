@@ -62,13 +62,13 @@ def _dual_ar(branch, resolved, monkeypatch):
     if branch == "pytorch":
         engine = object.__new__(module.DualAREngine)
         engine.ctx = _ctx(resolved)
-        return lambda: engine._run_dual_ar_loop("slow", None, None, [1], 3, 2, 10, (3,), 2, 1.0, 1.0, {}, "cpu")
+        return lambda: engine._run_dual_ar_loop("slow", None, None, [[1, 0, 0]], 3, 2, 10, (3,), 2, 1.0, 1.0, {}, "cpu")
     from neurobrix.triton.core.flow import audio_utils
     monkeypatch.setattr(audio_utils, "preprocess_text_input", lambda ctx: None)
     monkeypatch.setattr(module, "_nbx_device", types.SimpleNamespace(select=lambda index: None))
     engine = object.__new__(module.TritonDualAREngine)
     engine.ctx = _ctx(resolved)
-    return lambda: module.TritonDualAREngine.execute.__wrapped__(engine)
+    return engine.execute
 
 
 def _leg(module, name, resolved):

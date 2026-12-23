@@ -387,6 +387,12 @@ def tts_template(speech: Dict[str, Any], mode: Optional[str], span_kind: Optiona
     return [], set()
 
 
+def hears_its_voice(speech: Dict[str, Any], mode: Optional[str]) -> bool:
+    """True when a request of output `mode` opens with the sound of the voice it speaks in, heard by the language model
+    (a `hidden_text_merge` speech contract, `core/flow/reference_turn`)."""
+    return requests_speech(mode) and str((speech or {}).get("condition_type") or "") == "hidden_text_merge"
+
+
 #: The request input each modality tower of a VLM flow reads (the `flow.vlm` keys `resident_together` names): a
 #: request that carries none of a tower's inputs never runs it, in either engine's VLM handler (core/flow/vlm.py and
 #: triton/flow/vlm.py run a tower on the request's images, video or sound alone, `placed_prompt.read_request`; a
@@ -416,6 +422,8 @@ def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
     # not known, every tower is priced. A component the decode also reads (the language model, the head) stays.
     if inputs is not None:
         vlm = flow.get("vlm") or {}
+        if hears_its_voice(flow.get("speech"), mode):
+            inputs = {*inputs, "audio"}                  # the voice itself, whatever else the request gives
         decode = set(decoder_names(flow))
         out |= {vlm[k] for k, needs in TOWER_INPUTS.items()
                 if isinstance(vlm.get(k), str) and vlm[k] not in decode and not set(needs) & set(inputs)}

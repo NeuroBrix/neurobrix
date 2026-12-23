@@ -184,7 +184,9 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
     ctx = SimpleNamespace(
         nbx_path_str=str(tmp_path),
         pkg=SimpleNamespace(topology={"flow": {"type": "dual_ar",
-                                               "dual_ar": {"semantic_begin_id": 1000, "modality_id": 999}}}),
+                                               "dual_ar": {"semantic_begin_id": 1000, "modality_id": 999,
+                                                           "max_prompt_tokens": 6144}}},
+                            defaults={"speaker_tag_template": "<|speaker:0|>"}),
         primary_device="cpu",
         variable_resolver=SimpleNamespace(resolved={"global.input_ids": torch.tensor([[1, 2]])}),
         executors={"model": slow_exec, "model.fast": SimpleNamespace()},

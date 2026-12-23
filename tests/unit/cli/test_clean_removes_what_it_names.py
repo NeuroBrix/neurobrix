@@ -5,12 +5,12 @@ The desktop app's Settings > Storage calls `neurobrix clean --store|--cache|--al
   * `--store` removed only `*.nbx`: the partial of a broken download (`*.nbx.part`) and an archive kept aside as
     unverified (`*.nbx.unverified`) stayed, so "free the store" left the broken download it was asked about;
   * `--cache` counted the installed models but removed EVERY directory under the cache - another import's staging
-    tree, the processors' folder - and stated a size that was not what it freed;
+    tree, a folder that is not a model - and stated a size that was not what it freed;
   * nothing asked whether an import or a serve held what was about to be removed;
   * there was no record for a client and no preview.
 
 Every test here was red on the code before it (no `--json` / `--dry-run` flag, the partials left, the staging tree
-and the processors' folder removed, a held lock or a running serve not refused). All in tmp dirs: no home, no GPU.
+and the folder removed, a held lock or a running serve not refused). All in tmp dirs: no home, no GPU.
 
 The second half was red on the first version of this brick, each on a fault a review found in it:
 
@@ -100,11 +100,11 @@ def test_cache_removes_only_installed_models_and_counts_exactly_them(dirs, capsy
     _, cache = dirs
     m1, m2 = _model(cache, "M1", 1000), _model(cache, "M2", 500)
     staging = _model(cache, "M3.installing.otherhost.4242", 300)      # another import's tree, manifest and all
-    processors = _file(cache / "processors" / "tok.bin", 50)
+    other = _file(cache / "other" / "tok.bin", 50)
     rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
     assert rc == 0
     assert not m1.exists() and not m2.exists()
-    assert staging.exists() and processors.exists()
+    assert staging.exists() and other.exists()
     rec = json.loads(out)
     assert rec["cache"] == {"dir": str(cache), "models": 2, "leftovers": 0, "bytes": 1010 + 510}
     assert rec["freed_bytes"] == 1520 and rec["store"] is None and rec["dry_run"] is False
@@ -384,15 +384,6 @@ def test_a_dry_run_creates_nothing_and_states_absolute_dirs(home, capsys, monkey
 
 
 # ---- what is kept, and what is judged held -----------------------------------------------------------------------
-
-def test_the_processors_folder_is_kept_by_name(dirs, capsys):
-    _, cache = dirs
-    _model(cache, "processors", 50)                              # even with a manifest it is not a model
-    rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
-    rec = json.loads(out)
-    assert rc == 0 and (cache / "processors").exists() and rec["cache"]["models"] == 0
-    assert any(k["path"] == str(cache / "processors") and "processors" in k["why"] for k in rec["kept"])
-
 
 def test_a_lock_with_no_owner_holds_only_while_it_is_young(dirs, capsys):
     _, cache = dirs

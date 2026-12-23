@@ -20,6 +20,7 @@ from nbxtensor import DType, Tensor
 from nbxtensor.memory import release_flow_memory
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.flow.base import FlowContext
+from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
 from neurobrix.core.flow.iterative_steps import IterativeSteps, _dump_final_latent, required_num_steps   # the steps both branches share
 from neurobrix.triton.cfg import TritonCFGEngine
 from neurobrix.triton import i2v_conditioning
@@ -204,16 +205,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # CFG settings from engine (already resolved in from_topology)
         do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
         guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
-        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt", default=None)
-        if _neg_prompt:
-            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-            validate_negative_prompt(
-                _neg_prompt,
-                family=(getattr(self.ctx.pkg, "manifest", None) or {}).get("family") or getattr(self.ctx.pkg, "family", None) or "",
-                mode=self.ctx.variable_resolver.get("global.mode", default=None),
-                topology=self.ctx.pkg.topology,
-                guidance_scale=(guidance_scale if do_cfg else 1.0),
-            )
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])
@@ -254,7 +245,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
             do_cfg: Whether CFG is enabled
         """
         for comp_name in pre_loop:
-            self._execute_component(comp_name, "pre_loop", None)
+            if not self._encode_told_images(comp_name):
+                self._execute_component(comp_name, "pre_loop", None)
 
             import os as _os
             if _os.environ.get("NBX_DIAG_TRITON_PRELOOP") == "1":
@@ -262,33 +254,19 @@ class TritonIterativeProcessHandler(IterativeSteps):
                          if k.startswith(f"{comp_name}.")]
                 _log.debug(f"   [NBX-DIAG-PRELOOP] {comp_name} stored keys: {_keys}")
 
-            # PURIFICATION: Finalize POSITIVE embeddings immediately after encoding
-            # This handles Sana CHI slicing BEFORE we store the result for CFG
-            executor = self.ctx.executors.get(comp_name)
-            handler = getattr(executor, '_component_handler', None) if executor else None
-
-            # Always finalize positive embeddings if handler supports it
-            if handler and hasattr(handler, 'finalize_embeddings'):
-                # DATA-DRIVEN: find actual encoder output (not hardcoded output name)
-                hidden_state = None
-                hidden_key = None
-                for suffix in ("last_hidden_state", "output_0"):
-                    candidate = f"{comp_name}.{suffix}"
-                    if candidate in self.ctx.variable_resolver.resolved:
-                        hidden_key = candidate
-                        hidden_state = _torch_interop.torch_to_nbx(self.ctx.variable_resolver.resolved[candidate])
-                        break
-                prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
-                if hidden_state is not None and hidden_key is not None and prompt_facts is not None:
-                    finalized = handler.finalize_embeddings(
-                        hidden_state=hidden_state,
-                        attention_mask=_torch_interop.torch_to_nbx(pos_mask),
-                        prompt=prompt_facts, has_chi_prefix=True
-                    )
-                    # Update the stored embedding with finalized version
-                    self.ctx.variable_resolver.set(hidden_key, finalized["hidden_state"])
-                    if finalized.get("attention_mask") is not None:
-                        self.ctx.variable_resolver.set(mask_var, finalized["attention_mask"])
+            # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.
+            prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
+            hidden_key = next((f"{comp_name}.{name}" for name in ("last_hidden_state", "output_0")
+                               if f"{comp_name}.{name}" in self.ctx.variable_resolver.resolved), None)
+            if prompt_facts is not None and hidden_key is not None:
+                finalized = TextEncoderComponentHandler.finalize_embeddings(
+                    hidden_state=_torch_interop.torch_to_nbx(self.ctx.variable_resolver.resolved[hidden_key]),
+                    attention_mask=_torch_interop.torch_to_nbx(pos_mask),
+                    prompt=prompt_facts, has_chi_prefix=True
+                )
+                self.ctx.variable_resolver.set(hidden_key, finalized["hidden_state"])
+                if finalized.get("attention_mask") is not None:
+                    self.ctx.variable_resolver.set(mask_var, finalized["attention_mask"])
 
             # CFG: If produces encoder hidden states, run negative encoding
             if do_cfg and self._output_extractor:
@@ -297,7 +275,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 _pooled = pooled_text_outputs(self.ctx.pkg.topology, comp_name)
                 _hidden = self._output_extractor.produces_encoder_hidden_states(comp_name)
                 if _hidden or _pooled:
-                    # Flow control for negative encoding belongs in the handler
                     self._execute_negative_encoding(comp_name, _pooled, hidden=_hidden)
 
             if DEBUG:
@@ -392,22 +369,17 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # Get negative embedding
         neg_hidden_state = self._resolve_as_nbx(self._resolve_encoder_hidden_key(text_encoder_name))
 
-        # --- PURIFICATION: Finalize embeddings via Handler ---
-        executor = self.ctx.executors.get(text_encoder_name)
-        handler = getattr(executor, '_component_handler', None) if executor else None
-        if handler and hasattr(handler, 'finalize_embeddings'):
-            finalized = handler.finalize_embeddings(
-                hidden_state=neg_hidden_state,
-                attention_mask=_torch_interop.torch_to_nbx(neg_attention_mask),  # trim_then_zero_pad trims by it
-                prompt=prompt_facts, has_chi_prefix=False,
-            )
-            neg_hidden_state = finalized["hidden_state"]
-            # The mask goes with the embedding it masks: a finalization that changes the
-            # sequence's length returns the mask cut or padded the same way
-            # (`resolution.negative_text_mask`, R30 mirror of core/flow).
-            from neurobrix.core.runtime.resolution.negative_text_mask import finalized_mask
-            neg_attention_mask = finalized_mask(neg_attention_mask, finalized)
-        # -----------------------------------------------------
+        finalized = TextEncoderComponentHandler.finalize_embeddings(
+            hidden_state=neg_hidden_state,
+            attention_mask=_torch_interop.torch_to_nbx(neg_attention_mask),  # trim_then_zero_pad trims by it
+            prompt=prompt_facts, has_chi_prefix=False,
+        )
+        neg_hidden_state = finalized["hidden_state"]
+        # The mask goes with the embedding it masks: a finalization that changes the
+        # sequence's length returns the mask cut or padded the same way
+        # (`resolution.negative_text_mask`, R30 mirror of core/flow).
+        from neurobrix.core.runtime.resolution.negative_text_mask import finalized_mask
+        neg_attention_mask = finalized_mask(neg_attention_mask, finalized)
 
         # Store negative embedding AND its attention mask (for CFG executor)
         self.ctx.variable_resolver.set(f"{text_encoder_name}.negative_hidden_state", neg_hidden_state)
@@ -425,10 +397,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return current_state, num_steps
         from neurobrix.core.flow.latent_conditioning import (
             has_vace_control,
-            read_vae_latent_spec,
             resolve_vae_encoder_latent,
-            validate_strength,
+            strength_of,
         )
+        from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
         from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
         if has_vace_control(self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name):
@@ -445,13 +417,12 @@ class TritonIterativeProcessHandler(IterativeSteps):
             vae_latent = self._pack_latents(vae_latent)
         elif current_state.dim() == 3 and vae_latent.dim() == 5:
             vae_latent = self._pack_latents_5d(vae_latent)
-        strength = validate_strength(
-            self.ctx.variable_resolver.get("global.strength", default=None),
-            defaults=getattr(self.ctx.pkg, "defaults", None),
-        )
-        vae_spec = read_vae_latent_spec(getattr(self.ctx.pkg, "cache_path", None), self.ctx.pkg.topology)
+        strength = strength_of(self.ctx.variable_resolver.get("global.strength", default=None), self.ctx.pkg.defaults)
+        if strength is None:
+            raise RuntimeError(f"ZERO FALLBACK: --mode {req_mode} is given no strength, by the request nor by the container.")
+        scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
         current_state = condition_latents_from_vae_encoder(
-            vae_latent, current_state, driver, strength, vae_spec=vae_spec,
+            vae_latent, current_state, driver, strength, scale,
         )
         self.ctx.variable_resolver.set(state_key, current_state)
         return current_state, len(driver.timesteps)
@@ -512,51 +483,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         current_state = self._resolve_as_nbx(state_key).to(getattr(DType, driver.latents_dtype))
         self.ctx.variable_resolver.set(state_key, current_state)
 
-        # DATA-DRIVEN: Detect if Flux-style packing is needed
-        packing_shape = self._detect_packing(components)
-        if self._flux_family and current_state.dim() == 5:
-            # FLUX-video pack: [B,C,T,H,W] -> [B, T*(H/p)*(W/p), C*p^2]
-            self._packing_info = {
-                'channels': current_state.shape[1],
-                'frames': current_state.shape[2],
-                'height': current_state.shape[3],
-                'width': current_state.shape[4],
-                'ndim': 5,
-            }
-            current_state = self._pack_latents_5d(current_state)
-            self.ctx.variable_resolver.set(state_key, current_state)
-        elif packing_shape is not None and current_state.dim() == 4:
-            # Save original spatial dims for unpacking later
-            self._packing_info = {
-                'channels': current_state.shape[1],
-                'height': current_state.shape[2],
-                'width': current_state.shape[3],
-            }
-            current_state = self._pack_latents(current_state)
-            self.ctx.variable_resolver.set(state_key, current_state)
-        else:
-            self._packing_info = None
-
-        # FLUX-video positional ids + cond (Open-Sora T2V): synthesize img_ids /
-        # txt_ids / cond into the resolver now that the packed dims are known.
-        # 5D-pack ONLY (ndim==5 is set solely by the video branch above):
-        # FLUX-family IMAGE models (Flex.1) also declare img_ids and take the
-        # 4D pack - their conditioning comes from their own built path, and
-        # the video synthesis would KeyError on the frameless packing_info.
-        # R30 mirror of pytorch/core/flow/iterative_process.py.
-        if (self._flux_family and self._packing_info is not None
-                and self._packing_info.get('ndim') == 5):
-            flux_video_conditioning.prepare(self.ctx, current_state, self._packing_info)
-        import os as _os_fvd
-        if _os_fvd.environ.get("NBX_FVD_DEBUG"):
-            _vr = self.ctx.variable_resolver
-            _log.debug(f"[FVD] flux_video={self._flux_family} packing_info={self._packing_info} "
-                       f"state.dim={current_state.dim() if current_state is not None else None}")
-            for _k in ("global.img", "global.img_ids", "global.txt_ids", "global.cond",
-                       "text_encoder.last_hidden_state", "text_encoder_2.pooler_output"):
-                _v = _vr.resolved.get(_k)
-                _log.debug(f"[FVD]   {_k} = {type(_v).__name__}"
-                           f"{getattr(_v, 'shape', '') if _v is not None else ' (None)'}")
+        current_state = self._pack_loop_state(current_state, state_key, components, flux_video_conditioning.prepare)
 
         # What the scheduler's shift may read: the packed length of the latents, and the latent frame count when the
         # container names the pointer that holds it (`dynamic_shift_length`).
@@ -567,25 +494,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
         current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
 
-        # I2V latent channel-concat conditioning (triton brick, Tensor): build
-        # the per-step-invariant 20ch condition once (VAE-encoded first frame +
-        # frame mask) and store it; applied each step below on the non-CFG path
-        # and inside the triton CFG engine (batched/sequential) via
-        # global.i2v_condition. R30 mirror of the compiled core flow; inert
-        # without the i2v_latent_conditioning registry flag (R23).
-        self._i2v_condition = None
-        self._i2v_channel_dim = 1
+        self._join_image_condition(components, i2v_conditioning.build_condition)
         _loop_comp0 = components[0] if components else None
-        _cond_spec = (i2v_conditioning.conditioning_spec(self.ctx, _loop_comp0)
-                      if _loop_comp0 else None)
-        if _cond_spec is not None:
-            self._i2v_channel_dim = int(_cond_spec.get("channel_dim", 1))
-            _nf = self.ctx.variable_resolver.get("global.num_frames")
-            self._i2v_condition = i2v_conditioning.build_condition(
-                self.ctx, _cond_spec, int(_nf))
-            if self._i2v_condition is not None:
-                self.ctx.variable_resolver.set(
-                    i2v_conditioning.CONDITION_VAR, self._i2v_condition)
 
         # VACE control conditioning (triton brick, Tensor): build the denoiser's
         # two extra step-invariant inputs once - control_hidden_states (96ch latent
@@ -684,8 +594,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 scaled_timestep = Tensor.from_numpy(np.array([_t], dtype=_t_dtype))
                 self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
                 output = self._run_loop_step_component(
-                    comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
-                    _list_spec, _flow_conv, i2v_conditioning.apply)
+                    comp_name, state_key, scaled_state, scaled_timestep, do_cfg,
+                    self._step_guidance(_flow_conv, guidance_scale, step_idx, timestep, num_steps),
+                    _list_spec, _flow_conv, i2v_conditioning.apply,
+                    self._image_pull(comp_name, step_idx, num_steps))
 
                 # Update state via driver step
                 if output is not None:
@@ -910,8 +822,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         return StepCache.setup(self.ctx, num_steps)
 
     def _apply_latent_affine(self, state_key: str, decoder_name: str) -> None:
-        from neurobrix.core.runtime.resolution.latent_statistics import latent_affine, decoder_profile
-        affine = latent_affine(decoder_profile(self.ctx.pkg, decoder_name))
+        from neurobrix.core.runtime.resolution.latent_statistics import latent_affine
+        affine = latent_affine(self.ctx.pkg.cache_path, decoder_name)
         if affine is None:
             return
         std, mean = affine
@@ -966,10 +878,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 assert pi is not None  # Type guard for pyright
                 if pi.get('ndim') == 5:
                     # FLUX-video unpack: [B, T*(H/p)*(W/p), C*p^2] -> [B,C,T,H,W]
-                    current_state = self._unpack_latents_5d(
-                        current_state, pi['frames'], pi['height'], pi['width'],
-                        pi['channels']
-                    )
+                    current_state = self._restored_images(
+                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels']),
+                        flux_video_conditioning.restored)
                 else:
                     current_state = self._unpack_latents(
                         current_state, pi['height'], pi['width'], pi['channels']

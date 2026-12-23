@@ -21,7 +21,6 @@ def test_the_name_is_read_at_the_load_and_kept_after_it(tmp_path, monkeypatch, m
     import neurobrix.cli.commands.run as run
     import neurobrix.cli.utils as utils
     import neurobrix.nbx as nbx
-    import neurobrix.processors as processors
     from neurobrix.serving.engine import InferenceEngine
     from neurobrix.serving.server import ServingDaemon
     (tmp_path / "runtime").mkdir()
@@ -35,7 +34,6 @@ def test_the_name_is_read_at_the_load_and_kept_after_it(tmp_path, monkeypatch, m
         _cache_path=tmp_path, cache_path=tmp_path, has_preloaded_plan_metadata=False,
         get_manifest=lambda: {"family": "image", "model_name": "an image model"}, get_neural_components=lambda: [])))
     monkeypatch.setattr("neurobrix.core.runtime.loader.NBXRuntimeLoader", lambda: NS(load=lambda path: NS()))
-    monkeypatch.setattr(processors, "open_declared", lambda *a, **k: None)
     monkeypatch.setattr(run, "growth_baseline", lambda *a: None)
     monkeypatch.setattr(branch_door.module("prism", "loader"), "launch_profile", lambda *a, **k: profile)
     if mode == "triton":

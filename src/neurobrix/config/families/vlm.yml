@@ -23,6 +23,12 @@ inputs:
     - flag: "--no-chat"
     - flag: "--thinking"
     - flag: "--no-thinking"
+    - flag: "--temperature"
+    - flag: "--top-k"
+    - flag: "--top-p"
+    - flag: "--repetition-penalty"
+    - flag: "--max-tokens"
+    - flag: "--fps"
 
 modes:
   supported: ["text", "chat"]

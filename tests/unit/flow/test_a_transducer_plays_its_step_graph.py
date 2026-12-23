@@ -152,11 +152,17 @@ def test_a_served_transducer_keeps_its_weights(branch, monkeypatch):
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_a_request_the_search_cannot_answer_and_a_silent_encoder_are_refused(branch, monkeypatch):
+@pytest.mark.parametrize("rank", [0, 3, -1])
+def test_a_state_fed_by_the_row_or_by_no_output_is_refused(rank, branch, monkeypatch):
     engine, _ = _engine(branch, Net(0), monkeypatch)
-    engine.ctx.variable_resolver.resolved["global.task"] = "translate"
-    with pytest.raises(RuntimeError, match="translate"):
+    stages = [STAGES[0], {**STAGES[1], "states": {"cell": rank, "short": 1}}, STAGES[2]]
+    engine.ctx.pkg.topology = {"flow": {**FLOW, "audio": {**FLOW["audio"], "stages": stages}}}
+    with pytest.raises(RuntimeError, match=rf"'memory' gives 3 outputs, the container feeds its states from \{{'cell': {rank}\}}"):
         engine.execute()
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_silent_encoder_is_refused(branch, monkeypatch):
     engine, _ = _engine(branch, Net(0), monkeypatch)
     engine._execute_component = lambda name, phase, step: None
     with pytest.raises(RuntimeError, match="'ears' gave no vectors"):

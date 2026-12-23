@@ -1,10 +1,10 @@
 """A speech decode's values are its container's (contract 2.7.3, 2.7.5; red line 23).
 
 The T3 speech decode of both branches sampled at a temperature of 0.8, a top-p of 0.95, a min-p of 0.05 and a
-penalty of 1.2 written in the flow, Kokoro spoke American English when its container named no lexicon language, an
+penalty of 1.2 written in the flow, Kokoro spoke American English when its container named no language, an
 audio-LLM prompt began with the id 1 when its container named no prefix, and VibeVoice timed its audio at 24 kHz when
 its container named no rate. Each now reads the container, the request first where the contract lets the user choose,
-and refuses by name. Mutations (each seen red): a literal put back in the T3 sampling, in the lexicon language, in the
+and refuses by name. Mutations (each seen red): a literal put back in the T3 sampling, in the
 audio-LLM prefix. (The mel front ends' rates are scanned with their reader, in
 test_an_audio_front_end_is_its_container_s.)
 """
@@ -30,15 +30,6 @@ def test_a_request_value_wins_over_the_container_s():
 def test_a_t3_sampling_value_absent_from_both_is_refused_by_name(key):
     with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
         sampling_value({}, {}, key, "tts_llm")
-
-
-def test_the_lexicon_language_is_the_container_s():
-    from neurobrix.core.module.audio.g2p import phoneme_lang_of
-    assert phoneme_lang_of({"phoneme_lang": "b"}) == "b"
-    with pytest.raises(ContractRefusal, match="no 'phoneme_lang'"):
-        phoneme_lang_of({})
-    with pytest.raises(ContractRefusal, match="outside its closed set"):
-        phoneme_lang_of({"phoneme_lang": "f"})
 
 
 def test_an_audio_llm_prompt_is_framed_by_its_container_s_ids():

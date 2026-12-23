@@ -163,14 +163,17 @@ DEVSTRAL_CONTAINER = pathlib.Path(_DEVSTRAL_ENV) if _DEVSTRAL_ENV else None
 @pytest.mark.skipif(DEVSTRAL_CONTAINER is None or not DEVSTRAL_CONTAINER.exists(), reason="NBX_TEST_DEVSTRAL_CONTAINER not set or container absent")
 @pytest.mark.parametrize(("branch", "mode"), (("pytorch", "compiled"), ("triton", "triton")))
 def test_real_devstral_container_solve_served_cpu_only(branch, mode):
+    from neurobrix.cli.commands.run import planned_size
+    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
     from neurobrix.nbx import NBXContainer
-    from neurobrix.serving.engine import _container_extent, _temporal_axis
+    from neurobrix.serving.engine import _temporal_axis
 
     container = NBXContainer.load(str(DEVSTRAL_CONTAINER))
     manifest = container.get_manifest() or {}
     defaults = json.loads((DEVSTRAL_CONTAINER / "runtime" / "defaults.json").read_text())
     topo = json.loads((DEVSTRAL_CONTAINER / "topology.json").read_text())
-    h, w, vs = _container_extent(defaults, DEVSTRAL_CONTAINER)
+    h, w = planned_size(None, defaults, DEVSTRAL_CONTAINER)
+    vs = vae_scale_factor(DEVSTRAL_CONTAINER)
     nf, tc = _temporal_axis(defaults, DEVSTRAL_CONTAINER)
 
     prism = __import__(f"neurobrix.{branch}.prism", fromlist=["InputConfig"])

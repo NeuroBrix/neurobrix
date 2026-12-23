@@ -2,7 +2,7 @@
 
 `ExecutionStrategy.transfer_tensor` matched only `"cuda:"` on the Tensor
 path and sent everything else to the `else` branch, which returns
-`tensor.to_cpu()`. Asked to move a tensor to `mps:0` or `hip:0`, it moved it
+`tensor.to_host()`. Asked to move a tensor to `mps:0` or `hip:0`, it moved it
 to the HOST - silently, and in the wrong direction. An unrecognised device now
 raises instead of being read as a CPU request, because that fallback is what
 made the bug invisible.
@@ -25,7 +25,7 @@ from neurobrix.triton.strategies.base import ExecutionStrategy
 
 
 class _NBX:
-    """Duck-types Tensor: to_cuda / to_cpu / _device."""
+    """Moves as the library's Tensor does: to_device, to_host."""
 
     def __init__(self):
         self._device = "cuda"
@@ -94,7 +94,6 @@ class _DA:
 
 @pytest.fixture
 def da(monkeypatch):
-    import nbxtensor.tensor as nbx
     import nbxtensor.memory.allocator as _nbx_allocator
     _DA.current, _DA.calls = 0, []
     monkeypatch.setattr(_nbx_allocator, "DeviceAllocator", _DA)

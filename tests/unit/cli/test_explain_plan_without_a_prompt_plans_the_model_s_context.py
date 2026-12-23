@@ -25,11 +25,11 @@ import neurobrix.cli.commands.run as R
 import neurobrix.cli.engine_choice as engine_choice
 import neurobrix.cli.utils as cli_utils
 import neurobrix.nbx as nbx
-import neurobrix.processors as processors
 from neurobrix.cli import create_parser
 from tests.unit.decoder_facts import decoding
 
 WINDOW = 8192
+MANIFEST = {"family": "llm", "model_name": "stand-in", "dtype": "float16", "modules": {}}
 
 
 class _Container:
@@ -39,7 +39,7 @@ class _Container:
         self._cache_path = self.cache_path = root
 
     def get_manifest(self):
-        return {"family": "llm", "model_name": "stand-in", "dtype": "float16", "modules": {}}
+        return MANIFEST
 
     def get_neural_components(self):
         return [SimpleNamespace(name="model"), SimpleNamespace(name="lm_head")]
@@ -52,7 +52,10 @@ def _plan():
 
 @pytest.fixture
 def stand_in(tmp_path, monkeypatch):
+    tmp_path = tmp_path / MANIFEST["model_name"]
+    tmp_path.mkdir()
     (tmp_path / "runtime").mkdir()
+    (tmp_path / "manifest.json").write_text(json.dumps(MANIFEST))
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({
         "type": "autoregressive_text", "max_tokens": 512, "lm_config": {"max_position_embeddings": WINDOW}}))
     (tmp_path / "topology.json").write_text(json.dumps(
@@ -77,7 +80,6 @@ def stand_in(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "find_model", lambda m: tmp_path)
     monkeypatch.setattr(engine_choice, "choose_engine", lambda args, log: "compiled")
     monkeypatch.setattr(nbx.NBXContainer, "load", staticmethod(lambda path: _Container(tmp_path)))
-    monkeypatch.setattr(processors, "open_declared", lambda *a, **k: None)
     monkeypatch.setattr(R, "_resolve_plan_hw_profile", lambda args, mode, cache_path: SimpleNamespace(
         id="stand-in", total_vram_gb=32.0, cpu=None))
     monkeypatch.setattr(R, "request_input_config", lambda args, manifest, family, cache_path: SimpleNamespace(
