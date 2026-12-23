@@ -99,7 +99,7 @@ def test_release_returns_the_pools_bytes_and_the_cache_allocates_again_at_its_ne
 def test_the_end_of_the_request_lets_its_kept_cache_be_released():
     """Injection: `_end_of_request` leaves `KV_TAKEN` (a daemon that served one request never gives its cache back)."""
     ex = _component(_filled_cache(), taken=True)
-    RuntimeExecutor._end_of_request(SimpleNamespace(executors={"lm": ex}), SimpleNamespace(alone=lambda: True))
+    RuntimeExecutor._end_of_request(SimpleNamespace(executors={"lm": ex}, _disarm_user_lora=lambda: None), SimpleNamespace(alone=lambda: True))
     assert KV_TAKEN not in ex.__dict__
 
 

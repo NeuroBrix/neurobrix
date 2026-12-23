@@ -302,7 +302,13 @@ class ExecutionStrategy(ABC):
         nbx_path = self.resolve_artifact_path(component_name)
 
         executor.load_weights(nbx_path, component_name)
+        cb = getattr(executor, "user_lora_on_load", None)
+        if cb is not None:
+            cb()
         self.context._active_component = component_name
+
+    def weights_replaced(self, component_name: str) -> None:
+        """Hook called when a component weight dict entry is replaced in place (e.g. User LoRA)."""
 
     def unload_weights(self, component_name: str) -> None:
         """Unload weights for component (memory cleanup)."""
