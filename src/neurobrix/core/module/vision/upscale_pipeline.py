@@ -106,8 +106,13 @@ def compute_upscale_plan_hw(
     if spec is not None:
         return planned_tile_hw(spec, (in_h, in_w))
     tiling_cfg = tiling_of(cache_path) or {}
-    pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
-    pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
+    facts = upscale_facts(cache_path)
+    window_model = bool(facts.get("do_pad")) or int(tiling_cfg.get("multiple_of") or 1) > 1
+    if options.get("pre_pad") is not None and window_model and tiling_cfg.get("pre_pad") is None:
+        pre_pad = 0
+    else:
+        pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
+        pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
     return (in_h + max(pre_pad, 0), in_w + max(pre_pad, 0))
 
 
@@ -150,8 +155,13 @@ def upscale_rgb_array(
     from neurobrix.core.module.vision.upscale_patches import tiling_of
     facts = dict(upscale_facts(cache_path))
     tiling_cfg = tiling_of(cache_path) or {}
-    pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
-    pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
+    window_model = bool(facts.get("do_pad")) or int(tiling_cfg.get("multiple_of") or 1) > 1
+    if options.get("pre_pad") is not None and window_model and tiling_cfg.get("pre_pad") is None:
+        log.info("--pre-pad=%s ignored: container uses window alignment, not pre_pad.", options["pre_pad"])
+        pre_pad = 0
+    else:
+        pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
+        pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
     if pre_pad < 0:
         raise ValueError(f"pre_pad must be >= 0, got {pre_pad}")
     if options.get("pad_size") is not None:

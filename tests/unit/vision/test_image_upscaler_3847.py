@@ -510,3 +510,104 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     saved = eng.save_output(prebuilt, str(out_png))
     written = cv2.imread(saved)
     assert written is not None and written.shape[:2] == (24, 24)
+
+
+def test_request_inputs_preserves_mask_path_for_non_vace_and_routes_vace(tmp_path, monkeypatch):
+    from neurobrix.serving.engine import InferenceEngine, _ReadKeys
+
+    eng = object.__new__(InferenceEngine)
+    eng._settle = lambda prompt, kwargs: "inpaint"
+    eng._container = types.SimpleNamespace(_cache_path=tmp_path)
+    eng._pkg = types.SimpleNamespace(
+        topology={"flow": {"type": "iterative_process"}, "components": {}},
+        manifest={"model_name": "pixart-test"},
+        defaults={"height": 512, "width": 512},
+    )
+
+    # Non-VACE: prepare_vace_inputs returns None -> global.mask_path is preserved for PixArt inpaint
+    mask_file = str(tmp_path / "mask.png")
+    inputs_non_vace, _ = eng._request_inputs("a cat", _ReadKeys({"mask_path": mask_file}))
+    assert inputs_non_vace["global.mask_path"] == mask_file
+
+    # VACE: prepare_vace_inputs consumes mask_path and returns a non-None result -> not duplicated into global.mask_path
+    import neurobrix.core.module.vision.vace_inputs as vace_mod
+    seen = {}
+    def _fake_vace(cache_path, topo, defaults, name, inp, **kw):
+        seen["mask_path"] = kw.get("mask_path")
+        inp["global.vace_context"] = "built"
+        return {"vace": True}
+    monkeypatch.setattr(vace_mod, "prepare_vace_inputs", _fake_vace)
+    inputs_vace, _ = eng._request_inputs("a cat", _ReadKeys({"mask_path": mask_file}))
+    assert seen["mask_path"] == mask_file
+    assert inputs_vace.get("global.vace_context") == "built"
+    assert "global.mask_path" not in inputs_vace
+
+
+def test_http_route_forwards_mask_path_and_window_model_ignores_pre_pad(tmp_path, caplog, monkeypatch):
+    import base64, io, logging
+    from PIL import Image
+    from neurobrix.serving.engine import InferenceEngine, _ReadKeys
+    from neurobrix.serving.openai_api import routes as RT
+    from neurobrix.core.module.vision.upscale_pipeline import upscale_rgb_array
+
+    # Real HTTP /v1/images/generations route with mask_image -> mask_path -> InferenceEngine._request_inputs
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (128, 128, 128)).save(buf, format="PNG")
+    b64_png = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    out_png = tmp_path / "out.png"
+    out_png.write_bytes(buf.getvalue())
+    eng = object.__new__(InferenceEngine)
+    eng._family = "image"
+    eng._settle = lambda prompt, kwargs: "img2img"
+    eng._container = types.SimpleNamespace(_cache_path=tmp_path)
+    (tmp_path / "components" / "dit").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "components" / "dit" / "profile.json").write_text(json.dumps({"config": {"masked_start": {"method": "keep"}}}))
+    eng._pkg = types.SimpleNamespace(
+        cache_path=tmp_path,
+        topology={"flow": {"type": "iterative_process", "loop": {"components": ["dit"]}}, "components": {"dit": {}}},
+        manifest={"model_name": "pixart-test", "family": "image"},
+        defaults={"height": 512, "width": 512, "strength": 0.8},
+    )
+    captured = {}
+    class _Served:
+        family = "image"
+        def mode_with(self, ext, prompt_only=False): return "img2img"
+        def mode_arg(self, m): return {"mode": m}
+        def refusal(self, m): return None
+    def _call_engine(method, params):
+        kw = dict(params)
+        kw.pop("image_path", None)
+        dest = kw.pop("output_path", None) or kw.pop("output", None) or str(out_png)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(buf.getvalue())
+        inp, _ = eng._request_inputs(kw.pop("prompt", ""), _ReadKeys(kw))
+        captured["inputs"] = inp
+        return {"output_path": str(dest)}
+    dm = types.SimpleNamespace(_engine=eng, served_name=lambda: "pixart-test", _call_engine=_call_engine)
+    monkeypatch.setattr(RT, "Served", lambda e: _Served())
+    monkeypatch.setattr(RT, "_run", lambda door, h, method, work, **k: (types.SimpleNamespace(op_id="x"), work()))
+    door = types.SimpleNamespace(daemon=dm, spool_root=tmp_path, settings={})
+    resp = RT.images_generations(door, types.SimpleNamespace(), {"model": "pixart-test", "prompt": "a cat", "input_image": b64_png, "mask_image": b64_png, "response_format": "b64_json"})
+    assert "data" in resp and "global.mask_path" in captured["inputs"]
+
+    # Window-aligned model (SwinIR: do_pad=True, tiling.pre_pad=None) ignores --pre-pad with an info log
+    swin_cache = tmp_path / "swin_cache"
+    (swin_cache / "modules" / "processor").mkdir(parents=True)
+    (swin_cache / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({
+        "type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0,
+        "do_pad": True, "pad_size": 8, "pad_when_aligned": False, "pad_mode": "reflect", "border_pad": 0, "patches": None,
+        "tiling": {"join": "average", "margin": 8, "multiple_of": 8, "pre_pad": None},
+    }))
+    (swin_cache / "runtime").mkdir(parents=True, exist_ok=True)
+    (swin_cache / "runtime" / "defaults.json").write_text(json.dumps({
+        "output_range": [0.0, 1.0],
+        "output_processing": {"clamp_before_normalize": True, "clamp_range": [0.0, 1.0], "normalize": True, "gamma_correction": 1.0, "rounding": "nearest_even"},
+    }))
+    seen = []
+    def _run(arr, ov):
+        seen.append(tuple(arr.shape))
+        return np.repeat(np.repeat(arr, 2, axis=2), 2, axis=3)
+    with caplog.at_level(logging.INFO):
+        upscale_rgb_array(np.zeros((42, 54, 3), dtype=np.float32), swin_cache, 2, _run, {"pre_pad": 10})
+    assert seen == [(1, 3, 48, 56)]
+    assert any("--pre-pad=10 ignored" in r.message for r in caplog.records)

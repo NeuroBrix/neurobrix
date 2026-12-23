@@ -519,14 +519,18 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
-        if prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
-                               self._pkg.manifest.get("model_name") or "the container", inputs,
-                               height=_h, width=_w, num_frames=_nf,
-                               video_path=_vid_path, mask_path=_mask_path) is None and _vid_path:
-            from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-            from neurobrix.core.runtime.size_policy import condition_image_fit_of
-            fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
-            inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
+        _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
+                                    self._pkg.manifest.get("model_name") or "the container", inputs,
+                                    height=_h, width=_w, num_frames=_nf,
+                                    video_path=_vid_path, mask_path=_mask_path)
+        if _vace is None:
+            if _mask_path is not None:
+                inputs["global.mask_path"] = _mask_path
+            if _vid_path:
+                from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
+                from neurobrix.core.runtime.size_policy import condition_image_fit_of
+                fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
+                inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
 
