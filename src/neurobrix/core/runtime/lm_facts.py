@@ -96,11 +96,12 @@ def next_token_parts(topology: Mapping[str, Any]) -> NextTokenParts:
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     block = read_fact(flow, "next_token_diffusion", where="topology.json flow", kind=dict)
     named = read_fact(block, "components", where=where, kind=dict)
-    if more := sorted(set(named) - set(NextTokenParts._fields)):
+    parts = NextTokenParts._fields
+    if more := sorted(set(named) - set(parts)):
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where}.components names {more}, no part of this flow "
-                              f"({', '.join(NextTokenParts._fields)}).")
+                              f"({', '.join(parts)}).")
     return NextTokenParts(*(_component(topology, read_fact(named, part, where=f"{where}.components", kind=str),
-                                       f"{where}.components {part!r}") for part in NextTokenParts._fields))
+                                       f"{where}.components {part!r}") for part in parts))
 
 
 def _table(topology: Mapping[str, Any], component: str, key: str, nullable: bool = False) -> Optional[TokenTable]:
