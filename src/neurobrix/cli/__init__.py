@@ -459,13 +459,13 @@ def _add_autotune_subparser(subparsers):
     certify_p.add_argument('--kernels', default=None, help='only these kernels (short or qualified names, comma-separated)')
     certify_p.add_argument('--models', default=None, help='only the census rows of these containers (comma-separated '
                                                         'catalogue names): a re-certification takes the keys it needs first')
-    certify_p.add_argument('--skip-proven-since', default=None, help='skip a key this card\'s class proved at or after '
+    certify_p.add_argument('--skip-proven-since', default=None, help='skip a key a card of the profile proved at or after '
                                                                    'this ISO time (UTC, like the proofs): resume a stopped sweep')
     certify_p.add_argument('--skip-keys', default=None, help='a file of "<kernel qualname> <key repr>" lines: keys a resumed sweep has done')
     certify_p.add_argument('--keys', default=None, help='a file of "<kernel qualname>::<key repr>" lines (a coverage check\'s or a launch record\'s): certify exactly these keys, not the census table')
     certify_p.add_argument('--limit', type=int, default=None, help='stop after this many shapes')
     certify_p.add_argument('--only-missing', action='store_true', help='skip shapes the directory already certifies; '
-                           'with --out, the shipped tables are read too (same class, bits epoch and generator)')
+                           'with --out, the shipped tables are read too (same profile, bits epoch and generator)')
     certify_p.add_argument('--recertify-shipped', action='store_true',
                            help='with --only-missing --out: certify again the shapes the shipped tables already cover')
     certify_p.add_argument('--working-set-mb', type=int, default=None,

@@ -112,3 +112,13 @@ def test_a_card_that_holds_the_prompt_keeps_the_plan_s_chunk():
     ids = list(range(130))
     session.prefill(_dev(np.asarray([ids], np.int64)), 1, start=0, chunk=128, ids=ids)
     assert graph.rows_run == [128, 128] and session.padded_rows == 126
+
+
+def test_a_chunk_that_reaches_past_the_card_is_cut_to_the_masks_the_plan_priced():
+    """The first 256 rows fill a card of four pages whole; past them the plan's 256 would need the masks of the card's
+    keys and of the host blocks beside them, three times what was priced: the rest runs a page at a time."""
+    session, graph = _session(4, 5)
+    ids = list(range(400))
+    session.prefill(_dev(np.asarray([ids], np.int64)), 1, start=0, chunk=256, ids=ids)
+    assert graph.rows_run == [256, 64, 64, 64], graph.rows_run
+    assert session.prefilled_rows == 400 and session.padded_rows == 48
