@@ -116,6 +116,19 @@ def accumulation_dtype(self, dtype):
     return eng.accumulation_dtype(dtype)
 
 
+def stored_dtypes(self, shape_of, seams) -> Dict[str, DType]:
+    """`GraphExecutor.stored_dtypes` on this branch: asked before the sequence is compiled, so of an engine built as both
+    Triton modes build theirs, under the component's contract."""
+    from neurobrix.core.config.loader import get_vendor_config
+    from neurobrix.triton.dtype import TritonDtypeEngine, attention_operand_alignment
+    compute = parse_dtype(self.dtype)
+    eng = TritonDtypeEngine(compute, has_native_bf16=has_native_bf16(), graph_dtype=self._dag.get("torch_dtype"),
+                            stores_fp64=self._triton_stores_fp64())
+    eng.set_precision_contract(*self.precision_contract(compute.name))
+    return eng.stored_dtypes(self._dag, self.mode, shape_of, seams,
+                             attention_operand_alignment(get_vendor_config(self.vendor, self.arch)))
+
+
 def end_triton_run_tensors(self) -> None:
     """Release per-request arena slots held by `self._triton_seq.slot_store`, if any."""
     seq = getattr(self, "_triton_seq", None)

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
+from nbxtensor.dtype import parse_dtype
 from nbxtensor.tuning import axis_slices as _axis_slices
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
 from neurobrix.triton.prism.chunked_region import TokenAxis
@@ -32,6 +33,7 @@ from neurobrix.triton.prism.chunked_region import TokenAxis
 from neurobrix.triton.strategies.value_parking import to_device
 from neurobrix.triton.strategies.tiled_norm import group_norm_apply, norm_statistics
 from neurobrix.core.runtime.graph_executor import output_key
+from neurobrix.core.runtime.symexpr import SHAPE, evaluate
 
 
 class ChunkedPiece:
@@ -68,8 +70,8 @@ class ChunkedPiece:
         self._plan = None
         self._last_run: Dict[str, Any] = {}
         # contraction tid -> (accumulator dtype, store dtype): the dtype the engine gives the op's
-        # output unpinned, read from its first partial; where the accumulator is wider, the op is
-        # pinned at the accumulator's width on its pass (`GraphExecutor.pin_fp32_ops`)
+        # output unpinned, asked of the engine before the pass first runs (`_settle_sums`); where the accumulator is
+        # wider, the op is pinned at the accumulator's width on its pass (`GraphExecutor.pin_fp32_ops`)
         self._sums: Dict[str, Any] = {}
         self._loaded = False
         self._nbx = None
@@ -244,13 +246,34 @@ class ChunkedPiece:
 
     def _pins_of(self, cp: Any, plan: Any, graph: Dict[str, Any]) -> Set[str]:
         """The producers of the contractions this chunked pass sums whose partial the engine gives
-        narrower than its accumulator (learned at the first partial, `_sums`)."""
+        narrower than its accumulator (`_sums`)."""
         if not cp.chunked:
             return set()
         wide = {t for t in cp.targets if t in plan.contractions
                 and t in self._sums and self._sums[t][0] != self._sums[t][1]}
         return {u for u, op in (graph.get("ops") or {}).items()
                 if wide.intersection(op.get("output_tensor_ids") or ())}
+
+    def _settle_sums(self, cp: Any, ex: Any, names: Sequence[str], given: Callable[[str], Any],
+                     value: Callable[[str], int], rows: int) -> None:
+        """Before the pass `cp` first launches: the dtype each contraction it sums is summed in and stored in (`_sums`),
+        and its producer pinned at the accumulator's width where the engine would store the partial narrower
+        (`GraphExecutor.pin_fp32_ops`) - a partial rounded once per slice would sum to what the whole op, rounding
+        once, does not. Decided from the engine's own widths (`GraphExecutor.stored_dtypes`), so the unpinned op is
+        never launched: its key is no launch of this piece and no key of the census. `names`: the pass's inputs,
+        `given(name)` one of them, `rows`: the symbol's value on a slice."""
+        owed = [t for t in cp.targets if t in self._plan.contractions and t not in self._sums] if cp.chunked else []
+        if not owed:
+            return
+        at = lambda sid, _node: rows if str(sid) == self._sym else value(str(sid))
+        stored = ex.stored_dtypes(
+            lambda tid: [int(evaluate(d, at, SHAPE)) for d in self._axis.dims(tid)],
+            {self._tid(n): parse_dtype(given(n).dtype).name for n in names})
+        for tid in owed:
+            self._sums[tid] = (ex.accumulation_dtype(stored[tid]), stored[tid])
+        pins = self._pins_of(cp, self._plan, ex._dag)
+        if pins:
+            ex.pin_fp32_ops(pins)
 
     def _tid(self, name: str) -> str:
         """The graph tensor a fed name stands for: a seam tid as is, a component input under
@@ -311,14 +334,21 @@ class ChunkedPiece:
         sliced_in = set(plan.inputs) | {t for t in plan.layouts if t not in plan.outputs}
         done: Dict[str, Any] = {}          # tid -> whole value (contraction sums, assembled outputs)
         nbx_path, component = self._nbx
+
+        def given(name: str) -> Any:
+            for held, key in ((done, name), (done, self._tid(name)), (feed, name)):
+                if key in held:
+                    return held[key]
+            raise RuntimeError(f"chunked piece: pass input {name!r} is neither fed nor made")
         for cp, ex in zip(plan.passes, self._passes):
             names = ex._dag.get("segment_input_names") or []
+            # each slice READS its rows widened by the stretch's halo, clipped at the axis' true ends
+            reads = (list(_chunked_region.slice_reads(total, count, plan.margin, plan.cyclic)) if cp.chunked
+                     else [(0, total, 0, total)])
+            self._settle_sums(cp, ex, names, given, value, reads[0][3] * self._unit)
             ex.load_weights(nbx_path, component)
             try:
-                while self._run_pass(cp, ex, names, feed, done, total, count, inner, sliced_in,
-                                     args, kwargs):
-                    for tid in cp.targets:        # pinned at the accumulator's width: the pass again
-                        done.pop(tid, None)
+                self._run_pass(cp, ex, names, given, reads, done, total, inner, sliced_in, args, kwargs)
             finally:
                 ex.unload_weights()
         self._last_run = {t: done[t] for t in plan.outputs if t in done}
@@ -331,29 +361,18 @@ class ChunkedPiece:
             result[output_key(meta.get(tid), tid)] = done[tid]
         return result
 
-    def _run_pass(self, cp: Any, ex: Any, names: Sequence[str], feed: Dict[str, Any],
-                  done: Dict[str, Any], total: int, count: int, inner: Dict[str, Any],
-                  sliced_in: Set[str], args: Any, kwargs: Any) -> bool:
-        """One pass over its slices, its targets written into `done`. True when the pass must run
-        again: a contraction's first partial came narrower than the engine's accumulator, and its
-        producer is now pinned at the accumulator's width (`GraphExecutor.pin_fp32_ops`) - a
-        partial rounded once per slice would sum to what the whole op, rounding once, does not."""
+    def _run_pass(self, cp: Any, ex: Any, names: Sequence[str], given: Callable[[str], Any],
+                  reads: Sequence[Any], done: Dict[str, Any], total: int, inner: Dict[str, Any],
+                  sliced_in: Set[str], args: Any, kwargs: Any) -> None:
+        """One pass over its slices (`reads`: each one's first row and rows, then the first row and rows it reads), its
+        targets written into `done`."""
         plan = self._plan
         m = plan.margin if cp.chunked else 0
-        # each slice READS its rows widened by the stretch's halo, clipped at the axis' true ends
-        for start, length, in_start, in_len in (_chunked_region.slice_reads(total, count, m, plan.cyclic) if cp.chunked
-                                                else [(0, total, 0, total)]):
+        for start, length, in_start, in_len in reads:
             sub_feed = {}
             for n in names:
                 tid = self._tid(n)
-                if n in done:
-                    v = done[n]
-                elif tid in done:
-                    v = done[tid]
-                elif n in feed:
-                    v = feed[n]
-                else:
-                    raise RuntimeError(f"chunked piece: pass input {n!r} is neither fed nor made")
+                v = given(n)
                 lay = plan.layouts.get(tid)
                 if cp.chunked and lay is not None and tid in sliced_in:
                     v = (_axis_slices.take_slice_cyclic if plan.cyclic else _axis_slices.take_slice)(
@@ -370,13 +389,11 @@ class ChunkedPiece:
                 lay = plan.layouts.get(tid)
                 if tid in plan.contractions and cp.chunked:
                     # summed in the engine's accumulator, stored once in the op's own dtype
-                    if tid not in self._sums:
-                        self._sums[tid] = (ex.accumulation_dtype(part.dtype), part.dtype)
-                        pins = self._pins_of(cp, plan, ex._dag)
-                        if pins:
-                            ex.pin_fp32_ops(pins)
-                            return True
-                    done[tid] = _axis_slices.accumulate(done.get(tid), part, self._sums[tid][0])
+                    summed, _stored = self._sums[tid]
+                    if parse_dtype(part.dtype).name != summed.name:
+                        raise RuntimeError(f"chunked piece: the partial of {tid} came {parse_dtype(part.dtype).name}, not the "
+                                           f"{summed.name} its slices are summed in")
+                    done[tid] = _axis_slices.accumulate(done.get(tid), part, summed)
                 elif tid in plan.contractions:
                     done[tid] = _axis_slices.own(part)
                 elif cp.chunked and lay is not None:
@@ -390,4 +407,3 @@ class ChunkedPiece:
         for tid in cp.targets:
             if tid in plan.contractions and cp.chunked:
                 done[tid] = _axis_slices.store(done[tid], self._sums[tid][1])
-        return False

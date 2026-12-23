@@ -2795,11 +2795,16 @@ class GraphExecutor:
         `DtypeEngine` in compiled and sequential, the `TritonDtypeEngine` in the Triton modes,
         torch-free there - R33). Asked by a stretch run in slices of a token axis
         (`pytorch/strategies/chunked_piece`) where it joins the slices of a contraction."""
-        if self.mode in ("triton", "triton_sequential"):
-            return self._triton_side().accumulation_dtype(self, dtype)
-        if self._dtype_engine is None:
-            raise RuntimeError(f"accumulation_dtype: the {self.mode} executor holds no DtypeEngine")
-        return self._dtype_engine.accumulation_dtype(dtype)
+        return (self._triton_side().accumulation_dtype(self, dtype) if self.mode in _branch_door.TRITON_MODES
+                else self._dtype_engine.accumulation_dtype(dtype))
+
+    def stored_dtypes(self, shape_of, seams):
+        """{tensor id: the dtype the next run stores it in}, answered before that run by the DtypeEngine of the mode this
+        executor runs, with the width pass its plan was priced with (`runtime_widths.runtime_dtypes`). `shape_of(tid)`
+        gives a tensor's shape at that run, `seams` {input tid: dtype name} what a seam input arrives in. Asked by a
+        stretch run in slices, which pins its contractions before it launches one."""
+        return (self._triton_side().stored_dtypes(self, shape_of, seams) if self.mode in _branch_door.TRITON_MODES
+                else self._dtype_engine.stored_dtypes(self._dag, self.mode, shape_of, seams))
 
     def pin_fp32_ops(self, uids) -> None:
         """From the next run on, the ops `uids` compute in fp32 and keep an fp32 output, in every
