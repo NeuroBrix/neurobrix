@@ -441,6 +441,11 @@ def test_the_json_of_the_tools_is_written_again_for_a_creator_that_does_so(rewri
     given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
     assert given[0][0] == ([*SAID, call('{"b": "é"}'), answer('{"a": 1}'), call("{}"), answer("{}"), call('{"c": 2}'), answer("22 degrees"),
                             {"role": "assistant", "content": '{"a":1}'}] if rewrites else turns)
+    said = lambda *parts: answer([{"type": "text", "text": text} for text in parts])   # noqa: E731
+    shown = answer([{"type": "image"}, {"type": "text", "text": '{"a":1}'}])
+    turns = [*SAID, call(""), said('{"x": ', "1}"), said("", "22", "degrees"), said(""), shown]
+    given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
+    assert given[0][0] == ([*SAID, call("{}"), answer('{"x": 1}'), answer("22\n\ndegrees"), answer("{}"), shown] if rewrites else turns)
 
 
 @pytest.mark.parametrize("counts", [(2,), (2, 1, 1), ()])

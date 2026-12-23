@@ -163,7 +163,7 @@ def request_turns(content, system: str | None = None) -> list:
 def with_its_json_rewritten(message: dict) -> dict:
     """`message` as a creator that rewrites the JSON of its tools reads it (contract 2.3 `normalizes_tool_json`): the
     arguments of a call and the result of a tool that read as JSON are written again, an empty text is an empty object, any
-    other text stays."""
+    other text stays. The texts of a result are one text first, a blank line between them."""
     import json
 
     def rewritten(text):
@@ -181,10 +181,9 @@ def with_its_json_rewritten(message: dict) -> dict:
                              for call in message["tool_calls"]]
     if message.get("role") == "tool":
         said = message["content"]
-        parts = [part["type"] for part in said] if isinstance(said, list) else None
-        if parts == ["text"]:
-            said = said[0]["text"]
-        if parts in (None, ["text"]):             # several parts are the template's to join, or an image to place
+        if isinstance(said, list) and all(part["type"] == "text" for part in said):
+            said = "\n\n".join(part["text"] for part in said if part["text"])
+        if not isinstance(said, list):            # an image or a sound among the parts is the template's to place
             out["content"] = rewritten(said)
     return out
 
