@@ -1782,9 +1782,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
     writer = _BoundedWriter(vendor, profile, generators=generators)
-    shapes = keys_a_launch_forms(shapes, summary, log)
     try:
-        return _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
+        return _certify_loop(keys_a_launch_forms(shapes, summary, log), tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
                              floor_bytes, rng, summary, log, writer, bench, skip_proven_since,
                              _read_skip_keys(skip_keys), reprove_from=reprove_from, ledger=ledger,
