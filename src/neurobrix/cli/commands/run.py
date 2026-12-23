@@ -404,7 +404,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     sys.exit(0)
 
 
-def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
+def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, prompt_positions=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
     the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
@@ -412,8 +412,12 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     max_tokens - when the request names no --max-tokens, decodes something other than text (runtime/defaults.json
     `type`), or carries a sound, whose positions are no request fact here (nor an image's with no `flow` to read it). Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
     275-position request; a 9B VLM planned 640 positions (512 declared + the margin) for a 256-token answer after
-    424 context positions, 294 of them its image's."""
+    424 context positions, 294 of them its image's. A dual-AR model's cache holds the `prompt_positions` its plan counted,
+    a voice's turn with them, before what it draws."""
     asked = getattr(args, 'max_tokens', None)
+    if (getattr(flow, 'flow', None) or {}).get('type') == 'dual_ar' and prompt_positions:
+        most = asked or (cached_defaults or {}).get('max_tokens')
+        return most and int(most) + prompt_positions
     # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens
     # (Janus: 576), whatever --max-tokens says
     _gt = (cached_defaults or {}).get('type')
@@ -629,6 +633,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
+    _voice = {f"global.{name}": given for name in ("reference_audio", "reference_text", "speaker")
+              if (given := getattr(args, name, None)) is not None}
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
     # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
@@ -638,7 +644,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
           and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
         seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
-                                    system=getattr(args, "system", None))
+                                    system=getattr(args, "system", None), voice=_voice)
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
@@ -649,8 +655,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
                           sound_path=getattr(args, "audio", None),
-                          voice={"global.mode": resolve_mode(family, args), **{f"global.{name}": given for name in (
-                              "reference_audio", "speaker") if (given := getattr(args, name, None)) is not None}})
+                          voice={"global.mode": resolve_mode(family, args), **_voice})
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
@@ -660,7 +665,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         height=height,
         width=width,
         seq_len=seq_len,
-        max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args)),
+        max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=_request_decode_tokens(args, cached_defaults, _flow, resolve_mode(family, args)),

@@ -206,10 +206,15 @@ def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = 
 
 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None,
-                      system: Optional[str] = None) -> Optional[int]:
-    """A run's prefill length for an autoregressive container (None for another flow), Prism's `seq_len`; a text prompt
+                      system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None) -> Optional[int]:
+    """A run's prefill length for an autoregressive container, or for a dual-AR one with the turn of the `voice` asked (its
+    variables); None for another flow. Prism's `seq_len`; a text prompt
     and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
+    topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
+    if (topology.get("flow") or {}).get("type") == "dual_ar":
+        from neurobrix.core.flow.dual_ar import prompt_length
+        return prompt_length(topology, defaults, container_tokenizer(root), {"global.prompt": prompt, **(voice or {})})
     gen = str(generation_type(root) or "")
     seq_len = prompt_tokens(root, prompt, defaults, enable_thinking, system) if gen.startswith("autoregressive") else None
     if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):

@@ -133,6 +133,38 @@ def test_a_kept_encoder_stays_loaded_and_no_voice_is_today_s_prompt(branch, tmp_
     assert "codec.encoder" not in fed and fed["model"][0]["inp"][0].T.tolist() == _said(MODALITY) + TEXT_TURN
 
 
+@BRANCHES
+@pytest.mark.parametrize("asked", [None, 6])
+def test_a_plan_is_made_at_the_prompt_the_slow_model_reads_its_voice_included(asked, branch, tmp_path, monkeypatch):
+    """The plan priced the prefill at the package's margin and the cache without the voice, whatever its length."""
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import request_input_config
+    from neurobrix.core.runtime import prompt_length
+    root, topology = tmp_path / "container", _topology()
+    topology["flow"]["generation"] = {"lm_component": "model", "head_component": None}
+    for name, value in {"topology.json": topology, "runtime/defaults.json": DEFAULTS}.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(json.dumps(value))
+    monkeypatch.setattr(prompt_length, "container_tokenizer", lambda _root: _Tokenizer())
+    monkeypatch.setattr("neurobrix.cli.commands.run.planned_size", lambda *_a: (None, None))
+    voice = ["--reference-audio", _voice(tmp_path), "--reference-text", "cd"]
+    for given in ([], voice):
+        words = ["run", "--model", "m", "--prompt", "ab", *given, *(["--max-tokens", str(asked)] if asked else [])]
+        request = {} if not given else {"global.reference_audio": given[1], "global.reference_text": "cd"}
+        read = _run(branch, monkeypatch, request)[0]["model"][0]["inp"].shape[2]
+        planned = request_input_config(create_parser().parse_args(words), {"family": "tts", "modules": {"tokenizer": {}}}, "tts", root)
+        assert type(planned).__module__.startswith(f"neurobrix.{branch}.")
+        assert read == planned.seq_len == (11 if given else 4)
+        assert planned.flow.prompt_prefill_length("model", planned) == read
+        assert planned.max_tokens == (asked or DEFAULTS["max_tokens"]) + read
+
+
+def test_a_model_that_draws_to_its_window_states_no_bound_of_its_cache():
+    from neurobrix.cli.commands.run import request_decode_bound
+    flow = SimpleNamespace(flow={"type": "dual_ar"})
+    assert request_decode_bound(SimpleNamespace(max_tokens=None), {"max_tokens": None}, flow, "audio", 11) is None
+
+
 def _ctx(topology=None, resolved=None, executors=("codec.encoder",)):
     return SimpleNamespace(pkg=SimpleNamespace(topology=topology or _topology(), defaults=DEFAULTS),
                            executors={c: SimpleNamespace(_dag=ENCODER) for c in executors},
