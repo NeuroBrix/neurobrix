@@ -4,7 +4,7 @@ again (`core/runtime/first_measure`): by `run` and by a daemon, on both branches
 Red if: a second refusal measures again; a refusal of another cause measures; the plan of the real request is asked with
 another request than its own; what the measurement makes outlives it, or its process touches this one's seed; a request
 that has no smaller one is measured at its own size; a calibration, whose reference arm is conservative by order, asks for
-a measurement in its turn; the daemon's own measurement is refused because the daemon runs.
+a measurement in its turn, or leaves its small request's growth to the plan of the large one; the daemon's own measurement is refused because the daemon runs.
 No card, no model: the planner and the child process are stand-ins, the rest is the engine's own."""
 from __future__ import annotations
 
@@ -244,3 +244,17 @@ def test_only_missing_keeps_a_record_its_runs_read(monkeypatch, tmp_path, only_m
     census = SimpleNamespace(dag=dag, passes=1, decode_steps=0, signature="s", finalize=lambda: {}, non_finite_ops=lambda: [])
     written = C._write_records({(None, "vae"): census}, "m", {}, "triton", only_missing)
     assert written == saved == ([] if kept else [path])
+
+
+@pytest.mark.parametrize("engine", ["triton", "compiled"])
+def test_a_calibration_leaves_no_growth_to_plan_with(monkeypatch, tmp_path, engine):
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.core.runtime import runtime_growth
+    monkeypatch.setattr(runtime_growth, "path", lambda *a: tmp_path / "growth.json")
+    cal.begin_calibration()
+    try:
+        assert runtime_growth.record("m", engine, "volta", {0: 1.0}, {0: 9.0}) is None
+    finally:
+        cal.end_calibration()
+    assert runtime_growth.load("m", engine, "volta") is None
+    assert runtime_growth.record("m", engine, "volta", {0: 1.0}, {0: 9.0}) == 8.0 == runtime_growth.load("m", engine, "volta")
