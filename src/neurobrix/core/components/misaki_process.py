@@ -6,7 +6,8 @@ line is one text; on its output one answer a line. It cuts nothing and chooses n
 
     <- {"words": <path of the tagger's words.json>}
     -> {"ready": {"misaki": <version>, "espeak_ng": <version>}}
-    <- {"text": <str>, "language": "en-us" | "en-gb" | "cmn" | <an eSpeak language>}
+    <- {"text": <str>, "language": "en-us" | "en-gb" | "cmn" | "ja" | <an eSpeak language>}
+                                              Japanese also gives "dictionary", the folder of its own
     -> {"rows": [n][attributes][4]}           English alone: the words the container's network names, once a text
     <- {"labels": [n]}
     -> {"tokens": [[text, phonemes, whitespace], ...]}   English
@@ -20,6 +21,34 @@ import sys
 
 ENGLISH = {"en-us": False, "en-gb": True}
 MANDARIN = "cmn"
+JAPANESE = "ja"
+
+
+class Widths:
+    """The two calls misaki's Japanese makes of `mojimoji` (0.0.13, whose wheels stop at Python 3.12 and at x86 Linux):
+    the letters, digits and signs of full width in half width, and the katakana of half width in full width."""
+
+    NARROW = {**{0xFF01 + i: 0x21 + i for i in range(94) if i not in (1, 6, 63)}, 0x3000: 0x20, 0xFFE5: 0xA5,
+              0x2018: 0x60, 0x2019: 0x27, 0x201D: 0x22}
+    KATAKANA = dict(zip(range(0xFF61, 0xFFA0), (
+        "\u3002\u300c\u300d\u3001\u30fb\u30f2\u30a1\u30a3\u30a5\u30a7\u30a9\u30e3\u30e5\u30e7\u30c3\u30fc\u30a2\u30a4\u30a6\u30a8\u30aa"
+        "\u30ab\u30ad\u30af\u30b1\u30b3\u30b5\u30b7\u30b9\u30bb\u30bd\u30bf\u30c1\u30c4\u30c6\u30c8\u30ca\u30cb\u30cc\u30cd\u30ce\u30cf"
+        "\u30d2\u30d5\u30d8\u30db\u30de\u30df\u30e0\u30e1\u30e2\u30e4\u30e6\u30e8\u30e9\u30ea\u30eb\u30ec\u30ed\u30ef\u30f3\u309b\u309c")))
+    MARKED = {"\uff9e": "\uff73\uff76\uff77\uff78\uff79\uff7a\uff7b\uff7c\uff7d\uff7e\uff7f\uff80\uff81\uff82\uff83\uff84\uff8a\uff8b\uff8c\uff8d\uff8e",
+              "\uff9f": "\uff8a\uff8b\uff8c\uff8d\uff8e"}
+
+    @classmethod
+    def zen_to_han(cls, text, kana):
+        return text.translate(cls.NARROW)
+
+    @classmethod
+    def han_to_zen(cls, text, digit, ascii):
+        for mark, letters in cls.MARKED.items():
+            for letter in letters:
+                whole = cls.KATAKANA[ord(letter)]
+                voiced = "\u30f4" if whole == "\u30a6" else chr(ord(whole) + (1 if mark == "\uff9e" else 2))
+                text = text.replace(letter + mark, voiced)
+        return text.translate(cls.KATAKANA)
 
 
 class Tagger:
@@ -50,7 +79,16 @@ class Tagger:
         return doc
 
 
-def _speaker(language, words, ask):
+def _japanese(dictionary):
+    """misaki's own Japanese, with MeCab on the dictionary given: `fugashi` opens the one a package `unidic` names."""
+    from types import SimpleNamespace
+    sys.modules["unidic"] = SimpleNamespace(DICDIR=dictionary)
+    sys.modules["mojimoji"] = Widths
+    from misaki.cutlet import Cutlet                 # what `misaki.ja.JAG2P` calls, without the program it opens beside
+    return Cutlet()
+
+
+def _speaker(language, words, ask, dictionary):
     """The creator's converter for one language, a function of a text that gives the caller's answer."""
     from misaki import espeak
     if language in ENGLISH:
@@ -61,6 +99,8 @@ def _speaker(language, words, ask):
     if language == MANDARIN:
         from misaki import zh
         convert = zh.ZHG2P(version=None)
+    elif language == JAPANESE:
+        convert = _japanese(dictionary)
     else:
         convert = espeak.EspeakG2P(language=language)
     return lambda text: {"phonemes": convert(text)[0]}
@@ -99,7 +139,7 @@ def main():
         try:
             language = asked["language"]
             if language not in speakers:
-                speakers[language] = _speaker(language, words, ask)
+                speakers[language] = _speaker(language, words, ask, asked.get("dictionary"))
             say(speakers[language](asked["text"]))
         except Exception as exc:
             say({"refused": f"{type(exc).__name__}: {exc}"})

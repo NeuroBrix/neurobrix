@@ -472,6 +472,7 @@ neurobrix setup [options]
 | `--plan-only` | off | Print plan and exit without installing |
 | `--json` | off | Emit the resolved plan as JSON on stdout |
 | `--force-detect` | off | Re-probe hardware and refresh cache |
+| `--dictionary` `NAME` | - | Install only this dictionary, the one a refused request names (e.g. unidic-3.1.0, Japanese) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## plan

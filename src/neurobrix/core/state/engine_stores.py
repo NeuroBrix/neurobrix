@@ -56,7 +56,7 @@ def branch_key(branch: Optional[str] = None) -> str:
 class Store:
     """One store under the engine home. `paths`: each path the code builds from the home, as the test reads it (the
     literal segments joined by "/", a computed one as `{its expression}`; a door of `core.paths` counts as the place it
-    names: `config_dir()` config, `work_cache()` .cache, `branch_cache()` .cache/{branch}); `calibration`: a file kept in
+    names: `config_dir()` config, `work_cache()` .cache, `branch_cache()` .cache/{branch}, `store_dir()` store); `calibration`: a file kept in
     a model's calibration directory of a branch (`core/dtype/calibration.store_dir`) instead. `modules`: the modules
     that build it. `owner`: the branch of a ONE_BRANCH store."""
     name: str
@@ -100,6 +100,9 @@ STORES: Tuple[Store, ...] = (
           ("neurobrix.core.paths", "neurobrix.core.dtype.calibration"), paths=(".cache",)),
     Store("model cache", NEUTRAL, "the extracted containers, as built, one copy for both branches (unchanged)",
           ("neurobrix.core.paths",), paths=("cache",)),
+    Store("dictionaries", NEUTRAL,
+          "the dictionaries of the text brick, as their authors publish them, one copy for both branches",
+          ("neurobrix.core.components.dictionaries",), paths=("store/dictionaries/{dictionary}",)),
     Store("quantized weight cache", BRANCH_DIR,
           "NBXQ1 weights each branch's quantizer wrote: cache/quant/<branch>/ with the extracted models (unchanged), "
           "never in .cache/: a model imported with --drop-original-weights has no other weights",

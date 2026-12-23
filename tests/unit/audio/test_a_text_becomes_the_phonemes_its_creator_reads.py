@@ -3,6 +3,7 @@ settings come from the container and each is refused by its name; the creator's 
 kept open, whose versions must be the container's; a long text is cut where the creator cuts it."""
 import copy
 import gc
+import os
 from importlib.metadata import distributions
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,7 +45,7 @@ def test_each_setting_is_the_container_s_or_refused_by_its_name(tmp_path, key):
         brick.front_end_of({"flow": {"text_front_end": block}}, DEFAULTS, tmp_path)
 
 
-@pytest.mark.parametrize("changed, said", [({"brick": "other"}, "brick"), ({"languages": ["a", "j"]}, "'j'"),
+@pytest.mark.parametrize("changed, said", [({"brick": "other"}, "brick"), ({"languages": ["a", "x"]}, "'x'"),
                                            ({"max_phonemes": 0}, "max_phonemes"), ({"cut_marks": []}, "cut_marks"),
                                            ({"versions": {"misaki": "0.9.4"}}, "espeak_ng")])
 def test_a_setting_this_brick_cannot_follow_is_refused(tmp_path, changed, said):
@@ -328,3 +329,68 @@ def test_the_creator_s_programs_read_a_sentence(tmp_path):
     assert list(brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
     programs.close()
     assert not programs.is_open and programs._process.returncode == 0          # it ended, it was not killed
+
+
+# ---- Japanese, read with a dictionary ----
+
+#: what the creator's own pipeline reads (hexgrad/misaki 0.9.4 `ja.JAG2P`, MeCab on UniDic 3.1.0, mojimoji 0.0.13)
+JAPANESE = {
+    "\u3053\u3093\u306b\u3061\u306f\u3001\u4e16\u754c\uff01\u4eca\u65e5\u306f2026\u5e7412\u670823\u65e5\u3067\u3059\u3002":
+        "ko\u0272\u0272i\u02a8i\u03b2a sekai! k\u02b2o\u02d0 \u03b2a \u0272ise\u0274 \u0272i\u02a5\u0268\u02d0\u027eok\u026f ne\u0274 \u02a5\u0268\u02d0\u0272i \u0261a\u02a6\u0268 \u0272i\u02a5\u0268\u02d0sa\u0274 \u00e7i des\u0268",
+    "\uff21\uff22\uff23\u3068\uff11\uff12\uff13\u306e\u300c\u30c6\u30b9\u30c8\u300d\u3092\uff76\uff9e\uff77\uff9e\u884c\u3046\u3002":
+        "ABC to \u00e7ak\u026f \u0272i\u02a5\u0268\u02d0sa\u0274 no tes\u0268to o \u0261a\u0261\u02b2i okona\u026f"}
+JAPANESE_BLOCK = {"languages": ["a", "j"], "versions": {**BLOCK["versions"], "unidic": "3.1.0"}}
+
+
+def test_a_language_read_with_a_dictionary_names_its_version(tmp_path):
+    with pytest.raises(RuntimeError, match="versions.*unidic"):
+        _facts(tmp_path, languages=["a", "j"])
+    assert _facts(tmp_path, **JAPANESE_BLOCK).dictionaries == {"j": "unidic-3.1.0"}
+    assert _facts(tmp_path).dictionaries == {}
+
+
+def test_japanese_is_refused_without_its_dictionary_and_another_language_is_not(tmp_path, child, monkeypatch):
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "home"))
+    child("0.9.4")
+    facts = _facts(tmp_path, **JAPANESE_BLOCK)
+    assert brick.language_asked("en-us", facts) == "a"
+    for named in ("ja", "j"):
+        with pytest.raises(RuntimeError, match="neurobrix setup --dictionary unidic-3.1.0"):
+            brick.language_asked(named, facts)
+    folder = tmp_path / "home" / "store" / "dictionaries" / "unidic-3.1.0"
+    folder.mkdir(parents=True)
+    (folder / "mecabrc").touch()
+    assert brick.language_asked("ja", facts) == "j"
+    assert brick.Misaki(facts).read("t", "j", None) == {"phonemes": "ja"}
+
+
+def test_the_program_is_told_the_folder_of_the_dictionary(tmp_path, monkeypatch):
+    monkeypatch.setattr(brick.dictionaries, "installed", lambda name: Path("/d") / name)
+    asked = object.__new__(brick.Misaki)
+    asked._dictionaries, asked._asked = {"j": "unidic-3.1.0"}, lambda question: question
+    assert asked.read("t", "j", None) == {"text": "t", "language": "ja", "dictionary": "/d/unidic-3.1.0"}
+    assert asked.read("t", "f", None) == {"text": "t", "language": "fr-fr"}
+
+
+def test_the_widths_are_those_of_the_program_misaki_calls():
+    """Each letter read beside mojimoji 0.0.13 over every character, and over every three letters of half width."""
+    from neurobrix.core.components.misaki_process import Widths
+    assert Widths.zen_to_han("\uff21\uff42\uff10\uff01\uff5e\u3000\uffe5\u2018\u2019\u201d\u30ac\uff76", kana=False) == "Ab0!~ \u00a5`'\"\u30ac\uff76"
+    assert Widths.zen_to_han("\uff02\uff07\uff40", kana=False) == "\uff02\uff07\uff40"
+    assert Widths.han_to_zen("\uff76\uff9e\uff8a\uff9f\uff8a\uff9e\uff73\uff9e\uff71\uff9e\uff70\uff61A1", digit=False, ascii=False) == (
+        "\u30ac\u30d1\u30d0\u30f4\u30a2\u309b\u30fc\u3002A1")
+    mojimoji = pytest.importorskip("mojimoji")
+    letters = [chr(code) for code in range(0xFF61, 0xFFA0)]
+    for text in [chr(code) for code in range(1, 0x30000) if not 0xD800 <= code < 0xE000] + [a + b for a in letters for b in letters]:
+        assert Widths.zen_to_han(text, kana=False) == mojimoji.zen_to_han(text, kana=False), hex(ord(text[0]))
+        assert Widths.han_to_zen(text, digit=False, ascii=False) == mojimoji.han_to_zen(text, digit=False, ascii=False), hex(ord(text[0]))
+
+
+@needs_misaki
+@pytest.mark.skipif("UNIDIC_3_1_0" not in os.environ, reason="UNIDIC_3_1_0 names no folder of an installed dictionary")
+def test_the_creator_s_programs_read_japanese(tmp_path, monkeypatch):
+    monkeypatch.setattr(brick.dictionaries, "installed", lambda name: Path(os.environ["UNIDIC_3_1_0"]))
+    programs = brick.Misaki(_facts(tmp_path, max_phonemes=510, chunk_chars=400, **JAPANESE_BLOCK))
+    assert {text: programs.read(text, "j", None)["phonemes"] for text in JAPANESE} == JAPANESE
+    programs.close()

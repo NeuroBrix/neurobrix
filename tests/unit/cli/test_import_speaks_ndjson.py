@@ -49,6 +49,7 @@ def _archive(tmp_path: Path, manifest=None) -> bytes:
     with zipfile.ZipFile(p, "w") as zf:
         zf.writestr("manifest.json", json.dumps(manifest or {"model_name": NAME, "name": NAME, "family": "llm"}))
         zf.writestr("components/x/graph.json", "{}")
+        zf.writestr("topology.json", "{}")
     return p.read_bytes()
 
 

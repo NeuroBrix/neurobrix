@@ -163,7 +163,32 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     return None
 
 
+def _set_up_dictionaries(args) -> int:
+    """The dictionaries the installed models are read with, or the one asked for."""
+    from neurobrix.cli.commands.registry import _cache_dir, install_dictionaries, is_installed_model_dir
+    from neurobrix.core.components.dictionaries import asked_by
+    one = getattr(args, "dictionary", None)
+    if one:
+        asked = [one]
+    else:
+        folder = _cache_dir()
+        asked = [name for d in (sorted(folder.iterdir()) if folder.is_dir() else ()) if is_installed_model_dir(d)
+                 for name in asked_by(json.loads((d / "topology.json").read_text(encoding="utf-8")))]
+    refused = install_dictionaries(args, asked)
+    for refusal in refused:
+        print(refusal, file=sys.stderr)
+    return 1 if refused else 0
+
+
 def cmd_setup(args) -> int:
+    """The runtime this machine needs, then the dictionaries of the models installed on it."""
+    if getattr(args, "dictionary", None):
+        return _set_up_dictionaries(args)
+    failed = _set_up_the_runtime(args)
+    return failed if failed or getattr(args, "json", False) or getattr(args, "plan_only", False) else _set_up_dictionaries(args)
+
+
+def _set_up_the_runtime(args) -> int:
     probe = detect_hardware_fast(force=bool(getattr(args, "force_detect", False)))
     matrix = load_runtime_matrix()
     requested = getattr(args, "branch", None)

@@ -388,6 +388,8 @@ def _add_setup_subparser(subparsers):
     p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
     p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
     p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
+    p.add_argument('--dictionary', default=None, metavar='NAME',
+                   help='Install only this dictionary, the one a refused request names (e.g. unidic-3.1.0, Japanese)')
 
 
 def _add_remove_subparser(subparsers):
