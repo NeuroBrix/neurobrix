@@ -62,3 +62,22 @@ def test_the_resolver_asks_what_the_chip_keeps(holds, wanted):
     ctx = ExecutionContext(dag=_graph("constant"), device="cpu", dtype=torch.float32, weights={"c": torch.ones(3)},
                            storage_dtype=lambda d: getattr(torch, torch_dtypes.storage_dtype(d, holds)))
     assert TensorResolver(ctx).resolve_normalized("param::c").dtype == wanted
+
+
+@pytest.mark.parametrize("holds,wanted", [(True, torch.float64), (False, torch.float32)])
+def test_the_executor_hands_each_run_the_rule_of_its_dtype_engine(tmp_path, monkeypatch, holds, wanted):
+    """The same wiring without a card: the context a run reads its tensors through narrows as this chip's engine does."""
+    from neurobrix.core.runtime import graph_executor as G
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"position_table": "device"}}))
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"transformer": {}}}))
+    made = []
+    monkeypatch.setattr(G, "ExecutionContext", lambda _of=G.ExecutionContext, **k: made.append(_of(**k)) or made[-1])
+    ex = G.GraphExecutor(family="video", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="sequential")
+    ex._cache_path = str(tmp_path)
+    ex._weights = {}
+    ex.load_graph_from_dict(_graph("constant"))
+    ex._dtype_engine.device_has_fp64 = holds
+    ex.run({"x": torch.tensor([1.0, 2.0, 3.0])})
+    assert made and all(ctx.storage_dtype(torch.float64) == wanted for ctx in made)
+    assert all(ctx.storage_dtype(torch.complex128) == (torch.complex128 if holds else torch.complex64) for ctx in made)

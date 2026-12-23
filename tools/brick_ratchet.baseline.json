@@ -555,11 +555,11 @@
     4
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key": [
-    147,
+    145,
     4
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key.certifying_run": [
-    82,
+    80,
     2
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::price_key": [

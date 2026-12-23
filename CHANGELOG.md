@@ -71,9 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
 - **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
   A certificate without it is still served.
-- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length;
+  the certificate says how many were timed at length (`proof.benched_at_length`).
 - A shape certified again is proven again under every Triton version the engine pins, also where the shipped tables already hold
-  an older proof of it (`neurobrix autotune certify --generator-python`): the second version skipped it.
+  an older proof of it (`neurobrix autotune certify --generator-python`): the second version skipped it. A shape ends with one
+  setting under all of them, the last one proven; proven again with the setting it had, its other proofs stand.
 - A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
   repeated, so a part asked at its end was not its end.

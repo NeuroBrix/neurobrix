@@ -172,6 +172,52 @@ def test_an_executor_on_a_chip_without_float64_runs_it(monkeypatch, tmp_path, mo
     assert "aten.sin::sin" not in ex._dag["ops"]
 
 
+def _lone(dtype):
+    return {"tensors": {"z": {"dtype": f"torch.{dtype}"}, "r": {"dtype": "float32"}},
+            "ops": {"a": {"output_tensor_ids": ["r"]}, "b": {"output_tensor_ids": ["r", "z"]}}}
+
+
+@pytest.mark.parametrize("dtype, wide", [("float64", True), ("complex128", True), ("complex64", False), ("float32", False)])
+def test_a_complex128_tensor_alone_is_as_wide_as_a_float64_one(dtype, wide):
+    assert P.carries_double(_lone(dtype)) is wide
+
+
+@pytest.mark.parametrize("said, asked", [("host", "complex128"), ("host_float32_without_float64", "complex64")])
+def test_a_complex128_the_creator_asks_for_is_made_in_the_width_the_rule_says(said, asked):
+    dag, got = _graph(), []
+    dag["ops"]["aten.sin::sin"]["attributes"]["kwargs"] = {"dtype": {"type": "dtype", "value": "torch.complex128"}}
+
+    def evaluate(name, args, kwargs):
+        if name == "sin":
+            got.append(kwargs["dtype"])
+        return np.zeros((6, DIM))
+    _, tables = P.hosted(dag, said, {}, evaluate, lambda a: a)
+    tables.feed({"x": _Sized(2, 4, 6, 6)})
+    assert got == [asked]
+
+
+@pytest.mark.parametrize("mode", ["sequential", "compiled"])
+def test_a_chip_with_float64_runs_the_graph_whole_and_asks_the_container_nothing(monkeypatch, tmp_path, mode):
+    torch = pytest.importorskip("torch")
+    import json
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.core.runtime import graph_executor_torch as side
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    for holds in (True, False):
+        monkeypatch.setattr(side, "holds_fp64", lambda self, holds=holds: holds)
+        ex = GraphExecutor(family="image", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode=mode)
+        ex._cache_path = str(tmp_path)
+        if not holds:
+            with pytest.raises(ContractRefusal, match="position_table"):
+                ex.load_graph_from_dict(_graph())
+            continue
+        ex.load_graph_from_dict(_graph())
+        ex._weights = {}
+        got = next(iter(ex.run({"x": torch.zeros(2, 4, 9, 9)}).values()))
+        assert np.allclose(got.numpy(), _wanted(9), rtol=0, atol=1e-7) and "aten.sin::sin" in ex._dag["ops"]
+
+
 @pytest.mark.parametrize("mode", ["sequential", "compiled"])
 def test_an_executor_turns_by_a_stored_table_on_a_chip_without_float64(monkeypatch, tmp_path, mode):
     torch = pytest.importorskip("torch")

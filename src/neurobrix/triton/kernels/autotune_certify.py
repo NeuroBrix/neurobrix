@@ -45,6 +45,7 @@ H = _tuning.autotune_harness()
 F = _tuning.oracles()
 from nbxtensor.dtype import policy as _policy
 from nbxtensor.dtype import itemsize as _isz
+from neurobrix.triton.kernels.certify_generators import newer_setting, other_generators
 import logging
 _log = logging.getLogger(__name__)
 
@@ -85,7 +86,8 @@ def _bench_short(fn) -> float:
 
 
 def clocked_bench(contenders, time_one, bench):
-    """Time `contenders` ((cfg, deviation, run_s) rows) on a held clock; returns [(cfg, deviation, ms)], best first.
+    """Time `contenders` ((cfg, deviation, run_s) rows) on a held clock; returns ([(cfg, deviation, ms)], best first, and
+    how many of them, the first ones, hold a time taken at length: the others' are brief).
     `time_one(cfg, bench)` times one. With the sweep's own bench every one is timed briefly, then those within
     `BENCH_CLOSE` of the fastest (two at least: the proof states a second-best time) at length; the winner is the
     fastest of the long times, and the others follow with their brief ones."""
@@ -93,7 +95,8 @@ def clocked_bench(contenders, time_one, bench):
         return sorted(((row, time_one(row[0], by)) for row in rows), key=lambda t: t[1])
     brief = ranked(contenders, _bench_short) if bench is _bench_long and len(contenders) > 2 else []
     close = [row for i, (row, ms) in enumerate(brief) if i < 2 or ms <= BENCH_CLOSE * brief[0][1]]
-    return [(cfg, dev, ms) for (cfg, dev, _run_s), ms in ranked(close or contenders, bench) + brief[len(close):]]
+    long = ranked(close or contenders, bench)
+    return [(cfg, dev, ms) for (cfg, dev, _run_s), ms in long + brief[len(close):]], len(long)
 
 
 def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], label: str):
@@ -1069,11 +1072,21 @@ def shipped_unit_runs(runs: list, shipped: Optional[Dict[str, Any]], what: str) 
     return same[:1]
 
 
+def _timed(timed: list, at_length: int, by_rule: bool) -> Dict[str, Any]:
+    """What a pass keeps of its times ((config, deviation, ms), best first, the first `at_length` taken at length): a
+    brief one says so. The matrix unit's tiles are kept apart (`keep_ruled_unit`), so `by_rule` lists none."""
+    return {"best_ms": timed[0][2], "second_ms": timed[1][2] if len(timed) > 1 else None, "benched": len(timed),
+            "at_length": at_length, "timings": [] if by_rule else [
+                {"config": H.config_dict(c), "deviation": d, "ms": m, **({} if i < at_length else {"brief": True})}
+                for i, (c, d, m) in enumerate(timed)]}
+
+
 def _times(state: Dict[str, Any], remade: bool, chosen_with: Optional[str]) -> Dict[str, Any]:
     """The proof's times and how they were taken. A proof without `timer` was timed with the host's submission inside: its
     result is right and it is served; its setting is the fastest only where the kernel is long."""
     return {"best_ms": state["best_ms"], "second_ms": state["second_ms"], "candidates": state["candidates"],
-            "accepted": state["accepted"], "benched": state["benched"], "could_not_run": len(state["unrun"]),
+            "accepted": state["accepted"], "benched": state["benched"], "benched_at_length": state["at_length"],
+            "could_not_run": len(state["unrun"]),
             "seconds": {"oracle": state.get("t_oracle"), "runs": state.get("t_runs"), "bench": state.get("t_bench")},
             "timer": H.timer(), **({"setting_timer": chosen_with} if remade else {})}
 
@@ -1219,17 +1232,15 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         if _regime_kind == "witness":
             timed, state["stability_witness"] = witnessed_bench(
                 contenders, _time_one, _witness_ms, _proto["witness"], f"{qual} at {key!r}")
+            at_length = len(timed)
         else:
-            timed = clocked_bench(contenders, _time_one, bench)
+            timed, at_length = clocked_bench(contenders, _time_one, bench)
         state["t_bench"] = round(time.time() - t_bench, 3)
         best, dev = (results if runs else timed)[0][:2]
         keep_ruled_unit(state, timed if runs else [])
-        state.update({"config": H.config_dict(best), "deviation": dev, "best_ms": timed[0][2],
-                      "second_ms": timed[1][2] if len(timed) > 1 else None,
-                      "candidates": len(configs), "accepted": len(results), "benched": len(contenders),
-                      "excluded": excluded, "unrun": unrun,
-                      "timings": [] if runs else
-                      [{"config": H.config_dict(c), "deviation": d, "ms": m} for c, d, m in timed]})
+        state.update({"config": H.config_dict(best), "deviation": dev, "candidates": len(configs),
+                      "accepted": len(results), "excluded": excluded, "unrun": unrun,
+                      **_timed(timed, at_length, by_rule=bool(runs))})
         tuner.cache[key] = best
         state["best_config"] = best
         state["launches"] = 1
@@ -1812,7 +1823,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                                "excluded_configs": 0, "key_source": key_source, "started": time.time()}
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
-    writer = _BoundedWriter(vendor, profile, generators=generators)
+    writer = _BoundedWriter(vendor, profile, generators=generators, memory_class=certifying_class)
     try:
         return _certify_loop(keys_a_launch_forms(shapes, summary, log), tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
@@ -1851,8 +1862,9 @@ class _BoundedWriter:
     is measured (refused when another pinned generator has no interpreter), and told of every key done (`owe`)."""
 
     def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time,
-                 generators=None):
+                 generators=None, memory_class: Optional[int] = None):
         self.vendor, self.profile, self.share, self.clock = vendor, profile, share, clock
+        self.memory_class = memory_class
         self.generators = generators
         if generators is not None:
             generators.bind(C.proof_backend({"backend": _backend()}))
@@ -1871,9 +1883,10 @@ class _BoundedWriter:
 
     def owe(self, qual: str, ktext: str, *held: Optional[Dict]) -> None:
         """A key this generator is done with, filed now or by an earlier pass that was cut: still unserved under another
-        pinned generator by every entry `held` for it, it is re-proven there after the pass."""
+        pinned generator by every entry `held` for it, or served there with an older setting, it is re-proven there after
+        the pass."""
         if self.generators is not None:
-            self.generators.note(C.entry_for_generator, qual, ktext, *held)
+            self.generators.note(self.memory_class, qual, ktext, *held)
 
     def flush(self, path: Path) -> None:
         fresh = self.pending.pop(path, None)
@@ -2001,6 +2014,8 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
     if not reprove_generator:
         return None, None
     running = C.proof_backend({"backend": _backend()})
+    if (newer := newer_setting(certifying_class, running, other_generators(running), entries.get(ktext))) is not None:
+        return newer, C.proof_backend(newer["proof"])       # proven here before, with a setting another generator left since
     heads = C.serving_heads(entries.get(ktext), certifying_class)
     stored = next((h for h in heads if C.reproof_source(h, running)), heads[0] if heads else None)
     return stored, C.reproof_source(stored, running)
@@ -2084,7 +2099,7 @@ def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unc
               summary):
     """(True, None) where this key is proven already, on any memory of the profile - in the engine's `shipped` entries
     (None: not asked) or in the draft's `entries`, under the running code generator (the one the runtime serves), and,
-    with `--reprove-unclocked`, at a recorded clock. Else (False, owed): `owed` is the certificate whose configuration is
+    with `--reprove-unclocked`, at a recorded clock, with `--reprove-generator`, with the last setting proven. Else (False, owed): `owed` is the certificate whose configuration is
     kept, proven and timed once while the matrix unit's tiles are measured beside it (`unit_owed`), or None. A pass that
     only re-proves what is stored (`measures_units` False) chooses no tile: a proven key owes it nothing."""
     if shipped is not None and _covered_by_shipped(shipped, qual, key, ktext, cls, reprove_unclocked, reprove_generator,
@@ -2092,7 +2107,8 @@ def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unc
         summary["covered_by_shipped"] = summary.get("covered_by_shipped", 0) + 1
         return True, None
     running = C.proof_backend({"backend": _backend()})
-    if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running):
+    if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running) or (
+            reprove_generator and newer_setting(cls, running, other_generators(running), entries.get(ktext)) is not None):
         return False, None
     held = C.served_for_memory_gb(entries.get(ktext), cls, running) if only_missing else None
     owed = held if measures_units and unit_owed(qual, key, held) else None
