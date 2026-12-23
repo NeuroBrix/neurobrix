@@ -27,10 +27,10 @@ RULINGS = {
                             {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
     "Wan2.2-I2V-A14B": ({"size_policy": "from_image", "max_area": 921600, "size_multiple": 16},
                         {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
-    "CogVideoX-5b-I2V": ({"size_policy": "default", "height": 480, "width": 720},
+    "CogVideoX-5b-I2V": ({"size_policy": "fixed", "height": 480, "width": 720},
                           {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
-    "Allegro-TI2V": ({"size_policy": "default", "height": 720, "width": 1280}, LINEAR),
-    "Wan2.1-VACE-1.3B": ({"size_policy": "default", "height": 480, "width": 832},
+    "Allegro-TI2V": ({"size_policy": "fixed", "height": 720, "width": 1280}, LINEAR),
+    "Wan2.1-VACE-1.3B": ({"size_policy": "multiple", "height": 480, "width": 832},
                          {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
 }
 
@@ -133,3 +133,16 @@ def test_a_container_without_a_fit_is_refused_by_name(tmp_path):
     image, _ = _png(tmp_path, 512, 512)
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: M declares condition_image_fit on no component \(topology.json components"):
         _fit(box, image)
+
+
+def test_the_last_image_of_a_video_is_fitted_alike_alone_or_with_the_first(tmp_path):
+    root, topology, name = _container(tmp_path, "CogVideoX-5b-I2V", *RULINGS["CogVideoX-5b-I2V"])
+    first, _ = _png(tmp_path, 300, 500, "first.png")
+    last, _ = _png(tmp_path, 448, 448, "last.png")
+    alone = prepare_image_inputs(topology, name, None, root, last_image_path=last)
+    both = prepare_image_inputs(topology, name, first, root, last_image_path=last)
+    assert "global.image" not in alone and "global.last_image" not in _fit((root, topology, name), first)
+    np.testing.assert_array_equal(alone["global.last_image"], _fit((root, topology, name), last)["global.image"])
+    np.testing.assert_array_equal(both["global.last_image"], alone["global.last_image"])
+    np.testing.assert_array_equal(both["global.image"], _fit((root, topology, name), first)["global.image"])
+    assert (alone["global.height"], alone["global.width"]) == (both["global.height"], both["global.width"]) == (480, 720)

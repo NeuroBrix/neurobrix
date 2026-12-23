@@ -14,8 +14,7 @@ def test_iterative_process_latent_affine_uses_fp16_for_fp16_state(monkeypatch):
 
     state = Tensor.from_numpy(np.ones((1, 2, 2, 2), dtype=np.float16), device="cpu")
     captured = {}
-    monkeypatch.setattr(ls, "decoder_profile", lambda pkg, name: {})
-    monkeypatch.setattr(ls, "latent_affine", lambda prof: ([2.0, 2.0], [1.0, 1.0]))
+    monkeypatch.setattr(ls, "latent_affine", lambda cache_path, name: ([2.0, 2.0], [1.0, 1.0]))
     real_from_numpy = Tensor.from_numpy
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, dtype=None, device=None: real_from_numpy(arr, dtype=dtype, device="cpu")))
     monkeypatch.setattr(ip.nbxtensor, "mul", lambda a, b: (captured.setdefault("mul_rhs_dtype", b.nbx_dtype), a)[1])
@@ -24,7 +23,7 @@ def test_iterative_process_latent_affine_uses_fp16_for_fp16_state(monkeypatch):
     vars_store = {}
     flow = ip.TritonIterativeProcessHandler.__new__(ip.TritonIterativeProcessHandler)
     flow.ctx = SimpleNamespace(
-        pkg={},
+        pkg=SimpleNamespace(cache_path=None),
         variable_resolver=SimpleNamespace(set=lambda k, v: vars_store.__setitem__(k, v)),
     )
     flow._resolve_as_nbx = lambda k: state

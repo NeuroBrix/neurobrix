@@ -10,9 +10,10 @@ from tests.unit.scheduler.scheduler_configs import config
 
 BRANCHES = ["pytorch", "triton"]
 NEGATED = {"timestep_dtype": "float32", "timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000",
-           "output_sign": -1, "cfg_formula": "pos_plus_scale_diff"}
+           "output_sign": -1, "cfg_formula": "pos_plus_scale_diff",
+           "guidance_schedule": "constant"}
 PLAIN = {"timestep_dtype": "float32", "timestep_scale": 0.001, "timestep_convention": "identity", "output_sign": 1,
-         "cfg_formula": "uncond_plus_scale_diff"}
+         "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant"}
 FLOW = config("FlowMatchEulerDiscreteScheduler")
 
 

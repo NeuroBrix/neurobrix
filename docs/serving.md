@@ -441,11 +441,11 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `context_length` (the positions a served session holds, for display; `null` before the model is loaded); `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded); `tool_choice_withheld`: each value its tool format allows that the server does not hold, with why (today only the grammar engine `nbxgrammar` missing; `{}` when nothing is withheld, `null` before it is loaded) |
 | `GET /v1/capabilities` | every model | the loaded model's container-driven description: `model`, `family`, `specialties` (the list of strings its manifest declares, `[]` when it declares none; a value that is not a list of strings is `[]` with one line in the daemon's log naming the model) and `capabilities` (its modes, inputs, controls and defaults) |
 | `POST /v1/chat/completions` | a family declaring the `agent` mode (`llm`) | your messages through the model's chat template (the daemon keeps no history for them); `tools` too |
-| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs |
+| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs; a system message may stand before it |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
-| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; the body is WAV |
-| `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart); `audio_llm` needs `prompt`, its instruction; `response_format` `json` or `text` |
+| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; `reference_audio` (a data URL) is a voice to imitate, with `reference_text`, the words it says, for a model that reads the two together; the body is WAV |
+| `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart), a sound file: the sound track of a video is not read; `audio_llm` needs `prompt`, its instruction, and a Whisper model takes it as a text the recording continues; `response_format` `json` or `text` |
 | `POST /v1/embeddings` | a family declaring an `embedding` output - none today | refused by name |
 
 Every request names the loaded model in `model`; another name answers 404 `model_not_found`. The response header
@@ -453,6 +453,16 @@ Every request names the loaded model in `model`; another name answers 404 `model
 socket's `cancel` stops it, and a client that disconnects stops it at the next token (`orphaned`).
 
 ### What is read, what is refused
+
+An option of the engine that the loaded model, or the mode the request runs in, does not read (`negative_prompt`,
+`strength`, `input_image`, `reference_audio`, `language`, `enable_thinking`, ...) is ignored, and the daemon's log says
+so in one line that names the option and the model. An input the model cannot run without is refused (400, `param` names
+it): `input_image` for a model that makes its video from an image, `reference_text` for a model that imitates a recording
+from its sound and its words, when only the sound is given.
+
+`/v1/videos/generations` takes the image a video starts on as `input_image` and the image it ends on as `last_image`,
+together or alone, for a model its creator trained to take them (Open-Sora 2.0); `image_guidance_scale` says how strongly
+they pull the video and is the model's own value when left out.
 
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),

@@ -618,7 +618,7 @@ def write_measured(container: Optional[str], component_name: str, census: RangeC
 
 # The request fields that describe the stimulus in a record; file inputs by
 # basename only, so a record never carries a local path.
-STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio",
+STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio", "reference_text",
                    "reference_image", "steps", "cfg", "height", "width", "seed",
                    "max_tokens", "num_frames", "fps", "mode", "speaker", "temperature")
 FILE_FIELDS = ("audio", "input_image", "input_video", "reference_audio", "reference_image")

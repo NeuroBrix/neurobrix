@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
-from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both branches share
+from neurobrix.core.flow.shared_steps import AudioLLMSteps, stage_execution   # the steps both branches share
 import nbxtensor
 from nbxtensor import Tensor
 from nbxtensor.memory import release_flow_memory
@@ -44,7 +44,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         stages = audio_config.get("stages", [])
         defaults = self.ctx.pkg.defaults
 
-        forward_stages: List[Dict] = [s for s in stages if s.get("execution", "forward") != "autoregressive"]
+        forward_stages: List[Dict] = [s for s in stages if stage_execution(s) == "forward"]
 
         # ── Step 1: Preprocess audio (zero-torch numpy front-end) ──
         from neurobrix.triton.audio_frontend import (

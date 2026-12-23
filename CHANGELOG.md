@@ -9,6 +9,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- The size a model runs at is read under the four rules its file may state: one fixed size, any multiple, the creator's own
+  list, or the size of the image given. A speech recognition model is planned from its own decoder, without the settings
+  of a language model, and a served text cut into tokens follows the pattern the model's file carries.
+- An image or a video given to start from is made anew as far as `--strength` says, or as far as the model's file says; 0.75
+  is no longer supposed when neither does: the run asks for `--strength`.
+- A plan sizes the tower of a language model that hears, the projection after it, and the encoders of the voice a speech
+  model imitates, on the sounds of the request, by the functions the run calls: windowed towers at the windows they
+  receive, the others at the longest sound.
+- **MiniCPM-o hears the voice it is asked to speak in**, as its creator has it: a request for speech opens with the sound
+  of the voice, the recording given with `--reference-audio` or the one its creator provides with the voice named by
+  `--speaker`, between the two sentences its creator writes around it; a `--system` text stands in the place of the
+  second. A container without these facts refuses the request, naming the one that is missing.
+- **`--system` is read by every model whose chat template has a place for it**: a language model and a model that sees or
+  hears read the text before the prompt, in a run of its own as through the daemon; `run` accepted it and left it unread
+  outside a `--turns` session. Over HTTP, a system message may stand before the one user message of a model that sees or
+  hears. A model whose template has no place for it (Phi-4-reasoning writes a text of its own) ignores it, with one line.
+- **Open-Sora 2.0 makes a video from an image.** `--input-image` gives the image the video starts on, `--last-image` the
+  one it ends on (`last_image` over HTTP), together or alone. The image fills the frame and is cut at its centre, pulls
+  the video more on its later frames than on its first and less at each step, and stands untouched in the result, as the
+  creator does. `--image-cfg` (`image_guidance_scale` over HTTP) says how strongly it pulls. With no image the model makes
+  its video from the prompt alone, as before.
+- **An image or a video follows its prompt as the model's creator guides it.** CogVideoX and Open-Sora change how strongly
+  the prompt pulls at each step; the engine pulled the same at every step. The words a creator adds around a prompt
+  (Open-Sora's frame rate and motion score, SANA-Video's motion score) are now added, Mochi's empty negative prompt is
+  masked whole as its creator does, and a model with two text encoders reads the prompt through both of their tokenizers.
+- s1-mini speaks in the voice of a recording: `--reference-audio FILE` with `--reference-text "..."`, the words it says
+  (`reference_audio` and `reference_text` on `/v1/audio/speech`), on both branches. One of the two alone is refused, naming
+  the other; a recording longer than the model's encoder reads, or a prompt past the model's bound, is refused with both
+  lengths. The model's text is also cut into tokens where its creator cuts it: a run of blanks, two punctuation marks in
+  a row and an apostrophe between two words gave other tokens before.
+- A model that also reads images, given a sound, is planned at the length of that sound, not at the length its container
+  was built at.
+- **Kokoro reads a text as its creator does, in eight languages**: words, numbers, names and letters are turned into
+  phonemes by the creator's own programs (misaki 0.9.4 and eSpeak NG 1.52.0), installed with neurobrix and run in a
+  process of their own; the nature of each English word is named by the network the model carries. American and
+  British English, Spanish, French, Hindi, Italian, Brazilian Portuguese and Mandarin are read with `--language`
+  (`language` on `/v1/audio/speech`); a voice of another language than the text is told in one line. A long text is
+  cut where the creator cuts it and each part is spoken in the voice's style for its own length. The commands
+  `neurobrix processor fetch`, `install` and `list` are gone: nothing is downloaded apart from the model any more.
+- **The image encoder of an image-to-video model reads the whole photo.** The view it is handed is resized to the
+  size its creator declares, whatever the photo's proportions, instead of being cropped to the centre. Every setting
+  of that view comes from the model file; a missing one is an error that names it.
+- **A video or image decoder is handed its latent in the space its creator trained it on, once.** Whether the scale is
+  the engine's step or already in the decoder is read from the model file; a model whose decoder scales by itself was
+  scaled a second time.
+- **Components are fed and read by the names their own graph gives.** An input or an output is no longer looked for
+  under a list of usual names, and a missing setting is an error that names it.
+- **A recording is transcribed by Whisper as its creator does it, on both engines.** Every recording, short ones
+  included, is decoded with timestamps. A window that comes out repetitive or unlikely is decoded again at the higher
+  temperatures the model declares, one where nobody speaks is passed over, and the text already written is given to the
+  next window. When no language is named it is recognised once, on the first 30 seconds, and kept for the whole recording.
+  `--prompt` gives a text the recording continues. A model file that lacks one of these rules is refused by name.
+- **An option a model does not read is ignored, and one line says so.** `--steps` given to a language model, a
+  `negative_prompt` sent to a model with no guidance pass, or `--language` on a model that is told none, used to stop the
+  run; the run now goes on and names the option and the model, on the command line, through the daemon and over HTTP
+  alike. An option with an impossible value stays an error, and so does a component the container holds that the engine
+  cannot run. A model that makes its video from an image and is given none answers `pass --input-image <file>` before
+  anything loads (400 naming `input_image` over HTTP), and `/v1/capabilities` no longer announces text-to-video for it.
+  `--steps` now reaches the image a multimodal model draws, which always ran its own count.
+- **A voice to imitate is heard as its creator hears it, on both engines.** The windows, the filterbank, the speaker vector and the codes made from the recording follow the model file and equal the creator's. Text is prepared by the rules the model states, a text longer than the model's table of positions is refused instead of repeating its last position, and the creator's watermark is put on the whole sound. A value the model file does not state is refused by name.
+- **A sound is opened, brought to the model's rate and turned into its filterbank as its creator does it, on both engines.** Which library opens the file, which channel is kept, and which resampler runs with which settings are read from the model file; each result equals the creator's own function. The engine used one resampler of its own for every model. A sound of any length is read whole. A web address, a video given as a sound, and a rate change whose library publishes no build for the platform are refused by name. `soxr` and `resampy` install with the engine, and `neurobrix setup --branch pytorch` installs `torchaudio` beside torch.
+- Media files are read and written with the FFmpeg program that installs with the engine, and no other. When it was missing the engine asked to install it, or used whatever FFmpeg the system had; it is now refused by name.
+- The PyTorch engine no longer carries checks for a tensor of the other engine, which it never receives.
 - **A sum that scales one of its terms keeps the scale when it is written in place or cut into bands.** On large images
   such a sum could lose its scale (`--triton`) or scale the wrong term (both engines), and nothing said so.
 - **The position tables and the steps of a model keep their creator's precision on every card.** Flex.1-alpha, PixArt,

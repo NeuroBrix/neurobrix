@@ -137,11 +137,13 @@ def _add_run_input_args(p):
 
 def _add_audio_speech_flags(p):
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                   help='Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer)')
+                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it)')
+    p.add_argument('--reference-text', default=None, dest='reference_text',
+                   help='The words the --reference-audio recording says, for a model that reads the two together')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker',
                    help='Voice or speaker preset id (tts, speech)')
     p.add_argument('--language', default=None, dest='language',
-                   help='Spoken language code or name, or auto (stt, audio_llm)')
+                   help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
@@ -150,15 +152,30 @@ def _add_audio_speech_flags(p):
 def _add_diffusion_and_thinking_args(p):
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
+    p.add_argument('--image-cfg', type=float, default=None, dest='image_cfg',
+                   help='How strongly the images given pull the video (a video model guided by its images)')
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
                    help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--strength', type=float, default=None, dest='strength',
-                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75)')
+                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none)')
     think_group = p.add_mutually_exclusive_group()
     think_group.add_argument('--thinking', action='store_true', default=None, dest='thinking',
                              help='Enable reasoning/thinking mode when the container chat template declares enable_thinking')
     think_group.add_argument('--no-thinking', action='store_false', dest='thinking',
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
+
+
+def _add_picture_flags(p):
+    p.add_argument('--input-image', default=None, dest='input_image',
+                   help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
+    p.add_argument('--last-image', default=None, dest='last_image',
+                   help='Image the video ends on, alone or with --input-image (a video model told its last image)')
+    p.add_argument('--input-video', default=None, dest='input_video',
+                   help='Input video path for understanding (vlm/multimodal)')
+    p.add_argument('--mask-image', default=None, dest='mask_image',
+                   help='Inpainting mask image path (image inpainting mode)')
+    p.add_argument('--reference-image', default=None, dest='reference_image',
+                   help='Style reference image (no model of this version reads one: ignored)')
 
 
 def _add_run_arguments(p):
@@ -203,15 +220,7 @@ def _add_run_arguments(p):
                                  'the session code the daemon runs: the KV cache is kept between turns and each turn '
                                  'prefills only its new tokens; each answer is printed (LLM only)')
 
-    # ── 9-family inputs ──
-    p.add_argument('--input-image', default=None, dest='input_image',
-                            help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
-    p.add_argument('--input-video', default=None, dest='input_video',
-                            help='Input video path for understanding (vlm/multimodal)')
-    p.add_argument('--mask-image', default=None, dest='mask_image',
-                            help='Inpainting mask image path (image inpainting mode)')
-    p.add_argument('--reference-image', default=None, dest='reference_image',
-                            help='Style reference image (not wired in this version: refused by name)')
+    _add_picture_flags(p)
     _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
@@ -220,7 +229,7 @@ def _add_run_arguments(p):
     p.add_argument('--fps', type=int, default=None,
                             help='Output frame rate (video)')
     p.add_argument('--system', default=None,
-                            help='System prompt for chat-style models (llm, vlm, audio_llm)')
+                            help='System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm)')
     p.add_argument('--mode', default=None,
                             choices=['auto', 'text', 'chat', 'image', 'audio', 'video',
                                      't2i', 'img2img', 'inpainting', 't2v', 'i2v', 'v2v'],
@@ -273,27 +282,6 @@ def _add_config_parser(subparsers) -> None:
     config_parser.add_argument('value', nargs='?', default=None, help='the new value (set only)')
     config_parser.add_argument('--json', action='store_true',
                                help='one JSON record on stdout: {"key", "value", "default"}, or {"error"} (exit 1)')
-
-
-def _add_processor_parser(subparsers) -> None:
-    """`neurobrix processor fetch|install|list`: a model's declared sub-components (neurobrix/processors)."""
-    from neurobrix.processors.messages import COMMAND as PROCESSOR_COMMAND
-    processor_parser = subparsers.add_parser(
-        PROCESSOR_COMMAND,
-        help="A model's sub-components: fetch them ahead, carry them to an offline machine, list them",
-        description="A model's declared sub-components (a text front end, for one) are downloaded once, at its "
-                    "first run, and verified by the checksum its container states. These commands do it ahead.")
-    processor_sub = processor_parser.add_subparsers(dest='action')
-    processor_parser.set_defaults(processor_parser=processor_parser)
-    p_fetch = processor_sub.add_parser('fetch', help="download every sub-component a model declares")
-    p_fetch.add_argument('model', help='an installed model, as `neurobrix list` names it')
-    p_fetch.add_argument('--to', default=None, metavar='FOLDER',
-                         help='write the files to this folder (to carry them to an offline machine) instead of the cache')
-    p_install = processor_sub.add_parser('install', help='put a sub-component file into the cache')
-    p_install.add_argument('file', help='the file `neurobrix processor fetch --to` wrote')
-    p_install.add_argument('--for', dest='for_model', default=None, metavar='MODEL',
-                           help='check it at once against this installed model')
-    processor_sub.add_parser('list', help='the sub-components in the cache')
 
 
 #: the help of `autotune certify`'s two re-prove flags, kept beside the parser that reads them
@@ -416,8 +404,8 @@ def _add_clean_subparser(subparsers):
                               help='Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); '
                                    'refused while an import downloads or checks one')
     clean_parser.add_argument('--cache', action='store_true',
-                              help='Delete every installed model from cache/; install artefacts, symbolic links and '
-                                   'the processors folder are left and named; refused while neurobrix serve runs')
+                              help='Delete every installed model from cache/; install artefacts and '
+                                   'symbolic links are left and named; refused while neurobrix serve runs')
     clean_parser.add_argument('--all', action='store_true', help='Delete both store and cache')
     clean_parser.add_argument('-y', '--yes', action='store_true', help='Skip confirmation prompt')
     clean_parser.add_argument('--dry-run', action='store_true', help='Say what would be deleted, with sizes; delete nothing')
@@ -657,7 +645,6 @@ def create_parser(show_dev: bool = False):
                                help='One NDJSON event per phase on stdout (info, license, download with byte '
                                     'counts, downloaded, extracting, installed, done | error); human lines on stderr')
 
-    _add_processor_parser(subparsers)
 
     # ========================================
     # LIST command
@@ -926,7 +913,6 @@ def main():
     importlib.import_module("neurobrix.cli.update_check").warn(args)
 
     from neurobrix.core.runtime.engines import PyTorchBranchNotInstalledError, TritonBranchNotInstalledError
-    from neurobrix.processors.messages import COMMAND as PROCESSOR_COMMAND
     try:
         if args.command == 'autotune':
             from neurobrix.cli.commands.autotune import cmd_autotune
@@ -950,9 +936,6 @@ def main():
                 sys.exit(int(_rc))
         elif args.command in CALLED:
             _run_called(args.command, args)
-        elif args.command == PROCESSOR_COMMAND:
-            from neurobrix.cli.commands.processor import cmd_processor
-            sys.exit(cmd_processor(args))
         elif args.command == 'coverage':
             from neurobrix.cli.commands.coverage import cmd_coverage
             return cmd_coverage(args)

@@ -32,6 +32,8 @@ from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
 torch = pytest.importorskip("torch")
 
+pytestmark = pytest.mark.usefixtures("real_home")   # the containers are this machine's (tests/conftest.py)
+
 # (container, component, input shape, schedule in input frames)
 CASES = [
     ("Wan2.1-T2V-1.3B", "vae", [1, 16, 5, 4, 4], [2, 1, 2]),

@@ -29,7 +29,8 @@ AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_siz
 def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     """The request's size facts, under the names a run's rules read them by."""
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
-                           guidance_scale=params.get("cfg"), input_image=params.get("image_path"))
+                           guidance_scale=params.get("cfg"), input_image=params.get("image_path"),
+                           last_image=params.get("last_image_path"))
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],

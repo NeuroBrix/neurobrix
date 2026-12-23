@@ -60,7 +60,8 @@ def _speech_flow(side, tmp_path, monkeypatch, positions, declared=AUX, held=tupl
         monkeypatch.setattr(module, "tts_llm_text_ids", lambda *a: [2, 3])
         flow._build_conditioning_via_graph = lambda *a, **k: np.full((1, 1, 2), -1, F32)
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
-    stages = [{"component": LM, "execution": "autoregressive", "auxiliary_weights": declared}]
+    stages = [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
+              {"component": LM, "execution": "autoregressive", "role": "speech_lm", "auxiliary_weights": declared}]
     flow.ctx = side.context(tmp_path, {LM: WIDE}, {"flow": {"type": "tts_llm", "stages": stages, "audio": {"stages": stages}}},
                             {LM: {}}, {"global.prompt": "hi", "global.seed": 0}, {**SAMPLED, "speech_start_token_id": START, "speech_stop_token_id": 8,
                                                       "guidance_scale": 0.0, **({} if positions is None else {"speech_start_positions": positions})})
@@ -133,13 +134,50 @@ def test_positions_that_are_not_positions_are_refused(positions):
 def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkeypatch, places):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D
-    from neurobrix.triton.flow import tts_llm
+    from neurobrix.core.flow import tts_llm
     graphs = {tts_llm.COND_ENCODER: {"tensors": {"out": {"shape": [1, 34, 8]}}, "output_tensor_ids": ["out"]},
               "t3": {"tensors": {"input::inputs_embeds": {"shape": [2, 9, 8]}}}}
     monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
     monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
-    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults: [5] * 7)
+    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults, _container: [5] * 7)
     monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, most, _shapes: (lm, first, most))
-    topo = {"flow": {"audio": {"stages": [{"component": "t3", "execution": "autoregressive"}]}}}
+    topo = {"flow": {"stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
+                                           {"component": "t3", "execution": "autoregressive", "role": "speech_lm"}]}}
     site = D._tts_llm_sites("speaker", topo, {"speech_start_positions": places}, {}, "hello", 50)
     assert site[:2] == ("t3", 34 + 7 + len(places))
+
+
+def _spoken(side, tmp_path, monkeypatch, drawn, most, **census):
+    """(the ids given to the speech leg, the rows of the decoder's context at each of its passes) of a decode that
+    draws `drawn`, bounded at `most`."""
+    flow = _speech_flow(side, tmp_path, monkeypatch, [0])
+    monkeypatch.setenv("NBX_KV_RECOMPUTE", "1")
+    module, resolved = __import__(type(flow).__module__, fromlist=["x"]), flow.ctx.variable_resolver.resolved
+    ids, rows, said = iter(drawn), [], []
+    monkeypatch.setattr(module, "draw_from_masked_logits", lambda *a, **k: next(ids))
+    for name, value in census.items():
+        monkeypatch.setattr(module._triton_census, name, value)
+    resolved["global.max_tokens"] = most
+
+    def execute(component, *_a):
+        rows.append(np.asarray(resolved["inputs_embeds"].numpy())[0, :, 0].tolist())
+        resolved[f"{component}.output_0"] = resolved["inputs_embeds"]
+    flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
+    flow._execute_component = execute
+    flow._speak = lambda generated, *_a: said.extend(generated)
+    flow.execute()
+    return said, rows
+
+
+@SIDES
+def test_a_decode_stops_where_it_is_asked_to(side, tmp_path, monkeypatch):
+    from neurobrix import decode_stop
+    monkeypatch.setattr(decode_stop, "requested", lambda made: made == 2)
+    said, rows = _spoken(Side(side, monkeypatch), tmp_path, monkeypatch, [3, 4, 5], 6)
+    assert said == [3, 4] and len(rows) == 2
+
+
+@pytest.mark.parametrize("pace, drawn, said, lengths", [(2, [3, 4], [3, 3, 3, 4, 4], [4, 7]), (50, [3], [3] * 5, [4]), (0, [3, 8], [3, 8], [4, 5])])
+def test_a_census_walk_repeats_the_token_up_to_the_next_size_class_or_the_bound(pace, drawn, said, lengths, tmp_path, monkeypatch):
+    made, rows = _spoken(Side("triton", monkeypatch), tmp_path, monkeypatch, drawn, 5, pace=lambda n: pace)
+    assert made == said and [len(r) for r in rows] == lengths

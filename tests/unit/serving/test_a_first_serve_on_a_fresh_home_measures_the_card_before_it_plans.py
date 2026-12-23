@@ -58,7 +58,7 @@ def fresh_home(tmp_path, monkeypatch):
     (container_dir / "components").mkdir(parents=True)
     import neurobrix.cli.utils as U
     import neurobrix.nbx as N
-    import neurobrix.processors as PR
+    import neurobrix.serving.engine as ENGINE
     monkeypatch.setattr(U, "find_model", lambda name: container_dir)
     monkeypatch.setattr(N.NBXContainer, "load", staticmethod(lambda p: NS(
         _cache_path=container_dir, cache_path=container_dir, has_preloaded_plan_metadata=False,
@@ -73,7 +73,7 @@ def fresh_home(tmp_path, monkeypatch):
             return planned[-1]
         monkeypatch.setattr(L, "load_profile", load_profile)
         monkeypatch.setattr(PRISM, "load_profile", load_profile)
-    monkeypatch.setattr(PR, "open_declared", lambda *a, **k: (_ for _ in ()).throw(_Stop()))
+    monkeypatch.setattr(ENGINE.InferenceEngine, "_served_input_config", lambda *a, **k: (_ for _ in ()).throw(_Stop()))
     return NS(hw=hw, read=read, planned=planned)
 
 

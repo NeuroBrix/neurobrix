@@ -97,6 +97,7 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         num_frames=overrides.get("num_frames"),
         fps=overrides.get("fps"),
         input_image=overrides.get("input_image"),
+        last_image=overrides.get("last_image"),
         audio=overrides.get("audio"),
         prompt=overrides.get("prompt"),
         max_tokens=overrides.get("max_tokens"),
@@ -245,7 +246,6 @@ def _run_shared_plan(
     overrides: Dict[str, Any],
     hardware: Optional[str] = None,
     hw_profile: Any = None,
-    open_processors: bool = True,
     total_weights_hint: Optional[int] = None,
     live: bool = False,
 ) -> Dict[str, Any]:
@@ -260,7 +260,7 @@ def _run_shared_plan(
         planned = plan_container(
             container_or_path, req_args, execution_mode,
             hw_profile=hw_profile,
-            validate_inputs=False, replan=live, open_processors=open_processors,
+            validate_inputs=False, replan=live,
             check_execution_door=False,
         )
     except FileNotFoundError as exc:
@@ -282,7 +282,6 @@ def _plan_materialized_in_scope(
     overrides: Dict[str, Any],
     hardware: Optional[str] = None,
     hw_profile: Any = None,
-    open_processors: bool = True,
     live: bool = False,
 ) -> Dict[str, Any]:
     """Materialize the plan inputs in a temporary container and plan it (`live`: `_run_shared_plan`). The
@@ -297,7 +296,6 @@ def _plan_materialized_in_scope(
             overrides=overrides,
             hardware=hardware,
             hw_profile=hw_profile,
-            open_processors=open_processors,
             total_weights_hint=plan_inputs.get("total_weight_bytes"),
             live=live,
         )
@@ -322,7 +320,6 @@ def plan_hub_slug(
         execution_mode=execution_mode,
         overrides=overrides or {},
         hw_profile=hw_profile,
-        open_processors=False,
     )
 
 
@@ -366,7 +363,8 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "prompt", "input_image", "audio", "no_resolution_binning", "ssd_stream_budget_mb",
+        "batch_size", "mode", "prompt", "input_image", "last_image", "audio", "no_resolution_binning",
+        "ssd_stream_budget_mb",
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 

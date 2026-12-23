@@ -141,6 +141,15 @@ def _diffusion_flow(branch, topology):
 
 
 @BRANCHES
+def test_a_next_token_diffusion_denoises_with_the_head_the_container_names(branch):
+    _, flow = _diffusion_flow(branch, decoding("next_token_diffusion", "lm"))
+    fed, noise = [], SimpleNamespace(shape=(2, 64))
+    flow.ctx.executors = {flow._parts.diffusion_head: SimpleNamespace(run=lambda inputs: fed.append(inputs) or {"eps": noise})}
+    assert flow._head_forward("noisy", "when", "what") is noise
+    assert fed == [{"noisy_images": "noisy", "timesteps": "when", "condition": "what"}]
+
+
+@BRANCHES
 def test_a_next_token_diffusion_runs_the_text_head_the_container_names(branch):
     _, flow = _diffusion_flow(branch, decoding("next_token_diffusion", "lm", head="lm_head"))
     assert flow._components()[:2] == ["lm", "lm_head"] and flow._logits_head()._component == "lm_head"
@@ -172,14 +181,13 @@ def test_a_next_token_diffusion_takes_its_rows_from_the_decoder_s_table(branch, 
 
 
 @BRANCHES
-def test_an_encoder_decoder_of_two_encoders_is_refused(branch, monkeypatch):
+def test_an_encoder_decoder_of_two_encoders_is_refused(branch):
     module = _module(branch, "core.flow.encoder_decoder", "flow.encoder_decoder")
-    door = _module(branch, "core.flow.audio_utils", "audio_frontend")
-    monkeypatch.setattr(door, "preprocess_audio_input" + ("" if branch == "pytorch" else "_np"), _nothing)
     stages = [{"component": name, "execution": "forward"} for name in ("encoder", "projector")]
     topology = decoding("encoder_decoder", "decoder", components=("encoder", "projector"), audio={"stages": stages})
     engine = object.__new__(module.EncoderDecoderEngine if branch == "pytorch" else module.TritonEncoderDecoderEngine)
-    engine.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults={}))
+    engine.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults={}),
+                                 variable_resolver=SimpleNamespace(resolved={}))
     with pytest.raises(RuntimeError, match=r"one 'forward' stage.*'encoder', 'projector'"):
         engine.execute()
 
@@ -234,3 +242,129 @@ def test_a_streamed_component_asks_the_container_once_what_its_flow_reads(branch
         strategy._ensure_flow_reads(name, executor)
     assert held == {"lm": {TABLE}, "lm_head": {TABLE}}, "a talker fed rows of other components' tables lends none"
     assert asked == [1]
+
+
+# ---- the prefix a request reuses, and the end of a request ----------------------------------------------------------
+
+GATES = [({}, 5), ({"gen_type": "autoregressive_image"}, 0), ({"batch": 2}, 0), ({"tier": False}, 0), ({"cache": None}, 0),
+         ({"cache": SimpleNamespace(paged=False)}, 0), ({"placed": False}, 0)]
+
+
+@BRANCHES
+@pytest.mark.parametrize("given,start", GATES, ids=["restored", "image", "two sequences", "no tier", "no cache", "not paged", "split"])
+def test_a_request_without_a_session_restores_its_prefix_when_nothing_forbids_it(branch, given, start):
+    asked = {"gen_type": "autoregressive_text", "batch": 1, "tier": True, "cache": SimpleNamespace(paged=True), "placed": True, **given}
+    _, handler = _handler(branch, decoding("autoregressive_generation", "lm"))
+    handler.ctx.kv_tier = SimpleNamespace(restore_into=lambda cache, ids, state: len(ids)) if asked["tier"] else None
+    handler._can_restore_prefix = handler._place_private_cache_for_restore = lambda *_a: asked["placed"]
+    session = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=asked["cache"]), recurrent_state=None, executor=None)
+    assert handler._restore_prefix(None, session, [1, 2, 3, 4, 5], asked["batch"], asked["gen_type"]) == start
+
+
+@pytest.mark.parametrize("cache,tier,prepared", [("paged", True, True), ("paged", False, False), ("static", True, False)])
+@pytest.mark.parametrize("held,start", [(4, 4), (3, 0)])
+def test_a_session_reuses_what_its_cache_holds_once_its_parked_continuation_is_back(cache, tier, prepared, held, start):
+    """The PyTorch session: the tier brings a parked continuation back into a cache that can take pages, then the
+    prefix is what the session matches, none when the recurrent state stands elsewhere."""
+    _, handler = _handler("pytorch", decoding("autoregressive_generation", "lm"))
+    asked, state = [], SimpleNamespace(seq_len=held)
+    handler.ctx.kv_tier = SimpleNamespace(prepare=lambda *given: asked.append(given)) if tier else None
+    kv = SimpleNamespace(cache=SimpleNamespace(**({"tier_resume": None} if cache == "paged" else {})),
+                         match=lambda ids: len(ids) - 1)
+    session = SimpleNamespace(kv_wrapper=None, recurrent_state=state)
+    assert handler._restore_prefix(kv, session, [1, 2, 3, 4, 5], 1, "autoregressive_text") == start
+    assert asked == ([(kv, kv.cache, [1, 2, 3, 4, 5], state)] if prepared else [])
+
+
+@BRANCHES
+@pytest.mark.parametrize("persistent", [False, True])
+def test_the_end_of_a_request_unloads_the_decoder_unless_the_next_one_needs_it(branch, persistent):
+    module, handler = _handler(branch, decoding("autoregressive_generation", "lm", head="lm_head"), kv_tier=None)
+    handler.ctx.persistent_mode, unloaded = persistent, []
+    handler._unload_component_weights = unloaded.append
+    handler._decode_audio_tokens = handler._unload_non_lm_weights = _nothing
+    handler._resolved_with_the_prefilled_ids = lambda ids: {}
+    session = SimpleNamespace(kv_wrapper=None, cleanup=_nothing, get_cache_len=lambda: 0)
+    made = SimpleNamespace(process_output=_nothing, get_generated_tokens=lambda: [7])
+    ids = SimpleNamespace(shape=(1, 3))
+    handler._finalize_execute({"type": "autoregressive_text"}, session, made, made, ids, [1, 2, 3], None, 0)
+    assert unloaded == ([] if persistent else ["lm"])
+
+
+def test_an_image_decode_gives_the_decoder_s_memory_back_before_its_pictures_are_made():
+    module, handler = _handler("triton", decoding("autoregressive_generation", "lm"), kv_tier=None)
+    handler.ctx.persistent_mode, seen = True, []
+    handler._unload_component_weights = lambda name: seen.append(("unload", name))
+    handler._decode_audio_tokens, handler._resolved_with_the_prefilled_ids = _nothing, lambda ids: {}
+    strategy = object.__new__(module.TritonImageStrategy)
+    strategy.process_output = lambda *_a: seen.append("pictures")
+    session = SimpleNamespace(kv_wrapper=None, cleanup=lambda **_k: seen.append("cleanup"), get_cache_len=lambda: 0)
+    handler._finalize_execute({"type": "autoregressive_image"}, session, strategy, SimpleNamespace(get_generated_tokens=list),
+                              SimpleNamespace(shape=(1, 3)), [1], None, 0)
+    assert seen == ["cleanup", ("unload", "lm"), "pictures"]
+
+
+@BRANCHES
+def test_a_text_decode_reads_its_logits_through_the_head_the_container_names(branch):
+    import numpy as np
+    _, handler = _handler(branch, decoding("autoregressive_generation", "lm", head="lm_head"))
+    strategy = handler._create_strategy({"type": "autoregressive_text"}, None)
+    asked = []
+    strategy._logits_of = lambda hidden: asked.append(hidden.tolist()) or "logits"
+    rows = np.arange(6).reshape(1, 3, 2)
+    assert strategy.get_logits(rows, 0) == "logits"
+    assert asked == [[[[4, 5]]] if branch == "triton" else rows.tolist()]      # the compiled loop hands the last row over
+    if branch == "triton":                                  # the scoring entry: every position
+        assert strategy.get_logits_all(rows) == "logits" and asked[1:] == [rows.tolist()]
+
+
+@BRANCHES
+def test_a_generation_of_no_known_type_is_refused(branch):
+    _, handler = _handler(branch, decoding("autoregressive_generation", "lm"))
+    with pytest.raises(RuntimeError, match="'smell'"):
+        handler._create_strategy({"type": "smell"}, None)
+
+
+@BRANCHES
+def test_an_encoder_decoder_gives_its_memory_back_on_its_card(branch, monkeypatch):
+    module, given = _module(branch, "core.flow.encoder_decoder", "flow.encoder_decoder"), []
+    monkeypatch.setattr(module, "release_flow_memory", given.append)
+    engine = object.__new__(module.EncoderDecoderEngine if branch == "pytorch" else module.TritonEncoderDecoderEngine)
+    engine.ctx = SimpleNamespace(primary_device="cuda:3")
+    engine._release()
+    assert given == ["cuda:3"]
+
+
+# ---- what a request holds together, and never loads ------------------------------------------------------------------
+
+def test_a_served_recording_holds_its_head_beside_the_sound_s_stages_when_it_has_one():
+    from neurobrix.core.flow.base import resident_together
+    stages = [{"component": "ears", "execution": "forward"}, {"component": "lm", "execution": "autoregressive"}]
+    for head, served, first in (("lm_head", True, {"ears", "lm_head"}), ("lm_head", False, {"ears"}), (None, True, {"ears"})):
+        held = decoding("audio_llm", "lm", head=head, audio={"stages": stages})
+        assert resident_together(held, "triton", served=served) == [first, {"lm", head} - {None}]
+
+
+def test_a_text_answer_keeps_what_its_eyes_share_with_the_image_generation():
+    from neurobrix.core.flow.base import unloaded_by_request
+    generation = {"type": "autoregressive_image", "head_component": "gen_head", "embed_component": "gen_embed",
+                  "aligner_component": "shared", "decoder_component": "vq"}
+    topology = decoding("autoregressive_generation", "lm", generation=generation,
+                        vlm={"vision_component": "eyes", "vision_projection_component": "shared", "head_component": "lm_head"})
+    never = unloaded_by_request(topology, "text", inputs=frozenset({"image"}))
+    assert {"gen_head", "gen_embed", "vq"} <= never and "shared" not in never
+
+
+def test_a_generation_whose_decoder_gives_its_logits_runs_the_decoder_alone_at_each_token():
+    from neurobrix.core.runtime import request_runs
+    flow = decoding("autoregressive_generation", "lm", generation={"type": "autoregressive_text"})["flow"]
+    assert request_runs.repeated_components(flow) == ("token", ("lm",))
+
+
+@pytest.mark.parametrize("stands,moved", [(("cpu", 0), True), (("cuda", 1), True), (("cuda", 0), False)])
+def test_a_tensor_is_brought_to_the_card_of_the_component_that_reads_it(stands, moved, monkeypatch):
+    """The host's memory carries number 0 like the first card: it is no card."""
+    from neurobrix.triton.flow import logits_head
+    monkeypatch.setattr(logits_head, "transfer_tensor", lambda tensor, place: ("moved", place))
+    tensor = SimpleNamespace(device=SimpleNamespace(kind=stands[0], index=stands[1]))
+    assert logits_head.beside(SimpleNamespace(device="cuda:0"), tensor) == (("moved", 0) if moved else tensor)

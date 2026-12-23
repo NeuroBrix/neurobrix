@@ -6,8 +6,6 @@ All command modules import from here - single source of truth for paths.
 
 from pathlib import Path
 
-from neurobrix import __version__
-
 # Package root for accessing bundled config (hardware/, vendors/)
 PACKAGE_ROOT = Path(__file__).parent.parent
 
@@ -151,21 +149,6 @@ def find_model(model_name: str) -> Path:
         )
 
     raise FileNotFoundError(error_msg)
-
-
-#: request flags the command line accepts and no flow reads yet, each with what it would have done: accepted in
-#: silence, the model ran as if the flag were absent (2026-11-10: `--reference-audio` with a voice to clone gave the
-#: bytes of the run without it). A flag leaves this table the day a flow reads it.
-UNREAD_FLAGS = {
-    "reference_image": ("--reference-image", "conditioning on a style reference image is not wired in this version"),
-}
-
-
-def refuse_unread_flags(args) -> None:
-    """A flag no flow reads is refused by name before anything loads, never accepted and ignored (ZERO FALLBACK)."""
-    for field, (flag, why) in UNREAD_FLAGS.items():
-        if getattr(args, field, None):
-            raise SystemExit(f"ZERO FALLBACK: {flag} is given and nothing reads it: {why}. Remove the flag.")
 
 
 def format_size(size_bytes: int) -> str:

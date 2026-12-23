@@ -6,37 +6,28 @@ NO transformers image processors, NO torchvision - the engine boundary
 (torch.Tensor for compiled, NBXTensor for triton) is applied by the caller.
 
 PIL usage note (R34): PIL decodes the file (boundary I/O) AND performs the
-resize/crop resampling, because the creators of the two types below resize
+resize/crop resampling, because the creators of the type below resize
 with PIL. All arithmetic beyond resampling (scale, normalize, transpose,
 pad) is numpy.
 
-Preprocessing types implemented here:
+Preprocessing type implemented here:
   i2v_vae_condition - the video I2V conditioning contract (vendor
       VideoProcessor.preprocess semantics): fitted to the run
       height/width the caller resolved, as the container declares
-      (`condition_image_fit`: crop none|center, then resample
+      (`condition_image_fit`: crop none|center|fill_center, then resample
       lanczos|bicubic in PIL or an antialiased linear in numpy),
       normalize to [-1, 1], single conditioning frame
       [1, 3, 1, H, W]; optionally zero-padded to [1, 3, T, H, W] for
       temporal-VAE denoisers (Wan-I2V class).
-  clip_centercrop - the CLIP preprocessor contract, data-driven from the
-      embedded preprocessor_config.json (resize shortest side, center
-      crop, scale to [0, 1], normalize by mean/std) → [1, 3, cs, cs].
-The image or the video a model answers about is prepared in `visual.py`.
+The image or the video a model answers about, and the view an image encoder reads, are prepared in `visual.py`.
 """
 
 from typing import Optional
 
 import numpy as np
 
-from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.video_frames import decode_frames, frame_count
-
-# CLIP defaults - used ONLY when the embedded preprocessor_config.json
-# omits the keys (mirrors the config's own documented defaults).
-_CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
-_CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 
 
 def _center_crop_box(h: int, w: int, th: int, tw: int):
@@ -66,7 +57,7 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
 
 #: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
 #: upright, the crop and the resample always, the two linear options with the linear resample only
-_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
@@ -91,17 +82,34 @@ def _check_fit(fit) -> None:
     if stray:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.{stray} are options of the linear resample, not of "
                            f"{fit['resample']!r} (a PIL filter)")
-    if fit["crop"] != "none" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
+    if fit["crop"] == "fill_center" and linear:
+        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
+                           f"({sorted(_PIL_FILTERS)}): no vendor this engine reproduces fills by the linear resample")
+    if fit["crop"] == "center" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
         raise RuntimeError("ZERO FALLBACK: condition_image_fit resamples before its centre crop (the key order is "
                            "the order of operations): no vendor this engine reproduces does; it crops, then resamples")
+
+
+def _filled(img, h: int, w: int, pil_filter: str):
+    """The image resampled until it fills h x w, then cut at its centre (hpcaitech/Open-Sora@7ad6a96a
+    `opensora/datasets/utils.py:275-291`; `round` is Python's, a half going to the even number)."""
+    from PIL import Image
+    rh, rw = h / img.height, w / img.width
+    high, wide = (h, round(img.width * rh)) if rh > rw else (round(img.height * rw), w)
+    img = img.resize((wide, high), getattr(Image, pil_filter))
+    top, left = round((high - h) / 2.0), round((wide - w) / 2.0)
+    return img.crop((left, top, left + w, top + h))
 
 
 def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
     """The conditioning image fitted as the vendor's own preprocessing declares (`fit`, the container's
     `condition_image_fit`), in its order: a centre crop to the target's aspect first when declared (Allegro-TI2V),
     then the declared resample to h x w - PIL's LANCZOS / BICUBIC (VaeImageProcessor's resize, CogVideoX / Wan), or
-    the antialiased linear in numpy (Allegro's `F.interpolate`). HWC float32 in [-1, 1]."""
+    the antialiased linear in numpy (Allegro's `F.interpolate`). `fill_center` resamples first, until the image fills
+    h x w, then cuts its centre (Open-Sora). HWC float32 in [-1, 1]."""
     _check_fit(fit)
+    if fit["crop"] == "fill_center":
+        img = _filled(img, h, w, _PIL_FILTERS[fit["resample"]])
     if fit["crop"] == "center":
         i, j, nh, nw = _center_crop_box(img.height, img.width, h, w)
         img = img.crop((j, i, j + nw, i + nh))
@@ -130,7 +138,7 @@ def i2v_vae_condition_np(
     contract, data-driven via the caller's registry flag). The image is
     fitted to the caller's height x width (the run's size, which the
     caller resolved: never the image's own) as the container declares
-    (`fit`, the vae_encoder's `condition_image_fit`: crop none|center,
+    (`fit`, the vae_encoder's `condition_image_fit`: crop none|center|fill_center,
     resample lanczos|bicubic|linear, in the vendor's order)."""
     if not height or not width:
         raise RuntimeError(f"ZERO FALLBACK: i2v_vae_condition needs the run's height and width (given {height!r} x "
@@ -147,50 +155,6 @@ def i2v_vae_condition_np(
         out[:, :, 0] = clip[:, :, 0]
         return out
     return np.ascontiguousarray(clip)
-
-
-def _clip_sizes(pc: dict):
-    """(resize side, crop side) of the CLIP view `clip_centercrop_np` produces."""
-    def _dim(d, k, default):
-        v = d.get(k)
-        if isinstance(v, dict):
-            return int(v.get("height", v.get("shortest_edge", default)))
-        return int(v) if v is not None else default
-
-    rs = _dim(pc, "size", 224)
-    return rs, _dim(pc, "crop_size", rs)
-
-
-def clip_view_shape(preprocessor_config: dict) -> tuple:
-    """The shape of the CLIP view `clip_centercrop_np` produces, [1, 3, cs, cs] - the plan binds the
-    image encoder's input to it (`pytorch/prism/flow_bindings.FlowBindings.pixel_view`)."""
-    cs = _clip_sizes(preprocessor_config)[1]
-    return (1, 3, cs, cs)
-
-
-def clip_centercrop_np(image_path: str, preprocessor_config: dict) -> np.ndarray:
-    """CLIP-preprocessed view [1,3,cs,cs] float32, data-driven from the
-    embedded modules/image_processor/preprocessor_config.json."""
-    from PIL import Image
-    pc = preprocessor_config
-    rs, cs = _clip_sizes(pc)
-    mean = np.asarray(pc.get("image_mean", list(_CLIP_MEAN)), dtype=np.float32)
-    std = np.asarray(pc.get("image_std", list(_CLIP_STD)), dtype=np.float32)
-
-    img = read_photo(image_path, read_fact(pc, "exif_transpose", where="modules/processor/preprocessor_config.json",
-                                           kind=bool))
-    if pc.get("do_resize", True):
-        scale = rs / min(img.width, img.height)
-        img = img.resize(
-            (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
-            Image.BICUBIC)
-    left = (img.width - cs) // 2
-    top = (img.height - cs) // 2
-    img = img.crop((left, top, left + cs, top + cs))
-    a = np.asarray(img, dtype=np.float32) / 255.0
-    if pc.get("do_normalize", True):
-        a = (a - mean) / std
-    return np.ascontiguousarray(a.transpose(2, 0, 1))[np.newaxis]  # 1,3,cs,cs
 
 
 #: The clips the VACE control encoder encodes in one pass, stacked on its batch axis in this order

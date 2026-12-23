@@ -14,9 +14,16 @@ inputs:
   required: ["--prompt"]
   optional:
     - flag: "--reference-audio"
+    - flag: "--reference-text"    # the words that recording says
     - flag: "--speaker"
+    - flag: "--language"
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
+    - flag: "--top-k"
+    - flag: "--top-p"
+    - flag: "--repetition-penalty"
+    - flag: "--max-tokens"
+    - flag: "--cfg"
 
 modes:
   supported: ["audio"]

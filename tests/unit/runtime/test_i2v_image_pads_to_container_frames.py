@@ -53,26 +53,24 @@ def _t_extent(clip):
 
 
 def test_padding_to_a_frame_count_produces_that_many_frames():
-    from neurobrix.core.module.vision.input_processor import ImageInputProcessor
+    from neurobrix.core.module.vision.image_dsp import i2v_vae_condition_np
 
     if not ASSET.exists():
         pytest.skip(f"test asset missing: {ASSET}")
-    clip = ImageInputProcessor.process("i2v_vae_condition", str(ASSET),
-                                       height=64, width=64,
-                                       pad_to_num_frames=88, fit=STRETCH)
+    clip = i2v_vae_condition_np(str(ASSET), height=64, width=64,
+                                pad_to_num_frames=88, fit=STRETCH)
     assert _t_extent(clip) == 88
 
 
 def test_padding_to_zero_leaves_a_single_frame():
     """The current default when no --frames is given - one frame, which a
     temporal VAE with a compression ratio of 4 refuses."""
-    from neurobrix.core.module.vision.input_processor import ImageInputProcessor
+    from neurobrix.core.module.vision.image_dsp import i2v_vae_condition_np
 
     if not ASSET.exists():
         pytest.skip(f"test asset missing: {ASSET}")
-    clip = ImageInputProcessor.process("i2v_vae_condition", str(ASSET),
-                                       height=64, width=64,
-                                       pad_to_num_frames=0, fit=STRETCH)
+    clip = i2v_vae_condition_np(str(ASSET), height=64, width=64,
+                                pad_to_num_frames=0, fit=STRETCH)
     assert _t_extent(clip) == 1
 
 

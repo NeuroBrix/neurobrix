@@ -128,6 +128,15 @@ _CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalt
 SAMPLER_IMPLEMENTS = SAMPLING_KEYS
 
 
+#: What the decode of each flow (topology.json `flow.type`) samples with; a flow that is not here draws no token by them.
+FLOW_SAMPLING = {
+    "autoregressive_generation": SAMPLING_KEYS, "vlm": SAMPLING_KEYS, "audio_llm": SAMPLING_KEYS,
+    "encoder_decoder": ("temperature", "repetition_penalty"),
+    "tts_llm": ("temperature", "top_p", "min_p", "repetition_penalty"),
+    "dual_ar": ("temperature", "top_p", "repetition_penalty"),
+}
+
+
 def resolve_sampling(resolver, container_defaults, site: str) -> dict:
     """The sampling one decode runs with, resolved ONE way for every text, vlm and audio_llm decode of both branches.
 

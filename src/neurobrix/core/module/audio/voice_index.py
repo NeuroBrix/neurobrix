@@ -5,13 +5,12 @@ A container built for multi-voice speech keeps every voice in ONE safetensors fi
 
     {"format": "nbx-module-tensors", "version": "1", "module": "voices", "file": "voices.safetensors",
      "default": <a voice id>, "entries": [{"id", "key", "source", "shape", "dtype", "language", "lang_code",
-                                          "espeak", "gender", "lexicon"}, ...]}
+                                          "espeak", "gender"}, ...]}
 
-Each entry names the tensor that holds the voice (`key`) and the pronunciation lexicon of the language it speaks
-(`lexicon`, a path inside the container; null where the container holds no lexicon for that language). This module
-reads the index and answers by name; it reads no tensor (each branch reads the voice's bytes with its own reader) and
-names no voice: every name comes from the index. A container without an index ships its voices one file each
-(`modules/voices/<voice>.pt`, the older layout), answered by `index_of` returning None.
+Each entry names the tensor that holds the voice (`key`) and the language it speaks (`lang_code`, a letter of the
+container's text front end). This module reads the index and answers by name; it reads no tensor (each branch reads the
+voice's bytes with its own reader) and names no voice: every name comes from the index. A container without an index
+holds no voice, answered by `index_of` returning None.
 
 Standard library only: it is imported by both branches and by the serving layer.
 """
@@ -28,24 +27,23 @@ __all__ = ["INDEX_FILE", "VoiceEntry", "VoiceIndex", "index_of"]
 INDEX_FILE = Path("modules") / "voices" / "index.json"
 
 _FORMAT, _MODULE, _VERSION = "nbx-module-tensors", "voices", "1"
-_ENTRY_KEYS = ("id", "key", "shape", "dtype", "espeak", "lexicon")
-#: the voice layouts both branches' loaders bind (pytorch/core/audio_frontend._bind_styles,
-#: triton/audio_frontend._load_voicepack_np): one style row [W], one row per phoneme count [N, W], or one [1, W]
-#: row per phoneme count [N, 1, W]
-_RANKS = (1, 2, 3)
+_ENTRY_KEYS = ("id", "key", "shape", "dtype", "espeak", "language", "lang_code")
+#: the voice layouts the speaking flow binds (`core/flow/spoken_text`): one style row per phoneme count, [N, W] or
+#: [N, 1, W]
+_RANKS = (2, 3)
 
 
 @dataclass(frozen=True)
 class VoiceEntry:
-    """One voice of the index: the tensor that holds it, its stored dtype and shape, the espeak language it speaks and
-    the lexicon of that language (a path inside the container, or None where the container holds none)."""
+    """One voice of the index: the tensor that holds it, its stored dtype and shape, and the language it speaks: the
+    letter the container's text front end reads it by, the name eSpeak gives it and the one a person reads."""
     id: str
     key: str
     shape: Tuple[int, ...]
     dtype: str
     espeak: str
-    lexicon: Optional[str]
-    language: Optional[str] = None
+    language: str
+    lang_code: str
     gender: Optional[str] = None
 
 
@@ -69,16 +67,6 @@ class VoiceIndex:
                                f"{', '.join(self.names)}. Substituting another voice would answer a different question.")
         return self.entries[voice]
 
-    def lexicon_of(self, voice: str) -> Path:
-        """The pronunciation lexicon of the language `voice` speaks, refused by name where the container holds none
-        (text read by another language's rules is fluent speech that says other words)."""
-        e = self.entry(voice)
-        if not e.lexicon:
-            raise RuntimeError(f"ZERO FALLBACK: voice '{voice}' speaks {e.language or e.espeak} ({e.espeak}) and this "
-                               f"container holds no pronunciation lexicon for that language (its voice index names "
-                               f"none). Ask for a voice whose language it holds one for.")
-        return _inside(self.root, e.lexicon, f"names the lexicon of voice {voice!r} as")
-
     def stored(self, voice: str, read) -> Tuple[memoryview, str, Tuple[int, ...]]:
         """`voice`'s stored bytes, dtype and shape, read by the branch's one-read safetensors reader `read(path, keys)`
         (the voice's own bytes only); a stored shape or dtype other than the entry's is refused by name (the index and
@@ -86,7 +74,7 @@ class VoiceIndex:
         e = self.entry(voice)
         if len(e.shape) not in _RANKS or (len(e.shape) == 3 and e.shape[1] != 1):
             raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {list(e.shape)}, a layout no loader binds "
-                                                  f"(a style row [W], [N, W] or [N, 1, W])")
+                                                  f"([N, W] or [N, 1, W])")
         c = read(self.file, [e.key])[e.key]
         if tuple(c.shape) != e.shape or str(c.dtype) != e.dtype:
             raise _refuse(self.root / INDEX_FILE, f"says voice {voice!r} is {e.dtype} {list(e.shape)} and "
@@ -108,10 +96,10 @@ def _inside(root: Path, named: str, what: str) -> Path:
 
 
 def index_of(nbx_path) -> Optional[VoiceIndex]:
-    """The voice index of the container at `nbx_path`, or None when it ships none (the one-file-per-voice layout). An
+    """The voice index of the container at `nbx_path`, or None when it holds none. An
     index that is not a readable file, of another format, module or version, an entry missing a field or with a
-    dimension that is not an integer, a voice listed twice, a default that is not one of its voices, a file or lexicon
-    outside the container, or a voices file or lexicon the container does not hold, is refused by name."""
+    dimension that is not an integer, a voice listed twice, a default that is not one of its voices, a file
+    outside the container or one it does not hold, is refused by name."""
     root = Path(nbx_path)
     path = root / INDEX_FILE
     if not path.exists() and not path.is_symlink():
@@ -135,17 +123,13 @@ def index_of(nbx_path) -> Optional[VoiceIndex]:
         if not all(type(d) is int for d in raw["shape"]):
             raise _refuse(path, f"says voice {raw['id']!r} is {raw['shape']!r}: every dimension must be an integer")
         entries[raw["id"]] = VoiceEntry(id=raw["id"], key=raw["key"], shape=tuple(raw["shape"]),
-                                        dtype=raw["dtype"], espeak=raw["espeak"], lexicon=raw["lexicon"] or None,
-                                        language=raw.get("language"), gender=raw.get("gender"))
+                                        dtype=raw["dtype"], espeak=raw["espeak"],
+                                        language=raw["language"], lang_code=raw["lang_code"], gender=raw.get("gender"))
     if not entries:
         raise _refuse(path, "lists no voice")
     default = data.get("default") or None
     if default is not None and default not in entries:
         raise _refuse(path, f"declares default {default!r}, which it does not list")
-    for e in entries.values():
-        if e.lexicon and not _inside(root, e.lexicon, f"names the lexicon of voice {e.id!r} as").is_file():
-            raise _refuse(path, f"names the lexicon of voice {e.id!r} as {e.lexicon}, which the container does "
-                                f"not hold")
     file = _inside(root, str(INDEX_FILE.parent / data["file"]), "names the voices file")
     if not file.is_file():
         raise _refuse(path, f"names the voices file {data['file']!r}, which the container does not hold ({file})")

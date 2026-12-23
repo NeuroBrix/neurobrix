@@ -27,11 +27,8 @@ class _Executor:
 def _handler(executor, with_plan=True, max_cache_len=448):
     from neurobrix import branch_door
     ED = branch_door.module("flow.encoder_decoder" if branch_door.side() == "triton" else "core.flow.encoder_decoder")    # the copy of the side the `branch_side` fixture chose
-    h = ED.EncoderDecoderHandler.__new__(ED.EncoderDecoderHandler) \
-        if hasattr(ED, "EncoderDecoderHandler") else None
-    if h is None:
-        cls = next(c for c in vars(ED).values() if isinstance(c, type) and (hasattr(c, "_decoder_kv_wrapper") or hasattr(c, "_decoder_kv_interceptor")))
-        h = cls.__new__(cls)
+    cls = getattr(ED, "TritonEncoderDecoderEngine" if branch_door.side() == "triton" else "EncoderDecoderEngine")
+    h = cls.__new__(cls)
     # The flow takes the decoder's cache from the PLAN and checks it against the graph (lm_facts.
     # decoder_cache_from_plan, 2026-09-29: Prism prices the cache of every decoding flow): the
     # stand-in context carries the plan Prism would hand it, its geometry read by the flow's own reader.
@@ -50,7 +47,7 @@ def _handler(executor, with_plan=True, max_cache_len=448):
 
 
 def _kv(h, *a, **kw):
-    return (getattr(h, "_decoder_kv_wrapper", None) or getattr(h, "_decoder_kv_interceptor"))(*a, **kw)
+    return h._open_cache(*a, *kw.values())
 
 
 def test_kv_is_registered_on_self_attentions_and_arange_only(monkeypatch):
@@ -102,9 +99,9 @@ def test_a_plan_without_the_decoders_cache_is_refused_by_name(monkeypatch):
     import pytest
     monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
     with pytest.raises(RuntimeError, match="the plan carries no KV cache for the decoder 'dec'"):
-        (getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), with_plan=False), "_decoder_kv_interceptor"))("dec", max_tokens=64)
+        _kv(_handler(_Executor(), with_plan=False), "dec", max_tokens=64)
     with pytest.raises(RuntimeError, match="holds 8 positions"):
-        (getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_wrapper", None) or getattr(_handler(_Executor(), max_cache_len=8), "_decoder_kv_interceptor"))("dec", max_tokens=64)
+        _kv(_handler(_Executor(), max_cache_len=8), "dec", max_tokens=64)
 
 
 def _second_open_is_refused(monkeypatch):

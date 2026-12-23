@@ -191,7 +191,7 @@ def tensor_extents(tensor: str, meta: dict, symbols: dict) -> list:
     extents = []
     for axis, (node, was) in enumerate(zip(dims, built)):
         recorded = node.get("trace", node.get("trace_value")) if isinstance(node, dict) else node
-        if isinstance(node, (dict, int)) and recorded != was:
+        if recorded != was:
             refuse(axis, f"is declared {_show(node)}, which is not the {was!r} it was built with")
 
         def symbol(sid, _node, axis=axis):

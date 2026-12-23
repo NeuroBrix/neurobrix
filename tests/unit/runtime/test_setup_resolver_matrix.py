@@ -288,6 +288,25 @@ def test_m3_setup_uses_isolated_python_and_clean_pip_env(monkeypatch):
     assert "PIP_EXTRA_INDEX_URL" not in env
 
 
+def test_setup_installs_the_sound_library_of_the_branch_after_its_torch(monkeypatch):
+    """torchaudio comes from PyPI, where its wheel serves every torch: the torch index holds none for each build."""
+    from types import SimpleNamespace
+    from neurobrix.cli.commands import setup as setup_cmd
+    from neurobrix.pytorch.torch_version import TORCHAUDIO_REQUIREMENT
+    probe = HardwareProbe(os_name="linux", machine="x86_64", python_version="3.12",
+                          devices=(DetectedDevice(vendor="nvidia", name="V100", arch="sm_70", driver_version="535.104",
+                                                  memory_mb=32768),))
+    ran = []
+    monkeypatch.setattr(setup_cmd.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(setup_cmd, "detect_hardware_fast", lambda force=False: probe)
+    monkeypatch.setattr(setup_cmd.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(setup_cmd, "_verify_with_vc_runtime", lambda *a: None)
+    assert setup_cmd.cmd_setup(SimpleNamespace(branch="pytorch", yes=True)) == 0
+    assert [c[-3] for c in ran] == ["torch==2.14.0+cu126", TORCHAUDIO_REQUIREMENT]
+    assert ran[1][-2:] == ["--index-url", "https://pypi.org/simple"]
+    assert setup_cmd._build_pypi_cmd(_metal_plan()) == []
+
+
 def test_m5_runtime_matrix_has_no_internal_referee_wording():
     """M5: runtime_matrix.yml must not leak internal lab wording like our referee machine."""
     text = MATRIX_PATH.read_text(encoding="utf-8").lower()
@@ -325,3 +344,8 @@ def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeyp
     p2 = sr.detect_hardware_fast(force=False)
     assert p2.devices[0].driver_version == "585.0"
     assert calls["n"] == 2
+
+
+def _metal_plan():
+    return SetupPlan(default_branch="triton", target_branch="triton", action="install_triton_metal",
+                     hardware_summary="M4", summary_line="M4")

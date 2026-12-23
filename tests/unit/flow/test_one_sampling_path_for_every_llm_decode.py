@@ -5,7 +5,7 @@ a refusal by name (red line 23: no family file) - and drawn by the branch's one 
 What this test would do if the code were wrong:
   - a flow that reads its sampling by hand (the vlm and audio_llm decodes read `global.temperature` themselves, audio_llm
     took the container's temperature whatever the request said, the Triton text table dropped --repetition-penalty) or
-    draws with its own helper (`audio_utils.sample_token`, `_sample_token_nbx`, neither knowing top-k): RED by file;
+    draws with its own helper (`audio_utils.sample_token`, not knowing top-k): RED by file;
   - a request's value that loses to the container, or a missing (or null) container value given a literal or a family
     file's instead of a refusal: RED;
   - the warm daemon path dropping --top-k, --top-p or --max-tokens, or the daemon refusing them: RED.
@@ -22,7 +22,7 @@ import pytest
 SRC = pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 DECODE_FLOWS = ["core/flow/autoregressive.py", "pytorch/core/flow/vlm.py", "pytorch/core/flow/audio_llm.py",
                 "triton/flow/autoregressive.py", "triton/flow/vlm.py", "triton/flow/audio_llm.py"]
-OWN_SAMPLERS = {"sample_token", "_sample_token_nbx"}
+OWN_SAMPLERS = {"sample_token"}
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
 
 

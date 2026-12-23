@@ -24,7 +24,7 @@ from tests.unit.child_env import child_env
 REPO = Path(__file__).resolve().parents[3]
 
 #: triton made absent on a GPU host (the triton-cpu gate answers for a CPU-only profile, not this one); the model
-#: lookup, the container load and the daemon replaced by sentinels: the refusal must come before them
+#: lookup, its request's settling, the container load and the daemon replaced by sentinels: the refusal must come before them
 _DRIVER = r"""
 import sys
 sys.modules["triton"] = None
@@ -43,6 +43,7 @@ cmd = sys.argv[1]
 if cmd == "run":
     from neurobrix.cli.commands import run as R
     R.find_model = lambda name: "/nonexistent/" + name
+    R._settle_before_any_work = lambda args: None
     args = create_parser().parse_args(["run", "--model", "M", "--prompt", "p", *sys.argv[2:]])
     call = lambda: R.cmd_run(args)
 else:

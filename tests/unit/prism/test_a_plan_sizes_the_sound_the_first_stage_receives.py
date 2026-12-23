@@ -2,7 +2,6 @@
 the input the container connects it to, and nothing for any other component or request."""
 import importlib
 import importlib.util
-from types import SimpleNamespace
 
 import pytest
 
@@ -13,18 +12,19 @@ def _bindings(branch, tmp_path, monkeypatch, **over):
     if branch == "pytorch" and importlib.util.find_spec("torch") is None:
         pytest.skip("torch is not installed: the PyTorch branch's Prism is not importable on this host")
     B = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings")
-    rule = next(c.__dict__["sound_inputs"] for c in vars(B).values() if isinstance(c, type) and "sound_inputs" in c.__dict__)
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda folder: {"type": "whisper_mel", "folder": folder})
     monkeypatch.setattr(mel_dsp, "features_extent", lambda front, clip, dims: (1, 80, 3000))
-    me = SimpleNamespace(**{**dict(
+    given = {**dict(
         flow={"audio": {"input": {"modality": "audio", "variable": "global.sound"},
                         "stages": [{"component": "ear"}, {"component": "mouth"}]}},
-        sound_path=tmp_path / "a.wav", cache_path=tmp_path, _sound=None, graph=lambda comp: {"tensors": {}, "ops": {}},
-        topology={"connections": [{"from": "global.sound", "to": "ear.features"},
+        sound_path=tmp_path / "a.wav", cache_path=tmp_path,
+        connections=[{"from": "global.sound", "to": "ear.features"},
                                   {"from": "global.sound", "to": "mouth.voice"},
-                                  {"from": "global.tokens", "to": "ear.tokens"}]}), **over})
+                                  {"from": "global.tokens", "to": "ear.tokens"}]), **over}
+    monkeypatch.setattr(B.FlowBindings, "graph", lambda self, comp: {"tensors": {}, "ops": {}})
     monkeypatch.setattr("neurobrix.core.runtime.input_extents.first_input_dims", lambda graph: (1, 80, 3000))
-    return lambda comp: rule(me, comp)
+    return B.FlowBindings({"flow": given["flow"], "connections": given["connections"]}, given["cache_path"],
+                          sound_path=given["sound_path"]).sound_inputs
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])

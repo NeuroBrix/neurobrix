@@ -38,9 +38,7 @@ Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_an_op_is_budgeted_aga
 """
 from __future__ import annotations
 
-import json
 
-import pytest
 
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
 from tests.unit.prism._graph import as_graph
@@ -86,19 +84,17 @@ def _graph():
     })
 
 
-def _profiler(tmp_path):
-    p = tmp_path / "graph.json"
-    p.write_text(json.dumps(_graph()))
-    return ActivationProfiler.from_path(p)
+def _profiler():
+    return ActivationProfiler(_graph())
 
 
 def _uids(profile):
     return {entry[0] for entry in (profile.overflow_ops or [])}
 
 
-def test_the_live_set_at_each_op_is_recorded(tmp_path):
+def test_the_live_set_at_each_op_is_recorded():
     """The number has to exist before anything can be budgeted against it."""
-    ap = _profiler(tmp_path).estimate_peak_memory(
+    ap = _profiler().estimate_peak_memory(
         dtype_bytes=2, vram_per_gpu_bytes=CARD, mode="compiled", safety=SAFETY)
     assert ap.live_before_op is not None
     assert ap.live_before_op["aten.mul::0"] == 0          # nothing yet
@@ -106,9 +102,9 @@ def test_the_live_set_at_each_op_is_recorded(tmp_path):
     assert ap.live_before_op["aten.add::2"] == 14336 * MB  # A and B both
 
 
-def test_a_live_neighbour_puts_an_op_over_the_line(tmp_path):
+def test_a_live_neighbour_puts_an_op_over_the_line():
     """mul::1 costs 6,208 MB of its own and 14,336 MB on a card holding A."""
-    ap = _profiler(tmp_path).estimate_peak_memory(
+    ap = _profiler().estimate_peak_memory(
         dtype_bytes=2, vram_per_gpu_bytes=CARD, mode="compiled", safety=SAFETY)
     assert "aten.mul::1" in _uids(ap)
     # and mul::0, which runs on an empty card, must NOT be caught -- otherwise
@@ -116,7 +112,7 @@ def test_a_live_neighbour_puts_an_op_over_the_line(tmp_path):
     assert "aten.mul::0" not in _uids(ap)
 
 
-def test_the_weights_come_off_the_budget(tmp_path):
+def test_the_weights_come_off_the_budget():
     """Weights are resident for the component's whole execution.
 
     mul::0 outputs 8,192 MB on an otherwise empty card: under the 13,736 MB
@@ -124,20 +120,20 @@ def test_the_weights_come_off_the_budget(tmp_path):
     6,000 MB of weights to hold and the line falls to 7,736 MB, which 8,192
     clears. Nothing but the weights term can move this one.
     """
-    prof = _profiler(tmp_path)
+    prof = _profiler()
     without = prof.estimate_peak_memory(
         dtype_bytes=2, vram_per_gpu_bytes=CARD, mode="compiled", safety=SAFETY)
     assert "aten.mul::0" not in _uids(without)
 
-    with_weights = _profiler(tmp_path).estimate_peak_memory(
+    with_weights = _profiler().estimate_peak_memory(
         dtype_bytes=2, vram_per_gpu_bytes=CARD, mode="compiled", safety=SAFETY,
         resident_bytes=6000 * MB)
     assert "aten.mul::0" in _uids(with_weights)
 
 
-def test_the_budget_never_goes_negative(tmp_path):
+def test_the_budget_never_goes_negative():
     """Weights larger than the card is a placement defect, not a crash here."""
-    ap = _profiler(tmp_path).estimate_peak_memory(
+    ap = _profiler().estimate_peak_memory(
         dtype_bytes=2, vram_per_gpu_bytes=CARD, mode="compiled", safety=SAFETY,
         resident_bytes=CARD * 4)
     # Everything overflows a card already full, which is the honest answer.

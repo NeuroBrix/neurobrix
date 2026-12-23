@@ -83,6 +83,102 @@ class IterativeSteps:
         mask_var = self._text_vars(encoder_name)[2]
         return facts, mask_var, (self.ctx.variable_resolver.get(mask_var) if facts.use_attention_mask else None)
 
+    def _told_by_images(self) -> Optional[Dict[str, Any]]:
+        """The image conditioning of a loop denoiser that is told its images apart from the noise, by their place in
+        the time of its latents (contract 2.2 `i2v_latent_conditioning`, style `opensora_mask_video`), else None."""
+        if "_images_spec" not in self.__dict__:
+            from neurobrix.core.runtime.resolution.i2v_spec import conditioning_spec
+            denoisers = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+            spec = conditioning_spec(self.ctx, denoisers[0]) if denoisers else None
+            self._images_spec = spec if spec is not None and spec["style"] == "opensora_mask_video" else None
+        return self._images_spec
+
+    def _join_image_condition(self, components, build_fn) -> None:
+        """Build once, with the branch's `build_fn`, what the loop's first denoiser reads of an image joined onto the
+        channels of its noise (`i2v_latent_conditioning`), and keep it for every step: the step without guidance joins
+        it itself, the guidance engine reads it under `CONDITION_VAR`. A denoiser that declares none, or that is told
+        its images apart from the noise (`_told_by_images`), has none."""
+        from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR, conditioning_spec
+        self._i2v_condition, self._i2v_channel_dim = None, 1
+        spec = conditioning_spec(self.ctx, components[0]) if components else None
+        if spec is None or self._told_by_images() is not None:
+            return
+        self._i2v_channel_dim = int(spec["channel_dim"])
+        self._i2v_condition = build_fn(self.ctx, spec, int(self.ctx.variable_resolver.get("global.num_frames")))
+        if self._i2v_condition is not None:
+            self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
+
+    def _encode_told_images(self, comp_name: str) -> bool:
+        """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives, and
+        keep each latent under its place; with no image it does not run. False for any other component, left to run."""
+        spec = self._told_by_images()
+        if spec is None or comp_name != spec["condition_component"]:
+            return False
+        from neurobrix.core.runtime.resolution.i2v_spec import PLACES
+        resolver = self.ctx.variable_resolver
+        fed = PLACES[0]                                          # the variable the encoder's input is wired to
+        first = resolver.resolved.get(fed)
+        given = {place: resolver.resolved.get(PLACES[place]) for place in spec["cond_frame_indices"]}
+        self._image_latents = {}
+        for place, image in given.items():
+            if image is None:
+                continue
+            resolver.set(fed, image)
+            self._execute_component(comp_name, "pre_loop", None)
+            # its own copy: the encoder's next image is written over its output
+            self._image_latents[place] = resolver.get(f"{comp_name}.output_0").clone()
+        resolver.resolved.pop(fed, None)
+        if first is not None:
+            resolver.set(fed, first)
+        return True
+
+    def _pack_loop_state(self, state, state_key: str, components, prepare):
+        """The latents as the loop's denoiser reads them, folded in patches when it reads tokens, with what `_packing_info`
+        keeps to unfold them. A video folded so is given its positions and its image condition by the branch's `prepare`
+        (`flux_video_conditioning`); a picture of the same family has its own built path for them."""
+        self._packing_info = None
+        if self._flux_family and state.dim() == 5:               # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
+            _, channels, frames, height, width = state.shape
+            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5}
+            state = self._pack_latents_5d(state)
+        elif state.dim() == 4 and self._detect_packing(components) is not None:
+            _, channels, height, width = state.shape
+            self._packing_info = {"channels": channels, "height": height, "width": width}
+            state = self._pack_latents(state)
+        else:
+            return state
+        self.ctx.variable_resolver.set(state_key, state)
+        if "frames" in self._packing_info:
+            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
+        return state
+
+    def _restored_images(self, latents, restore):
+        """The denoised latents [B, C, T, H, W] with those of the request's images put back at their places by the
+        branch's `restore`, where the creator does before the decoder (`restore_latents`)."""
+        spec, given = self._told_by_images(), getattr(self, "_image_latents", None)
+        return restore(latents, given) if given and spec["restore_latents"] else latents
+
+    def _image_pull(self, comp_name: str, step: int, steps: int):
+        """How strongly the request's image pulls on each position of the packed latents at this step (float32), None
+        for a request with no image or a denoiser its creator guides by the prompt alone."""
+        if not getattr(self, "_image_latents", None):
+            return None
+        import numpy as np
+        from neurobrix.core.cfg_steps import image_guidance_factors, image_guidance_schedule_of
+        from neurobrix.core.config.container_contract import read_fact
+        if "_image_guidance" not in self.__dict__:
+            schedule = image_guidance_schedule_of(self.ctx.pkg.cache_path, comp_name)
+            scale = self.ctx.variable_resolver.get("global.image_guidance_scale", default=None)
+            if schedule is not None and scale is None:
+                scale = read_fact(self.ctx.pkg.defaults or {}, "image_guidance_scale", where="runtime/defaults.json", kind=float)
+            self._image_guidance = (schedule, scale)
+        schedule, scale = self._image_guidance
+        if schedule is None:
+            return None
+        packing = self._packing_info
+        factors = image_guidance_factors(schedule, float(scale), step, steps, packing["frames"])
+        return np.repeat(factors, (packing["height"] // 2) * (packing["width"] // 2))
+
     def _swap_vars(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """Set each variable of `values`; return what they held, for the same call to put back. The negative
         prompt runs the encoder this way; a model that passes no mask has no mask variable in `values`."""
@@ -154,49 +250,35 @@ class IterativeSteps:
         return latents
 
     def _preprocess_inputs(self) -> None:
-        """
-        Preprocess user inputs for iterative_process models (and the compiled
-        forward_pass handler, which takes this method).
-
-        Delegates to TextProcessor brick for tokenization.
-        """
-        prompt = None
-        for key in ["global.prompt", "prompt"]:
-            if key in self.ctx.variable_resolver.resolved:
-                prompt = self.ctx.variable_resolver.resolved[key]
-                break
-
-        if prompt is None:
-            return
-
-        if "tokenizer" not in self.ctx.modules:
+        """The request's prompt, written in the container's `prompt_template`, as the token ids each text encoder reads
+        with its own tokenizer (`_text_vars`; contract 2.3, one tokenizer per encoder). The forward_pass handlers take
+        this method too: a flow with no tokenizer, or a request with no prompt, has nothing to tokenize."""
+        resolved = self.ctx.variable_resolver.resolved
+        prompt = resolved.get("global.prompt", resolved.get("prompt"))
+        if prompt is None or "tokenizer" not in self.ctx.modules:
             return
 
         from neurobrix import branch_door
+        from neurobrix.core.module.text.written_prompt import written_prompt
+        from neurobrix.core.module.tokenizer.contract import tokenizer_of_text_encoder
         TextProcessor = branch_door.module("core.module.text", "processor").TextProcessor
+        text = written_prompt(prompt, self.ctx.pkg.defaults, resolved)
 
-        tp = TextProcessor(
-            tokenizer=self.ctx.modules["tokenizer"],
-            defaults=self.ctx.pkg.defaults,
-            topology=self.ctx.pkg.topology,
-            variable_resolver=self.ctx.variable_resolver,
-        )
-
-        device = self.ctx.primary_device
-
-        try:
-            input_ids, attention_mask = tp.tokenize_for_diffusion(prompt, device)
-
-            self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
-            self.ctx.variable_resolver.resolved["input_ids"] = input_ids
-
+        for encoder in self.ctx.pkg.topology["components"]:
+            if tokenizer_of_text_encoder(encoder) is None:
+                continue
+            tokenizer_name, ids_var, mask_var = self._text_vars(encoder)
+            if tokenizer_name not in self.ctx.modules:
+                raise RuntimeError(f"ZERO FALLBACK: '{encoder}' reads the prompt through '{tokenizer_name}', and the "
+                                   f"container holds no such module.")
+            input_ids, attention_mask = TextProcessor(
+                tokenizer=self.ctx.modules[tokenizer_name], defaults=self.ctx.pkg.defaults,
+                topology=self.ctx.pkg.topology, variable_resolver=self.ctx.variable_resolver,
+                tokenizer_name=tokenizer_name,
+            ).tokenize_for_diffusion(text, self.ctx.primary_device)
+            resolved[ids_var] = input_ids
             if attention_mask is not None:
-                self.ctx.variable_resolver.resolved["global.attention_mask"] = attention_mask
-                self.ctx.variable_resolver.resolved["attention_mask"] = attention_mask
-
-        except Exception as e:
-            raise RuntimeError(f"Tokenization failed: {e}") from e
-
+                resolved[mask_var] = attention_mask
 
     def _resolve_loop_state(self, state_key: str):
         """Resolve the loop state variable, aliasing to the declared state_tensor when absent."""
@@ -271,19 +353,25 @@ class IterativeSteps:
         list_spec, flow_conv = self._flow_component_convention(comp_name)
         return model_timestep(timestep, flow_conv), list_spec, flow_conv
 
+    @staticmethod
+    def _step_guidance(flow_conv: Dict[str, Any], guidance_scale: float, step: int, timestep: float, steps: int) -> float:
+        """The guidance scale of this step under the denoiser's declared `guidance_schedule`."""
+        from neurobrix.core.cfg_steps import step_guidance_scale
+        return step_guidance_scale(flow_conv["guidance_schedule"], guidance_scale, step, float(timestep), steps)
+
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
         do_cfg: bool, guidance_scale: float, list_spec, flow_conv,
-        i2v_apply_fn,
+        i2v_apply_fn, image_pull=None,
     ):
-        """Run one loop component (list-batched, CFG, or standard non-CFG)."""
+        """Run one loop component (list-batched, CFG, or standard non-CFG); `image_pull` is `_image_pull`'s."""
         if list_spec is not None:
             return self._execute_list_batched_step(
                 comp_name, scaled_state, scaled_timestep, do_cfg, guidance_scale, list_spec, flow_conv,
             )
         if do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
             return self._cfg_engine.execute_component_with_cfg(
-                comp_name, scaled_state, scaled_timestep, guidance_scale,
+                comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
             )
         if getattr(self, "_i2v_condition", None) is not None and self._is_loop_component(comp_name):
             self.ctx.variable_resolver.set(

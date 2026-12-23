@@ -821,7 +821,7 @@ def _unnamed_length(g: dict, uid: str, fixed: set) -> bool:
     after it: its launches would be keyed at the one length the build happened to make."""
     o = g["ops"][uid]
     ins, outs = o.get("input_tensor_ids") or [], o.get("output_tensor_ids") or []
-    if o["op_type"] not in _VALUE_SIZED or not outs or outs[0] not in g["tensors"] or all(t in fixed for t in ins):
+    if o["op_type"] not in _VALUE_SIZED or all(t in fixed for t in ins):
         return False                         # a constant's values are the build's: its extent is too
     if o["op_type"] == "aten::repeat_interleave" and _args_name_a_size(o):
         return False
@@ -830,7 +830,7 @@ def _unnamed_length(g: dict, uid: str, fixed: set) -> bool:
         return False
     order = g["execution_order"]
     reach = set(outs)
-    for u in order[order.index(uid) + 1:]:
+    for u in order[order.index(uid):]:
         if any(t in reach for t in (g["ops"][u].get("input_tensor_ids") or [])):
             reach.update(g["ops"][u].get("output_tensor_ids") or [])
             if g["ops"][u]["op_type"] in _KEYED_KINDS:
@@ -1349,16 +1349,15 @@ def cut_bindings(model: str, comp: str, g: dict, syms: dict, plan: dict) -> list
     """[(component name to derive, symbol binding)] the plan runs `comp` at: its temporal stream's chunk graphs at
     each chunk length (`plan.component_stream`), its vendor's tiles at each tile extent the request makes
     (`plan.component_tiling[comp]["vendor"]`, `core/module/vendor_tiling.py`), each tile in its stream when the plan
-    streams it; the component a vendor runs on its joined tiles at their shape; an engine tile (`tile_bindings`); else the
+    streams it; the component a vendor runs on the whole output of another at its shape; an engine tile (`tile_bindings`); else the
     component whole at the request."""
     from neurobrix.triton.prism import temporal_stream as _ts
     table = (g.get("symbolic_context") or {}).get("symbols") or {}
     by_name = {v.get("name"): k for k, v in table.items()}
     tilings = plan.get("component_tiling") or {}
     stream = (plan.get("component_stream") or {}).get(comp)
-    for tiled in tilings.values():                  # what a vendor runs once on its joined tiles, at their shape
-        tail = tiled.get("tail")
-        if tail and tail["component"] == comp:
+    for tail in (plan.get("component_tails") or {}).values():    # what a vendor runs once on a component's whole output
+        if tail["component"] == comp:
             return [(comp, dict(syms, **{by_name[name]: n for name, n in tail["extents"].items()}))]
     spec = tilings.get(comp)
 
@@ -1567,7 +1566,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
                else list(meta["shape"]))
         # the executor stores an output under its name AND its position (`output_<i>`), and the
         # topology's connections use either
-        if born and mentioned_symbols(ss, born):
+        if mentioned_symbols(ss, born):
             outs.made |= {f"output_{i}", meta.get("output_name")} - {None}
         outs[f"output_{i}"] = shp
         if meta.get("output_name"):
@@ -1681,7 +1680,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
-        from neurobrix.core.runtime.lm_facts import lm_component
+        from neurobrix.core.runtime.lm_facts import decode_sequences, lm_component
         from neurobrix.triton.flow import next_token_diffusion as NTD
         from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
         lm = lm_component(topo)
@@ -1689,7 +1688,6 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
         mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
-        cfg = float(NTD._require_default(defaults, "guidance_scale"))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
@@ -1712,7 +1710,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
                                          "heads": kvp["num_kv_heads"]}})]
         sites.append((f"{lm} prompt prefill", P, P, prefill))
         lo = P + 1
-        if cfg != 1.0:
+        if decode_sequences(topo, defaults, None, root) == 2:
             sites.append((f"{lm} negative prefill", 1, 1, prefill))
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))
@@ -1731,9 +1729,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "vlm" and image_path and prompt:
         sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
-    # encoder_decoder (triton/flow/encoder_decoder.py `_decode_one_window`): the decoder runs ONE
-    # token per step on the encoder's frames - its self-attentions through the KV cache (step 1 a
-    # prefill of one token, then the cache's 2 .. max_tokens - 1), its cross-attentions native
+    # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
+    # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
+    # per step - its self-attentions through the KV cache, its cross-attentions native
     # (`decoder_self_attention_plan`, the flow's own split).
     if flow.get("type") == "encoder_decoder":
         sites.extend(_encoder_decoder_sites(model, topo, defaults, plan))
@@ -1752,13 +1750,8 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
     from neurobrix.core.flow.audio_utils import speech_start_positions
-    from neurobrix.triton.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
-    flow = topo.get("flow") or {}
-    stages = (flow.get("audio") or flow).get("stages") or []
-    _ve, lm_stage = tts_llm_stages(stages)
-    if lm_stage is None:
-        raise SystemExit(f"{model}: tts_llm flow with no speech-LM stage")
-    lm = lm_stage["component"]
+    from neurobrix.core.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
+    lm = tts_llm_stages(topo)[1]["component"]
     mt = int(decode_bound(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults)))
     # the conditioning encoder's output length: its graph's output, which must not be symbolic
     gc = raw_graph(model, COND_ENCODER)
@@ -1768,7 +1761,7 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
         raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) - "
                          f"the census cannot read the speech LM's context start from its graph")
     cond_len = int(out["shape"][1])
-    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults))
+    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults, CACHE / model))
     L0 = cond_len + text_len + len(speech_start_positions(defaults, f"{model} runtime/defaults.json"))
     gl = raw_graph(model, lm)
     dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
@@ -1800,6 +1793,7 @@ def _text_head_sites(model, topo):
 
 def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
+    from neurobrix.core.module.audio.stt_longform import prompt_margin
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime.lm_facts import lm_component
     stages = (topo.get("flow") or {}).get("stages") or []
@@ -1816,14 +1810,18 @@ def _encoder_decoder_sites(model, topo, defaults, plan):
     ids_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and "ids" in k)
     enc_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and k != f"input::{ids_in}")
     dtype = {c["name"]: c["dtype"] for c in plan["components"]}[dec]
-    mt = decode_bound(defaults.get("max_tokens"))
+    before = prompt_margin(defaults)
+    reach = min(_cache_reach(model, dec, plan, 1), before + int(decode_bound(defaults.get("max_tokens"))))
     self_uids = set(kvp["self_attn_uids"])
 
+    def prefill(n):
+        return [(dec, {ids_in: [1, n], enc_in: list(frames), "__kv__": {"prefill": True, "uids": self_uids}})]
+
     def step(n):
-        kv = ({"prefill": True, "uids": self_uids} if n == 1 else
-              {"len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids})
-        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": kv})]
-    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step), *_text_head_sites(model, topo)]
+        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": {
+            "len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids}})]
+    return [(f"{dec} prefill (the text before a window)", 1, min(before, reach), prefill),
+            (f"{dec} self-attention KV length", 2, reach, step), *_text_head_sites(model, topo)]
 
 
 def vlm_contract(model: str, topo: dict):

@@ -17,7 +17,6 @@ core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
-from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
@@ -31,155 +30,12 @@ from neurobrix.core.module.audio.mel_dsp import (
     fixed_window_mels,
     frozen_dim_padding,
     time_extent,
-    whisper_seek_context,
-    whisper_window_mel,
 )
-from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np
-from neurobrix.core.flow.audio_utils import get_component_input_shape, requested_voice, shipped_voices
-from neurobrix.core.module.audio.voice_index import index_of
-from nbxtensor.io import read_stored_constants
+from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np   # noqa: F401 - the text flows import it from here
+from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path
 import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# binding - zero-torch mirror of audio_utils.preprocess_audio_input
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# torch-free helpers (core/flow/audio_utils imports no torch either: the readers
-# identical there - input shape, text decode - are imported from it above)
-# ---------------------------------------------------------------------------
-
-
-def _model_config_path(ctx) -> Path:
-    nbx_path = Path(ctx.nbx_path_str)
-    for subdir in ["modules/processor", "modules/tokenizer"]:
-        cand = nbx_path / subdir
-        if cand.exists():
-            return cand
-    raise RuntimeError(
-        "Cannot find model config path. Expected modules/processor/ or "
-        "modules/tokenizer/ inside the .nbx.")
-
-
-# g2p is NeuroBrix-internal (ZO-3): text→IPA via the espeak-distilled lexicon
-# embedded in the .nbx (modules/g2p/en_lexicon.txt.gz) + a stdlib LTS fallback,
-# read by core.module.audio.g2p - NO `phonemizer`/`espeakng_loader`/`kokoro`
-# import at runtime. The lexicon is byte-identical to espeak per word (incl.
-# "Hello world" → həlˈoʊ wˈɜːld); embedded data retains espeak's license.
-
-
-def _load_pt_numpy(path: str) -> np.ndarray:
-    """Read a torch-saved .pt tensor (zip format) as numpy - zero torch. Tensor
-    storage = largest data file; shape = the multi-dim pickle tuple whose product
-    equals the element count."""
-    import zipfile
-    import io as _io
-    import math
-    import pickletools
-    with zipfile.ZipFile(path) as z:
-        names = z.namelist()
-        data_files = sorted([n for n in names if "/data/" in n],
-                            key=lambda n: z.getinfo(n).file_size, reverse=True)
-        arr = np.frombuffer(z.read(data_files[0]), dtype=np.float32).copy()
-        pkl = z.read([n for n in names if n.endswith("data.pkl")][0])
-    shape = None
-    seq = []
-    for op, a, _pos in pickletools.genops(_io.BytesIO(pkl)):
-        if op.name in ("BININT", "BININT1", "BININT2"):
-            seq.append(a)
-        elif op.name.startswith("TUPLE"):
-            k = {"TUPLE1": 1, "TUPLE2": 2, "TUPLE3": 3}.get(op.name, len(seq))
-            t = tuple(seq[-k:]) if k else ()
-            if len(t) >= 2 and math.prod(t) == arr.size and shape is None:
-                shape = t
-            seq = []
-        elif op.name == "MARK":
-            seq = []
-    return arr.reshape(shape if shape is not None else (arr.size,))
-
-
-def _numpy_dtype_of_voice(voice: str, dtype: str) -> np.dtype:
-    """The numpy dtype a stored voice reads as on this branch, refused by name for a dtype numpy has none of (bfloat16):
-    a voice file is stored in a numpy dtype (float32 in every container built so far)."""
-    try:
-        return np.dtype(dtype)
-    except TypeError:
-        raise RuntimeError(f"ZERO FALLBACK: voice {voice!r} is stored as {dtype}, which the Triton branch reads its "
-                           f"voices in only as a numpy dtype (float32, float16); rebuild the container's voices file "
-                           f"in one of those") from None
-
-
-def _set_device_for(ctx):
-    _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
-
-
-def _load_voicepack_np(engine, phoneme_count: int) -> None:
-    """Torch-free Kokoro voicepack load + split (decoder/predictor styles)."""
-    vdir, available = shipped_voices(engine.ctx.nbx_path_str)
-    vname = requested_voice(engine, available)
-    index = index_of(engine.ctx.nbx_path_str)
-    if index is not None:       # one file of every voice: this voice's bytes alone, in one read (the library's)
-        raw, dtype, shape = index.stored(vname, read_stored_constants)
-        voicepack = np.frombuffer(raw, dtype=_numpy_dtype_of_voice(vname, dtype)).reshape(shape).copy()
-    else:
-        vp = vdir / f"{vname}.pt"
-        if not vp.exists():
-            raise RuntimeError(
-                f"ZERO FALLBACK: voice '{vname}' was requested but {vp.name} is "
-                f"not in {vdir}. Available ({len(available)}): "
-                f"{', '.join(available)}. Substituting another voice would answer "
-                f"a different question.")
-        voicepack = _load_pt_numpy(str(vp))
-    if voicepack.ndim == 1:
-        ref_s = voicepack[None]
-    elif voicepack.ndim == 2:
-        idx = min(phoneme_count, voicepack.shape[0] - 1)
-        ref_s = voicepack[idx:idx + 1]
-    elif voicepack.ndim == 3:
-        idx = min(phoneme_count, voicepack.shape[0] - 1)
-        ref_s = voicepack[idx]
-    else:
-        ref_s = voicepack.reshape(-1, voicepack.shape[-1])[0:1]
-    split = ref_s.shape[-1] // 2
-    _set_device_for(engine.ctx)
-    sd = Tensor.from_numpy(np.ascontiguousarray(ref_s[:, :split]))
-    sp = Tensor.from_numpy(np.ascontiguousarray(ref_s[:, split:]))
-    for k in ["global.decoder_style", "decoder_style"]:
-        engine.ctx.variable_resolver.resolved[k] = sd
-    for k in ["global.predictor_style", "predictor_style"]:
-        engine.ctx.variable_resolver.resolved[k] = sp
-    _log.debug(f"   [Voicepack·np] Loaded '{vname}' (ref_s={tuple(ref_s.shape)})")
-
-
-def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> None:
-    """Zero-torch g2p: text → IPA → phoneme IDs, bound as NBXTensor. Mirror of
-    core/audio_frontend.preprocess_phonemizer_input (which uses torch)."""
-    from neurobrix.core.module.audio.g2p import phoneme_ids, phoneme_lang_of, request_voice
-    klang = phoneme_lang_of(engine.ctx.pkg.defaults)
-    # R30 mirror of the compiled path (core/audio_frontend.py): ONE text-to-ids function, whose
-    # language gate refuses a voice the embedded lexicon does not speak - measured NOT to
-    # fire here once when it lived only in the compiled path (vitrine 2026-09-16, 17:47).
-    phonemes, ids = phoneme_ids(prompt, engine.ctx.nbx_path_str, phoneme_vocab, klang,
-                                request_voice(engine.ctx.variable_resolver.resolved,
-                                              engine.ctx.pkg.defaults))
-    actual_len = len(ids)
-    _set_device_for(engine.ctx)
-    input_ids = Tensor.from_numpy(np.array([ids], dtype=np.int64))
-    engine.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
-    engine.ctx.variable_resolver.resolved["input_ids"] = input_ids
-    _shown = prompt if len(prompt) <= 60 else prompt[:60] + "…"
-    _log.debug(f"   [Phonemizer·np] '{_shown}' ({len(prompt)} chars) -> {len(phonemes)} phonemes "
-               f"-> {actual_len} IDs")
-    text_lengths = Tensor.from_numpy(np.array([actual_len], dtype=np.int64))
-    for k in ["global.text_lengths", "text_lengths", "input_lengths"]:
-        engine.ctx.variable_resolver.resolved[k] = text_lengths
-    # mask convention: True=PADDING; batch=1 no padding → all-False.
-    text_mask = Tensor.from_numpy(np.zeros((1, actual_len), dtype=bool))
-    for k in ["global.text_mask", "text_mask", "m"]:
-        engine.ctx.variable_resolver.resolved[k] = text_mask
-    _load_voicepack_np(engine, actual_len)
 
 
 def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarray:
@@ -195,8 +51,6 @@ def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarr
 
 def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> None:
     """Load audio + extract features in numpy, bind as NBXTensor (no torch)."""
-    find_model_config_path = _model_config_path
-
     input_config = audio_config.get("input", {})
     audio_path = ctx.variable_resolver.resolved.get("global.audio_path")
     if audio_path is None:
@@ -206,7 +60,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
 
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = audio_front_end(Path(find_model_config_path(ctx)))
+    front = audio_front_end(model_config_path(ctx.nbx_path_str))
     preprocessing = front["type"]
 
     _log.debug(f"   [Audio·np] Loading: {audio_path}")
@@ -214,45 +68,25 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     def _fit(feats):
         return fit_features(feats, input_shape, preprocessing)
 
-    # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the torch
-    # path): audio longer than the whisper-class window runs the
-    # vendor's timestamp-seek algorithm (rules in
-    # core/module/audio/stt_longform.py); the flow builds each window's
-    # mel on demand from this context. One window == the exact
-    # pre-change path. NBX_DISABLE_STT_CHUNKING=1 = truncating path.
     import os as _os_sw
-    ctx._stt_seek = None
     feats = valid = None
-    # Only the encoder_decoder flow consumes the seek context (the
-    # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     _flow_type = ctx.pkg.topology.get("flow", {}).get("type")
-    if (preprocessing == "whisper_mel" and _flow_type == "encoder_decoder"
-            and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
-        _seek = whisper_seek_context(str(audio_path), front)
-        if _seek is not None:
-            def _build(mel_np):
-                _set_device_for(ctx)   # the encoder's device, explicitly, every window
-                return Tensor.from_numpy(_fit(mel_np))
-            _seek["build"] = _build
-            ctx._stt_seek = _seek
-            feats = _fit(whisper_window_mel(_seek, 0))
     # Audio-LLM long-form (D-AUDIOLLM-LONGFORM) - R33 mirror of the compiled
     # `preprocess_audio_input`: the recording's fixed 30 s windows (numpy)
     # go on ctx._audio_windows as NBXTensors; window 0 is the classic input.
     ctx._audio_windows = None
-    if (feats is None and preprocessing == "whisper_mel"
+    if (preprocessing == "whisper_mel"
             and _flow_type == "audio_llm"
             and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
         _wins = fixed_window_mels(str(audio_path), front)
         if _wins is not None:
-            _set_device_for(ctx)
+            _nbx_device.select(getattr(ctx, "primary_device", "cuda:0"))
             ctx._audio_windows = [Tensor.from_numpy(_fit(w[None])) for w in _wins]
             feats = _fit(_wins[0][None])
     if feats is None:
         feats, valid = extract_features_np(front, str(audio_path), input_shape)
         feats = _fit(feats)
     _log.debug("%s", f"   [Audio·np] Features: {tuple(feats.shape)} ({preprocessing})"
-                     + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
 
     # Place the feature tensor on the encoder's device (Tensor.from_numpy uses

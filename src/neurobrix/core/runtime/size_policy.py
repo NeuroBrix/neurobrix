@@ -4,10 +4,12 @@ The container declares both; the engine reads, it never supplies (rulings of 202
 13:48 and the project lead 13:51):
 
   runtime/defaults.json `size_policy`
-      "default"     `height` and `width` declared: the run's size when the request names none, whatever the image.
+      "fixed", "multiple", "binned"
+                    `height` and `width` declared: the run's size when the request names none, whatever the image. The
+                    word says which other sizes the creator serves: none, any multiple of `size_multiple`, or a table.
       "from_image"  `max_area` (the product, an integer) and `size_multiple` declared, no height/width: the size
                     follows the conditioning image's aspect (`from_image_size`, the diffusers form).
-      An unknown policy ("fixed" included: none ships with it) or both forms at once ("default" with max_area,
+      An unknown policy or both forms at once ("fixed" with max_area,
       "from_image" with height/width): refused by name.
   The user's size is a value. A request naming BOTH height and width runs at them, with or without a declared
   policy: the one check is what the graph needs, the declared `size_multiple` where one is declared (refused, the
@@ -19,7 +21,7 @@ The container declares both; the engine reads, it never supplies (rulings of 202
   is not the declared default; nothing is refused on them.
 
   topology.json components.<vae encoder>.condition_image_fit (contract 2.6)
-      `crop` (none|center) and `resample` (lanczos|bicubic|linear), in the vendor's order of operations (the
+      `crop` (none|center|fill_center) and `resample` (lanczos|bicubic|linear), in the vendor's order of operations (the
       key order), with the linear resample's `antialias` and `align_corners`; read on the one component that
       declares it (`condition_image_fit_of`); undeclared, refused by name. What the library reproduces of them is the library's own check
       (`core/module/vision/image_dsp`).
@@ -31,10 +33,10 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, Optional, Tuple
 
-POLICIES = ("default", "from_image")
-_FORMS = {"default": ("height", "width"), "from_image": ("max_area", "size_multiple")}
+#: contract 2.7.4 `size_policy`
+POLICIES = ("fixed", "multiple", "binned", "from_image")
 #: the keys that mark the OTHER form: a container declaring them beside its policy declares both forms
-_OTHER_FORM = {"default": ("max_area",), "from_image": ("height", "width")}
+_OTHER_FORM = {**dict.fromkeys(POLICIES[:3], ("max_area",)), "from_image": ("height", "width")}
 FIT_KEYS = ("crop", "resample")
 DEFAULTS_FILE = "runtime/defaults.json"
 FIT_SITE = "topology.json components.<vae encoder>.condition_image_fit"
@@ -61,7 +63,7 @@ def _policy(defaults: Mapping[str, Any], where: str) -> Optional[str]:
     if policy is None:
         return None
     if policy not in POLICIES:
-        _outdated(f"size_policy = {policy!r} in {where} is not a size policy: \"default\" or \"from_image\"")
+        _outdated(f"size_policy = {policy!r} in {where} is not a size policy: one of {', '.join(POLICIES)}")
     stray = [k for k in _OTHER_FORM[policy] if k in defaults]
     if stray:
         _outdated(f"{where} declares size_policy = {policy!r} and also {stray} of the other form: one form, "
@@ -94,7 +96,7 @@ def _no_size(asked_h, asked_w, where: str) -> None:
     if asked_h is None and asked_w is None:
         _outdated(f"size_policy is not declared in {where} and the request names no size: a run with a "
                   f"conditioning image generates at --height/--width, else at the size its container declares, "
-                  f"\"default\" (height, width) or \"from_image\" (max_area, size_multiple)")
+                  f"height and width, or \"from_image\" (max_area, size_multiple)")
     given, missing = ("height", "width") if asked_h is not None else ("width", "height")
     _refuse(f"the request names its {given} but not its {missing}, and {where} declares no size_policy to give "
             f"it: pass --{missing} too")
@@ -149,8 +151,8 @@ def resolve_size(defaults: Optional[Mapping[str, Any]], image_hw: Optional[Tuple
         _no_size(asked_h, asked_w, where)
     if policy == "from_image":
         return _from_image(defaults, image_hw, asked_h, asked_w, where)
-    h = _positive_int(defaults, "height", "default", where)
-    w = _positive_int(defaults, "width", "default", where)
+    h = _positive_int(defaults, "height", policy, where)
+    w = _positive_int(defaults, "width", policy, where)
     return (int(asked_h) if asked_h is not None else h, int(asked_w) if asked_w is not None else w)
 
 
@@ -203,9 +205,9 @@ def image_fit(fit: Optional[Mapping[str, Any]], container: str = "the container"
     declaration itself (`image_dsp.i2v_vae_condition_np`)."""
     if not isinstance(fit, Mapping):
         _outdated(f"condition_image_fit is not declared on the vae_encoder of {container} ({FIT_SITE}): the "
-                f"conditioning image's crop (none|center) and resample (lanczos|bicubic|linear) are its container's")
+                f"conditioning image's crop (none|center|fill_center) and resample (lanczos|bicubic|linear) are its container's")
     for key in FIT_KEYS:
         if fit.get(key) is None:
             _outdated(f"condition_image_fit.{key} is not declared on the vae_encoder of {container} ({FIT_SITE}): "
-                    f"crop (none|center) and resample (lanczos|bicubic|linear), in the vendor's order")
+                    f"crop (none|center|fill_center) and resample (lanczos|bicubic|linear), in the vendor's order")
     return fit["crop"], fit["resample"]

@@ -12,25 +12,41 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from neurobrix.core import cfg_steps
 from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.resolution.latent_statistics import LatentScale
 from neurobrix.core.flow import image_gen as IG
+from tests.unit.decoder_facts import decoding
 from tests.unit.flow.denoising_loop import (
     BRANCHES, FLOW, NEGATED, PLAIN, dtype_of, flow_sigmas, guided, model_t, numbers, put_under_the_triton_flows, tensor)
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
 from tests.unit.scheduler.scheduler_configs import config
 
-CONVENTIONS = pytest.mark.parametrize("conv", [NEGATED, PLAIN], ids=["negated", "plain"])
+CONVENTIONS = pytest.mark.parametrize("conv", [
+    NEGATED, PLAIN, {**PLAIN, "guidance_schedule": "cogvideox_cosine_pow5"}], ids=["negated", "plain", "moving"])
 SIDES = pytest.mark.parametrize("side", BRANCHES)
 
 
 @pytest.fixture(autouse=True)
 def _host_tensors(monkeypatch, unarmed):  # noqa: F811
     put_under_the_triton_flows(monkeypatch)
+    monkeypatch.setattr(cfg_steps, "step_guidance_scale", moved)
+
+
+def moved(schedule, scale, step, raw, steps):
+    """A scale that tells the step, its raw timestep and the count of steps apart. The creators' own arithmetic is held in
+    `test_the_guidance_moves_as_its_creator_moves_it`."""
+    return scale if schedule == "constant" else scale + step + raw / 1000.0 / steps
+
+
+def scale_at(conv, scale, step, raw, steps):
+    return moved(conv["guidance_schedule"], scale, step, raw, steps)
 
 
 # ── the unified image leg ─────────────────────────────────────────────────────────────────────────────────────────
 
-VAE = {"vae_scale_factor": 8, "latent_channels": 4, "scaling_factor": 0.5, "shift_factor": 0.25}
+VAE = {"vae_scale_factor": 8, "latent_channels": 4, "scaling_factor": 0.5, "shift_factor": 0.25,
+       "scaling_applied_by": "engine", "latents_mean": None, "latents_std": None}
 DEFAULTS = {"num_inference_steps": 3, "guidance_scale": 5.0, "height": 16, "width": 32}
 
 
@@ -54,7 +70,7 @@ def test_the_image_leg_reads_each_value_at_its_contract_place(tmp_path):
     assert _facts(_leg_ctx(tmp_path)) == {
         "connector": "the_connector", "denoiser": "the_denoiser", "vae": "the_vae", "steps": 3, "guidance_scale": 5.0,
         "height": 16, "width": 32, "seed": 7, "scheduler": (FLOW, "M modules/scheduler/scheduler_config.json"),
-        "convention": NEGATED, **VAE}
+        "convention": NEGATED, "vae_scale_factor": 8, "latents": LatentScale(4, 0.5, 0.25, None, None)}
 
 
 def test_an_image_run_with_no_seed_is_refused(tmp_path):
@@ -64,7 +80,8 @@ def test_an_image_run_with_no_seed_is_refused(tmp_path):
 
 def test_the_request_wins_over_the_container_s_defaults(tmp_path):
     asked = {"steps": 9, "guidance_scale": 0.0, "height": 64, "width": 48, "seed": 0}
-    facts = _facts(_leg_ctx(tmp_path, resolved={f"global.{k}": v for k, v in asked.items()}))
+    named = {"steps": "num_inference_steps"}                       # the input `--steps` is bound to
+    facts = _facts(_leg_ctx(tmp_path, resolved={f"global.{named.get(k, k)}": v for k, v in asked.items()}))
     assert {k: facts[k] for k in asked} == asked
 
 
@@ -81,14 +98,14 @@ def test_a_vae_value_the_container_does_not_declare_is_refused_by_name(tmp_path,
         _facts(_leg_ctx(tmp_path, vae={k: v for k, v in VAE.items() if k != key}))
 
 
-@pytest.mark.parametrize("key", ["vae_scale_factor", "latent_channels", "scaling_factor"])
+@pytest.mark.parametrize("key", ["vae_scale_factor", "latent_channels", "scaling_factor", "scaling_applied_by"])
 def test_a_null_vae_value_is_refused_where_the_contract_types_a_number(tmp_path, key):
     with pytest.raises(ContractRefusal, match=key):
         _facts(_leg_ctx(tmp_path, vae={**VAE, key: None}))
 
 
 def test_a_null_shift_is_the_creator_s_no_shift(tmp_path):
-    assert _facts(_leg_ctx(tmp_path, vae={**VAE, "shift_factor": None}))["shift_factor"] is None
+    assert _facts(_leg_ctx(tmp_path, vae={**VAE, "shift_factor": None}))["latents"].shift is None
 
 
 @pytest.mark.parametrize("key", sorted(NEGATED))
@@ -112,9 +129,9 @@ def test_a_container_without_the_leg_is_refused(tmp_path):
 
 def test_the_two_passes_combine_by_the_declared_formula_and_sign():
     neg, pos = np.array([1.0, 4.0]), np.array([3.0, -2.0])
-    got = IG.guided_prediction(neg, pos, {"convention": NEGATED, "guidance_scale": 5.0})
+    got = IG.guided_prediction(neg, pos, {"convention": NEGATED, "guidance_scale": 5.0, "steps": 3}, 0, 999.0)
     np.testing.assert_allclose(got, [-13.0, 32.0])               # -(pos + 5 (pos - neg))
-    got = IG.guided_prediction(neg, pos, {"convention": PLAIN, "guidance_scale": 5.0})
+    got = IG.guided_prediction(neg, pos, {"convention": PLAIN, "guidance_scale": 5.0, "steps": 3}, 0, 999.0)
     np.testing.assert_allclose(got, [11.0, -26.0])               # neg + 5 (pos - neg)
 
 
@@ -156,7 +173,8 @@ def test_the_image_leg_denoises_as_its_container_declares(monkeypatch, tmp_path,
     for i in range(3):
         t = model_t(1000.0 * sigmas[i], conv)
         np.testing.assert_allclose(timesteps[i], [t, t], atol=1e-6)
-        latent = latent + guided(0.5 * latent + t, 0.5 * latent + 3.0 + t, 5.0, conv) * (sigmas[i + 1] - sigmas[i])
+        latent = latent + guided(0.5 * latent + t, 0.5 * latent + 3.0 + t,
+                                 scale_at(conv, 5.0, i, 1000.0 * sigmas[i], 3), conv) * (sigmas[i + 1] - sigmas[i])
     assert len(timesteps) == 3
     np.testing.assert_allclose(numbers(leg.resolved["global.output_image"]), latent / 0.5 + 0.25, rtol=1e-4, atol=1e-4)
 
@@ -191,7 +209,7 @@ def test_the_speech_head_samples_as_its_container_declares(tmp_path, side, conv,
     else:
         from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine as Engine
     flow, seen = Engine.__new__(Engine), []
-    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=tmp_path, manifest={}))
+    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=tmp_path, manifest={}, topology=decoding("next_token_diffusion", "lm")))
 
     def head_forward(noisy, timesteps, condition):
         assert dtype_of(noisy) == "float32"
@@ -213,7 +231,8 @@ def test_the_speech_head_samples_as_its_container_declares(tmp_path, side, conv,
         got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, *where)
         x = _vendor_draw((2, 4), 5, noise, skipped=[(2, 4)] * token)[:1]
         for i, t in enumerate(model_t(r, conv) for r in raw):
+            scale = scale_at(conv, 2.0, i, 1000.0 * sigmas[i], 2)
             np.testing.assert_allclose(seen[i], [t, t], atol=2e-3)
             t = seen[i][0]
-            x = x + guided(0.5 * x + 1.0 + t, 0.5 * x + 3.0 + t, 2.0, conv) * (sigmas[i + 1] - sigmas[i])
+            x = x + guided(0.5 * x + 1.0 + t, 0.5 * x + 3.0 + t, scale, conv) * (sigmas[i + 1] - sigmas[i])
         np.testing.assert_allclose(numbers(got), x, rtol=1e-5, atol=1e-5)

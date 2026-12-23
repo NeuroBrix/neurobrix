@@ -38,15 +38,14 @@ def _turns_file(tmp_path):
     return str(p)
 
 
-def test_audio_llm_with_turns_is_one_refusal_by_name(tmp_path):
-    args = _args(turns=_turns_file(tmp_path), audio="a.wav")
-    load_turns(args)                                   # the file is read; the family is not known yet
-    with pytest.raises(RuntimeError) as exc:
-        validate_required_inputs("audio_llm", args)
-    msg = str(exc.value)
-    assert "--turns is the chat path of a language model" in msg
-    assert "audio_llm" in msg and "--audio" in msg and "--prompt" in msg
-    assert "beside it would be ignored" not in msg
+def test_turns_given_to_a_model_that_hears_are_ignored_and_its_prompt_is_asked_for(tmp_path):
+    from neurobrix.core.runtime.request_options import Model, settle
+    model = Model("a-model", "audio_llm", tmp_path, {"flow": {"type": "audio_llm"}}, {})
+    settled = settle(model, {"turns": _turns_file(tmp_path), "audio": "a.wav"})
+    assert settled.unread == ("turns",)
+    assert settled.said == "--turns is not read by a-model in mode text: ignored"
+    with pytest.raises(RuntimeError, match="requires --prompt"):
+        validate_required_inputs("audio_llm", _args(audio="a.wav"))
 
 
 @pytest.mark.parametrize("family", ["llm", "audio_llm", "vlm", "multimodal"])
@@ -70,10 +69,10 @@ def test_the_prompt_beside_turns_refusal_comes_before_the_container_loads(tmp_pa
         loads.append(a)
         raise RuntimeError("the container load was reached")
 
-    monkeypatch.setattr(run_mod, "refuse_unread_flags", lambda args: None)
     monkeypatch.setattr(cli_utils, "resolve_model_arg", lambda name: name)
     monkeypatch.setattr(DaemonClient, "is_running", staticmethod(lambda: False))
-    monkeypatch.setattr(run_mod, "find_model", lambda name: tmp_path / "m.nbx")
+    monkeypatch.setattr(run_mod, "find_model", lambda name: tmp_path)
+    (tmp_path / "manifest.json").write_text('{"model_name": "m", "family": "llm"}', encoding="utf-8")
     monkeypatch.setattr(engine_choice, "choose_engine", lambda args, log: "compiled")
     monkeypatch.setattr(NBXContainer, "load", staticmethod(_load))
     args = _args(model="m", turns=_turns_file(tmp_path), prompt="x", audio="a.wav")

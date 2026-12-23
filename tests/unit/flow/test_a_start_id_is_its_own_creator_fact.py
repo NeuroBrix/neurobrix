@@ -14,51 +14,27 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.tokenizer.contract import image_prompt_texts
-from tests.unit.flow.test_a_re_planned_decoder_reads_its_reloaded_embedding import _ctx
 
 IMAGE_TEXTS = {"boi_token": "<BOI>", "eoi_token": "<EOI>"}
 
 
 # ---- encoder_decoder: decoder_start_token_id -------------------------------------------------------------------
 
-def _decoder_engine(branch, defaults, monkeypatch):
-    import neurobrix.core.module.audio.stt_longform as longform
-    import neurobrix.core.module.sampling_contract as rules
-    monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
-    monkeypatch.setattr(longform, "whisper_forced_map", lambda *a, **k: {})
-    monkeypatch.setattr(longform, "whisper_begin_index", lambda m: 1)
-    stage = {"component": "dec", "execution": "autoregressive"}
-    ctx = _ctx("encoder_decoder", "dec", [stage], defaults)
-    if branch == "triton":
-        import neurobrix.triton.flow.encoder_decoder as flow
-        # the refusal comes before any device work: a decode that reached the card would end as a skip, not a failure
-        def _reached(*a, **k):
-            raise AssertionError("the decode reached the device without its start id")
-        monkeypatch.setattr(flow, "_nbx_device", SimpleNamespace(select=_reached))
-        monkeypatch.setattr(flow, "Tensor", SimpleNamespace(from_numpy=_reached))
-        engine = flow.TritonEncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
-    else:
-        pytest.importorskip("torch")
-        import neurobrix.pytorch.core.flow.encoder_decoder as flow
-        engine = flow.EncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
-    monkeypatch.setattr(flow, "_effective_sampling", lambda c, d: ({}, set()))
-    return engine
+def _rules(**over):
+    from neurobrix.core.module.audio.stt_longform import rules_of
+    from tests.unit.transcription_facts import Words, declared
+    return rules_of(declared(**over), {}, Words())
 
 
-@pytest.mark.parametrize("branch", ["triton", "compiled"])
-def test_a_decoder_without_its_start_id_is_refused_by_name(branch, monkeypatch):
-    """The EOS id (0 here) never stands in for the decoder's first id."""
-    engine = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0}, monkeypatch)
+def test_a_decoder_without_its_start_id_is_refused_by_name():
+    """The EOS id never stands in for the decoder's first id."""
     with pytest.raises(ContractRefusal, match="decoder_start_token_id"):
-        engine._decode_one_window("dec", engine.ctx.pkg.defaults, [], [])
+        _rules(drop="decoder_start_token_id")
 
 
-@pytest.mark.parametrize("branch", ["triton", "compiled"])
-def test_a_decoder_start_id_of_the_wrong_kind_is_refused(branch, monkeypatch):
-    engine = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0, "decoder_start_token_id": "50258"},
-                                    monkeypatch)
+def test_a_decoder_start_id_of_the_wrong_kind_is_refused():
     with pytest.raises(ContractRefusal, match="decoder_start_token_id"):
-        engine._decode_one_window("dec", engine.ctx.pkg.defaults, [], [])
+        _rules(decoder_start_token_id="50258")
 
 
 # ---- tts_llm: speech_start_token_id / speech_stop_token_id -----------------------------------------------------

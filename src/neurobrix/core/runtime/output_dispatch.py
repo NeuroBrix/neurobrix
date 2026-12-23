@@ -139,7 +139,6 @@ def validate_required_inputs(family: str, args, waived: tuple = ()) -> None:
     """
     cfg = get_family_config(family)
     required = cfg.get("inputs", {}).get("required", [])
-    _turns_gate(family, cfg.get("inputs", {}), args)
     for entry in required:
         flags = list(entry) if isinstance(entry, (list, tuple)) else [entry]
         if any(f in waived for f in flags):
@@ -149,24 +148,6 @@ def validate_required_inputs(family: str, args, waived: tuple = ()) -> None:
                 f"ZERO FALLBACK: family '{family}' requires {' or '.join(flags)}. "
                 f"Provide it on the command line."
             )
-
-
-def _turns_gate(family: str, inputs: Dict[str, Any], args) -> None:
-    """The family's acceptance of --turns, read before its required inputs: a session of turns is the chat path of a
-    language model; a family whose YAML names no --turns among its inputs (audio_llm: one request, its audio and a
-    prompt; vlm, multimodal) refuses it by name, saying what the family runs on. A --prompt beside the turns is the
-    command line's alone to refuse, before the container loads (cli/commands/run.load_turns)."""
-    if getattr(args, "turns", None) is None:
-        return
-    named = []
-    for entry in inputs.get("required", []):
-        named.extend(entry if isinstance(entry, (list, tuple)) else [entry])
-    named.extend(o.get("flag") for o in inputs.get("optional", []) if isinstance(o, dict))
-    if "--turns" not in named:
-        required = [e if isinstance(e, str) else " or ".join(e) for e in inputs.get("required", [])]
-        give = f": give {' and '.join(required)}" if required else ""
-        raise RuntimeError(f"ZERO FALLBACK: --turns is the chat path of a language model; family '{family}' runs one "
-                           f"request{give}.")
 
 
 def resolve_mode(family: str, args) -> Optional[str]:
@@ -449,7 +430,7 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
     """Write video as H.264/mp4 using ffmpeg."""
     import os
     import subprocess
-    from neurobrix.core.components.runtime_deps import resolve_ffmpeg_exe
+    from neurobrix.core.components.ffmpeg import ffmpeg_library
 
     T, H, W, _ = frames_uint8.shape
     if T <= 0 or H <= 0 or W <= 0:
@@ -457,9 +438,8 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
             f"ZERO FALLBACK: cannot encode empty video {output_path!r} "
             f"(shape={tuple(frames_uint8.shape)}, fps={fps})"
         )
-    ffmpeg_exe = resolve_ffmpeg_exe()
     cmd = [
-        ffmpeg_exe, "-y",
+        ffmpeg_library().get_ffmpeg_exe(), "-y",
         "-f", "rawvideo",
         "-vcodec", "rawvideo",
         "-s", f"{W}x{H}",
@@ -491,55 +471,41 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
             )
 
 
+#: the options `--input` may stand for; `--last-image` is given by its own name alone
 _WIRED_FILE_FLAGS = {
     "--audio": "audio",
     "--input-image": "input_image",
     "--input-video": "input_video",
     "--video": "video",
 }
-_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "input_video", "video", "reference_audio")
+_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "last_image", "input_video", "video", "reference_audio")
 
 
-def _declared_file_flags(family: str) -> Tuple[List[Tuple[str, str, Optional[str]]], bool]:
-    """Return wired file-input declarations `(flag, attr, triggers_mode)` from the family YAML, and whether
-    the family declares unwired `--reference-audio`."""
+def _declared_file_flags(family: str) -> List[Tuple[str, str, Optional[str]]]:
+    """The file inputs `--input` may stand for, as the family YAML declares them: `(flag, attr, triggers_mode)`."""
     cfg = get_family_config(family)
     inp = cfg.get("inputs") or {}
     entries = list(inp.get("required") or ()) + list(inp.get("optional") or ())
     wired: List[Tuple[str, str, Optional[str]]] = []
     seen = set()
-    has_ref_audio = False
     for entry in entries:
         flag = entry.get("flag") if isinstance(entry, dict) else entry
         trig = entry.get("triggers_mode") if isinstance(entry, dict) else None
         if not isinstance(flag, str):
             continue
-        if flag == "--reference-audio":
-            has_ref_audio = True
         attr = _WIRED_FILE_FLAGS.get(flag)
         if attr and flag not in seen:
             seen.add(flag)
             wired.append((flag, attr, trig))
-    return wired, has_ref_audio
+    return wired
 
 
 def _select_file_flag(
     family: str,
     candidates: List[Tuple[str, str, Optional[str]]],
-    has_ref_audio: bool,
     mode: Optional[str],
 ) -> Tuple[str, str]:
     """Pick the unique declared file-input flag for `(family, mode)`, or refuse loudly."""
-    if not candidates:
-        if has_ref_audio:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --input cannot bind to --reference-audio for family '{family}' "
-                f"(reference-audio cloning is not wired in this version)."
-            )
-        raise RuntimeError(
-            f"ZERO FALLBACK: --input is not supported for family '{family}' "
-            f"(no wired file-input flag is declared in config/families/{family}.yml)."
-        )
     if len(candidates) == 1:
         return candidates[0][0], candidates[0][1]
     if mode:
@@ -556,8 +522,9 @@ def _select_file_flag(
 def route_generic_input(family: str, args) -> Optional[str]:
     """Bind `--input <path>` to the unique wired file-input flag declared by `config/families/<family>.yml`.
 
-    Refuses conflicts with explicit file flags, unwired `--reference-audio`, families without file inputs,
-    and ambiguous multi-modality families without a disambiguating `--mode` (`ZERO FALLBACK`)."""
+    `--input` is taken off the request once it stands for one, or when the family reads no file (None, the caller says
+    it is ignored). Refuses conflicts with explicit file flags, and ambiguous multi-modality families without a
+    disambiguating `--mode` (`ZERO FALLBACK`)."""
     raw_input = getattr(args, "input", None)
     if not raw_input:
         return None
@@ -566,13 +533,10 @@ def route_generic_input(family: str, args) -> Optional[str]:
             raise RuntimeError(
                 f"ZERO FALLBACK: --input conflicts with --{attr.replace('_', '-')}; pass only one."
             )
-    candidates, has_ref_audio = _declared_file_flags(family)
-    _, attr = _select_file_flag(family, candidates, has_ref_audio, getattr(args, "mode", None))
+    candidates = _declared_file_flags(family)
+    args.input = None
+    if not candidates:
+        return None
+    _, attr = _select_file_flag(family, candidates, getattr(args, "mode", None))
     setattr(args, attr, raw_input)
     return attr
-
-
-def route_and_resolve_mode(family: str, args) -> Optional[str]:
-    """Route `--input` (when given) and resolve `--mode` in one call."""
-    route_generic_input(family, args)
-    return resolve_mode(family, args)

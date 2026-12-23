@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import nbxtensor
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.module.text.normalization import normalize_prompt
+from neurobrix.core.module.text.normalization import masked_tokens, normalize_prompt
 from neurobrix.core.module.text.processor import diffusion_max_length  # this file's pure names: one object, shared state
 from neurobrix.core.module.tokenizer.contract import DiffusionPromptFacts, facts_of
 
@@ -103,13 +103,16 @@ class TextProcessor:
             )
             tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
             thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
+        system = self._resolver.get("global.system", default=None)
+        from neurobrix.core.module.tokenizer.chat_template import refuse_an_unplaced_system, request_turns
+        if not (chat_mode and has_template):
+            refuse_an_unplaced_system(system, "its prompt goes through no chat template")
         # Priority 1: HuggingFace chat_template
         if (chat_mode
             and has_template
             and not is_unconditional):
-            messages = [{"role": "user", "content": prompt}]
             token_ids = self._tokenizer.apply_chat_template(
-                messages,
+                request_turns(prompt, system),
                 tokenize=True,
                 add_generation_prompt=True,
                 **thinking_kwargs,
@@ -168,6 +171,7 @@ class TextProcessor:
             padding=facts.text_embedding_padding_policy != "none",
             add_special_tokens=True,
         )
+        tokens = masked_tokens(tokens, text, facts.text_normalization)
         input_ids = self._place(tokens["input_ids"], device)
         if not facts.use_attention_mask:
             return input_ids, None

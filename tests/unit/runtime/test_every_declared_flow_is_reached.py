@@ -3,8 +3,7 @@
 `core/flow/stages/kokoro.py` and `vibevoice.py` sat in the tree for weeks reached by nothing (the
 native Kokoro handlers had no caller; the VibeVoice ones answered executions of the `audio` flow
 that no `audio` container declares) and still read raw vendor names the complete vocabulary renames.
-They were removed on 2026-10-04 (the supervisor's decision), the one function the audio flow
-reaches moving to `core/audio_frontend.py`. These cells keep an orphan from coming back unseen:
+They were removed on 2026-10-04 (the supervisor's decision). These cells keep an orphan from coming back unseen:
 
 * every flow type the catalogue declares (`data/catalogue_flows.json`, read from the 49 cached
   containers' topology.json) and every family declares (`config/families/*.yml` `execution.flow_type`) has
@@ -37,12 +36,17 @@ LABELS_ONLY = {
     "autoregressive_generation": {"autoregressive", "forward"},
     "dual_ar": {"dual_ar", "forward"},
     "rnnt": {"rnnt_greedy", "rnnt_joint", "forward"},
+    "tts_llm": {"autoregressive", "forward"},
     "next_token_diffusion": {"diffusion", "native_acoustic_decoder", "forward"},
 }
 
 # A flow that runs its forward stages by their `execution` and its decoder by its declared name
 # (`flow.generation.lm_component`): the decoder's stage carries its execution as a label.
-DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}}
+DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}, "audio_llm": {"autoregressive"}}
+
+# A flow both branches inherit from one module of `core/flow`, which reads its stages.
+SHARED = {"encoder_decoder": ROOT / "core" / "flow" / "encoder_decoder.py",
+          "audio": ROOT / "core" / "flow" / "spoken_text.py"}
 
 
 def _declared_flow_types():
@@ -140,22 +144,26 @@ def test_every_declared_flow_type_is_dispatched_in_both_engines():
 
 
 def test_the_audio_flow_runs_every_execution_its_containers_declare():
-    from neurobrix.pytorch.core.flow import audio as core_audio
-    from neurobrix.triton.flow import audio as triton_audio
-    assert core_audio.STAGE_EXECUTIONS == triton_audio.STAGE_EXECUTIONS
-    assert _executions("audio") <= set(core_audio.STAGE_EXECUTIONS)
+    from neurobrix.core.flow.spoken_text import STAGE_EXECUTIONS, SpokenText
+    from neurobrix.pytorch.core.flow.audio import AudioEngine
+    from neurobrix.triton.flow.audio import TritonAudioEngine
+    assert all(engine.execute is SpokenText.execute for engine in (AudioEngine, TritonAudioEngine))
+    assert _executions("audio") <= set(STAGE_EXECUTIONS)
 
 
 def test_a_flow_that_reads_executions_names_every_declared_one_and_the_others_are_pinned():
     for t in sorted(_declared_flow_types() - {"audio"}):
         core, triton = _modules(t)
         srcs = core.read_text(), triton.read_text()
+        if t in SHARED:
+            assert all(f"from neurobrix.core.flow.{SHARED[t].stem} import" in s for s in srcs), t
+            srcs = (SHARED[t].read_text(),) * 2
         declared = _executions(t)
-        if all('"execution"' not in s for s in srcs):
+        if all('"execution"' not in s and "stage_execution(" not in s for s in srcs):
             assert declared == LABELS_ONLY.get(t, set()), (t, declared)
             continue
         if t in DECODER_BY_NAME:
-            assert all("lm_component(self.ctx.pkg.topology)" in s for s in srcs), t
+            assert all(re.search(r"\blm_component\(((self\.)?ctx\.pkg\.)?topology\)", s) for s in srcs), t
         for e in sorted(declared - DECODER_BY_NAME.get(t, set())):
             for s, p in zip(srcs, (core, triton)):
                 assert f'"{e}"' in s, f"{p.name} reads executions and never names '{e}' ({t})"

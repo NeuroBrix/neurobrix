@@ -23,9 +23,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.resolution.denoiser_step import timestep_in
 from neurobrix.core.runtime.run_seed import run_seed
 from tests.unit.decoder_facts import Executor
+from tests.unit.sound_facts import SOXR
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
@@ -80,7 +82,7 @@ def _dag(names, embed_rows=None):
 
 
 def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_outputs=3, resolved=None, decoder=None,
-            timestep_dtype="float32"):
+            mark=None, timestep_dtype="float32"):
     """A flow handler whose three speech components are numpy fakes recording what they receive (`decoder`: the
     flow decoder's output from its inputs, when given). The plan computes those three components in `dtype`, and no
     other: a dtype asked for a component the container does not name is a KeyError."""
@@ -95,6 +97,11 @@ def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_
     executors = {comps["flow_encoder"]: types.SimpleNamespace(_dag=_dag(enc_inputs, 6561)),
                  comps["flow_decoder"]: types.SimpleNamespace(_dag=_dag(["x", "mask", "mu", "t", "spks", "cond"])),
                  comps["vocoder"]: types.SimpleNamespace(_dag=_dag(["speech_feat"]))}
+
+    if mark is not None:
+        executors["mark"] = types.SimpleNamespace(
+            _dag={"input_tensor_ids": ["w"], "tensors": {"w": {"input_name": "wave", "dtype": "float32"}}},
+            run=lambda inputs: {"out": from_np(mark(to_np(inputs["wave"])))})
 
     def execute(comp, *_a):
         got = {k.split(".", 1)[1]: to_np(v) for k, v in res.items() if k.startswith(comp + ".")
@@ -121,10 +128,10 @@ def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_
             res[f"{comp}.output_{i}"] = from_np(o)
 
     engine = types.SimpleNamespace(
-        ctx=types.SimpleNamespace(pkg=types.SimpleNamespace(topology={"flow": {"speech": sp}}, defaults={},
+        ctx=types.SimpleNamespace(pkg=types.SimpleNamespace(topology={"flow": {"speech": sp, "type": "tts_llm" if mark else "vlm"}}, defaults={},
                                                             cache_path=str(tmp_path)),
                                   variable_resolver=types.SimpleNamespace(resolved=res), executors=executors,
-                                  compute_dtype={c: dtype for c in comps.values()}.__getitem__),
+                                  compute_dtype={c: dtype for c in {**comps, "mark": "mark"}.values()}.__getitem__),
         _ensure_weights_loaded=lambda c: None, _execute_component=execute,
         _get_component_output=lambda c: res.get(f"{c}.output_0"))
     return engine, calls
@@ -157,7 +164,7 @@ def test_the_time_grid_is_the_named_schedule_and_an_unknown_one_is_refused():
     from neurobrix.core.flow.speech_cfm import cfm_time_grid
     assert cfm_time_grid(CONTAINER_SPEECH["vocoder"], 10) == _cosine(10)
     assert cfm_time_grid(TWO_OUTPUT_VOCODER, 4) == _cosine(4)
-    with pytest.raises(RuntimeError, match="t_scheduler 'linear'"):
+    with pytest.raises(RuntimeError, match="'t_scheduler' = 'linear'"):
         cfm_time_grid({**CONTAINER_SPEECH["vocoder"], "t_scheduler": "linear"}, 4)
 
 
@@ -165,14 +172,12 @@ def _without(key):
     return {k: v for k, v in CONTAINER_SPEECH["vocoder"].items() if k != key}
 
 
-def test_a_vocoder_block_that_names_no_time_schedule_keeps_rl11_cosine_compat():
-    from neurobrix.core.flow.speech_cfm import cfm_time_grid
-    assert cfm_time_grid(_without("t_scheduler"), 4) == cfm_time_grid(CONTAINER_SPEECH["vocoder"], 4)
-
-
-def test_a_vocoder_block_that_does_not_say_finalize_keeps_rl11_zero_trim_compat():
-    from neurobrix.core.flow.speech_cfm import encoder_trim
-    assert encoder_trim(_without("finalize")) == 0
+def test_a_vocoder_block_that_names_no_schedule_or_does_not_say_finalize_is_refused():
+    from neurobrix.core.flow.speech_cfm import cfm_time_grid, encoder_trim
+    with pytest.raises(ContractRefusal, match="vocoder has no 't_scheduler'"):
+        cfm_time_grid(_without("t_scheduler"), 4)
+    with pytest.raises(ContractRefusal, match="vocoder has no 'finalize'"):
+        encoder_trim(_without("finalize"))
 
 
 def test_finalize_keeps_the_look_ahead_frames_and_false_cuts_them():
@@ -188,11 +193,10 @@ def test_the_speech_codes_are_cut_at_the_encoder_s_token_table():
     from neurobrix.core.flow.speech_cfm import speech_codes
     ctx = types.SimpleNamespace(pkg=types.SimpleNamespace(topology={"flow": {"speech": _speech()}}),
                                 executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561))})
-    assert speech_codes([6561, 5, 6560, 6562, 7], {}, ctx, "token_embed") == [5, 6560, 7]
-    assert speech_codes([6561, 5, 9], {"vocoder_vocab_size": 9}, ctx, "token_embed") == [5]
+    assert speech_codes([6561, 5, 6560, 6562, 7], ctx, "token_embed") == [5, 6560, 7]
     ctx.executors = {"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS))}
-    with pytest.raises(RuntimeError, match="vocoder_vocab_size"):
-        speech_codes([5], {}, ctx, "token_embed")
+    with pytest.raises(RuntimeError, match="holds no token table"):
+        speech_codes([5], ctx, "token_embed")
 
 
 # ── the token2wav section, both branches ────────────────────────────────────────────────────────────────────────
@@ -329,10 +333,50 @@ def test_an_encoder_that_takes_the_reference_mel_but_returns_no_conds_is_refused
 
 @BRANCHES
 @pytest.mark.parametrize("key", ["t_scheduler", "finalize"])
-def test_the_leg_runs_a_published_v02_vocoder_block_missing_solver_key_under_rl11_compat(branch, key, monkeypatch, tmp_path):
-    ref, _ = _speak(branch, monkeypatch, tmp_path, _speech())
-    got, calls = _speak(branch, monkeypatch, tmp_path, _speech(vocoder=_without(key)))
-    assert np.array_equal(_np(got["global.output_audio"]), _np(ref["global.output_audio"])) and calls["enc"]
+def test_the_leg_refuses_a_vocoder_block_without_a_solver_fact(branch, key, monkeypatch, tmp_path):
+    with pytest.raises(ContractRefusal, match=f"vocoder has no '{key}'"):
+        _speak(branch, monkeypatch, tmp_path, _speech(vocoder=_without(key)))
+
+
+@BRANCHES
+def test_a_speech_token_tts_gives_back_its_sound_with_its_creator_s_mark(branch, monkeypatch, tmp_path):
+    """Brought to the mark's rate, handed to the container's own component, brought back at the length that gives; the sound
+    of a flow of another kind is given as the vocoder made it."""
+    pytest.importorskip("soxr")
+    plain, _ = _speak(branch, monkeypatch, tmp_path, _speech())
+    plain, heard = _np(plain["global.output_audio"]), []
+    sp = _speech()
+    sp["components"]["watermark"] = "mark"
+    sp["watermark"] = {"sample_rate": 32000, "resampler": SOXR}
+
+    def mark(wave):
+        heard.append(wave)
+        return wave * 0.0 + 0.25
+    resolved, _ = _speak(branch, monkeypatch, tmp_path, sp, mark=mark)
+    (wave,), marked = heard, _np(resolved["global.output_audio"])
+    assert wave.shape == (1, math.ceil(len(plain) * 32000 / 24000)) and abs(wave.mean() - plain.mean()) < 1e-2
+    twice = math.ceil(wave.shape[1] * 24000 / 32000)        # never cut back to the length it had
+    assert marked.shape == (twice,) and twice == len(plain) + 1 and np.allclose(marked[100:-100], 0.25, atol=1e-3)
+    for key in ("sample_rate", "resampler"):
+        with pytest.raises(ContractRefusal, match=f"watermark has no '{key}'"):
+            _speak(branch, monkeypatch, tmp_path, {**sp, "watermark": {k: v for k, v in sp["watermark"].items() if k != key}}, mark=mark)
+    with pytest.raises(ContractRefusal, match="has no 'watermark'"):
+        _speak(branch, monkeypatch, tmp_path, _speech(), mark=mark)
+
+
+@pytest.mark.parametrize("own, asked, speaks", [("default", None, "default"), (None, "Default", "default"), (None, None, None)])
+def test_a_model_without_a_voice_of_its_own_refuses_a_request_that_names_none(own, asked, speaks):
+    from neurobrix.core.flow.speech_cfm import speaker_key
+    sp = {**_speech(), "default_speaker": own}
+    names = ["speech_speaker_dict.default.xvector"]
+    if speaks is None:
+        with pytest.raises(RuntimeError, match="no voice of its own.*'default'"):
+            speaker_key(sp, {}, names)
+    else:
+        assert speaker_key(sp, {"global.speaker": asked}, names) == (f"speech_speaker_dict.{speaks}", speaks)
+    del sp["default_speaker"]
+    with pytest.raises(ContractRefusal, match="has no 'default_speaker'"):
+        speaker_key(sp, {"global.speaker": asked}, names)
 
 
 def _x0(seed):
@@ -396,10 +440,10 @@ def test_a_flow_decoder_that_names_no_step_dtype_is_refused(branch, monkeypatch,
 
 
 def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
-    flow = {"type": "tts_llm", "stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
-                                          {"component": "t3_cfg", "execution": "autoregressive",
-                                           "role": "speech_lm", "auxiliary_weights": {
-                                               "text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}]}
+    flow = {"type": "tts_llm", "stages": [
+        {"component": "ve", "execution": "forward", "role": "speaker_embedding"},
+        {"component": "t3_cfg", "execution": "autoregressive", "role": "speech_lm",
+         "auxiliary_weights": {"text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}]}
     if speech:
         flow["speech"] = _speech()
     res = dict(resolved)
@@ -523,7 +567,7 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     flow._unload_component_weights = lambda c: rec["log"].append(("unload", c))
     monkeypatch.setattr(t_tts, "_nbx_device", types.SimpleNamespace(select=lambda i: None))
     monkeypatch.setattr(t_tts, "Tensor", _T)
-    monkeypatch.setattr(t_tts, "tts_llm_text_ids", lambda tok, prompt, d: rec["tok"].append(1) or [255, 9, 0])
+    monkeypatch.setattr(t_tts, "tts_llm_text_ids", lambda tok, prompt, d, container: rec["tok"].append(1) or [255, 9, 0])
     monkeypatch.setattr(t_tts, "float32_host", np.asarray)
     monkeypatch.setattr(t_tts, "_get_component_output", lambda ctx, c: np.zeros((1, 1, 4)))
     monkeypatch.setattr(t_tts, "_project_speech_logits_host", lambda out, w: np.zeros((1, 1, 6563)))

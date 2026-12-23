@@ -13,6 +13,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from neurobrix.core.module.audio.sound_loading import sound_loading
+from tests.unit.sound_facts import loading
+
 SNAP = Path(os.path.expanduser("~/.cache/neurobrix/hf_snapshots/Voxtral-Mini-3B-2507"))
 
 
@@ -20,7 +23,8 @@ def _front(cfg):
     """The whisper front end the container carries for this creator file (contract 2.5 names)."""
     return {"type": "whisper_mel", "sample_rate": cfg["sampling_rate"], "n_fft": cfg["n_fft"],
             "hop_length": cfg["hop_length"], "n_mels": cfg["feature_size"],
-            "chunk_length": cfg["chunk_length"], "n_samples": cfg["n_samples"]}
+            "chunk_length": cfg["chunk_length"], "n_samples": cfg["n_samples"],
+            "sound_loading": sound_loading({"sound_loading": loading()}, "the container")}
 
 
 @pytest.mark.skipif(not (SNAP / "preprocessor_config.json").exists(),
@@ -54,8 +58,8 @@ def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
 
     # (2) The windows are exact slices of ONE whole-padded log-mel (the
     # floor is the recording's, not per window).
-    from neurobrix.core.module.audio.mel_dsp import whisper_log_mel, load_audio
-    padded = np.pad(load_audio(str(wav), sr), (0, 3 * cfg["chunk_length"] * sr - t.size))
+    from neurobrix.core.module.audio.mel_dsp import whisper_log_mel
+    padded = np.pad(sf.read(str(wav), dtype="float32")[0], (0, 3 * cfg["chunk_length"] * sr - t.size))
     full = whisper_log_mel(padded, sr, cfg["n_fft"], cfg["hop_length"], cfg["feature_size"])
     for i in range(3):
         np.testing.assert_array_equal(ours[i], full[:, i * 3000:(i + 1) * 3000])

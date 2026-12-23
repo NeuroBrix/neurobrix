@@ -452,7 +452,6 @@ def _served_config(tmp_path, monkeypatch, quantize_weights):
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"dtype": "float16", "max_tokens": 32}))
     import neurobrix.cli.utils as U
     import neurobrix.nbx as NBX
-    import neurobrix.processors as PR
     import neurobrix.pytorch.prism.loader as L
     import neurobrix.pytorch.prism.served_prefill as SP
     monkeypatch.setattr(U, "find_model", lambda name: tmp_path)
@@ -460,7 +459,6 @@ def _served_config(tmp_path, monkeypatch, quantize_weights):
         _cache_path=tmp_path, cache_path=tmp_path, has_preloaded_plan_metadata=False,
         get_manifest=lambda: {"family": "llm", "model_name": "a model"}, get_neural_components=lambda: [])))
     monkeypatch.setattr(L, "launch_profile", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(PR, "open_declared", lambda *a, **k: None)
     seen = []
 
     def record(container, hw, input_config, mode):

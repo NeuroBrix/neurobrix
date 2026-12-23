@@ -42,8 +42,9 @@ from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dty
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
     CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
     cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
-    speech_contract,
+    speech_contract, watermarked,
 )
+from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
 
 
 class SpeechCFMLeg(FlowLeg):
@@ -257,42 +258,24 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
         return mel
 
-    def _encode_reference_audio(self, sp, comps, voc, ref_path: str, device):
-        """Run declared speaker_encoder and speech_tokenizer on `--reference-audio` using per-encoder DSP blocks."""
-        from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
-        from neurobrix.core.flow.speech_ref_dsp import (
-            align_prompt_mel_and_tokens, extract_graph_audio_inputs, resolve_encoder_dsp,
-        )
-        ref_slots = reference_audio_encoder_slots(comps, self.ctx.executors)
-        _pcm_np, pmel_np = extract_reference_mel_np(ref_path, voc)
-        sp_enc, st_comp = ref_slots["speaker_encoder"], ref_slots["speech_tokenizer"]
-        sp_dsp = resolve_encoder_dsp(sp, "speaker_encoder_dsp")
-        sp_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[sp_enc], "_dag", None), sp_dsp)
-        sp_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for k, a, dt in sp_pairs}
-        xv_t = self._run(sp_enc, _direct=True, **sp_kwargs)
-        xvec = xv_t.to(device=device)
-        if not self.ctx.persistent_mode:
-            self.engine.unload_component_weights(sp_enc)
-
-        cached = getattr(self, "resolved", {}).get("_ref_speech_tokenizer_tokens")
-        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == ref_path:
-            ptoks_raw = cached[1]
-        else:
-            st_dsp = resolve_encoder_dsp(sp, "speech_tokenizer_dsp")
-            st_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[st_comp], "_dag", None), st_dsp)
-            st_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for k, a, dt in st_pairs}
-            pt_t = self._run(st_comp, _direct=True, **st_kwargs)
-            ptoks = pt_t.to(device=device, dtype=torch.long)
-            if ptoks.dim() == 1:
-                ptoks = ptoks.unsqueeze(0)
-            ptoks_raw = ptoks.detach().cpu().numpy()
+    def _encode_reference_audio(self, sp, voice: ReferenceVoice, device):
+        """The reference voice's fingerprint, its codes [1, T] and its mel [frames, mel_bins], by the container's own
+        speaker encoder and speech tokenizer."""
+        def run(role, inputs_of, features):
+            comp = reference_encoder(sp, role, self.ctx.executors)
+            outs = []
+            for feature in features:
+                bound = inputs_of(comp, self.ctx.executors[comp], feature)
+                outs.append(self._run(comp, _direct=True, **{
+                    name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for name, a, dt in bound}))
             if not self.ctx.persistent_mode:
-                self.engine.unload_component_weights(st_comp)
-        up_rate = voc.get("up_rate") if voc.get("up_rate") is not None else sp.get("up_rate")
-        pmel_np, ptoks_np = align_prompt_mel_and_tokens(pmel_np, ptoks_raw, up_rate)
-        ptoks = torch.from_numpy(ptoks_np).to(device=device, dtype=torch.long)
-        pmel = torch.from_numpy(pmel_np).to(device=device, dtype=torch.float32)
-        return xvec, ptoks, pmel, "reference_audio"
+                self.engine.unload_component_weights(comp)
+            return outs
+        xvec, = run("speaker_encoder", bound_inputs, [voice.fingerprint_features()])
+        runs = run("speech_tokenizer", token_mel_inputs, voice.token_mels())
+        pmel, ptoks = voice.fitted_mel(voice.joined_tokens([codes.cpu().numpy() for codes in runs]))
+        return (xvec.to(device=device), torch.from_numpy(ptoks).to(device=device, dtype=torch.long),
+                torch.from_numpy(pmel).to(device=device, dtype=torch.float32))
 
     def token2wav(self, codes: List[int], seed: int, device, span_ids: List[int]) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
@@ -301,10 +284,10 @@ class SpeechCFMLeg(FlowLeg):
         sp = speech_contract(self.ctx)
         comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
         slots = {k: require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
-        from neurobrix.core.flow.audio_utils import reference_audio_path
-        ref_path = reference_audio_path(self.resolved)
-        if ref_path is not None:
-            xvec, ptoks, pmel, req_spk = self._encode_reference_audio(sp, comps, voc, ref_path, device)
+        voice = reference_voice(self.ctx)
+        if voice is not None:
+            req_spk = "reference_audio"
+            xvec, ptoks, pmel = self._encode_reference_audio(sp, voice, device)
         else:
             consts = self._load_speaker_constants()
             kb, req_spk = speaker_key(sp, self.resolved, consts)
@@ -314,9 +297,15 @@ class SpeechCFMLeg(FlowLeg):
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)  # [1, Tp+Tg]
         mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device)  # [1, 80, Tg*up]
         wav = self._run(slots["vocoder"], speech_feat=mel)
-        waveform = (wav[0] if isinstance(wav, (tuple, list)) else wav).reshape(-1).float()
-        dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), waveform.detach().cpu().numpy(), req_spk)
-        self.resolved["global.output_audio"] = waveform
+        wave = (wav[0] if isinstance(wav, (tuple, list)) else wav).detach().reshape(-1).float().cpu().numpy()
+        dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), wave, req_spk)
+
+        def marked(component, sound):
+            out = self._run(component, _direct=True, **{
+                name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt))
+                for name, a, dt in bound_inputs(component, self.ctx.executors[component], sound)})
+            return out.detach().float().cpu().numpy()
+        self.resolved["global.output_audio"] = torch.from_numpy(watermarked(self.ctx, wave, marked)).to(device)
         self.resolved["global.audio_sample_rate"] = int(require(voc, "sample_rate", "vocoder output"))
 
     def run(self, state: Dict[str, Any]) -> None:

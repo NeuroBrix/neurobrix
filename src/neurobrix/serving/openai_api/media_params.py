@@ -68,19 +68,18 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
     return path
 
 
-def validate_strength(body: Dict[str, Any], caps: Dict[str, Any]) -> Optional[float]:
-    """Validate optional `strength` in (0.0, 1.0] against container capabilities."""
-    val = body.get("strength")
+def check_strength(params: Dict[str, Any]) -> None:
+    """A `strength` the model reads is a number in (0.0, 1.0]."""
+    from neurobrix.core.flow.latent_conditioning import validate_strength
+    val = params.get("strength")
     if val is None:
-        return None
-    if not (caps.get("controls", {}).get("strength", {}).get("supported")):
-        raise errors.unsupported("strength", "this container has no vae_encoder for strength-controlled editing")
+        return
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise errors.ApiError(400, "`strength` must be a number in (0.0, 1.0]", param="strength")
-    f = float(val)
-    if not (0.0 < f <= 1.0):
-        raise errors.ApiError(400, "`strength` must be in (0.0, 1.0]", param="strength")
-    return f
+    try:
+        params["strength"] = validate_strength(val)
+    except (RuntimeError, ValueError) as exc:
+        raise errors.ApiError(400, f"`strength` must be in (0.0, 1.0]: {exc}", param="strength") from exc
 
 
 def validate_stt_params(language: Optional[str], task: Optional[str], caps: Dict[str, Any]) -> None:

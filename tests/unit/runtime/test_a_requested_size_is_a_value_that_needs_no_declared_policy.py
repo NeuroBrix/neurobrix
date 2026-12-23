@@ -24,7 +24,7 @@ def test_a_declared_multiple_is_the_one_check_without_a_policy():
 
 
 def test_a_default_policy_checks_a_declared_multiple():
-    defaults = {"size_policy": "default", "height": 480, "width": 720, "size_multiple": 16}
+    defaults = {"size_policy": "fixed", "height": 480, "width": 720, "size_multiple": 16}
     assert resolve_size(defaults, (512, 512), 240, 368) == (240, 368)
     with pytest.raises(RuntimeError, match="the requested height 250 is not a multiple of size_multiple = 16"):
         resolve_size(defaults, (512, 512), 250, 368)

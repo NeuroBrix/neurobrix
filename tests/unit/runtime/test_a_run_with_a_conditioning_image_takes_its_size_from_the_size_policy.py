@@ -38,7 +38,7 @@ def _hw(merged):
 
 
 def test_a_default_policy_is_the_run_size_not_the_images():
-    ex = _ex({"size_policy": "default", "height": 480, "width": 720})
+    ex = _ex({"size_policy": "fixed", "height": 480, "width": 720})
     assert _hw(ex._prepare_defaults({"global.image": np.zeros((1, 3, 1, 512, 512), dtype=np.float32)})) == (480, 720)
 
 
