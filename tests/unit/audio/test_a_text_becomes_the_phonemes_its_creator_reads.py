@@ -5,8 +5,10 @@ import copy
 import gc
 from importlib.metadata import distributions
 from pathlib import Path
+from types import SimpleNamespace
 import json
 
+import numpy as np
 import pytest
 
 from neurobrix.core.components import text_to_phonemes as brick
@@ -249,6 +251,62 @@ def test_the_program_answers_alone_on_its_output_and_imports_nothing_beside_it(t
     monkeypatch.setattr(brick, "__file__", str(folder / "text_to_phonemes.py"))
     with pytest.raises(RuntimeError, match="refused: ImportError: the library .*reinstall it"):
         brick.Misaki(_facts(tmp_path))
+
+
+STAND_INS = {
+    "phonemizer/backend/espeak/wrapper.py": "class EspeakWrapper:\n    version = (1, 52, 0)\n",
+    "misaki/espeak.py": "class EspeakG2P:\n    made = 0\n    def __init__(self, language):\n        EspeakG2P.made += 1\n"
+                        "        self.name = f'{language} {EspeakG2P.made}'\n    def __call__(self, text):\n"
+                        "        return f'{self.name}: {text}', None\n",
+    "misaki_ng-0.9.4.dist-info/METADATA": "Metadata-Version: 2.1\nName: misaki-ng\nVersion: 0.9.4\n"}
+
+
+def test_one_process_reads_a_text_after_another_with_the_programs_it_opened(tmp_path, monkeypatch):
+    libraries = tmp_path / "libraries"
+    for name, text in STAND_INS.items():
+        (libraries / name).parent.mkdir(parents=True, exist_ok=True)
+        for folder in (libraries / name).relative_to(libraries).parents:
+            if folder.name and "dist-info" not in folder.name:
+                (libraries / folder / "__init__.py").touch()
+        (libraries / name).write_text(text)
+    monkeypatch.setenv("PYTHONPATH", str(libraries))
+    programs = brick.Misaki(_facts(tmp_path))
+    read = [programs.read(text, "f", None)["phonemes"] for text in ("un", "deux", "un")]
+    assert read == ["fr-fr 1: un", "fr-fr 1: deux", "fr-fr 1: un"]       # one converter a language, opened once
+    programs.close()
+    assert programs._process.returncode == 0
+
+
+def test_a_word_takes_the_label_the_network_gives_its_place():
+    from neurobrix.core.components.misaki_process import Tagger
+
+    class Doc(list):
+        def to_array(self, attributes):
+            assert attributes == ["NORM", "SHAPE"]
+            return np.array([[1, 2], [3, 4], [5, 6]])
+    words = Doc(SimpleNamespace(tag_="") for _ in range(3))
+    tagger, asked = object.__new__(Tagger), []
+    tagger.attributes, tagger.rows, tagger.seeds, tagger.labels = ["NORM", "SHAPE"], [7, 100], [10, 20], [".", "NN", "VB"]
+    tagger.split, tagger.hash = lambda text: words, lambda column, seed: column.astype(int)[:, None] * [1, 10, 100, 1000] + seed
+    tagger.ask = lambda question: asked.append(question) or {"labels": [2, 0, 1]}
+    assert tagger("a b c") is words and [word.tag_ for word in words] == ["VB", ".", "NN"]
+    assert asked == [{"rows": [[[(k * 10 ** p + 10) % 7 for p in range(4)], [((k + 1) * 10 ** p + 20) % 100 for p in range(4)]]
+                               for k in (1, 3, 5)]}]
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_the_process_opens_no_window_on_windows(platform, tmp_path, monkeypatch):
+    class Opened(Exception):
+        pass
+
+    def popen(*_a, **said):
+        raise Opened(said.get("creationflags"))
+    monkeypatch.setattr(brick, "sys", SimpleNamespace(platform=platform, executable="python"))
+    monkeypatch.setattr(brick.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(brick.subprocess, "Popen", popen)
+    with pytest.raises(Opened) as opened:
+        brick.Misaki(_facts(tmp_path))
+    assert opened.value.args == ((0x08000000,) if platform == "win32" else (None,))
 
 
 @needs_misaki

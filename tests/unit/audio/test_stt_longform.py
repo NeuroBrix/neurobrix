@@ -190,6 +190,15 @@ def test_an_unlikely_window_is_decoded_again_unless_nobody_speaks():
     assert run(told) == ([], "") and told.k == 0
 
 
+def test_a_repetitive_window_where_nobody_speaks_is_decoded_again_only_when_it_is_likely():
+    """The creator's own order (whisper `transcribe.py`, decode_with_fallback): a silence is an unlikely window the model
+    hears nobody in; a likely one is judged on its repetition, whoever the model hears."""
+    told = Told(LOOP, GOOD, silence=12.0)
+    assert run(told)[0] == GOOD and told.k == 1
+    told = Told([(token, 0.5) for token in LOOP], GOOD, silence=12.0)
+    assert run(told) == ([], "") and told.k == 0
+
+
 def test_the_last_attempt_is_kept_even_when_it_missed():
     told = Told(*[LOOP] * 6)
     assert run(told)[0] == LOOP and told.k == 5
@@ -238,6 +247,15 @@ def test_the_text_is_carried_until_a_hot_window_or_never():
     told = Told(first, first)
     run(told, content=5000, defaults=declared(transcription={"condition_on_previous_text": False}))
     assert told.asked == [START, START]
+
+
+def test_the_text_is_still_carried_at_exactly_the_hottest_temperature():
+    """The creator drops it above 0.5, never at 0.5 (`if not condition_on_previous_text or result.temperature > 0.5`)."""
+    first = [STAMP, 7, STAMP + 60]
+    for hot, before in ((0.5, [PREVIOUS, *first, *START]), (0.51, START)):
+        told = Told(first, first)
+        run(told, content=5000, asked={"global.temperature": hot})
+        assert set(told.draws) == {hot} and told.asked == [START, before]
 
 
 def test_a_text_given_is_read_and_never_written():
