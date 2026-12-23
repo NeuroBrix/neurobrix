@@ -393,6 +393,20 @@ def _restore_verify_state(seq, owners, snaps, tail, boundary) -> None:
         seq._arena[sl] = t
 
 
+def _say_signature_change(seq, sig: tuple, owners: List[Any]) -> None:
+    """Log which parts of the signature changed since this sequence's last run (NBX_REPLAY_SIG_DIAG=1)."""
+    prev = seq.__dict__.get("_sig_diag_prev")
+    if prev is not None and prev != sig and len(prev) == len(sig):
+        for i, (a, b) in enumerate(zip(prev, sig)):
+            if a != b:
+                _log.debug(f"[Replay][SIG] part {i} changed: "
+                           f"{repr(a)[:200]} -> {repr(b)[:200]}")
+        for o in owners:
+            _log.debug(f"[Replay][SIG] owner id={id(o) & 0xffffff:06x} "
+                       f"cache_len={o.get_cache_len()}")
+    seq.__dict__["_sig_diag_prev"] = sig
+
+
 def signature(seq) -> Optional[tuple]:
     # A tail replayed after a head that runs directly (`TritonSequence._run_expert_tail`): the sequence is multi-device
     # for its head's host experts only, the tail's ops run on their own cards and its cross-card copies are recorded.
@@ -487,16 +501,7 @@ def signature(seq) -> Optional[tuple]:
     sig = tuple(parts)
     assert sig[_CONTRIB_AT] is parts[-3], "the contributions' place (_CONTRIB_AT) and the signature's layout disagree"
     if os.environ.get("NBX_REPLAY_SIG_DIAG") == "1":
-        prev = seq.__dict__.get("_sig_diag_prev")
-        if prev is not None and prev != sig and len(prev) == len(sig):
-            for i, (a, b) in enumerate(zip(prev, sig)):
-                if a != b:
-                    _log.debug(f"[Replay][SIG] part {i} changed: "
-                               f"{repr(a)[:200]} -> {repr(b)[:200]}")
-            for o in owners:
-                _log.debug(f"[Replay][SIG] owner id={id(o) & 0xffffff:06x} "
-                           f"cache_len={o.get_cache_len()}")
-        seq.__dict__["_sig_diag_prev"] = sig
+        _say_signature_change(seq, sig, owners)
     return sig
 
 
