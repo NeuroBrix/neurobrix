@@ -312,8 +312,8 @@ def _add_picture_flags(p):
     p.add_argument('--mask-image', default=None, dest='mask_image',
                    help='Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip)')
     _add_image_gen_args(p)
-    p.add_argument('--reference-image', default=None, dest='reference_image',
-                   help='Style reference image (Reference image for container-declared masked_start reference mode: ignored)')
+    p.add_argument('--reference-image', default=None, dest='reference_image', action=_OneOrSeveral,
+                   help='Reference image path (repeatable or comma-separated for video models declaring reference_images)')
 
 
 def _add_image_gen_args(p):
@@ -327,6 +327,16 @@ def _add_image_gen_args(p):
                    help='Decoder name when container declares multiple decoders')
     p.add_argument('--scheduler', default=None, dest='scheduler',
                    help='Scheduler name when container declares multiple schedulers')
+    p.add_argument('--guidance-type', default=None, dest='guidance_type',
+                   help='Video guidance type (classifier_free, adaptive_projected, skipped_attention)')
+    p.add_argument('--apg-mode', default=None, dest='apg_mode',
+                   help='Adaptive projected guidance norm axes (hw, thw, t)')
+    p.add_argument('--stg-scale', type=float, default=None, dest='stg_scale',
+                   help='Spatio-temporal skipped-attention guidance scale')
+    p.add_argument('--stg-layers', default=None, dest='stg_layers',
+                   help='Comma-separated transformer layer indices for skipped-attention guidance')
+    p.add_argument('--step-spacing', default=None, dest='step_spacing',
+                   help='Step spacing schedule (scheduler, linear_quadratic)')
     p.add_argument('--flow-shift', type=float, default=None, dest='flow_shift',
                    help='Flow shift override for flow-sigma schedulers')
     p.add_argument('--style', default=None, dest='style',

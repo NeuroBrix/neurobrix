@@ -123,15 +123,24 @@ def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
     """What a request that starts from its image or its video starts at, in a schedule of `steps` steps: by the
     denoiser's `picture_start` where it declares one, else by the share of the steps its strength keeps."""
     from neurobrix.core.flow.picture_start import picture_start
-    start = picture_start(pkg.cache_path, pkg.topology, pkg.manifest["model_name"])
-    component, latent = resolve_vae_encoder_latent(pkg.topology, resolver.resolved, start and start.component)
+    from neurobrix.core.flow.video_start import video_start
+    mname = pkg.manifest["model_name"]
+    start = picture_start(pkg.cache_path, pkg.topology, mname)
+    vstart = video_start(pkg.cache_path, pkg.topology, mname) if start is None else None
+    decl_comp = start.component if start is not None else (vstart.component if vstart is not None else None)
+    component, latent = resolve_vae_encoder_latent(pkg.topology, resolver.resolved, decl_comp)
     if latent is None:
         raise RuntimeError(f"ZERO FALLBACK: --mode {mode} requires a resolved vae_encoder latent before denoising "
                            f"(component={component!r} produced no output)")
     strength = strength_of(resolver.get("global.strength", default=None), pkg.defaults, zero=start is not None)
     if strength is None:
         raise RuntimeError(f"ZERO FALLBACK: --mode {mode} is given no strength, by the request nor by the container.")
-    first = strength_start_step(steps, strength)[0] if start is None else start.first_step(steps, strength)
+    if start is not None:
+        first = start.first_step(steps, strength)
+    elif vstart is not None:
+        first = vstart.first_step(steps, strength)
+    else:
+        first = strength_start_step(steps, strength)[0]
     return LatentStart(component, latent, first, strength)
 
 

@@ -230,15 +230,39 @@ class CFGSteps:
         (`ExecutionPlan.cfg_split_components`), never this engine's."""
         return frozenset(getattr(self._ctx.plan, "cfg_split_components", None) or ())
 
-    def combined_passes(self, comp_name: str, passes, guidance_scale: float, pull, pag_scale: Optional[float] = None):
+    def combined_passes(
+        self, comp_name: str, passes, guidance_scale: float, pull,
+        pag_scale: Optional[float] = None, apg_ctx=None, stg_g_is_one: bool = False,
+    ):
         """(uncond, cond, the step's prediction) from the predictions of its passes:
-        - [uncond, cond, pag] when `pag_scale` is set (C9 Sana PAG),
+        - [cond, stg] when `stg_g_is_one` is True (2-pass STG at g==1: v_c + a*(v_c - v_p)),
+        - [uncond, cond, pag] when `pag_scale` is set (C9 Sana PAG / C29 STG 3-pass),
+        - [uncond, cond] with `apg_ctx` (C29 APG in float64),
         - [blank, uncond, cond] when `pull` is set (image guidance),
         - [uncond, cond] by the denoiser's declared formula + optional Z-Image cfg_normalization (C28)."""
+        if stg_g_is_one and pag_scale is not None and len(passes) == 2:
+            cond, pag = passes
+            return cond, cond, cond + float(pag_scale) * (cond - pag)
         if pag_scale is not None and len(passes) == 3:
             from neurobrix.core.module.vision.image_guidance import combine_pag_guidance
             uncond, cond, pag = passes
             return uncond, cond, combine_pag_guidance(uncond, cond, pag, guidance_scale=guidance_scale, pag_scale=float(pag_scale))
+        if apg_ctx is not None and len(passes) == 2:
+            uncond, cond = passes
+            apg_state, x_t, sigma, sched_name, apg_cfg = apg_ctx
+            is_torch = hasattr(cond, "detach") and hasattr(cond, "cpu")
+            vc_np = cond.detach().float().cpu().numpy() if is_torch else cond.float().numpy()
+            vu_np = uncond.detach().float().cpu().numpy() if is_torch else uncond.float().numpy()
+            x_np = x_t.detach().float().cpu().numpy() if is_torch else x_t.float().numpy()
+            out_np = apg_state.apply(vc_np, vu_np, x_np, sigma, guidance_scale, scheduler_name=sched_name, apg_cfg=apg_cfg)
+            if is_torch:
+                pred = cond.new_tensor(out_np).to(device=cond.device, dtype=cond.dtype)
+            else:
+                dev = getattr(cond.device, "index", cond.device)
+                pred = type(cond).from_numpy(np.ascontiguousarray(out_np, dtype=np.float32), device=dev)
+                if hasattr(pred, "to") and hasattr(cond, "dtype") and pred.dtype != cond.dtype:
+                    pred = pred.to(cond.dtype)
+            return uncond, cond, pred
         *blank, uncond, cond = passes
         if blank:
             return uncond, cond, self.apply_image_guidance(cond, uncond, blank[0], guidance_scale, pull)
@@ -272,20 +296,30 @@ class CFGSteps:
                 self._ctx.variable_resolver.set(name, t)
 
     @staticmethod
-    def _batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n: int, pag_scale, cat_fn):
+    def _batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n: int, pag_scale, cat_fn, stg_spec=None):
+        if stg_spec is not None:
+            if stg_spec.get("g_is_one"):
+                return cat_fn([pos_hidden, pos_hidden], dim=0), cat_fn([current_state] * 2, dim=0)
+            u_text = pos_hidden if stg_spec.get("unguided_text") == "positive" else neg_hidden
+            return cat_fn([u_text, pos_hidden, pos_hidden], dim=0), cat_fn([current_state] * 3, dim=0)
         if pag_scale is not None:
             return cat_fn([neg_hidden, pos_hidden, pos_hidden], dim=0), cat_fn([current_state] * 3, dim=0)
         bh = cat_fn([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
         bs = cat_fn([unguided_state, current_state], dim=0) if (unguided_state is not None and n == 2) else cat_fn([current_state] * n, dim=0)
         return bh, bs
 
-    def _batch_guidance_masks(self, neg_mask, pos_mask, n: int, pag_scale, cat_fn, ones_fn):
+    def _batch_guidance_masks(self, neg_mask, pos_mask, n: int, pag_scale, cat_fn, ones_fn, stg_spec=None):
         mods = getattr(self._ctx, "modules", None) or {}
         solver_tm = getattr(getattr(mods.get("scheduler"), "solver", None), "text_mask", None)
         if solver_tm is False:
             return cat_fn([ones_fn(pos_mask)] * n, dim=0)
         if solver_tm is True:
             return cat_fn([pos_mask] * n, dim=0)
+        if stg_spec is not None:
+            if stg_spec.get("g_is_one"):
+                return cat_fn([pos_mask, pos_mask], dim=0)
+            u_mask = pos_mask if stg_spec.get("unguided_mask") == "positive" else neg_mask
+            return cat_fn([u_mask, pos_mask, pos_mask], dim=0)
         return cat_fn(([neg_mask, pos_mask, pos_mask] if pag_scale is not None else [neg_mask] * (n - 1) + [pos_mask]), dim=0)
 
     @staticmethod

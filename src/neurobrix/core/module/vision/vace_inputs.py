@@ -5,6 +5,8 @@ Torch-free (R33/R34): shared by the CLI cold path (`cli/commands/run.py`) and th
 """
 from __future__ import annotations
 
+from neurobrix.core.runtime.resolution.vace_spec import reference_images_spec
+
 import math
 from pathlib import Path
 from typing import Any, List, Mapping, Optional, Tuple
@@ -118,6 +120,60 @@ def _fit_source_clip_frame(frame_rgb_u8: np.ndarray, out_h: int, out_w: int, fit
     return np.asarray(img, dtype=np.float32) / 127.5 - 1.0
 
 
+
+def _bilinear_resize_np(img_hwc: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
+    """Pure-NumPy exact match to `torch.nn.functional.interpolate(mode=bilinear, align_corners=False, antialias=False)`."""
+    in_h, in_w = img_hwc.shape[:2]
+    if (in_h, in_w) == (out_h, out_w):
+        return img_hwc.astype(np.float32, copy=False)
+    y = np.clip((np.arange(out_h, dtype=np.float32) + np.float32(0.5)) * (np.float32(in_h) / np.float32(out_h)) - np.float32(0.5), 0.0, float(in_h - 1))
+    x = np.clip((np.arange(out_w, dtype=np.float32) + np.float32(0.5)) * (np.float32(in_w) / np.float32(out_w)) - np.float32(0.5), 0.0, float(in_w - 1))
+    y0 = np.floor(y).astype(np.int64)
+    x0 = np.floor(x).astype(np.int64)
+    y1 = np.minimum(y0 + 1, in_h - 1)
+    x1 = np.minimum(x0 + 1, in_w - 1)
+    wy = (y - y0).astype(np.float32)[:, None, None]
+    wx = (x - x0).astype(np.float32)[None, :, None]
+    top = img_hwc[y0][:, x0] * (np.float32(1.0) - wx) + img_hwc[y0][:, x1] * wx
+    bot = img_hwc[y1][:, x0] * (np.float32(1.0) - wx) + img_hwc[y1][:, x1] * wx
+    return (top * (np.float32(1.0) - wy) + bot * wy).astype(np.float32, copy=False)
+
+
+def _fit_reference_image(frame_rgb_u8: np.ndarray, out_h: int, out_w: int, fit: Mapping[str, Any]) -> np.ndarray:
+    """Fit one `[H, W, 3]` uint8 RGB reference image to `[1, 3, 1, out_h, out_w]` float32 in `[-1, 1]` (video V:254-276)."""
+    if fit.get("antialias") is True:
+        raise ContractRefusal("ZERO FALLBACK: VACE reference_images fit.antialias=True is unsupported.")
+    if fit.get("align_corners") is True:
+        raise ContractRefusal("ZERO FALLBACK: VACE reference_images fit.align_corners=True is unsupported.")
+    if fit.get("resample") not in ("linear", "bilinear"):
+        raise ContractRefusal(f"ZERO FALLBACK: unknown VACE reference_images fit.resample {fit.get('resample')!r}.")
+    x = (frame_rgb_u8.astype(np.float32) / np.float32(255.0) - np.float32(0.5)) / np.float32(0.5)
+    h, w = x.shape[:2]
+    if (h, w) == (out_h, out_w):
+        return np.ascontiguousarray(x.transpose(2, 0, 1)[None, :, None, :, :])
+    s = min(out_h / float(h), out_w / float(w))
+    nh, nw = max(1, int(h * s)), max(1, int(w * s))
+    resized = _bilinear_resize_np(x, nh, nw)
+    canvas = np.full((out_h, out_w, 3), np.float32(fit["fill"]), dtype=np.float32)
+    top = (out_h - nh) // 2
+    left = (out_w - nw) // 2
+    canvas[top:top + nh, left:left + nw, :] = resized
+    return np.ascontiguousarray(canvas.transpose(2, 0, 1)[None, :, None, :, :])
+
+
+def parse_reference_image_paths(raw: Any) -> List[str]:
+    """Normalize `--reference-image` (repeatable or comma-separated) or HTTP `reference_images` into a list of paths."""
+    if raw is None:
+        return []
+    items = [raw] if isinstance(raw, (str, Path)) else list(raw)
+    out: List[str] = []
+    for item in items:
+        for part in str(item).split(","):
+            tok = part.strip()
+            if tok:
+                out.append(tok)
+    return out
+
 def _video_header_info(video_path: Any) -> Tuple[int, int, int, float]:
     """Return `(height, width, frame_count, fps)` after display-matrix rotation via ffmpeg."""
     try:
@@ -229,9 +285,11 @@ def prepare_vace_inputs(
     num_frames: Optional[int],
     video_path: Any = None,
     mask_path: Any = None,
+    reference_images: Any = None,
 ) -> Optional[str]:
-    """Build `global.image` (the `[2, 3, T, H, W]` inactive/reactive pair) and `global.vace_pixel_mask`
-    (`[1, 1, T, H, W]`, greyscale preserved) for a VACE container. Returns a short description or None if not VACE."""
+    """Build `global.image` (the `[2, 3, T, H, W]` inactive/reactive pair), `global.vace_pixel_mask`
+    (`[1, 1, T, H, W]`, greyscale preserved), and optional `global.vace_reference_images` (list of `[1, 3, 1, H, W]`)
+    for a VACE container. Returns a short description or None if not VACE."""
     decl = vace_declaration(cache_path, topology, model)
     if decl is None:
         return None
@@ -247,9 +305,32 @@ def prepare_vace_inputs(
             "global.width": out_w,
             "global.num_frames": out_frames,
         })
-        return "video+mask" if mask_path else "video all-active"
+        desc = "video+mask" if mask_path else "video all-active"
+    else:
+        if mask_path:
+            import logging
+            logging.getLogger(__name__).info("VACE mask_image ignored when no source video is provided (all-active mask used).")
+        desc = _prepare_vace_still_or_text(inputs, height=height, width=width, num_frames=num_frames)
+        out_h = int(inputs.get("global.height") or height or 0)
+        out_w = int(inputs.get("global.width") or width or 0)
 
-    return _prepare_vace_still_or_text(inputs, height=height, width=width, num_frames=num_frames)
+    ref_paths = parse_reference_image_paths(reference_images)
+    if ref_paths:
+        rspec = reference_images_spec(spec, model)
+        if rspec["max"] is not None and len(ref_paths) > int(rspec["max"]):
+            raise ContractRefusal(f"ZERO FALLBACK: {model} accepts at most {rspec['max']} reference_images, got {len(ref_paths)}.")
+        rfit = rspec["fit"]
+        fitted_refs: List[np.ndarray] = []
+        for rp in ref_paths:
+            try:
+                pil_ref = read_photo(str(rp), bool(rfit["exif_transpose"]))
+            except Exception as exc:
+                raise RuntimeError(f"ZERO FALLBACK: unreadable VACE reference image {rp!r}: {exc}") from exc
+            fitted_refs.append(_fit_reference_image(np.asarray(pil_ref, dtype=np.uint8), out_h, out_w, rfit))
+        inputs["global.vace_reference_images"] = fitted_refs
+        inputs["global.vace_num_refs"] = len(fitted_refs)
+        desc = f"{desc} + {len(fitted_refs)} ref(s)"
+    return desc
 
 
 def _prepare_vace_still_or_text(inputs: dict, *, height: Optional[int], width: Optional[int],
