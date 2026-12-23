@@ -156,7 +156,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         script = spoken_script(tok, self.ctx.pkg.topology, self.ctx.pkg.cache_path, defaults, _ov)
         prompt_ids = script.ids
-        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids))
+        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids), plan=self.ctx.plan)
         _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         voices = script.sounds is not None
@@ -203,7 +203,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         ar = TritonAutoregressiveHandler(self.ctx, self._execute_component,
                                          self._ensure_weights_loaded, self._unload_component_weights)
-        session, prompt_ids = ar._create_session(), script.ids
+        session, prompt_ids = ar._create_session(decode_budget=max_steps), script.ids
         token_rows = TokenRows(self.ctx, self._ensure_weights_loaded, token_table(self.ctx.pkg.topology, self._lm))
         logits_of = self._logits_head()
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
