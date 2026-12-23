@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument, stated_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, graph_argument, stated_argument
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 _log = logging.getLogger(__name__)
@@ -192,10 +192,6 @@ def _is_tensor_tid(tid: Any, tensors: Dict[str, Any]) -> bool:
     return isinstance(tid, str) and tid in tensors
 
 
-def _add_alpha_is_one(op_data: Dict[str, Any]) -> bool:
-    return graph_argument(op_data.get("attributes") or {}, "alpha", 2, 1) == 1
-
-
 def _gelu_approximate(op_data: Dict[str, Any]) -> Optional[str]:
     approx = graph_argument(op_data.get("attributes") or {}, "approximate", None, "none")
     return approx if approx in ("none", "tanh") else None
@@ -365,7 +361,7 @@ def _try_fuse_residual_norm(
     in_tids = op_data.get("input_tensor_ids") or ()
     if len(in_tids) != 2 or not (_is_tensor_tid(in_tids[0], tensors) and _is_tensor_tid(in_tids[1], tensors)):
         return False
-    if not _add_alpha_is_one(op_data):
+    if not adds_unscaled(op_data):
         return False
     c_pos = first_consumer_pos.get(out_tid)
     if c_pos is None or c_pos <= pos:

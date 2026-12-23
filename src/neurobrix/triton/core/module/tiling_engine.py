@@ -31,7 +31,7 @@ from pathlib import Path
 import nbxtensor
 from neurobrix.triton import tiling_sizes as _tiling_sizes   # the Triton branch's own sizes (red line R34)
 from neurobrix.core.module.tiling_engine import OpLevelTilingPlan  # noqa: F401 - the plan both branches read: one object
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled
 
 logger = logging.getLogger(__name__)
 
@@ -677,7 +677,7 @@ def _natural_add(args, kwargs, reuse_index: Optional[int]) -> Any:
 
 def _adds_plainly(op: Dict[str, Any]) -> bool:
     """False for an `aten::add` that scales its second input: a band-streamed chain adds its terms as they are."""
-    return op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
+    return op.get("op_type") != "aten::add" or adds_unscaled(op)
 
 
 def _chain_roles(plan: OpLevelTilingPlan) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:

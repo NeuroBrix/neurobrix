@@ -317,7 +317,9 @@ def test_ast_zero_torch_in_triton_and_pure_stdlib_in_fusion():
     }
     assert np_attrs == {"ndarray"}, f"Unexpected numpy usage in triton/gated_delta_rule.py: {np_attrs}"
 
-    # 3. Pure Python stdlib in gated_delta_rule_fusion.py
+    # 3. Pure Python stdlib in gated_delta_rule_fusion.py, beside the two readers of the core (op_arguments imports the
+    # standard library alone: test_the_moe_fusion_imports_only_the_standard_library.py)
+    readers = ("neurobrix.core.state.recurrent_spec", "neurobrix.core.runtime.op_arguments")
     fusion_path = _SRC_ROOT / "core/runtime/graph/gated_delta_rule_fusion.py"
     tree = ast.parse(fusion_path.read_text())
     stdlib = sys.stdlib_module_names
@@ -328,7 +330,7 @@ def test_ast_zero_torch_in_triton_and_pure_stdlib_in_fusion():
                 assert top in stdlib, f"Non-stdlib import {alias.name!r} in gated_delta_rule_fusion.py"
         elif isinstance(node, ast.ImportFrom):
             top = (node.module or "").split(".")[0]
-            assert node.module == "neurobrix.core.state.recurrent_spec" or top in stdlib, (
+            assert node.module in readers or top in stdlib, (
                 f"Non-stdlib from-import {node.module!r} in gated_delta_rule_fusion.py"
             )
 
@@ -523,6 +525,45 @@ def test_fusion_on_synthetic_minimal_graph():
     n_after = len(dag["execution_order"])
     detect_and_fuse_gated_delta_rule(dag)
     assert len(dag["execution_order"]) == n_after
+
+
+SCALED = pytest.mark.parametrize("position", [True, False], ids=["by position", "by name"])
+
+
+def _scale(op: dict, alpha, position: bool) -> None:
+    factor = {"type": "scalar", "value": alpha}
+    if position:
+        op["attributes"]["args"].append(factor)
+    else:
+        op["attributes"]["kwargs"] = {"alpha": factor}
+
+
+@SCALED
+@pytest.mark.parametrize("alpha, fused", [(1, 1), (2, 0)])
+def test_a_decay_whose_difference_is_scaled_is_not_the_delta_rule(alpha, fused, position):
+    """exp(g_i - 2 g_j) is no decay of the fused kernel, which reads exp(g_i - g_j) from the gates alone."""
+    dag = _build_synthetic_gated_delta_rule_dag()
+    (sub,) = [op for op in dag["ops"].values() if op["op_type"] == "aten::sub"]
+    _scale(sub, alpha, position)
+    detect_and_fuse_gated_delta_rule(dag)
+    assert sum(dag["ops"][u]["op_type"] == FUSED_OP for u in dag["execution_order"]) == fused
+
+
+@SCALED
+@pytest.mark.parametrize("alpha, absorbed", [(1, True), (2, False)])
+def test_a_norm_with_a_scaled_epsilon_stays_in_the_graph(alpha, absorbed, position):
+    """x * rsqrt(sum + 2 eps) is not the norm the fused op computes with `eps`: the graph's own ops keep doing it, and
+    the fused op reads what they give."""
+    dag = _build_synthetic_gated_delta_rule_dag()
+    adds = [op for op in dag["ops"].values() if op["op_type"] == "aten::add"]
+    assert len(adds) == 2
+    for op in adds:
+        _scale(op, alpha, position)
+    detect_and_fuse_gated_delta_rule(dag)
+    (rule,) = [dag["ops"][u] for u in dag["execution_order"] if dag["ops"][u]["op_type"] == FUSED_OP]
+    left = [u for u in dag["execution_order"] if dag["ops"][u]["op_type"] == "aten::add"]
+    assert rule["attributes"]["qk_l2norm"] is absorbed and len(left) == (0 if absorbed else 2)
+    assert (rule["input_tensor_ids"][0] == "input::q") is absorbed
 
 
 @pytest.mark.skipif(_QWEN38_GRAPH is None or not _QWEN38_GRAPH.exists(), reason="NBX_TEST_QWEN38_GRAPH not set or graph.json absent")

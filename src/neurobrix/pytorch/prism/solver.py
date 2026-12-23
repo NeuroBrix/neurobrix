@@ -71,7 +71,7 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, graph_argument
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
@@ -3298,7 +3298,7 @@ class PrismSolver:
                       and in_tids[1] not in output_ids)
             if a_last:
                 candidates.append((uid, 0))
-            elif b_last and graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1:
+            elif b_last and adds_unscaled(op):
                 candidates.append((uid, 1))     # b += alpha * a is a + alpha * b at alpha 1 only
         return candidates
 

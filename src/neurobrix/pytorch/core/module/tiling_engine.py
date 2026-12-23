@@ -32,7 +32,7 @@ import torch.nn.functional as F
 
 # The plan Prism hands over is shared by both engines: plain Python, no tensor (one class, one object).
 from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.pytorch import tiling_sizes
 from neurobrix.pytorch.kernels.ops import residual_chain_torch as _chain
 from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import (
@@ -610,7 +610,7 @@ def _out_shape(op: Dict[str, Any], shape_of) -> Optional[List[int]]:
 
 def _adds_plainly(op: Dict[str, Any]) -> bool:
     """False for an `aten::add` that scales its second input: a band-streamed chain adds its terms as they are."""
-    return op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
+    return op.get("op_type") != "aten::add" or adds_unscaled(op)
 
 
 def _fork_and_merge(t_base_consumers: List[str], ops_by_uid, exec_idx) -> Optional[Tuple[str, str]]:

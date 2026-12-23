@@ -308,6 +308,26 @@ def test_the_experts_are_combined_over_the_dimension_the_sum_writes_at_its_posit
             detect_and_fuse_moe(dag, "llm", norm_topk_prob=True, declared=True, tokens=moe_tokens())
 
 
+@pytest.mark.parametrize("position", [True, False], ids=["by position", "by name"])
+@pytest.mark.parametrize("uid, said", [("aten.add::0", "the choice bias add aten.add::0 scales its second operand"),
+                                       ("aten.add::1", "renorm denominator add aten.add::1 is not sum")])
+def test_a_router_whose_add_is_scaled_is_refused_by_name(uid, said, position):
+    """The fused router adds the bias and the epsilon as they are: a scaled one would select or weigh other experts."""
+    def dag(alpha):
+        d = _make_grouped_mm_choice_dag()
+        op, factor = d["ops"][uid], {"type": "scalar", "value": alpha}
+        attrs = op.setdefault("attributes", {})
+        if position:
+            attrs["args"] = [*(attrs.get("args") or [{"type": "tensor", "tensor_id": t} for t in op["input_tensor_ids"]]), factor]
+        else:
+            attrs["kwargs"] = {"alpha": factor}
+        return d
+    fuse = lambda d: detect_and_fuse_moe(d, "llm", norm_topk_prob=True, declared=True, tokens=moe_tokens())  # noqa: E731
+    assert fuse(dag(1))["execution_order"] == ["moe_fused::block.1"]
+    with pytest.raises(RuntimeError, match=said):
+        fuse(dag(2))
+
+
 def test_zero_fallback_refuses_unrecognised_choice_router_and_norm_mismatch():
     bad_dag = _make_grouped_mm_choice_dag(consume_topk_vals=True)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):

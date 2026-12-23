@@ -49,6 +49,36 @@ def test_a_triton_chain_node_adds_with_its_scale(library_add, alpha, dies, state
     assert _natural_add(args, kwargs, dies) == A + alpha * B
 
 
+@pytest.mark.parametrize("alpha, written", [(1.0, True), (2.0, False), (-1.0, False)])
+@pytest.mark.parametrize("dies", [0, 1])
+def test_a_triton_chain_node_writes_in_place_a_plain_add_only(library_add, monkeypatch, alpha, written, dies):
+    """`add_inplace` knows no scale: a scaled add reaches the library's add, whichever operand dies."""
+    import nbxtensor
+    import nbxtensor.nn.functional as functional
+    from neurobrix.triton.core.module.tiling_engine import _natural_add
+    into = []
+    monkeypatch.setattr(nbxtensor, "Tensor", float)
+    monkeypatch.setattr(functional, "add_inplace", lambda t, o: into.append(t) or t + o, raising=False)
+    assert _natural_add((A, B), {"alpha": alpha}, dies) == A + alpha * B
+    assert into == ([(A, B)[dies]] if written else [])
+
+
+@pytest.mark.parametrize("alpha", [1.0, 2.0, -1.0])
+@pytest.mark.parametrize("dies", [None, 0, 1])
+@pytest.mark.parametrize("stated", ["by name", "by position"])
+def test_a_torch_chain_node_adds_with_its_scale(alpha, dies, stated):
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.module import tiling_engine
+    (node,) = [c for c in vars(tiling_engine).values() if isinstance(c, type) and "_natural_add" in vars(c)]
+    a, b = torch.full((2, 2), A), torch.full((2, 2), B)
+    want = torch.add(a, b, alpha=alpha)
+    args, kwargs = ((a, b), {"alpha": alpha}) if stated == "by name" else ((a, b, alpha), {})
+    got = node._natural_add(SimpleNamespace(reuse_index=dies), args, kwargs)
+    assert torch.equal(got, want)
+    in_place = dies == 0 or (dies == 1 and alpha == 1.0)
+    assert (got.data_ptr() in (a.data_ptr(), b.data_ptr())) is in_place
+
+
 @pytest.mark.parametrize("alpha", [2.0, -1.0])
 @pytest.mark.parametrize("dies", [0, 1])
 def test_a_triton_in_place_add_keeps_its_operands_in_order(library_add, monkeypatch, alpha, dies):
@@ -74,11 +104,12 @@ def test_a_torch_in_place_add_is_torchs(alpha, dies):
     assert torch.equal(_inplace_add_interceptor(dies)(a.clone(), b.clone(), alpha=alpha), want)
 
 
-def _op(uid, kind, ins, out, alpha=None):
-    kwargs = {} if alpha is None else {"alpha": {"type": "scalar", "value": alpha}}
+def _op(uid, kind, ins, out, alpha=None, position=False):
+    factor = [] if alpha is None else [{"type": "scalar", "value": alpha}]
+    kwargs = {"alpha": factor.pop()} if factor and not position else {}
     return uid, {"op_uid": uid, "op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out],
                  "input_shapes": [SHAPE] * len(ins), "output_shapes": [SHAPE],
-                 "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins], "kwargs": kwargs}}
+                 "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins] + factor, "kwargs": kwargs}}
 
 
 def _graph(*ops, out):
@@ -86,19 +117,24 @@ def _graph(*ops, out):
             "output_tensor_ids": [out], "tensors": {}}
 
 
+POSITION = pytest.mark.parametrize("position", [False, True], ids=["by name", "by position"])
+
+
+@POSITION
 @pytest.mark.parametrize("alpha, offered", [(1, [("add", 1)]), (2, []), (-1, [])])
-def test_the_plan_offers_the_second_inputs_buffer_to_a_plain_add_only(branch, alpha, offered):
+def test_the_plan_offers_the_second_inputs_buffer_to_a_plain_add_only(branch, alpha, offered, position):
     solver = _engine(branch)[1]()
     graph = _graph(_op("f", "aten::relu", ["x"], "a"), _op("g", "aten::relu", ["x"], "b"),
-                   _op("add", "aten::add", ["a", "b"], "s", alpha), _op("late", "aten::mul", ["s", "a"], "o"), out="o")
+                   _op("add", "aten::add", ["a", "b"], "s", alpha, position), _op("late", "aten::mul", ["s", "a"], "o"), out="o")
     solver._request_shape_of = lambda graph, input_config: None
     assert solver._identify_inplace_add_candidates_static(graph) == offered
 
 
+@POSITION
 @pytest.mark.parametrize("merge, inner, chains", [(1, 1, 1), (2, 1, 0), (1, 2, 0)])
-def test_a_scaled_add_is_in_no_residual_chain(branch, merge, inner, chains):
+def test_a_scaled_add_is_in_no_residual_chain(branch, merge, inner, chains, position):
     detect = _engine(branch)[0].OpLevelTilingEngine._detect_residual_chains
     graph = _graph(_op("fork", "aten::relu", ["x"], "t"), _op("c1", "aten::silu", ["t"], "c1"),
-                   _op("c2", "aten::add", ["c1", "param::shift"], "c2", inner), _op("c3", "aten::silu", ["c2"], "c3"),
-                   _op("merge", "aten::add", ["t", "c3"], "o", merge), out="o")
+                   _op("c2", "aten::add", ["c1", "param::shift"], "c2", inner, position), _op("c3", "aten::silu", ["c2"], "c3"),
+                   _op("merge", "aten::add", ["t", "c3"], "o", merge, position), out="o")
     assert len(detect(SimpleNamespace(_dag=graph))) == chains

@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ def _scalar_one_add(op: Dict[str, Any]) -> Optional[str]:
     ins, outs = op.get("input_tensor_ids") or [], op.get("output_tensor_ids") or []
     attrs = op.get("attributes") or {}
     args = attrs.get("args") or []
-    if len(ins) != 1 or len(outs) != 1 or len(args) < 2 or graph_argument(attrs, "alpha", 2, 1) != 1:
+    if len(ins) != 1 or len(outs) != 1 or len(args) < 2 or not adds_unscaled(op):
         return None
     one = args[1]
     if not (isinstance(one, dict) and one.get("type") == "scalar" and not isinstance(one.get("value"), bool)
@@ -109,7 +109,7 @@ def find_adaln_chains(tensors: Dict[str, Any], ops_metadata: Dict[str, Any], exe
             continue
         ains = add2.get("input_tensor_ids") or []
         if len(ains) != 2 or len(add2.get("output_tensor_ids") or []) != 1 or ains.count(prod_tid) != 1 \
-                or graph_argument(add2.get("attributes") or {}, "alpha", 2, 1) != 1:
+                or not adds_unscaled(add2):
             continue
         shift_tid = ains[0] if ains[1] == prod_tid else ains[1]
         if not (pos[add1_uid] < pos[mul_uid] < pos[add2_uid]) or {add1_uid, mul_uid, add2_uid} & taken:

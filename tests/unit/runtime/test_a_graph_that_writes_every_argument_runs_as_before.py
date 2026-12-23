@@ -120,13 +120,31 @@ def test_a_plain_cast_to_float32_is_recognised_with_its_null_arguments(branch):
     assert not plain(cast({**ASKS_NOTHING, "device": {"type": "device", "value": "cuda:0"}}))
 
 
-@BRANCHES
-def test_an_addition_s_factor_is_read_where_it_is_written(branch):
-    one = _store(branch)._add_alpha_is_one
+def test_an_addition_s_factor_is_read_where_it_is_written():
+    from neurobrix.core.runtime.op_arguments import adds_unscaled as one
     ab = [_t("a"), _t("b")]
     assert one(_op("aten::add", "ab", "c", ab)) and one(_op("aten::add", "ab", "c", [*ab, _s(1)]))
     assert not one(_op("aten::add", "ab", "c", [*ab, _s(2)]))
     assert not one(_op("aten::add", "ab", "c", ab, {"alpha": _s(2)}))
+
+
+@BRANCHES
+@pytest.mark.parametrize("args, kwargs, fused", [((), {}, 1), ((_s(1),), {}, 1), ((), {"alpha": _s(1)}, 1),
+                                                 ((_s(2),), {}, 0), ((), {"alpha": _s(2)}, 0)])
+def test_a_norm_absorbs_a_plain_residual_addition_only(branch, args, kwargs, fused):
+    shape = [2, 8, 16]
+    tensors = {t: {"shape": [16] if t == "param::w" else shape, "dtype": "float32"}
+               for t in ("x", "r", "param::w", "s", "n")}
+    ops = {"add": _op("aten::add", ["x", "r"], ["s"], [_t("x"), _t("r"), *args], kwargs),
+           "norm": _op("custom::rms_norm", ["s", "param::w"], ["n"], None, {"epsilon": _s(1e-5)})}
+    for uid, op in ops.items():
+        op.update(op_uid=uid, output_shapes=[shape], output_dtypes=["float32"])
+    order = list(ops)
+    if branch == "pytorch":
+        got = _store(branch).apply_pytorch_fusion_store(tensors, ops, order, {"n"})["residual_rms_norm"]
+    else:
+        got = _store(branch).fuse_residual_rms_norm_ops(tensors, ops, order)
+    assert got == fused and len(order) == 2 - fused
 
 
 @BRANCHES
