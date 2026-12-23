@@ -552,7 +552,7 @@ def _slice_window_segments(
 ) -> Tuple[List[Dict[str, Any]], int, bool]:
     raw_tokens = attempt.tokens
     slices, advance = segments_of(raw_tokens, rules.timestamps)
-    single_end = advance is None and len(slices) > 1
+    single_end = [t >= rules.timestamps for t in attempt.tokens[-2:]] == [False, True]
     paired = len(slices) > 1 or advance is not None
     segs: List[Dict[str, Any]] = []
     for sliced in slices:

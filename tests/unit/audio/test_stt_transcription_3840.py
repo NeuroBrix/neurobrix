@@ -1107,3 +1107,16 @@ def test_triton_audio_llm_beam_size_2_executes_on_cpu(monkeypatch):
     )
     assert out["global.generated_token_ids"] == [2]
     assert post_called == [[2]]
+
+
+def test_single_timestamp_ending_matches_creator():
+    from neurobrix.core.module.audio import stt_longform as L
+    from tests.unit.transcription_facts import declared, Words
+    rules = L.rules_of(declared(), {}, Words())
+    ts0 = rules.timestamps
+    att = L.Attempt([ts0, 5, 6, 7, ts0 + 250], 0.0, -0.2, 0.0, 1.0)
+    segs, next_seek, single_end = L._slice_window_segments(att, rules, Words(), 0, 0.0, 30.0, 0.02, 2, 3000)
+    assert single_end is True and next_seek == 3000 and len(segs) == 1
+    att_pair = L.Attempt([ts0, 5, ts0 + 50, ts0 + 50, 6], 0.0, -0.2, 0.0, 1.0)
+    _, _, single_end_pair = L._slice_window_segments(att_pair, rules, Words(), 0, 0.0, 30.0, 0.02, 2, 3000)
+    assert single_end_pair is False
