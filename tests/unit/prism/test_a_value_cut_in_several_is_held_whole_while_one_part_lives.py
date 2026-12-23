@@ -82,7 +82,7 @@ def _peak(branch, graph, **asked):
 @pytest.mark.parametrize("case", MEASURED)
 def test_the_plan_holds_what_the_allocator_held(branch, case):
     held, graph = MEASURED[case]
-    if branch == "pytorch":                     # a PyTorch kernel reads these where they lie: no copy
+    if branch == "pytorch":                     # PyTorch reads these, term by term, where they lie: no copy
         held -= {ACROSS: 4, STRETCHED: 8}.get(case, 0)
     assert _peak(branch, graph, handed_inputs=True) == held
 
@@ -168,3 +168,24 @@ def test_a_view_of_a_stretched_view_is_copied_at_its_own_size():
     read = lambda kind, tid: storage.copied({"op_type": f"aten::{kind}", "input_tensor_ids": [tid]})     # noqa: E731
     assert [read("gelu", t) for t in ("a", "e", "v", "s", "same")] == [0, 32, 32, 8, 0]
     assert read("_scaled_dot_product_efficient_attention", "e") == read("clone", "e") == read("mul", "v") == 0
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("kind", ["softmax", "layer_norm"])
+def test_a_kernel_that_wants_one_run_copies_in_both_engines(branch, kind):
+    """4 MB copied, beside the 8 MB cut and the 4 MB made; the 8 MB of a stretched copy, beside 4 and 8."""
+    last = [-1] if kind == "softmax" else [[1024]]
+    cut = _graph(DOUBLED, ("chunk", ["h"], [2, 2], {"p": COLUMNS, "q": COLUMNS}), (kind, ["p"], last, {"z": COLUMNS}))
+    stretched = _graph(("neg", ["input::x"], [], {"a": ROWS}), ("expand", ["a"], [[2, 1024, 2048]], {"e": [2, 1024, 2048]}),
+                       (kind, ["e"], last, {"z": [2, 1024, 2048]}))
+    assert (_peak(branch, cut, handed_inputs=True), _peak(branch, stretched, handed_inputs=True)) == (16, 20)
+    for graph in (cut, stretched):
+        assert max(_walks(branch)[1].LayerPartitioner(graph).op_peak_curve()) / MB == _peak(branch, graph)
+
+
+def test_a_product_of_pytorch_takes_the_stride_of_a_cut_and_copies_a_stretched_operand():
+    storage, live = ViewStorage(), {"h": 8, "p": 4, "e": 0}
+    storage.made("a", {"op_type": "aten::chunk", "input_tensor_ids": ["h"], "attributes": {"args": [None, 2, 1]}}, "p", live, lambda _: [2, 4])
+    storage.made("b", {"op_type": "aten::expand", "input_tensor_ids": ["h"]}, "e", live, {"h": [2, 4], "e": [3, 2, 4]}.get)
+    read = lambda kind: [storage.copied_by_torch({"op_type": f"aten::{kind}", "input_tensor_ids": [t]}) for t in "hpe"]   # noqa: E731
+    assert (read("bmm"), read("native_group_norm"), read("gelu")) == ([0, 0, 24], [0, 4, 24], [0, 0, 0])

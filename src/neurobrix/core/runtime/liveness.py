@@ -22,7 +22,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from neurobrix.core.aten_names import READ_STRETCHED_IN_PLACE, STORAGE_SHARERS, ZERO_ALLOC_OP_TYPES
+from neurobrix.core.aten_names import (
+    READ_STRETCHED_IN_PLACE, STORAGE_SHARERS, TORCH_COPIES_APART, TORCH_COPIES_STRETCHED, ZERO_ALLOC_OP_TYPES)
 from neurobrix.core.runtime.op_arguments import graph_argument
 
 
@@ -150,11 +151,17 @@ class ViewStorage:
         """The bytes a kernel of the tensor library copies while `op` runs: each part it reads that is cut across the rows
         of its storage, brought to one run first, and each stretched one (`READ_STRETCHED_IN_PLACE`: but by these). A view
         reads nothing."""
-        kind, reads = op.get("op_type"), set(op.get("input_tensor_ids") or ())
-        if kind in STORAGE_SHARERS:
-            return 0
-        stretched = 0 if kind in READ_STRETCHED_IN_PLACE else sum(self._stretched.get(t, 0) for t in reads)
-        return sum(self._strided.get(t, 0) for t in reads) + int(stretched)
+        kind = op.get("op_type")
+        return 0 if kind in STORAGE_SHARERS else self._dense(op, True, kind not in READ_STRETCHED_IN_PLACE)
+
+    def copied_by_torch(self, op: Mapping[str, Any]) -> int:
+        """`copied`, of the PyTorch engine: its kernels read an operand with its strides, but for the ones named."""
+        kind = op.get("op_type")
+        return self._dense(op, kind in TORCH_COPIES_APART, kind in TORCH_COPIES_STRETCHED)
+
+    def _dense(self, op: Mapping[str, Any], cut: bool, stretched: bool) -> int:
+        reads = set(op.get("input_tensor_ids") or ())
+        return int(sum((self._strided.get(t, 0) if cut else 0) + (self._stretched.get(t, 0) if stretched else 0) for t in reads))
 
     def freed(self, tid: Any, size: int) -> int:
         """What the storage of `tid` adds to the live bytes (or gives back) once the walk frees `tid`, counted at `size`."""
