@@ -463,15 +463,19 @@ class InferenceEngine:
         if "audio_path" in kwargs and kwargs["audio_path"]:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         _upscale_orig_hw = None
-        if kwargs.get("image_path") or kwargs.get("last_image_path"):
+        if any(kwargs.get(name) for name in ("image_path", "last_image_path", "video")):
             # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
             # R30-agnostic: preprocessing is boundary I/O feeding both engines).
             from neurobrix.core.module.vision.input_processor import prepare_image_inputs
+            from neurobrix.core.runtime_values import resolve
             inputs.update(prepare_image_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
                 kwargs.pop("image_path", None), self._container._cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
-                num_frames=kwargs.get("num_frames"), last_image_path=kwargs.pop("last_image_path", None)))
+                num_frames=resolve("num_frames", None, self._pkg.defaults or {},
+                                   extra=[("the request", kwargs.get("num_frames"))], default=None),
+                last_image_path=kwargs.pop("last_image_path", None), video_path=kwargs.pop("video", None),
+                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None)))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)

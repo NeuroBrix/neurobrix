@@ -224,6 +224,11 @@ def _add_run_arguments(p):
     _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
+    p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
+                            help='Where the video given stands in the one made: it starts on its first frames or ends on '
+                                 'its last ones (a video model told a video; default: what the model states)')
+    p.add_argument('--video-frames', type=int, default=None, dest='video_frames',
+                            help='How many frames of the video given the model is told (default: what the model states)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',
                             help='Number of frames to generate (video)')
     p.add_argument('--fps', type=int, default=None,
@@ -340,6 +345,12 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
     p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
+    p.add_argument('--last-image', default=None, dest='last_image', help='Optional path of the image a video ends on')
+    p.add_argument('--video', default=None, help='Optional path of the video a video starts from')
+    p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
+                   help='Where the video given stands in the one planned')
+    p.add_argument('--video-frames', type=int, default=None, dest='video_frames',
+                   help='How many frames of the video given the model is told')
     p.add_argument('--audio', default=None, help='Optional input audio path')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
                    help='Disable vendor resolution binning when sizing')

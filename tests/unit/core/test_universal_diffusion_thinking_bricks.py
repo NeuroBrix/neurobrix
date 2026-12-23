@@ -197,13 +197,7 @@ def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
 
 
 def test_a_clip_is_read_as_the_condition_and_a_short_one_is_refused(monkeypatch):
-    from neurobrix.cli.commands.run import _attach_run_conditioning_inputs
     from neurobrix.core.module.vision import image_dsp, video_frames
-
-    # M19: --video + --input-image refused
-    args_both = SimpleNamespace(prompt=None, audio=None, negative_prompt=None, strength=None, thinking=None, video="a.mp4", input_image="b.png")
-    with pytest.raises(RuntimeError, match="--video and --input-image"):
-        _attach_run_conditioning_inputs(args_both, SimpleNamespace(manifest={}), {}, 64, 64, 4)
 
     # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal (imageio_ffmpeg runtime dep)
     frames = [np.full((32, 32, 3), 255, dtype=np.uint8).tobytes() for _ in range(5)]

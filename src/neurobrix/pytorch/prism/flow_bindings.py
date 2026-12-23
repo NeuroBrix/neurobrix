@@ -448,11 +448,13 @@ class FlowBindings:
 
     def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: extent} of the time axis of a component a video starts or ends on an image through, when the flow
-        hands it that image alone: one frame for the component the image goes to, what that one makes of it for the next.
-        Empty where the creator fills the clip with zeros behind the image (contract 2.6 `flow.pad_image_to_num_frames`)."""
+        hands it that image alone, or the part it is told of a video (`told_frames`): its frames for the component it
+        goes to, what that one makes of them for the next. Empty where the creator fills the clip with zeros behind the image
+        (contract 2.6 `flow.pad_image_to_num_frames`)."""
         from neurobrix.core.config.container_contract import read_fact
         from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
-        if "image" not in (getattr(input_config, "inputs", None) or ()) or not getattr(input_config, "num_frames", None):
+        told = getattr(input_config, "told_frames", None)
+        if not (told or "image" in (getattr(input_config, "inputs", None) or ())) or not getattr(input_config, "num_frames", None):
             return {}
         table = (dag.get("symbolic_context") or {}).get("symbols") or {}
         feeds, out = index_connections(self.topology), {}
@@ -472,11 +474,11 @@ class FlowBindings:
                         continue
                     graph = self.graph(producer)
                     shape = next(list(t["shape"]) for t in graph["tensors"].values() if t.get("input_name") == fed[0])
-                    shape[2] = 1
+                    shape[2] = told or 1
                     made = output_extents(graph, output, {fed[0]: shape}, port)
                 if read_fact(self.flow, "pad_image_to_num_frames", where="topology.json flow", kind=bool):
                     return {}
-                out.update({sid: 1 if made is None else made[axis] for sid, axis in axes.items()})
+                out.update({sid: (told or 1) if made is None else made[axis] for sid, axis in axes.items()})
         return out
 
     def _own_rows(self, comp: str, table: Dict[str, Any], input_config) -> Dict[str, int]:

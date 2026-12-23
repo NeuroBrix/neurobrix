@@ -52,7 +52,8 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
          "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
-         "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
+         "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
+         "video_frames": "--video-frames", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
@@ -102,14 +103,27 @@ def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
-    """A scale of its own for the images: a denoiser guided by them, and a request that gives one."""
+    """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
     from neurobrix.core.cfg_steps import guidance_passes_of
-    return any(name in given for name in ("input_image", "last_image")) and guidance_passes_of(m.cache_path, m.topology, True) == 3
+    images = any(name in given for name in ("input_image", "last_image")) or ("video" in given and _is_told_a_video(m))
+    return images and guidance_passes_of(m.cache_path, m.topology, True) == 3
 
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
+    if m.family == "video" and _is_told_a_video(m):
+        return True
     return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
+
+
+def _is_told_a_video(m: Model) -> bool:
+    from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
+    return clip_conditioning(m.cache_path, m.topology, m.name) is not None
+
+
+def _chooses_its_part(m: Model, given: Mapping[str, Any]) -> bool:
+    """Which frames of the video given are read, and where they stand: a choice of a model told a part of it."""
+    return "video" in given and _is_told_a_video(m)
 
 
 def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
@@ -253,6 +267,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
     "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
+    "video_at": _chooses_its_part, "video_frames": _chooses_its_part,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
@@ -261,9 +276,11 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
-    """A strength is how far the latents of an image or a video are noised: a model told by a control reads none."""
+    """A strength is how far the latents of an image or a video are noised: a model told by a control, or told the video
+    apart from the noise, reads none."""
     from neurobrix.core.flow.latent_conditioning import has_vace_control
-    return mode in ("img2img", "v2v") and not has_vace_control(m.cache_path, m.topology, m.name)
+    return (mode in ("img2img", "v2v") and not has_vace_control(m.cache_path, m.topology, m.name)
+            and not (mode == "v2v" and _is_told_a_video(m)))
 
 
 def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = True) -> Settled:

@@ -160,13 +160,11 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     assert calls[-1][1]["num_frames"] == 17
     assert calls[-1][1]["fps"] == 16
 
-    # input_video (v2v) is refused 400 until a shared video-input reader exists (3427-3)
-    with pytest.raises(errors.ApiError) as exc_v2v:
-        routes.videos_generations(
-            door_v, h_v,
-            {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7},
-        )
-    assert exc_v2v.value.status == 400
+    # a video is written to a file of its kind for the engine, and leaves with the request
+    routes.videos_generations(door_v, h_v, {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7})
+    asked = calls[-1][1]
+    assert (asked["mode"], asked["strength"], Path(asked["video"]).name) == ("v2v", 0.7, "input_video.mp4")
+    assert not Path(asked["video"]).exists()
 
     # A model that reads no video ignores it
     door_no, h_no, calls_no = _fake_door(

@@ -46,7 +46,8 @@ _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens",
                     "repetition_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
-_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "strength", "size",
+_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video",
+               "input_video_at", "input_video_frames", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
@@ -1063,22 +1064,24 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     return {"created": int(time.time()), "data": data}
 
 
-#: the images a video request gives: the key of its body and the engine's name for it
-_VIDEO_IMAGES = (("input_image", "image_path"), ("last_image", "last_image_path"))
+#: the images and the video a video request gives: the key of its body, the engine's name for it, its kind and the
+#: extension of a file that states none
+_VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "last_image_path", "image", ".png"),
+                ("input_video", "video", "video", ".mp4"))
 
 
 def videos_generations(door, handler, body) -> Any:
-    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video` + `strength`)."""
+    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video`, with
+    `input_video_at` and `input_video_frames` for a model told a part of it)."""
     from neurobrix.serving.openai_api.media_params import check_strength, served_capabilities, spool_data_url
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
     if served.family != "video":
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
-    if body.get("input_video") is not None:
-        if "v2v" in (served_capabilities(door).get("modes", {}).get("supported") or []):
-            raise errors.unsupported("input_video", "video-to-video input_video is not wired on HTTP serving yet")
+    if body.get("input_video") is not None and "v2v" not in (served_capabilities(door).get("modes", {}).get("supported") or []):
         _log.info(f"input_video is not read by {model}: ignored")
+        body = {key: given for key, given in body.items() if key != "input_video"}
     if not isinstance(body.get("prompt"), str) or not body["prompt"]:
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
@@ -1087,12 +1090,12 @@ def videos_generations(door, handler, body) -> Any:
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
     params: Dict[str, Any] = {"prompt": body["prompt"]}
-    for key, name in (("strength", "strength"), *_VIDEO_IMAGES):
+    for key, name in (("strength", "strength"), ("input_video_at", "video_at"), *(file[:2] for file in _VIDEO_FILES)):
         if body.get(key) is not None:
             params[name] = body[key]
     _parse_size(body, params)
     for k, dst, typ, lo in (
-        ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
+        ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1), ("input_video_frames", "video_frames", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
         ("image_guidance_scale", "image_cfg", float, 0), ("seed", "seed", int, None),
     ):
@@ -1102,11 +1105,11 @@ def videos_generations(door, handler, body) -> Any:
     _negative_prompt(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     check_strength(params)
-    images = [(key, name) for key, name in _VIDEO_IMAGES if name in params]
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if images else None
+    files = [file for file in _VIDEO_FILES if file[1] in params]
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None
     try:
-        for key, name in images:
-            params[name] = str(spool_data_url(body[key], spool, kind="image", param=key, default_ext=".png"))
+        for key, name, kind, extension in files:
+            params[name] = str(spool_data_url(body[key], spool, kind=kind, param=key, default_ext=extension))
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
         if spool is not None:

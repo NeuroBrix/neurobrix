@@ -39,7 +39,9 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     """The request's size facts, under the names a run's rules read them by."""
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), input_image=params.get("image_path"),
-                           last_image=params.get("last_image_path"), mode=params.get("mode"))
+                           last_image=params.get("last_image_path"), mode=params.get("mode"),
+                           video=params.get("video"), video_at=params.get("video_at"),
+                           video_frames=params.get("video_frames"))
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
@@ -57,6 +59,8 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
         return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None
     fields["height"], fields["width"] = planned_size(asked, defaults, cache_path)
     fields["num_frames"] = resolve("num_frames", asked, defaults, default=None)
+    from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
+    fields["told_frames"] = frames_told_of(asked, cache_path, topology, str(cache_path), fields["num_frames"])
     if all(getattr(planned, k) == v for k, v in fields.items()):
         return None
     return dataclasses.replace(planned, **fields)

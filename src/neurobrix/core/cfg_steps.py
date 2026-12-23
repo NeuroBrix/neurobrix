@@ -19,6 +19,8 @@ GUIDANCE_MODES = ("cfg", "embedded", "none")
 GUIDANCE_SCHEDULES = ("constant", "cogvideox_cosine_pow5", "opensora_oscillation_10")
 #: contract 2.2 `config.image_guidance_schedule`: how strongly the image pulls at each step and frame (closed set)
 IMAGE_GUIDANCE_SCHEDULES = ("opensora_oscillation_10_ramp",)
+#: the same of a given video, contract 2.2 `clip_latent_conditioning.image_guidance_schedule` (closed set)
+CLIP_GUIDANCE_SCHEDULES = ("opensora_oscillation_10",)
 #: the flow whose loop components are the diffusion denoisers contract 2.2 gives a `guidance_mode`
 DIFFUSION_FLOW = "iterative_process"
 
@@ -87,14 +89,14 @@ def _linspace(start: float, end: float, count: int) -> np.ndarray:
 def image_guidance_factors(schedule: str, scale: float, step: int, steps: int, frames: int) -> np.ndarray:
     """How strongly the image pulls at `step` (from 0, over the `steps` of the request) on each of the `frames` latent
     frames, float32, as the creator named by `schedule` computes it: at a step that guides above one, a ramp from 1.0 at
-    the first frame up to a bound that falls to 1.0 with the steps (hpcaitech/Open-Sora@7ad6a96a
-    `opensora/utils/sampling.py:120-133,206-216`)."""
-    if schedule != "opensora_oscillation_10_ramp":
+    the first frame up to a bound that falls to 1.0 with the steps, or the same pull on every frame where a video is
+    given (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/sampling.py:120-133,206-216,691-693`)."""
+    if schedule not in IMAGE_GUIDANCE_SCHEDULES + CLIP_GUIDANCE_SCHEDULES:
         from neurobrix.core.config.container_contract import ContractRefusal
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): image_guidance_schedule {schedule!r} is not in "
-                              f"{IMAGE_GUIDANCE_SCHEDULES}.")
+                              f"{IMAGE_GUIDANCE_SCHEDULES + CLIP_GUIDANCE_SCHEDULES}.")
     factor = step_guidance_scale("opensora_oscillation_10", scale, step, 0.0, steps)
-    if factor > 1.0:
+    if factor > 1.0 and schedule in IMAGE_GUIDANCE_SCHEDULES:
         return _linspace(1.0, _linspace(factor, 1.0, steps + 1)[step], frames)
     return np.full(frames, factor, dtype=np.float32)
 

@@ -34,7 +34,7 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
     """(batch_size, guidance_passes): the batch from the request (its explicit batch, then its single item,
     then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), or from
     an image-AR head's guidance decision on the request's then the container's `guidance_scale`. An image
-    given to a denoiser guided by it adds a pass (`cfg_steps.guidance_passes_of`)."""
+    or a video given to a denoiser guided by it adds a pass (`cfg_steps.guidance_passes_of`)."""
     # contract 2.8 (amendment 6): the batch is an engine setting, not a model fact - the request's, else the request's
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
@@ -55,7 +55,7 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
         # [uncond, cond]: the branches the CFG engines concatenate on the batch axis.
         guidance_passes = 2
         if flow.get("type") == DIFFUSION_FLOW:
-            image = any(getattr(request, name, None) for name in ("input_image", "last_image"))
+            image = any(getattr(request, name, None) for name in ("input_image", "last_image", "video"))
             guidance_passes = guidance_passes_of(cache_path, topology, image)
         batch_size *= guidance_passes
     return batch_size, guidance_passes

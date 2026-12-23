@@ -98,6 +98,9 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         fps=overrides.get("fps"),
         input_image=overrides.get("input_image"),
         last_image=overrides.get("last_image"),
+        video=overrides.get("video"),
+        video_at=overrides.get("video_at"),
+        video_frames=overrides.get("video_frames"),
         audio=overrides.get("audio"),
         prompt=overrides.get("prompt"),
         max_tokens=overrides.get("max_tokens"),
@@ -363,7 +366,8 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "prompt", "input_image", "last_image", "audio", "no_resolution_binning",
+        "batch_size", "mode", "prompt", "input_image", "last_image", "video", "video_at",
+        "video_frames", "audio", "no_resolution_binning",
         "ssd_stream_budget_mb",
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}

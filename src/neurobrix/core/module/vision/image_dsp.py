@@ -27,7 +27,7 @@ from typing import Optional
 import numpy as np
 
 from neurobrix.core.module.vision.photo import read_photo
-from neurobrix.core.module.vision.video_frames import decode_frames, frame_count
+from neurobrix.core.module.vision.video_frames import decode_frames, frame_count, read_frames
 
 
 def _center_crop_box(h: int, w: int, th: int, tw: int):
@@ -214,6 +214,48 @@ def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: 
     f = f.reshape(sh * sw, t, latent_h, latent_w)
     src = np.minimum(np.floor((np.arange(latent_t) + 0.5) * (t / latent_t)).astype(np.int64), t - 1)
     return np.ascontiguousarray(f[:, src][None])
+
+
+#: the one fit of a given video's frames this DSP reproduces (contract 2.2 `clip_latent_conditioning.fit`)
+CLIP_FIT = {"crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False, "align_corners": False}
+
+
+def _linear_ends(n_in: int, n_out: int):
+    """(lower index, upper index, weight of the upper one) of each output of a linear resample without antialiasing,
+    float32, as `torch.nn.functional.interpolate(mode="bilinear", align_corners=False)` places them."""
+    at = np.maximum((np.arange(n_out, dtype=np.float32) + np.float32(0.5)) * np.float32(n_in / n_out) - np.float32(0.5), 0)
+    low = np.minimum(np.floor(at).astype(np.int64), n_in - 1)
+    return low, np.minimum(low + 1, n_in - 1), at - low.astype(np.float32)
+
+
+def _fitted_frame(frame: np.ndarray, h: int, w: int) -> np.ndarray:
+    """A frame [H, W, 3] uint8 resampled until it fills h x w, then cut at its centre, HWC float32 in [-1, 1]
+    (hpcaitech/Open-Sora@7ad6a96a `opensora/datasets/video_transforms.py:107-124,181-194`)."""
+    rh, rw = h / frame.shape[0], w / frame.shape[1]
+    high, wide = (h, round(frame.shape[1] * rh)) if rh > rw else (round(frame.shape[0] * rw), w)
+    a = frame.astype(np.float32) / np.float32(255)
+    if (high, wide) != a.shape[:2]:
+        (top, bottom, down), (left, right, across) = _linear_ends(a.shape[0], high), _linear_ends(a.shape[1], wide)
+        across, down = across[None, :, None], down[:, None, None]
+        a = a[:, left] * (1 - across) + a[:, right] * across
+        a = a[top] * (1 - down) + a[bottom] * down
+    i, j = (high - h) // 2, (wide - w) // 2
+    return (a[i:i + h, j:j + w] - np.float32(0.5)) / np.float32(0.5)
+
+
+def told_frames_np(video_path: str, place: int, count: int, height: int, width: int, fit: dict) -> np.ndarray:
+    """The first `count` frames of a video (`place` 0) or its last ones (-1), each fitted to height x width as the
+    container declares (`fit`), [1, 3, count, H, W] float32 in [-1, 1]. A video of fewer frames is refused by name."""
+    if dict(fit) != CLIP_FIT:
+        raise RuntimeError(f"ZERO FALLBACK: clip_latent_conditioning.fit = {fit!r} is not a fit this engine reproduces "
+                           f"({CLIP_FIT})")
+    total = frame_count(video_path)
+    if total < count:
+        raise RuntimeError(f"ZERO FALLBACK: the video {str(video_path)!r} has {total} frames and {count} are read of it: "
+                           f"give a video of at least {count} frames.")
+    first = 0 if place == 0 else total - count
+    clip = [_fitted_frame(frame, int(height), int(width)) for frame in read_frames(video_path, range(first, first + count))]
+    return np.ascontiguousarray(np.stack(clip).transpose(3, 0, 1, 2)[None])
 
 
 def v2v_vae_condition_np(

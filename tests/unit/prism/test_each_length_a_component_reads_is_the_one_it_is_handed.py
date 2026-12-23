@@ -138,6 +138,16 @@ def test_an_image_alone_is_one_frame_for_its_encoder_and_what_reads_it_next(bran
 
 
 @BRANCHES
+@pytest.mark.parametrize("source", ["global.image", "global.last_image"])
+def test_a_part_of_a_video_is_its_frames_for_its_encoder_and_what_reads_it_next(branch, source, tmp_path):
+    topology, graphs = _video(False, source)
+    held, asked = _bindings(branch, tmp_path, topology, graphs), _asked(branch, num_frames=129, told_frames=33)
+    bound = {name: held.overrides(held.graph(name), asked) for name in graphs}
+    assert (bound["encoder"].get("s0"), bound["mixer"].get("m0"), bound["joiner"].get("j0")) == (33, 9, 34)
+    assert "d0" not in bound["decoder"] and "e0" not in bound["smoother"], "a component the clip does not reach"
+
+
+@BRANCHES
 def test_a_clip_filled_behind_its_image_keeps_the_frames_of_the_request(branch, tmp_path):
     topology, graphs = _video(True)
     held, asked = _bindings(branch, tmp_path, topology, graphs), _asked(branch, num_frames=129, inputs=frozenset({"image"}))

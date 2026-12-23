@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 from types import SimpleNamespace
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -93,7 +94,7 @@ def test_the_plan_prices_the_pass_an_image_adds(tmp_path, branch):
     def batch(root, **asked):
         return config.request_batch(SimpleNamespace(batch_size=None, cfg=None, **asked), defaults, 1, TOPOLOGY, root)
     assert batch(pulled) == (2, 2)
-    assert batch(pulled, input_image="a.png") == batch(pulled, last_image="b.png") == (3, 3)
+    assert batch(pulled, input_image="a.png") == batch(pulled, last_image="b.png") == batch(pulled, video="c.mp4") == (3, 3)
     assert batch(plain, input_image="a.png") == (2, 2)
     assert config.served_plan_fields(defaults, TOPOLOGY, pulled) == {"batch_size": 2, "guidance_passes": 2}
 
@@ -111,6 +112,7 @@ def test_a_daemon_plans_again_for_a_request_with_an_image(tmp_path, monkeypatch,
         num_frames: int = 51
         batch_size: int = 2
         guidance_passes: int = 2
+        told_frames: Optional[int] = None
     root = _container(tmp_path, image_guidance_schedule=RAMP)
 
     def plan(**params):

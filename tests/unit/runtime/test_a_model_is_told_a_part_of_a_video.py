@@ -1,0 +1,256 @@
+"""A video model told a part of a video given with the request (contract 2.2 `config.clip_latent_conditioning`,
+amendment 51): its first frames or its last ones, a length its creator offers, fitted as its creator fits a video, and
+an image given by a video (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/inference.py:233-277`,
+`opensora/datasets/video_transforms.py:107-124,181-194`). A model told two images in one clip has each at its frame.
+
+What would turn a cell red: a frame taken from the other end, a place or a length the creator has not, a video asked for
+too short to hold the part, the fit of a picture used for a video, an option read by a model told no video."""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.vision import image_dsp, video_frames
+from neurobrix.core.module.vision.input_processor import conditioning_image_size, prepare_image_inputs
+from neurobrix.core.runtime import capabilities
+from neurobrix.core.runtime.request_options import installed_model, settle
+from neurobrix.core.runtime.resolution import i2v_spec
+
+SPEC = {"style": "opensora_mask_video", "condition_component": "vae_encoder", "channel_dim": 1, "cond_frame_indices": [0, -1],
+        "mask_channels": 1, "image_required": False, "restore_latents": True}
+FIT = {"crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False, "align_corners": False}
+CLIP = {"places": [0, -1], "frames": [5, 9], "latent_frames": [2, 3], "restore_latents": False,
+        "image_guidance_schedule": "opensora_oscillation_10", "fit": FIT}
+PICTURE = {"exif_transpose": False, "crop": "fill_center", "resample": "bicubic"}
+FIXED = {"size_policy": "fixed", "height": 16, "width": 24, "num_frames": 17}
+
+
+def _container(root, *, clip=CLIP, spec=SPEC, defaults=FIXED, fit=PICTURE, pad=False):
+    config = {"guidance_mode": "cfg", "i2v_latent_conditioning": spec, "image_guidance_schedule": "opensora_oscillation_10_ramp",
+              **({} if clip is None else {"clip_latent_conditioning": clip})}
+    topology = {"flow": {"type": "iterative_process", "pad_image_to_num_frames": pad, "loop": {"components": ["transformer"]}},
+                "components": {"vae_encoder": {"condition_image_fit": fit}, "vae": {}, "transformer": {}}}
+    vae = {"temporal_compression_ratio": 4}
+    for name, member in (("manifest.json", {"family": "video", "model_name": "some-video"}), ("topology.json", topology),
+                         ("runtime/defaults.json", defaults), ("components/transformer/profile.json", {"config": config}),
+                         ("components/vae/profile.json", {"config": vae}), ("components/vae_encoder/profile.json", {"config": vae})):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(json.dumps(member), encoding="utf-8")
+    return root, topology
+
+
+def _told(root, topology, at=None, frames=None, num_frames=None):
+    return i2v_spec.told_clip(root, topology, "some-video", at, frames, num_frames)
+
+
+@pytest.fixture
+def video(tmp_path, monkeypatch):
+    """A file no picture reader opens, and the 12 frames of 20 x 30 it decodes to."""
+    frames = np.random.default_rng(3).integers(0, 256, (12, 20, 30, 3), dtype=np.uint8)
+
+    def read(path):
+        yield {"size": (30, 20), "fps": 8.0}
+        yield from (frame.tobytes() for frame in frames)
+    monkeypatch.setattr(video_frames, "ffmpeg_library", lambda: SimpleNamespace(
+        count_frames_and_secs=lambda path: (len(frames), 1.5), read_frames=read))
+    path = tmp_path / "given.mp4"
+    path.write_bytes(b"\0\0\0 ftypisom, a video")
+    return str(path), frames
+
+
+def _creators(frames, h, w):
+    """The creator's own steps on `frames` [T, H, W, 3] uint8, in torch: [1, 3, T, h, w]."""
+    torch = pytest.importorskip("torch")
+    clip = torch.from_numpy(frames.copy()).permute(0, 3, 1, 2).float() / 255.0
+    rh, rw = h / clip.shape[-2], w / clip.shape[-1]
+    if rh > rw:
+        sh, sw = h, round(clip.shape[-1] * rh)
+        i, j = 0, int(round(sw - w) / 2.0)
+    else:
+        sh, sw = round(clip.shape[-2] * rw), w
+        i, j = int(round(sh - h) / 2.0), 0
+    clip = torch.nn.functional.interpolate(clip, size=(sh, sw), mode="bilinear", align_corners=False)
+    return ((clip[..., i:i + h, j:j + w] - 0.5) / 0.5).permute(1, 0, 2, 3)[None].numpy()
+
+
+@pytest.mark.parametrize("h,w", [(16, 24), (16, 16), (8, 25), (33, 24), (20, 30), (41, 90), (20, 27), (17, 30)])
+@pytest.mark.parametrize("place", [0, -1])
+def test_the_frames_are_the_creator_s(video, place, h, w):
+    path, frames = video
+    taken = frames[:5] if place == 0 else frames[-5:]
+    clip = image_dsp.told_frames_np(path, place, 5, h, w, FIT)
+    assert clip.dtype == np.float32 and clip.flags["C_CONTIGUOUS"]
+    np.testing.assert_allclose(clip, _creators(taken, h, w), rtol=0, atol=4e-6)
+
+
+def test_a_video_too_short_and_another_fit_are_refused(video):
+    path, _ = video
+    assert image_dsp.told_frames_np(path, -1, 12, 16, 24, FIT).shape == (1, 3, 12, 16, 24)
+    with pytest.raises(RuntimeError, match="has 12 frames and 13 are read of it"):
+        image_dsp.told_frames_np(path, 0, 13, 16, 24, FIT)
+    with pytest.raises(RuntimeError, match="clip_latent_conditioning.fit"):
+        image_dsp.told_frames_np(path, 0, 5, 16, 24, {**FIT, "antialias": True})
+
+
+def test_the_part_told_is_the_request_s_choice_among_the_creator_s(tmp_path):
+    held = _container(tmp_path)
+    assert _told(*held) == ("global.image", 0, 5, 2, FIT)
+    assert _told(*held, "end") == ("global.last_image", -1, 5, 2, FIT)
+    assert _told(*held, "start", 9) == ("global.image", 0, 9, 3, FIT)
+    assert _told(*_container(tmp_path / "tail", clip={**CLIP, "places": [-1]})) [:2] == ("global.last_image", -1)
+    with pytest.raises(RuntimeError, match="--video-at start: some-video is told a video at its end"):
+        _told(*_container(tmp_path / "tail", clip={**CLIP, "places": [-1]}), "start")
+    with pytest.raises(RuntimeError, match="--video-frames 7: some-video is told 5 or 9 frames"):
+        _told(*held, None, 7)
+    assert _told(*_container(tmp_path / "none", clip=None), "end", 7, 1) is None
+
+
+def test_a_video_asked_for_holds_the_part_it_is_told(tmp_path):
+    held = _container(tmp_path)
+    for frames, least in ((5, 5), (9, 9)):
+        assert _told(*held, None, frames, least).frames == frames
+        with pytest.raises(RuntimeError, match=rf"{frames} frames of the given video fill .* at least --num-frames {least}\."):
+            _told(*held, None, frames, least - 1)
+
+
+@pytest.mark.parametrize("key", list(i2v_spec.CLIP_KINDS))
+def test_each_fact_of_the_clip_is_the_container_s(tmp_path, key):
+    with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
+        _told(*_container(tmp_path, clip={k: v for k, v in CLIP.items() if k != key}))
+
+
+@pytest.mark.parametrize("changed,said", [({"latent_frames": [2]}, "each length fills its own count"),
+                                          ({"frames": [], "latent_frames": []}, "each length fills its own count"),
+                                          ({"places": []}, "each length fills its own count"),
+                                          ({"image_guidance_schedule": "opensora_oscillation_10_ramp"}, "image_guidance_schedule")])
+def test_facts_that_do_not_hold_together_are_refused(tmp_path, changed, said):
+    with pytest.raises(ContractRefusal, match=said):
+        _told(*_container(tmp_path, clip={**CLIP, **changed}))
+
+
+@pytest.mark.parametrize("asked,variable,count", [({}, "global.image", 5), ({"video_at": "end", "video_frames": 9}, "global.last_image", 9)])
+def test_the_part_enters_by_the_variable_of_its_place(tmp_path, video, asked, variable, count):
+    (root, topology), (path, frames) = _container(tmp_path / "c"), video
+    inputs = prepare_image_inputs(topology, "some-video", None, root, num_frames=17, video_path=path, **asked)
+    assert set(inputs) == {variable, "global.height", "global.width"}
+    assert (inputs["global.height"], inputs["global.width"]) == (16, 24)
+    taken = frames[:count] if variable == "global.image" else frames[-count:]
+    np.testing.assert_allclose(inputs[variable], _creators(taken, 16, 24), rtol=0, atol=4e-6)
+
+
+def test_the_preparation_refuses_a_part_the_video_asked_for_cannot_hold(tmp_path, video):
+    root, topology = _container(tmp_path / "c")
+    with pytest.raises(RuntimeError, match="at least --num-frames 5"):
+        prepare_image_inputs(topology, "some-video", None, root, num_frames=4, video_path=video[0])
+
+
+@pytest.mark.parametrize("other", [{"image_path": "a.png"}, {"image_path": None, "last_image_path": "b.png"}])
+def test_a_video_and_an_image_are_not_given_together(tmp_path, video, other):
+    root, topology = _container(tmp_path / "c")
+    with pytest.raises(RuntimeError, match="--video and --input-image or --last-image"):
+        prepare_image_inputs(topology, "some-video", cache_path=root, num_frames=17, video_path=video[0], **other)
+
+
+def test_an_image_given_by_a_video_is_its_first_or_its_last_frame(tmp_path, video):
+    (root, topology), (path, frames) = _container(tmp_path / "c"), video
+    inputs = prepare_image_inputs(topology, "some-video", path, root, num_frames=17, last_image_path=path)
+    np.testing.assert_allclose(inputs["global.image"], _creators(frames[:1], 16, 24), rtol=0, atol=4e-6)
+    np.testing.assert_allclose(inputs["global.last_image"], _creators(frames[-1:], 16, 24), rtol=0, atol=4e-6)
+
+
+def test_the_size_of_a_video_answers_for_a_size_taken_from_the_image(tmp_path, video):
+    root, _ = _container(tmp_path / "c", defaults={"size_policy": "from_image", "max_area": 600, "size_multiple": 2})
+    assert video_frames.video_size(video[0]) == (20, 30)
+    assert conditioning_image_size(root, video[0], None, None) == (20, 30)
+
+
+def test_a_model_told_no_part_starts_from_the_whole_video(tmp_path, video):
+    root, topology = _container(tmp_path / "c", clip=None, fit={**PICTURE, "crop": "none"})
+    inputs = prepare_image_inputs(topology, "some-video", None, root, num_frames=4, video_path=video[0])
+    assert set(inputs) == {"global.image", "global.height", "global.width"} and inputs["global.image"].shape == (1, 3, 4, 16, 24)
+
+
+def _picture(path, value):
+    from PIL import Image
+    Image.new("RGB", (24, 16), (value,) * 3).save(path)
+    return str(path)
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_the_images_of_a_padded_clip_stand_each_at_its_frame(tmp_path, last):
+    """rhymes-ai/Allegro@f395a54b `pipeline_allegro_ti2v.py:894-916`: one clip of the video's frames, encoded once."""
+    root, topology = _container(tmp_path / "c", clip=None, pad=True, fit={**PICTURE, "crop": "none"})
+    first, end = _picture(tmp_path / "a.png", 255), _picture(tmp_path / "b.png", 0)
+    inputs = prepare_image_inputs(topology, "some-video", first, root, num_frames=6, last_image_path=end if last else None)
+    expected = np.zeros((1, 3, 6, 16, 24), np.float32)
+    expected[:, :, 0] = 1
+    if last:
+        expected[:, :, -1] = -1
+    np.testing.assert_array_equal(inputs["global.image"], expected)
+    assert inputs[i2v_spec.GIVEN_PLACES] == ((0, -1) if last else (0,)) and "global.last_image" not in inputs
+
+
+def test_the_options_of_a_video_are_read_by_a_model_told_one(tmp_path):
+    asked = {"prompt": "waves", "video": "a.mp4", "video_at": "end", "video_frames": 9, "image_cfg": 2.0}
+
+    def unread(name, request, **container):
+        root, _ = _container(tmp_path / name, **container)
+        return settle(installed_model(root, {"model_name": "some-video", "family": "video"}), request)
+    told = unread("told", asked)
+    assert told.mode == "v2v" and told.unread == ()
+    assert unread("told", {**asked, "strength": 0.5}).unread == ("strength",)
+    assert unread("told", {"prompt": "waves", "video_at": "end", "video_frames": 9}).unread == ("video_at", "video_frames")
+    assert unread("apart", asked, clip=None).unread == ("video", "video_at", "video_frames", "image_cfg")
+    assert unread("noised", asked, clip=None, spec={**SPEC, "style": "wan"}).unread == ("video_at", "video_frames", "image_cfg")
+
+
+@pytest.mark.parametrize("clip,supported", [(CLIP, True), (None, False)])
+def test_a_model_told_a_video_says_so(tmp_path, clip, supported):
+    root, topology = _container(tmp_path, clip=clip)
+    assert capabilities._supports_v2v("video", topology, True, root) is supported
+
+
+def test_a_request_is_planned_with_the_frames_it_tells(tmp_path):
+    root, topology = _container(tmp_path)
+
+    def told(**asked):
+        return i2v_spec.frames_told_of(SimpleNamespace(**asked), root, topology, "some-video", 17)
+    assert told(video="a.mp4") == 5 and told(video="a.mp4", video_at="end", video_frames=9) == 9
+    assert told() is None and told(video=None, video_frames=9) is None
+    root, topology = _container(tmp_path / "none", clip=None)
+    assert told(video="a.mp4") is None
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_every_door_plans_the_part_told(tmp_path, monkeypatch, branch):
+    """The command line's plan, `neurobrix plan` and a served request size the encoder at the frames told."""
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    import importlib
+    from neurobrix import branch_door
+    from neurobrix.cli.commands import plan, run
+    from neurobrix.serving import request_plan
+    root, topology = _container(tmp_path, defaults={**FIXED, "guidance_scale": 7.5, "num_inference_steps": 4, "fps": 8})
+    monkeypatch.setattr(branch_door, "names", lambda name, sub, *names, **kw: tuple(
+        getattr(importlib.import_module(f"neurobrix.{branch}.{name}" + (f".{sub}" if sub else "")), one) for one in names))
+    planned = importlib.import_module(f"neurobrix.{branch}.prism").InputConfig(height=16, width=24, num_frames=17, batch_size=2,
+                                                                              guidance_passes=2)
+    monkeypatch.setattr(run, "_request_image_hw", lambda args, cache_path: (16, 24))
+
+    def served(**params):
+        return request_plan.input_config_of(params, planned, json.loads((root / "runtime/defaults.json").read_text()), topology,
+                                            root, False)
+    assert served() is None
+    asked = served(video="a.mp4", video_at="end", video_frames=9)
+    assert (asked.told_frames, asked.batch_size, asked.guidance_passes) == (9, 3, 3)
+    given = SimpleNamespace(video="a.mp4", video_at="end", video_frames=9)
+    request = plan._build_plan_args(plan._overrides_from_args(given))
+    assert (request.video, request.video_at, request.video_frames) == ("a.mp4", "end", 9)
+    loop_state = importlib.import_module(f"neurobrix.{branch}.prism.loop_state")
+    monkeypatch.setattr(loop_state, "refuse_a_state_the_loop_cannot_keep", lambda *a: None)
+    config = run.request_input_config(request, {"family": "video", "model_name": "some-video"}, "video", root)
+    assert (config.told_frames, config.batch_size) == (9, 3)

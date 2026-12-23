@@ -5,7 +5,7 @@ the instant of each group of them. numpy, for both branches.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -142,6 +142,28 @@ def decode_frames(video_path: str, wanted=None):
                 return
     finally:
         stream.close()
+
+
+def is_a_video(path: str) -> bool:
+    """Whether the file is no picture: what a model starting from an image is then given is a frame of a video."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path):
+            return False
+    except UnidentifiedImageError:
+        return True
+
+
+def video_size(video_path: str) -> Tuple[int, int]:
+    """The (height, width) of a video's frames, from what the file says of itself."""
+    stream = decode_frames(video_path)
+    try:
+        width, height = next(stream)["size"]
+    except Exception as exc:
+        raise RuntimeError(f"ZERO FALLBACK: could not decode video {str(video_path)!r} ({exc})") from exc
+    finally:
+        stream.close()
+    return int(height), int(width)
 
 
 def video_facts_of(video_path: str) -> VideoFacts:

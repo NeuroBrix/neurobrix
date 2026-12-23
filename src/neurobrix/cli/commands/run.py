@@ -501,7 +501,7 @@ def _request_image_hw(args, cache_path):
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
     read, REFUSE: planning on a declared default for a request of unknown size is how that plan came out."""
-    _img_path = getattr(args, 'input_image', None) or getattr(args, 'last_image', None)
+    _img_path = next((given for name in ("input_image", "last_image", "video") if (given := getattr(args, name, None))), None)
     if not _img_path:
         return None
     from neurobrix.core.module.vision.input_processor import (
@@ -663,6 +663,9 @@ def request_input_config(args, manifest: dict, family, cache_path):
     if seq_len is None:
         seq_len = _rows_seen_or_heard(args, _flow)
 
+    from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
+    told_frames = frames_told_of(args, cache_path, _topology, manifest.get("model_name") or str(cache_path), num_frames)
+
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
     input_config = InputConfig(
@@ -686,6 +689,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                          if getattr(args, flag, None)),
         vae_scale=vae_scale,
         num_frames=num_frames,
+        told_frames=told_frames,
         temporal_compression=temporal_compression,
     )
 
@@ -1122,7 +1126,7 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
                                        fps=getattr(args, "fps", None)))
 
 
-def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_frames) -> None:
+def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
     if args.prompt:
         inputs["global.prompt"] = args.prompt
     if getattr(args, 'audio', None):
@@ -1135,17 +1139,6 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         inputs["global.strength"] = float(args.strength)
     if getattr(args, "thinking", None) is not None:
         inputs["global.enable_thinking"] = bool(args.thinking)
-    if getattr(args, "video", None) and getattr(args, "input_image", None):
-        raise RuntimeError(
-            "ZERO FALLBACK: --video and --input-image cannot be combined in the same run; pass one conditioning input."
-        )
-    if getattr(args, "video", None) and "global.image" not in inputs:
-        from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-        from neurobrix.core.runtime.size_policy import condition_image_fit_of
-        fit = condition_image_fit_of(pkg.topology, pkg.manifest.get("model_name"))
-        inputs["global.image"] = v2v_vae_condition_np(
-            args.video, height=height, width=width, num_frames=num_frames, fit=fit,
-        )
 
 
 def cmd_run(args):
@@ -1293,7 +1286,7 @@ def cmd_run(args):
         inputs["global.num_frames"] = int(num_frames)
     if getattr(args, 'fps', None) is not None:
         inputs["global.fps"] = args.fps
-    if getattr(args, 'input_image', None) or getattr(args, 'last_image', None):
+    if any(getattr(args, name, None) for name in ("input_image", "last_image", "video")):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
@@ -1315,7 +1308,9 @@ def cmd_run(args):
             # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
             # refused the extent-1 clip outright; the others simply conditioned
             # on one frame.
-            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None)))
+            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
+            video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
+            video_frames=getattr(args, "video_frames", None)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
@@ -1327,7 +1322,7 @@ def cmd_run(args):
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
     _attach_input_video(args, pkg, inputs, cache_path)
-    _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
+    _attach_run_conditioning_inputs(args, inputs)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
     # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick
