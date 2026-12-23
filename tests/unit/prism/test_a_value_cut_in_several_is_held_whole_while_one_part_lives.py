@@ -1,0 +1,115 @@
+"""A value cut in several (`split`, `split_with_sizes`, `chunk`, `unbind`) is read in place by both engines: the cut
+allocates nothing, and the whole storage lives until its last part dies. Both walks of a graph's activations, the
+placement estimate (`ActivationProfiler`) and the partitioner's reserve (`LayerPartitioner`), on both branches, hold it
+so, by one rule (`core/runtime/liveness.ViewStorage`).
+
+The figures of `MEASURED` are what the library's allocator held at its peak on an M4 Pro, its pool off, while each graph
+ran on Metal."""
+from __future__ import annotations
+
+import importlib
+
+import pytest
+
+from neurobrix.core.runtime.liveness import ViewStorage
+
+MB = 1024 * 1024
+BRANCHES = ("triton", "pytorch")
+WHOLE, ROWS, COLUMNS, STACKED = [1, 2048, 2048], [1, 1024, 2048], [1, 2048, 1024], [1, 2, 1024, 2048]      # 8 and 4 MB, fp16
+
+
+def _graph(*ops):
+    """`ops`: (op type, inputs, arguments after the tensors, {output: shape}); the last op's first output is the graph's."""
+    tensors, table = {"input::x": {"shape": ROWS, "dtype": "float16", "is_input": True, "input_name": "x"}}, {}
+    for i, (kind, reads, arguments, makes) in enumerate(ops):
+        tensors.update({t: {"shape": s, "dtype": "float16"} for t, s in makes.items()})
+        table[f"op{i}"] = {"op_type": f"aten::{kind}", "input_tensor_ids": reads, "output_tensor_ids": list(makes),
+                           "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in reads]
+                                          + [{"type": "list" if isinstance(a, list) else "scalar", "value": a} for a in arguments]}}
+    return {"tensors": tensors, "ops": table, "execution_order": list(table),
+            "input_tensor_ids": ["input::x"], "output_tensor_ids": [next(iter(ops[-1][3]))]}
+
+
+DOUBLED = ("repeat", ["input::x"], [[1, 2, 1]], {"h": WHOLE})
+MEASURED = {
+    "both halves read": (12, _graph(DOUBLED, ("split", ["h"], [1024, 1], {"p": ROWS, "q": ROWS}),
+                                    ("mul", ["p", "q"], [], {"r": ROWS}), ("neg", ["r"], [], {"z": ROWS}))),
+    "one half outlives the other": (16, _graph(
+        DOUBLED, ("split_with_sizes", ["h"], [[1024, 1024], 1], {"p": ROWS, "q": ROWS}), ("gelu", ["p"], [], {"r": ROWS}),
+        ("add", ["r", "q"], [], {"z": ROWS}))),
+    "a stack undone": (12, _graph(DOUBLED, ("view", ["h"], [STACKED], {"w": STACKED}), ("unbind", ["w"], [1], {"p": ROWS, "q": ROWS}),
+                                  ("mul", ["p", "q"], [], {"r": ROWS}), ("neg", ["r"], [], {"z": ROWS}))),
+    "halves across the rows, copied by the kernel that reads them": (20, _graph(
+        DOUBLED, ("chunk", ["h"], [2, 2], {"p": COLUMNS, "q": COLUMNS}), ("mul", ["p", "q"], [], {"r": COLUMNS}),
+        ("gelu", ["q"], [], {"t": COLUMNS}), ("add", ["r", "t"], [], {"z": COLUMNS}))),
+    "one part left of a dead value": (20, _graph(
+        DOUBLED, ("slice", ["h"], [1, 0, 1024], {"p": ROWS}), ("neg", ["p"], [], {"r": ROWS}),
+        ("repeat", ["r"], [[1, 2, 1]], {"t": WHOLE}), ("slice", ["t"], [1, 0, 1024], {"u": ROWS}),
+        ("add", ["u", "p"], [], {"z": ROWS}))),
+    "one part left of a view of a dead value": (20, _graph(
+        DOUBLED, ("view", ["h"], [STACKED], {"w": STACKED}), ("unbind", ["w"], [1], {"p": ROWS, "q": ROWS}),
+        ("neg", ["p"], [], {"r": ROWS}), ("repeat", ["r"], [[1, 2, 1]], {"t": WHOLE}), ("slice", ["t"], [1, 0, 1024], {"u": ROWS}),
+        ("add", ["u", "q"], [], {"z": ROWS}))),
+}
+
+
+def _walks(branch):
+    prism = f"neurobrix.{branch}.prism"
+    return (importlib.import_module(f"{prism}.profiler").ActivationProfiler,
+            importlib.import_module(f"{prism}.layer_partition"))
+
+
+def _peak(branch, graph, **asked):
+    profile = _walks(branch)[0](graph).estimate_peak_memory(None, dtype_bytes=2, mode=branch if branch == "triton" else "compiled", **asked)
+    return profile.peak_bytes / MB
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("case", MEASURED)
+def test_the_plan_holds_what_the_allocator_held(branch, case):
+    held, graph = MEASURED[case]
+    assert _peak(branch, graph, handed_inputs=True) == held
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("case", MEASURED)
+def test_the_two_walks_of_a_graph_hold_one_figure(branch, case):
+    _, graph = MEASURED[case]
+    assert max(_walks(branch)[1].LayerPartitioner(graph).op_peak_curve()) / MB == _peak(branch, graph)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_last_part_gives_the_whole_storage_back(branch):
+    """After each op of `one part left of a dead value`: 8 MB stay while the 4 MB part lives, and leave with it."""
+    curve = _walks(branch)[1].LayerPartitioner(MEASURED["one part left of a dead value"][1]).live_activation_curve()
+    assert [b / MB for b in curve] == [8, 8, 12, 16, 16, 4]
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_parts_of_a_cut_weight_are_made_where_they_are_read(branch):
+    """A cut weight is a view of a weight: the piece that reads one part loads the weight and cuts it again, and no seam
+    carries the part out of the piece that loaded it."""
+    graph = _graph(("neg", ["input::x"], [], {"a": ROWS}), ("split", ["param::w"], [1024, 1], {"p": ROWS, "q": ROWS}),
+                   ("mul", ["a", "p"], [], {"b": ROWS}), ("mul", ["b", "q"], [], {"z": ROWS}))
+    graph["tensors"]["param::w"] = {"shape": WHOLE, "dtype": "float16", "is_parameter": True, "weight_name": "w"}
+    views = _walks(branch)[1].weight_views(graph)
+    assert {t: views[t][1] for t in ("p", "q")} == {"p": ["param::w"], "q": ["param::w"]}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_cut_is_never_an_op_too_large_for_the_card(branch):
+    """The scan that feeds the tiling flags what an op allocates: a cut allocates nothing."""
+    graph = MEASURED["both halves read"][1]
+    profile = _walks(branch)[0](graph).estimate_peak_memory(None, dtype_bytes=2, vram_per_gpu_bytes=12 * MB)
+    assert "op1" not in [flagged[0] for flagged in profile.overflow_ops]
+
+
+def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
+    """What a dead storage still holds is written in the walk's logs, and taken out with its last part."""
+    log, live = [], {"h": 8, "p": 4, "q": 4}
+    storage = ViewStorage(logs=(log, None))
+    cut = {"op_type": "aten::split", "input_tensor_ids": ["h"], "attributes": {"args": [None, None, 0]}}
+    for part in "pq":
+        storage.made(cut, part, live, lambda _: [2, 4])
+    assert [storage.freed(t, live[t]) for t in "hpq"] == [0, 4, -4]
+    assert log == [("alloc", ("held", "h"), 4), ("free", ("held", "h"), 0)]

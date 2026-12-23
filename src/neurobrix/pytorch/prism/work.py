@@ -17,17 +17,15 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Mapping, Optional
+from neurobrix.core.aten_names import VIEW_OP_TYPES
 from neurobrix.core.runtime.op_arguments import stated_argument
 from neurobrix.pytorch import dtype_rules as _dtypes
 
 _PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
 _CONVS = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d", "aten::conv2d", "aten::conv3d"})
 #: ops that move no bytes: a view of their input, read by whoever consumes it
-_VIEWS = frozenset({"aten::view", "aten::_unsafe_view", "aten::reshape", "aten::permute", "aten::transpose", "aten::t",
-                    "aten::expand", "aten::unsqueeze", "aten::squeeze", "aten::slice", "aten::select", "aten::as_strided",
-                    "aten::alias", "aten::detach", "aten::flatten", "aten::unflatten", "aten::split",
-                    "aten::split_with_sizes", "aten::chunk", "aten::narrow", "aten::unbind", "aten::view_as_real",
-                    "aten::view_as_complex", "aten::lift_fresh"})
+_VIEWS = VIEW_OP_TYPES | frozenset({"aten::reshape", "aten::expand", "aten::detach", "aten::flatten", "aten::unflatten",
+                                    "aten::view_as_real", "aten::view_as_complex", "aten::lift_fresh"})
 _ATTENTION = frozenset({"aten::scaled_dot_product_attention", "aten::_scaled_dot_product_attention",
                         "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
                         "aten::_scaled_dot_product_flash_attention_for_cpu"})

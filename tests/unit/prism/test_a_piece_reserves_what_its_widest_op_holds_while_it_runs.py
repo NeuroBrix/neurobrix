@@ -76,7 +76,7 @@ def test_a_view_allocates_nothing_while_it_runs():
     figure at the view is the live set before it - not the product twice (Ming-Lite-Omni-1.5's
     vision tower on the busy Mac read 9 878 MB at such a view of a 4 420 MB bmm output).
 
-    Injection (seen red, then restored green): the `profiler.VIEW_OP_TYPES` test in `_walk_liveness`
+    Injection (seen red, then restored green): the `core.aten_names.VIEW_OP_TYPES` test in `_walk_liveness`
     removed -> the view's in-op figure is 80 MB."""
     g = _ffn(1)
     g["tensors"]["v0"] = dict(g["tensors"]["h0"])
@@ -106,7 +106,7 @@ def _peak_at_a_view() -> dict:
 
 
 def test_the_placement_estimate_and_the_partitioner_hold_one_figure_for_a_graph():
-    """ONE view rule (`profiler.VIEW_OP_TYPES`) for every walk of a graph's activations: the
+    """ONE view rule (`core.aten_names.VIEW_OP_TYPES`) for every walk of a graph's activations: the
     placement estimate's peak (`ActivationProfiler.estimate_peak_memory`) is the partitioner's
     in-op maximum (`LayerPartitioner.op_peak_curve`), and the overflow scan that feeds op-level
     tiling does not flag a view for the bytes it never allocates.
