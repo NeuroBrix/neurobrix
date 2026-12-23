@@ -47,9 +47,9 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.flow.placed_prompt import (
-    LM_CONFIG, ORDER_WHERE, placed_prompt, places_patches_and_sounds, read_request, time_scale)
+    LM_CONFIG, placed_prompt, read_request, time_scale)
 from neurobrix.core.flow.reference_turn import reference_turn
-from neurobrix.core.flow.sound_passes import chunked_attention_passes, strided_projection_pass, windowed_stem_pass
+from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
@@ -177,14 +177,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         a language model handed its whole context."""
         def tensors(component: str) -> Dict[str, Any]:
             return self.ctx.executors[component]._dag["tensors"]
-        if "input::all_pixel_values" in tensors(read_fact(vlm, "vision_component", where=ORDER_WHERE, kind=str)):
+        form = form_of(vlm, lm_name, tensors, self.ctx.pkg.cache_path)
+        if form == STAGED:
             return self._execute_staged_splice(vlm)
-        lm_tensors = tensors(lm_name)
-        if "input::image_pos_masks" in lm_tensors:
+        if form == MASKED:
             return self._execute_mrope_masked_splice(vlm)
-        if places_patches_and_sounds(self.ctx.pkg.cache_path):
-            return self._execute_patch_pos_ple_vlm(vlm, lm_tensors)
-        return None
+        return self._execute_patch_pos_ple_vlm(vlm, tensors(lm_name)) if form == POSED else None
 
     def _context_of(self, turn, embed, vectors: Dict[str, torch.Tensor], device, dtype) -> torch.Tensor:
         """The context [1, S, width] of `turn`: the row of each token of the text (`embed`), and at the places of a
@@ -242,7 +240,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(device=device, dtype=dtype) for level in seen.levels]
         elif request.audio_path is not None:
-            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], windowed_stem_pass)[0]
+            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], READERS[WHOLE])[0]
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
                              [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
 
@@ -524,17 +522,16 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(device=device, dtype=dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
         sounds = [*([] if voice is None else [voice.sound]), *([] if request.audio_path is None else [request.audio_path])]
-        heard = sound_vectors(self, vlm, sounds, chunked_attention_passes) if sounds else []
+        heard = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else []
         if heard:
             aud_src = torch.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(device=device, dtype=dtype)
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals, [int(one.shape[1]) for one in heard], voice)
-        ids = list(turn.ids)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
@@ -573,7 +570,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
         _tts_tail, _tts_stops = tts_template(self.ctx.pkg.topology.get("flow", {}).get("speech") or {},
                                              resolved.get("global.mode"), None if aud_src is None else "audio")
-        ids = ids + _tts_tail
+        ids = [*turn.ids, *_tts_tail]
         eos_ids |= _tts_stops
 
         # The placeholder rows of the context embedding are overwritten
@@ -746,7 +743,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(device=device, dtype=dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
         if request.audio_path is not None:
-            aud_embeds = sound_vectors(self, vlm, [request.audio_path], strided_projection_pass)[0].to(
+            aud_embeds = sound_vectors(self, vlm, [request.audio_path], READERS[MASKED])[0].to(
                 device=device, dtype=dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,

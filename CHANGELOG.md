@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- A plan sizes the tower of a language model that hears, and the encoders of the voice a speech model imitates, on the sounds of the request, by the functions the run calls: windowed towers at the windows they receive, the others at the longest sound.
 - **MiniCPM-o hears the voice it is asked to speak in**, as its creator has it: a request for speech opens with the sound
   of the voice, the recording given with `--reference-audio` or the one its creator provides with the voice named by
   `--speaker`, between the two sentences its creator writes around it; a `--system` text stands in the place of the

@@ -633,17 +633,18 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
                           sound_path=getattr(args, "audio", None),
-                          voice_path=getattr(args, "reference_audio", None))
+                          voice={"global.mode": resolve_mode(family, args), **{f"global.{name}": given for name in (
+                              "reference_audio", "speaker") if (given := getattr(args, name, None)) is not None}})
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
-    from neurobrix.core.runtime.output_dispatch import resolve_mode
     input_config = InputConfig(
         batch_size=batch_size,
         height=height,

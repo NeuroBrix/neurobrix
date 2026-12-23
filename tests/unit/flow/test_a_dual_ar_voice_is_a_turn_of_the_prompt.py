@@ -222,7 +222,7 @@ def test_the_plan_sizes_the_encoder_at_the_voice(branch, tmp_path, monkeypatch):
         (tmp_path / place).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / place).write_text(json.dumps(member))
     Bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
-    of = Bindings(_topology(), tmp_path, "s", voice_path=_voice(tmp_path))
+    of = Bindings(_topology(), tmp_path, "s", voice={"global.reference_audio": _voice(tmp_path)})
     assert of.sound_inputs("codec.encoder") == {"x": (1, 1, 24)} and of.sound_inputs("model") == {}
     assert Bindings(_topology(), tmp_path, "s").sound_inputs("codec.encoder") == {}
 

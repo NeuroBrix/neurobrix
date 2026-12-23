@@ -49,11 +49,6 @@ def loading_of(cache_path) -> Tuple[SoundLoading, int]:
     return sound_loading(block, WHERE), read_fact(block, "sample_rate", where=WHERE, kind=int)
 
 
-def kind_of(cache_path) -> str:
-    """The front end the container's `audio` block names, one of the three."""
-    return read_fact(_block(cache_path), "type", where=WHERE, kind=str, allowed=tuple(_COUNTS))
-
-
 def sound_facts(cache_path, types: Sequence[str]) -> dict:
     """The `audio` block's `type`, one of `types`, and what that type reads, each refused by name when missing or
     mistyped. A null block is a creator that takes no sound."""

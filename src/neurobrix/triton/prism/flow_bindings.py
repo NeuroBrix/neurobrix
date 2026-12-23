@@ -26,9 +26,10 @@
   fp32 attention, 9.9 GB of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on
   Apple silicon and on a 16 GB card (2026-10-14).
 * **A sound's encoder** - the request's sound reaches the first stage of a listening flow, or the tower of a model that
-  also reads images, as the container's front end makes it, and a voice to imitate reaches the encoder of a dual-AR
-  prompt the same way (`core/runtime/heard_sounds`, by the functions the run calls): a graph that leaves the time open
-  runs at the sound's own length, not at the build's.
+  also reads images, as the container's front end makes it; the voice the request asks for reaches that tower too when
+  its model hears it, and a voice to imitate reaches the encoders of a dual-AR prompt or of a speech leg the same way
+  (`core/runtime/heard_sounds`, by the functions the run calls): a graph that leaves the time open runs at the sound's
+  own length, not at the build's.
 * **A transducer's step** - its decoder and its joint network run one token and one frame of one sound at a time
   (`core/flow/transducer.py`), whatever the extents their graphs were built at.
 * **A length another component makes** - a stage fed by a component that learns a length while it runs (a speech decoder,
@@ -89,12 +90,13 @@ class FlowBindings:
     def __init__(self, topology: Dict[str, Any], cache_path, container_name: Optional[str] = None,
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
                  fps: Optional[float] = None, sound_path: Optional[str] = None,
-                 voice_path: Optional[str] = None):
+                 voice: Optional[Dict[str, Any]] = None):
         self.topology = topology or {}
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
         self.image_path, self.video_path, self.fps = image_path, video_path, fps
-        # the sound the request gives to listen to (`--audio`), and the one whose voice it imitates (`--reference-audio`)
-        self.sound_path, self.voice_path = sound_path, voice_path
+        # the sound the request gives to listen to (`--audio`), and what it says of the voice to
+        # speak in, by the run's variables (`global.mode`, `global.reference_audio`, `global.speaker`)
+        self.sound_path, self.voice = sound_path, voice or {}
         self._visual, self._sounds = None, {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
@@ -385,13 +387,13 @@ class FlowBindings:
                 out[comp] = {"fed": int(fed), "per_pass": int(per)}
         return out
 
-    def sound_inputs(self, comp: str) -> Dict[str, tuple]:
-        """{input name: shape} of the request's sound, or of the voice it gives to imitate, as `comp` receives it
+    def sound_inputs(self, comp: str) -> Dict[str, Any]:
+        """{input name: shape, or the array of a length} of the request's sound, or of its voice, as `comp` receives it
         (`core/runtime/heard_sounds`); empty for a component that reads neither."""
         if comp not in self._sounds and self.cache_path is not None:
             from neurobrix.core.runtime.heard_sounds import sound_shapes
             self._sounds[comp] = sound_shapes(self.topology, self.cache_path, comp, self.graph, self.sound_path,
-                                              self.voice_path)
+                                              self.voice)
         return self._sounds.get(comp, {})
 
     def runs_one_step_at_a_time(self, comp: str) -> bool:

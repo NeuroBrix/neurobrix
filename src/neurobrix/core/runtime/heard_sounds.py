@@ -1,18 +1,21 @@
-"""The shape each component that reads a sound of the request receives it in, before anything runs: what a plan sizes
-that component at. The sound is prepared by the function the run calls, for both branches."""
+"""What each component that reads a sound of the request receives, before anything runs: what a plan sizes that component
+at. The sound is prepared by the function the run calls, for both branches."""
 from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
+
+import numpy as np
 
 from neurobrix.core.config.container_contract import read_member
 
 
 def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
-                 heard: Optional[str], imitated: Optional[str]) -> Dict[str, tuple]:
-    """{input name of `comp`: shape} for the sound to listen to `heard` (`--audio`) or the voice to imitate `imitated`
-    (`--reference-audio`); empty for a component that reads neither, or a request without its sound."""
+                 heard: Optional[str], voice: Mapping[str, Any]) -> Dict[str, Any]:
+    """{input name of `comp`: its shape, or the array itself where its values are lengths a graph reads} for the sound to
+    listen to `heard` (`--audio`) and the voice the request asks for (`voice`, its variables: the mode, the sound to
+    imitate, the speaker), at the longest pass; empty for a component that reads neither, or a request without its sound."""
     flow = topology.get("flow") or {}
     audio, vlm = flow.get("audio") or {}, flow.get("vlm") or {}
     listened = audio.get("input") or {}
@@ -23,16 +26,61 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
                                 first_input_dims(graph(comp)))
         return {edge["to"].partition(".")[2]: shape for edge in topology["connections"]
                 if edge["from"] == listened["variable"] and edge["to"].partition(".")[0] == comp}
-    if heard and comp == vlm.get("audio_component"):
-        from neurobrix.core.flow.placed_prompt import sound_inputs
-        from neurobrix.core.module.audio.vlm_sound import FRAMES, kind_of
-        if kind_of(cache_path) not in FRAMES:
-            return {}
-        inputs = sound_inputs(SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path)), vlm, heard)
-        return {name: array.shape for name, array in inputs.items()}
-    if imitated and comp == ((flow.get("dual_ar") or {}).get("reference") or {}).get("component"):
+    if comp == vlm.get("audio_component"):
+        return _longest(_tower_passes(topology, cache_path, graph, heard, voice))
+    from neurobrix.core.flow.audio_utils import reference_audio_path
+    imitated = reference_audio_path(dict(voice))
+    return {} if imitated is None else _longest(_encoder_passes(topology, cache_path, comp, graph, imitated))
+
+
+def _longest(passes: Iterable[Mapping[str, np.ndarray]]) -> Dict[str, Any]:
+    """The largest of `passes` ({input name: array}): a count in place of its array's shape would lose its value."""
+    largest = max(passes, key=lambda one: sum(array.size for array in one.values()), default={})
+    return {name: array if array.dtype.kind in "iu" else array.shape for name, array in largest.items()}
+
+
+def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str, np.ndarray]]:
+    """The passes of the tower of a model that also sees: on the voice it speaks in, then on the sound it is asked about."""
+    from neurobrix.core.flow.placed_prompt import sound_inputs
+    from neurobrix.core.flow.reference_turn import reference_turn
+    from neurobrix.core.flow.sound_passes import POSED, READERS, form_of
+    from neurobrix.core.runtime.lm_facts import lm_component
+    turn = reference_turn(topology, cache_path, voice)
+    sounds = [*([] if turn is None else [turn.sound]), *([heard] if heard else [])]
+    if not sounds:
+        return []
+    vlm = topology["flow"]["vlm"]
+    ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=_defaults(cache_path)))
+    form = form_of(vlm, lm_component(topology), lambda name: graph(name)["tensors"], cache_path)
+    if form == POSED:
+        return [sound_inputs(ctx, vlm, sound) for sound in sounds]
+    return [one.inputs for sound in sounds for one in READERS[form](ctx, sound)]
+
+
+def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Mapping[str, np.ndarray]]:
+    """The passes of the encoders a voice to imitate goes through: the one of a dual-AR prompt, or those of a speech leg
+    (its fingerprint, its codes, and the windows of a speech model that hears the voice too)."""
+    from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, token_mel_inputs
+    flow, held = topology.get("flow") or {}, SimpleNamespace(_dag=None)
+
+    def handed(bind, *arrays) -> Dict[str, np.ndarray]:
+        held._dag = graph(comp)
+        return {name: array for name, array, _ in bind(comp, held, *arrays)}
+    if comp == ((flow.get("dual_ar") or {}).get("reference") or {}).get("component"):
         from neurobrix.core.flow.dual_ar import reference_sound
-        from neurobrix.core.flow.speech_ref_dsp import bound_inputs
-        sound = reference_sound(imitated, topology, read_member(Path(cache_path) / "runtime" / "defaults.json"))
-        return {name: array.shape for name, array, _ in bound_inputs(comp, SimpleNamespace(_dag=graph(comp)), sound)}
-    return {}
+        return [handed(bound_inputs, reference_sound(imitated, topology, _defaults(cache_path)))]
+    parts, speaks = (flow.get("speech") or {}).get("components") or {}, flow.get("type") == "tts_llm"
+    if comp == parts.get("speaker_encoder"):
+        return [handed(bound_inputs, ReferenceVoice(imitated, topology, cache_path).fingerprint_features())]
+    if comp == parts.get("speech_tokenizer"):
+        voice = ReferenceVoice(imitated, topology, cache_path)
+        return [handed(token_mel_inputs, mel) for mel in (*voice.token_mels(), *([voice.prompt_mel()[0]] if speaks else []))]
+    if speaks:
+        from neurobrix.core.flow.tts_llm import tts_llm_stages
+        if comp == tts_llm_stages(topology)[0]["component"]:
+            return [handed(bound_inputs, ReferenceVoice(imitated, topology, cache_path).voice_windows())]
+    return []
+
+
+def _defaults(cache_path) -> Mapping[str, Any]:
+    return read_member(Path(cache_path) / "runtime" / "defaults.json")

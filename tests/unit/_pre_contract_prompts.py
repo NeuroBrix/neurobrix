@@ -131,12 +131,12 @@ def _carries_the_contract(root: Path) -> bool:
 
 
 def _counting(engine_count, refuse):
-    def counted(root, prompt, defaults=None, enable_thinking=None):
+    def counted(root, prompt, defaults=None, enable_thinking=None, system=None):
         root = Path(root)
         if _carries_the_contract(root):
-            return engine_count(root, prompt, defaults, enable_thinking=enable_thinking)
+            return engine_count(root, prompt, defaults, enable_thinking=enable_thinking, system=system)
         key = (root.name, prompt, enable_thinking)
-        if key not in COUNTED_ON_MAIN:
+        if system is not None or key not in COUNTED_ON_MAIN:
             refuse(f"{key} plans a container built before the tokenizer contract and has no count recorded "
                    f"on main (tests/unit/_pre_contract_prompts.py)")
         return COUNTED_ON_MAIN[key]

@@ -3,11 +3,12 @@ that read Whisper's log-mel, both branches: host arrays by the input names of th
 sound are the container's `audio` block, those of the towers its `lm_config` (contract 2.5, 2.7.2)."""
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, NamedTuple
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple
 
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.flow.placed_prompt import ORDER_WHERE, places_patches_and_sounds
 from neurobrix.core.module.audio.vlm_sound import named, one_window, sound_facts, whisper_windows
 
 LM_CONFIG = "runtime/defaults.json lm_config"
@@ -74,3 +75,21 @@ def chunked_attention_passes(ctx, audio) -> List[SoundPass]:
         mask = np.where(seen, np.float32(0), np.float32(-np.inf)).reshape(1, 1, stem, stem)
         passes.append(SoundPass({"input_features": mel[None], "attention_mask": mask}, (stem - pool) // pool + 1))
     return _heard(passes, audio)
+
+
+#: How a language model of a `vlm` flow receives the vectors of what it sees and hears. STAGED and MASKED: its graph puts
+#: them in its context itself; POSED: they stand at places of a context it is handed, its images patches at stated
+#: positions; WHOLE: at places of a context it is handed whole.
+STAGED, MASKED, POSED, WHOLE = "staged", "masked", "posed", "whole"
+#: the reader of a sound for each form whose tower reads Whisper's log-mel
+READERS: Dict[str, SoundReader] = {STAGED: chunked_attention_passes, MASKED: strided_projection_pass,
+                                   WHOLE: windowed_stem_pass}
+
+
+def form_of(vlm: Mapping[str, Any], language_model: str, tensors: Callable[[str], Mapping[str, Any]], cache_path) -> str:
+    """The form of a container's `flow.vlm`, read off the inputs its graphs declare (`tensors`, of a component by name)."""
+    if "input::all_pixel_values" in tensors(read_fact(vlm, "vision_component", where=ORDER_WHERE, kind=str)):
+        return STAGED
+    if "input::image_pos_masks" in tensors(language_model):
+        return MASKED
+    return POSED if places_patches_and_sounds(cache_path) else WHOLE
