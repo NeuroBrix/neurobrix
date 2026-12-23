@@ -24,6 +24,12 @@ def _repeat_timestep(timestep: Any, count: int, state: Any = None) -> torch.Tens
         return t1 if count == 1 else t1.repeat(count)
     if isinstance(state, torch.Tensor):
         return torch.full((count,), float(timestep), dtype=torch.float32, device=state.device)
+    if hasattr(type(timestep), "from_numpy") and hasattr(timestep, "numpy"):
+        import numpy as np
+        return type(timestep).from_numpy(np.repeat(np.asarray(timestep.numpy(), dtype=np.float32).reshape(1), count))
+    if hasattr(type(state), "from_numpy"):
+        import numpy as np
+        return type(state).from_numpy(np.full((count,), float(timestep), dtype=np.float32))
     raise RuntimeError(
         "ZERO FALLBACK: _repeat_timestep requires a tensor timestep or tensor state to determine backend."
     )

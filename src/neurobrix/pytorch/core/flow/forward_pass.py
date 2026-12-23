@@ -49,8 +49,8 @@ class ForwardPassHandler(ForwardPassSteps, ComponentFlowHandler):
 
         # Preprocess inputs (tokenization)
         self._preprocess_inputs()
-        from neurobrix.core.module.vision.upscale_patches import patches_of
-        patches = patches_of(self.ctx.pkg.cache_path)     # an upscaler's creator runs patches, never the whole image
+        from neurobrix.core.module.vision.upscale_patches import resolve_tile_spec
+        patches = resolve_tile_spec(self.ctx.pkg.cache_path, self.ctx.variable_resolver.resolved)
 
         for comp_name in component_order:
             if comp_name not in self.ctx.executors:

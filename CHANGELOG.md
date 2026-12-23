@@ -39,8 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
-- A model one of whose networks stores no weight of its own and reads those of another (Ming-Lite-Omni-1.5) is planned by the PyTorch engine, and both are
-  computed in the same precision.
+- **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
+  to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
+  before the run, not only when their option is written.
+- A model one of whose networks stores no weight of its own and reads those of another (Ming-Lite-Omni-1.5) is planned
+  by the PyTorch engine, and both are computed in the same precision.
 - A video file's rotation is applied only where the model's creator applies it, and a clip padded to the model's length
   keeps each image at its own place.
 - A plan counts the guidance passes the engine makes: a scale that guides nothing makes one. It no longer prints lines
@@ -294,6 +297,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+- Image & upscaler completeness: Sana PAG (`--pag-scale`) and `guidance_interval`, Flex.1-alpha `guidance_embedding_switch` + CFG, PixArt-XL `masked_start` inpainting/reference and `consistency_decoder`, Z-Image CFG norm/truncation, `SASolverScheduler` and `IDDPMScheduler` (`--scheduler`, `--flow-shift`), multi-image single-seed batch `-n` and `--style`, upscaler tiling (`patches`, `crop_margin`, `average_overlap`), `--outscale` (OpenCV LANCZOS4), alpha/grayscale/16-bit/`--ext`, folder & FFmpeg video upscaling, and `--face-enhance` across both PyTorch and Triton branches.
 - `neurobrix list --json`, `neurobrix info --json` (each model) and the daemon's `GET /v1/capabilities` carry `specialties`: the list of strings the container's manifest declares (`[]` when it declares none), read by one core reader for both branches. A value that is not a list of strings is reported as `[]` with one stderr line naming the model; the engine exposes the declaration and does not judge it against a vocabulary (#3677).
 - Patch-position vision preprocessing (`patch_pos_grid_np` / `Gemma4ImageProcessor`) and Per-Layer Embeddings (PLE) VLM flow twins across `core`, `pytorch/`, and `triton/` (zero Torch in `triton/`).
 

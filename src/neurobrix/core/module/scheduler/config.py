@@ -16,6 +16,8 @@ DPM_MULTISTEP = "DPMSolverMultistepScheduler"
 UNIPC = "UniPCMultistepScheduler"
 EULER_ANCESTRAL = "EulerAncestralDiscreteScheduler"
 FLOW_EULER = "FlowMatchEulerDiscreteScheduler"
+SA_SOLVER = "SASolverScheduler"
+IDDPM = "IDDPMScheduler"
 
 Spec = Dict[str, Any]          # read_fact's `kind`, `allowed`, `nullable`, plus `positive`
 
@@ -108,6 +110,37 @@ FACTS: Dict[str, Dict[str, Spec]] = {
         "sigma_schedule": _of(dict),
         "custom_sigmas": _of(list, nullable=True),
     },
+    SA_SOLVER: {
+        **COMMON, **_THRESHOLD,
+        "beta_start": _of(float, positive=True),
+        "beta_end": _of(float, positive=True),
+        "beta_schedule": _of(str, ("linear", "scaled_linear", "squaredcos_cap_v2", "sigmoid")),
+        "timestep_spacing": _of(str, ("linspace", "leading", "trailing")),
+        "steps_offset": _of(int),
+        "sample_max_value": _of(float, positive=True),
+        "prediction_type": _of(str, _THREE + ("flow_prediction",)),
+        "predictor_order": _of(int, (1, 2, 3)),
+        "corrector_order": _of(int, (1, 2, 3, 4)),
+        "predictor_corrector_mode": _of(str, ("PEC",)),
+        "tau": _of(dict),
+        "algorithm_type": _of(str, ("data_prediction", "noise_prediction")),
+        "lower_order_final": _of(bool),
+        "use_karras_sigmas": _of(bool),
+        "lambda_min_clipped": _of(float),
+        "variance_type": _of(str, ("fixed_small", "fixed_large", "learned", "learned_range"), nullable=True),
+    },
+    IDDPM: {
+        **COMMON,
+        "beta_start": _of(float, positive=True),
+        "beta_end": _of(float, positive=True),
+        "beta_schedule": _of(str, ("linear", "scaled_linear", "squaredcos_cap_v2", "sigmoid")),
+        "prediction_type": _of(str, _THREE),
+        "clip_sample": _of(bool),
+        "variance_type": _of(str, ("fixed_small", "fixed_large", "learned_range")),
+        "guided_channels": _of(int, nullable=True),
+        "noise_batch": _of(str, ("single", "pair"), nullable=True),
+        "text_mask": _of(bool, nullable=True),
+    },
 }
 #: the keys a class takes only when another one is true: (class, key that asks) -> keys asked
 ASKED = {
@@ -143,6 +176,8 @@ NOT_COMPUTED: Dict[str, Tuple[Any, ...]] = {
 NOT_COMPUTED_BY = {
     DPM_MULTISTEP: {"use_dynamic_shifting": (False,)},
     UNIPC: {"use_dynamic_shifting": (False,)},
+    SA_SOLVER: {"algorithm_type": ("data_prediction", "noise_prediction")},
+    IDDPM: {"variance_type": ("fixed_small", "fixed_large", "learned_range")},
 }
 
 

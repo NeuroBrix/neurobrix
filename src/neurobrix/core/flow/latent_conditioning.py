@@ -103,10 +103,12 @@ def strength_start_step(total_steps: int, strength: float) -> Tuple[int, int]:
 
 
 class LatentStart(NamedTuple):
-    """The latents a run starts from: the component that made them, and the step it starts at."""
+    """The latents a run starts from: the component that made them, the step it starts at and the strength
+    that chose it."""
     component: str
     latent: Any
     first_step: int
+    strength: float
 
 
 def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
@@ -122,7 +124,7 @@ def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
     if strength is None:
         raise RuntimeError(f"ZERO FALLBACK: --mode {mode} is given no strength, by the request nor by the container.")
     first = strength_start_step(steps, strength)[0] if start is None else start.first_step(steps, strength)
-    return LatentStart(component, latent, first)
+    return LatentStart(component, latent, first, strength)
 
 
 def resolve_vae_encoder_latent(topology: Optional[Mapping[str, Any]], resolved: Mapping[str, Any],

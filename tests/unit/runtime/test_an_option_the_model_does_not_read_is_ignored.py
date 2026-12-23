@@ -438,8 +438,13 @@ def test_the_served_engine_prepares_a_video_alone_and_hands_its_mask_on(monkeypa
     monkeypatch.setattr(input_processor, "prepare_image_inputs",
                         lambda topology, name, image, cache, **kw: asked.append((image, kw["video_path"])) or {})
     monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, video_path, mask_path, **kw: asked.append((video_path, mask_path)))
-    engine._request_inputs("waves", _ReadKeys({"video_path": "a.mp4", "mask_path": "m.png", "strength": 0.5}))
+    request = {"video_path": "a.mp4", "mask_path": "m.png", "strength": 0.5}
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
     assert asked == [(None, "a.mp4"), ("a.mp4", "m.png")]
+    assert inputs["global.mask_path"] == "m.png"            # nothing edited under it: the denoiser's own mask
+    monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, **kw: "video+mask")
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
+    assert "global.mask_path" not in inputs                 # the edited clip has read it
 
 
 def test_a_family_s_required_inputs_decide_what_a_prompt_alone_reaches():
