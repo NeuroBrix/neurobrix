@@ -189,12 +189,11 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         req_lp = resolved.get("global.length_penalty")
         if req_lp is not None:
             return float(req_lp)
-        gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
-        scfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+        scfg = defaults.get("search") if isinstance(defaults.get("search"), dict) else {}
         lp = scfg.get("length_penalty", defaults.get("length_penalty"))
         if lp is None:
             from neurobrix.core.config.container_contract import ContractRefusal
-            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
+            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `search.length_penalty`) for audio_llm beam search.")
         return float(lp)
 
     def _run_audio_ar_loop(self, heard: List[torch.Tensor],

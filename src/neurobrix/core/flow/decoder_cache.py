@@ -69,20 +69,20 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
     if wrapper is None:
-        dtype = ctx.compute_dtype(dec_name)
+        dtype_name = str(ctx.compute_dtype(dec_name)).removeprefix("torch.")
         from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_masks
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)
         from neurobrix import branch_door
         paged_params = branch_door.module("core", "module.cache.factory", mode="compiled").paged_params
         page_tokens, async_release = paged_params(
-            kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype,
+            kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype_name,
             (getattr(executor, "vendor", None), getattr(executor, "arch", None)),
             getattr(ctx.plan, "kv_cache_plan", None))
         config = KVCacheConfig(
             num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
             k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
-            max_cache_len=int(kv.max_cache_len), dtype=str(dtype),
+            max_cache_len=int(kv.max_cache_len), dtype=dtype_name,
             page_tokens=page_tokens, async_release=async_release)
         wrapper = KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
                                           masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))

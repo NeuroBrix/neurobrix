@@ -196,9 +196,8 @@ def _resolve_search_rules(
     defaults: Mapping[str, Any], asked: Mapping[str, Any], temperatures: Tuple[float, ...], temp_explicit: bool
 ) -> Tuple[Optional[int], Optional[int], Optional[float], Optional[float]]:
     if bool(asked.get("global.from_cli", False)):
-        gen = read_fact(defaults, "generation", where=_WHERE, kind=dict)
-        scfg = read_fact(gen, "search", where=f"{_WHERE} generation", kind=dict)
-        ws = f"{_WHERE} generation.search"
+        scfg = read_fact(defaults, "search", where=_WHERE, kind=dict)
+        ws = f"{_WHERE} search"
         c_beam = read_fact(scfg, "beam_size", where=ws, kind=int, nullable=True) if any(t == 0 for t in temperatures) else None
         c_best = read_fact(scfg, "best_of", where=ws, kind=int, nullable=True) if any(t > 0 for t in temperatures) else None
         c_pat = read_fact(scfg, "patience", where=ws, kind=float, nullable=True) if c_beam is not None else None
@@ -264,8 +263,8 @@ def rules_of(defaults: Mapping[str, Any], asked: Mapping[str, Any], tokenizer) -
     if hal_thresh is not None and not word_ts:
         raise ValueError("hallucination_silence_threshold requires word_timestamps=True")
     wt_cfg = word_timestamps_contract(defaults, expected_method="cross_attention_dtw") if word_ts else None
-    pre_p = asked.get("global.prepend_punctuations") if asked.get("global.prepend_punctuations") is not None else (read_fact(wt_cfg, "prepend_punctuations", where=f"{_WHERE} generation.word_timestamps", kind=str) if wt_cfg else None)
-    app_p = asked.get("global.append_punctuations") if asked.get("global.append_punctuations") is not None else (read_fact(wt_cfg, "append_punctuations", where=f"{_WHERE} generation.word_timestamps", kind=str) if wt_cfg else None)
+    pre_p = asked.get("global.prepend_punctuations") if asked.get("global.prepend_punctuations") is not None else (read_fact(wt_cfg, "prepend_punctuations", where=f"{_WHERE} word_timestamps", kind=str) if wt_cfg else None)
+    app_p = asked.get("global.append_punctuations") if asked.get("global.append_punctuations") is not None else (read_fact(wt_cfg, "append_punctuations", where=f"{_WHERE} word_timestamps", kind=str) if wt_cfg else None)
     return Rules(
         start=start, languages=languages, eos=facts.require("eos_token_id"), no_timestamps=no_timestamps,
         suppress=_resolve_suppress_tokens(asked.get("global.suppress_tokens"), fact("suppress_tokens", list), defaults, start, previous, no_speech),
@@ -579,7 +578,7 @@ def _apply_word_alignment(
     sec_per_mel: float, time_offset: float, last_speech_ts: float,
 ) -> float:
     wt_cfg = rules.word_timestamps_cfg
-    where_wt = f"{_WHERE} generation.word_timestamps"
+    where_wt = f"{_WHERE} word_timestamps"
     subsampling = read_fact(wt_cfg, "subsampling_factor", where=where_wt, kind=int)
     medfilt_w = read_fact(wt_cfg, "median_filter_width", where=where_wt, kind=int)
     unspaced = read_fact(wt_cfg, "unspaced_languages", where=where_wt, kind=list)

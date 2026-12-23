@@ -1,6 +1,6 @@
 """Word and segment timestamp alignment for speech-to-text flows - pure Python and numpy, shared by both branches.
 
-Two alignment methods, each declared by the container (`runtime/defaults.json` `generation.word_timestamps.method`):
+Two alignment methods, each declared by the container (`runtime/defaults.json` `word_timestamps.method`):
 - `cross_attention_dtw`: openai/whisper@86098128 (`whisper/timing.py` and `whisper/tokenizer.py`). Slices alignment
   scores to `num_frames // subsampling_factor` BEFORE softmax, standardizes across tokens (`ddof=0`), applies an odd
   reflect-padded median filter, averages across alignment heads, drops `sot_sequence` and the final EOT row, runs DTW
@@ -392,22 +392,12 @@ def get_end(segments: Sequence[Mapping[str, Any]]) -> Optional[float]:
 
 
 def word_timestamps_contract(defaults: Mapping[str, Any], *, expected_method: str) -> Dict[str, Any]:
-    """Read and validate `generation.word_timestamps` from `runtime/defaults.json` (Amendment 50, RL23)."""
-    generation = defaults.get("generation")
-    block = None
-    if isinstance(generation, Mapping) and "word_timestamps" in generation:
-        block = generation.get("word_timestamps")
-    elif "word_timestamps" in defaults:
-        block = defaults.get("word_timestamps")
-    if not isinstance(block, Mapping):
-        raise ContractRefusal(
-            f"ZERO FALLBACK (red line 23): {_WHERE} declares no `generation.word_timestamps` block; "
-            f"rebuild the container with Amendment 50 to enable word timestamps."
-        )
-    method = read_fact(block, "method", where=f"{_WHERE} generation.word_timestamps", kind=str)
+    """Read and validate `word_timestamps` from the root of `runtime/defaults.json` (Amendment 50, RL23)."""
+    block = read_fact(defaults, "word_timestamps", where=_WHERE, kind=dict)
+    method = read_fact(block, "method", where=f"{_WHERE} word_timestamps", kind=str)
     if method != expected_method:
         raise ContractRefusal(
-            f"ZERO FALLBACK (red line 23): {_WHERE} generation.word_timestamps.method is {method!r}, "
+            f"ZERO FALLBACK (red line 23): {_WHERE} word_timestamps.method is {method!r}, "
             f"expected {expected_method!r}."
         )
     return dict(block)

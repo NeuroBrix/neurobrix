@@ -59,10 +59,9 @@ def search_of(defaults: Mapping[str, Any]) -> Search:
 
 
 def beam_config_of(defaults: Mapping[str, Any], asked: Mapping[str, Any]) -> BeamConfig:
-    """Resolve TDT decoding strategy and beam/MAES options from request overrides and `generation.search`."""
-    where = "runtime/defaults.json generation.search"
-    gen = defaults.get("generation") if isinstance(defaults.get("generation"), Mapping) else None
-    scfg = gen.get("search") if isinstance(gen, Mapping) and isinstance(gen.get("search"), Mapping) else None
+    """Resolve TDT decoding strategy and beam/MAES options from request overrides and `search` (root of `runtime/defaults.json`)."""
+    where = "runtime/defaults.json search"
+    scfg = defaults.get("search") if isinstance(defaults.get("search"), Mapping) else None
     raw_strategy, beam_raw = asked.get("global.decoding_strategy"), asked.get("global.beam_size")
     norm_raw = str(raw_strategy).strip().lower() if raw_strategy is not None else None
     wants_non_greedy = (norm_raw is not None and norm_raw not in ("greedy", "greedy_batch")) or (beam_raw is not None and int(beam_raw) > 1)
@@ -70,7 +69,7 @@ def beam_config_of(defaults: Mapping[str, Any], asked: Mapping[str, Any]) -> Bea
         if norm_raw in _UNSUPPORTED_TDT_STRATEGIES:
             raise NotImplementedError(f"TDT decoding strategy {raw_strategy!r} is not implemented by the creator.")
         if wants_non_greedy:
-            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `generation.search` block.")
+            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `search` block.")
         if asked.get("global.ngram_lm_model") is not None:
             raise ValueError("ngram_lm_model is only supported with decoding_strategy='maes', got 'greedy'.")
         return BeamConfig(strategy="greedy", beam_size=1)
@@ -416,11 +415,10 @@ def maes_search_tdt(
 
 def _transducer_seconds_per_frame(ctx: Any) -> Optional[float]:
     defaults = ctx.pkg.defaults or {}
-    gen = defaults.get("generation")
-    wt = gen.get("word_timestamps") if isinstance(gen, Mapping) else defaults.get("word_timestamps")
+    wt = defaults.get("word_timestamps")
     if not isinstance(wt, Mapping):
         return None
-    subsampling = read_fact(wt, "subsampling_factor", where="runtime/defaults.json generation.word_timestamps", kind=int)
+    subsampling = read_fact(wt, "subsampling_factor", where="runtime/defaults.json word_timestamps", kind=int)
     from neurobrix.core.flow.audio_utils import model_config_path
     from neurobrix.core.module.audio import mel_dsp
     front = mel_dsp.audio_front_end(model_config_path(ctx.nbx_path_str))
@@ -478,7 +476,7 @@ class TransducerSteps:
         sec_per_frame = _transducer_seconds_per_frame(self.ctx)
         if sec_per_frame is None:
             if bool(resolved.get("global.word_timestamps", False)):
-                raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `generation.word_timestamps`.")
+                raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `word_timestamps`.")
             return
         tokenizer = self.ctx.modules.get("tokenizer")
         if tokenizer is None:
@@ -509,9 +507,8 @@ class TransducerSteps:
             return [tokenizer.decode([int(i)], skip_special_tokens=False) for i in ids]
 
         defaults = self.ctx.pkg.defaults or {}
-        gen = defaults.get("generation") if isinstance(defaults.get("generation"), Mapping) else {}
-        wt_cfg = gen.get("word_timestamps") if isinstance(gen.get("word_timestamps"), Mapping) else defaults.get("word_timestamps")
-        where_wt = "runtime/defaults.json generation.word_timestamps"
+        wt_cfg = defaults.get("word_timestamps")
+        where_wt = "runtime/defaults.json word_timestamps"
         seg_seps = read_fact(wt_cfg, "segment_separators", where=where_wt, kind=list)
         default_gap = read_fact(wt_cfg, "segment_gap_threshold", where=where_wt, kind=int, nullable=True)
         gap_thresh = int(resolved["global.segment_gap_threshold"]) if resolved.get("global.segment_gap_threshold") is not None else default_gap
