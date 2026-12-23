@@ -19,9 +19,10 @@ Plain graph data only, no torch and no tensor library: imported by the Triton br
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from neurobrix.core.aten_names import STORAGE_SHARERS
+from neurobrix.core.aten_names import READ_STRETCHED_IN_PLACE, STORAGE_SHARERS, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime.op_arguments import graph_argument
 
 
@@ -118,6 +119,7 @@ class ViewStorage:
         self._source: Dict[Any, Any] = {}               # view -> the storage it reads
         self._views: Dict[Any, Dict[Any, int]] = {}     # storage -> {live view: its bytes}
         self._strided: Dict[Any, int] = {}              # a part cut across the rows of its storage -> its bytes
+        self._stretched: Dict[Any, float] = {}          # a view longer than what it reads -> the bytes of a dense copy
         self._dead: Dict[Any, int] = {}
         self._held: Dict[Any, int] = {}
 
@@ -134,19 +136,25 @@ class ViewStorage:
         self._views.setdefault(root, {})[view] = live[view]
         if source in self._strided or (kind in _CUTS and self._across_the_rows(kind, op.get("attributes") or {}, shape_of(source))):
             self._strided[view] = live[view]
+        read, dense = math.prod(shape_of(source)), self._stretched.get(source, live[source])
+        if source in self._stretched or (kind in ZERO_ALLOC_OP_TYPES and math.prod(shape_of(view)) != read):
+            self._stretched[view] = dense * math.prod(shape_of(view)) / max(1, read)
 
     @staticmethod
     def _across_the_rows(kind: str, attrs: Dict[str, Any], shape: Sequence[int]) -> bool:
         dim = int(graph_argument(attrs, "dim", _CUTS[kind], 0))
         stepped = kind == "aten::slice" and graph_argument(attrs, "step", 4, 1) != 1
-        return stepped or any(int(n) != 1 for n in shape[:dim if dim >= 0 else len(shape) + dim])
+        return stepped or any(int(n) != 1 for n in shape[:dim])
 
     def copied(self, op: Mapping[str, Any]) -> int:
         """The bytes a kernel of the tensor library copies while `op` runs: each part it reads that is cut across the rows
-        of its storage, brought to one run first. A view reads nothing."""
-        if op.get("op_type") in STORAGE_SHARERS:
+        of its storage, brought to one run first, and each stretched one (`READ_STRETCHED_IN_PLACE`: but by these). A view
+        reads nothing."""
+        kind, reads = op.get("op_type"), set(op.get("input_tensor_ids") or ())
+        if kind in STORAGE_SHARERS:
             return 0
-        return sum(self._strided.get(t, 0) for t in set(op.get("input_tensor_ids") or ()))
+        stretched = 0 if kind in READ_STRETCHED_IN_PLACE else sum(self._stretched.get(t, 0) for t in reads)
+        return sum(self._strided.get(t, 0) for t in reads) + int(stretched)
 
     def freed(self, tid: Any, size: int) -> int:
         """What the storage of `tid` adds to the live bytes (or gives back) once the walk frees `tid`, counted at `size`."""

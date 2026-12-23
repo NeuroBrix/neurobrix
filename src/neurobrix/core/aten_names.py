@@ -81,8 +81,16 @@ VIEW_OP_TYPES = frozenset({
     "aten::as_strided", "aten::alias", "aten::split", "aten::split_with_sizes", "aten::chunk",
     "aten::unbind",
 })
-#: Ops whose output is a STRIDE-0 broadcast view at runtime: they allocate nothing for their whole life, and a consumer
-#: that needs a dense copy emits its own op.
+#: Ops whose output is a STRIDE-0 broadcast view at runtime: they allocate nothing for their whole life.
 ZERO_ALLOC_OP_TYPES = ("aten::expand", "aten::broadcast_to")
+#: The ops of the tensor library that read a stretched operand (`ZERO_ALLOC_OP_TYPES`) where it lies: term by term with
+#: strides, or block by block (an attention's mask); the last line's make their own dense result from it, counted as
+#: theirs. Any other kernel copies it whole first (measured on Metal, 2026-12-23: neg, gelu, softmax, matmul, cat, sum).
+READ_STRETCHED_IN_PLACE = frozenset({
+    "aten::add", "aten::sub", "aten::mul", "aten::div", "aten::scaled_dot_product_attention",
+    "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
+    "aten::_scaled_dot_product_attention_math", "aten::_scaled_dot_product_cudnn_attention",
+    "aten::clone", "aten::contiguous", "aten::reshape",
+})
 #: the ops whose output reads its first input's storage, which lives as long as it does
 STORAGE_SHARERS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES)

@@ -81,6 +81,9 @@ def test_a_wrapped_refusal_is_read_through_its_chain():
      {"confirmation": {"height": 480, "width": 848, "num_frames": 25}},
      {"height": 480, "width": 848, "num_frames": 25, "steps": 2}),
     (ASKED, "video", {"gate": {"num_frames": 9}}, {"height": 384, "width": 384, "num_frames": 9, "steps": 2}),
+    (SimpleNamespace(height=256, width=256, num_frames=49), "video",                # the size stated is larger: this one, shorter
+     {"confirmation": {"height": 480, "width": 848}, "gate": {"num_frames": 9}},
+     {"height": 256, "width": 256, "num_frames": 9, "steps": 2}),
     (SimpleNamespace(height=4096, width=4096, num_frames=None), "image", {}, {"height": 2048, "width": 2048, "steps": 8}),
 ])
 def test_the_smaller_request_is_the_container_s_then_the_family_s(asked, family, stated, small):

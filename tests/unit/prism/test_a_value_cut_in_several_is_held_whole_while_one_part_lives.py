@@ -31,6 +31,7 @@ def _graph(*ops):
 
 
 DOUBLED = ("repeat", ["input::x"], [[1, 2, 1]], {"h": WHOLE})
+STRETCHED = "a stretched view, copied by the kernel that reads it"
 ACROSS = "halves across the rows, copied by the kernel that reads them"
 MEASURED = {
     "both halves read": (12, _graph(DOUBLED, ("split", ["h"], [1024, 1], {"p": ROWS, "q": ROWS}),
@@ -51,6 +52,18 @@ MEASURED = {
         DOUBLED, ("view", ["h"], [STACKED], {"w": STACKED}), ("unbind", ["w"], [1], {"p": ROWS, "q": ROWS}),
         ("neg", ["p"], [], {"r": ROWS}), ("repeat", ["r"], [[1, 2, 1]], {"t": WHOLE}), ("slice", ["t"], [1, 0, 1024], {"u": ROWS}),
         ("add", ["u", "q"], [], {"z": ROWS}))),
+    "a cut counted from the last dimension": (12, _graph(
+        DOUBLED, ("split", ["h"], [1024, -2], {"p": ROWS, "q": ROWS}), ("mul", ["p", "q"], [], {"r": ROWS}),
+        ("neg", ["r"], [], {"z": ROWS}))),
+    STRETCHED: (20, _graph(
+        ("neg", ["input::x"], [], {"a": ROWS}), ("expand", ["a"], [[2, 1024, 2048]], {"e": [2, 1024, 2048]}),
+        ("neg", ["e"], [], {"z": [2, 1024, 2048]}))),
+    "a stretched view, read term by term": (12, _graph(
+        ("neg", ["input::x"], [], {"a": ROWS}), ("expand", ["a"], [[2, 1024, 2048]], {"e": [2, 1024, 2048]}),
+        ("mul", ["e"], [2.0], {"z": [2, 1024, 2048]}))),
+    "a stretched part of a dead value": (16, _graph(
+        DOUBLED, ("split", ["h"], [1024, 1], {"p": ROWS, "q": ROWS}), ("expand", ["p"], [[2, 1024, 2048]], {"e": [2, 1024, 2048]}),
+        ("mul", ["e"], [2.0], {"z": [2, 1024, 2048]}))),
 }
 
 
@@ -69,8 +82,8 @@ def _peak(branch, graph, **asked):
 @pytest.mark.parametrize("case", MEASURED)
 def test_the_plan_holds_what_the_allocator_held(branch, case):
     held, graph = MEASURED[case]
-    if branch == "pytorch" and case == ACROSS:
-        held -= 4                               # a PyTorch kernel reads the two halves where they lie: no copy
+    if branch == "pytorch":                     # a PyTorch kernel reads these where they lie: no copy
+        held -= {ACROSS: 4, STRETCHED: 8}.get(case, 0)
     assert _peak(branch, graph, handed_inputs=True) == held
 
 
@@ -145,3 +158,13 @@ def test_a_view_of_a_part_cut_across_the_rows_is_copied_as_the_part_is():
     read = lambda *tids: storage.copied({"op_type": "aten::mul", "input_tensor_ids": list(tids)})
     assert (read("h"), read("s"), read("p"), read("v"), read("s", "v")) == (0, 4, 4, 4, 8)
     assert storage.copied({"op_type": "aten::view", "input_tensor_ids": ["p"]}) == 0
+
+
+def test_a_view_of_a_stretched_view_is_copied_at_its_own_size():
+    storage, live = ViewStorage(), {"a": 4, "e": 0, "v": 0, "s": 0, "same": 0}
+    shapes = {"a": [1, 4], "e": [8, 4], "v": [32], "s": [8], "same": [1, 4]}
+    for kind, source, view in (("expand", "a", "e"), ("view", "e", "v"), ("slice", "v", "s"), ("expand", "a", "same")):
+        storage.made(kind, {"op_type": f"aten::{kind}", "input_tensor_ids": [source]}, view, live, shapes.get)
+    read = lambda kind, tid: storage.copied({"op_type": f"aten::{kind}", "input_tensor_ids": [tid]})     # noqa: E731
+    assert [read("gelu", t) for t in ("a", "e", "v", "s", "same")] == [0, 32, 32, 8, 0]
+    assert read("_scaled_dot_product_efficient_attention", "e") == read("clone", "e") == read("mul", "v") == 0
