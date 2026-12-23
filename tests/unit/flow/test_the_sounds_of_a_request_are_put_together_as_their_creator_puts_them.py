@@ -55,6 +55,8 @@ def test_sounds_completed_before_their_mel_keep_the_frames_that_are_their_own(le
     assert heard.counts == [one.count for one in heard.passes] == [{8080: 7, 32000: 26}[n] for n in lengths]
     alone = _asked(tmp_path, "qwen3_omni", [_file(tmp_path, 8080)])
     assert alone.passes[0].inputs["feature_lens"].tolist() == [50]
+    heard = _asked(tmp_path, "qwen3_omni", [_file(tmp_path, n) for n in (41234, 41281, 41290)])
+    assert [one.inputs["feature_lens"].tolist() for one in heard.passes] == [[258]] * 3, "258.06 frames make 258"
 
 
 @ORDERS
@@ -115,6 +117,8 @@ def test_the_way_is_asked_of_the_container_when_there_is_more_than_one_run(creat
         _asked(tmp_path, creator, sounds, several_sounds=...)
     with pytest.raises(ContractRefusal, match="'several_sounds' = 'mixed'"):
         _asked(tmp_path, creator, sounds, several_sounds="mixed")
+    with pytest.raises(ContractRefusal, match="'several_sounds' = 'padded_sounds'"):
+        _asked(tmp_path, creator, sounds, several_sounds="padded_sounds")      # the whole mel: a way of the conformer's reader
 
 
 def test_a_sound_of_two_windows_asks_it_too(tmp_path):

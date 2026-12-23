@@ -164,14 +164,16 @@ def audio_front_end(model_path: Path) -> dict:
 
 
 #: How a creator puts together the sounds of one request (contract 2.5 `several_sounds`): each as if it were alone; its
-#: samples completed with zeros up to the longest of the request, or its mel; the sounds of a message end to end, then the
-#: mel of each window completed. A sound keeps the vectors of its own length.
-SEVERAL_SOUNDS = APART, PADDED_SOUNDS, PADDED_FEATURES, JOINED = (
-    "apart", "padded_sounds", "padded_features", "joined_in_a_message")
+#: samples completed with zeros up to the longest of the request, and the tower reads their whole mel, or the sound's own
+#: frames of it; its mel completed; the sounds of a message end to end, then the mel of each window completed. A sound keeps
+#: the vectors of its own length.
+APART, PADDED_SOUNDS, PADDED_SOUNDS_OWN_FRAMES, PADDED_FEATURES, JOINED = (
+    "apart", "padded_sounds", "padded_sounds_own_frames", "padded_features", "joined_in_a_message")
 
 
-def several_sounds(block: dict, where: str, allowed: Tuple[str, ...] = SEVERAL_SOUNDS) -> str:
-    """How the container's creator puts together the sounds of one request, one of `allowed`."""
+def several_sounds(block: dict, where: str, allowed: Tuple[str, ...]) -> str:
+    """How the container's creator puts together the sounds of one request, one of `allowed`,
+    the ways its reader of sounds has."""
     from neurobrix.core.config.container_contract import read_fact
     return read_fact(block, "several_sounds", where=where, kind=str, allowed=allowed)
 
