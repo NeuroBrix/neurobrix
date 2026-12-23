@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- The text-to-phoneme program ends by itself when it is asked nothing more, and what it writes (a copy of the eSpeak NG library,
+  a dictionary) stays in a folder of its own that goes with it, even when it has to be stopped.
 - A text the model could not name the words of leaves the next one its place: the text-to-phoneme program was kept waiting
   for the first and refused the second.
 - A model computed in 16-bit floats keeps in 32 bits what a base-10 or base-2 logarithm reads, as it did for the natural one.

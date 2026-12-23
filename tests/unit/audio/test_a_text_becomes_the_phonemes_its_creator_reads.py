@@ -168,6 +168,38 @@ def test_a_text_whose_words_could_not_be_named_leaves_the_next_one_its_place(tmp
     assert brick.Misaki(_facts(tmp_path)).read("t", "a", lambda rows: [7]) == {"tokens": [["x", "[7]", ""]]}
 
 
+LEAVES = """
+import atexit, os, tempfile
+own = tempfile.mkdtemp()
+open(os.path.join(tempfile.gettempdir(), "cache"), "w").write("x" * 1000)
+said = os.environ["SAID_BY_THE_CHILD"]
+atexit.register(lambda: open(said, "a").write("ended by itself"))
+open(said, "w").write(own + "\\n")
+"""
+
+
+@pytest.mark.parametrize("asked, last", [("t", "ended by itself"), ("wait for ever", "")])
+def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, last, tmp_path, child, monkeypatch):
+    monkeypatch.setenv("SAID_BY_THE_CHILD", str(tmp_path / "said"))
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(brick.tempfile, "tempdir", str(shared))
+    monkeypatch.setattr(brick, "FAREWELL", 20.0 if last else 0.5)
+    stays = "\nimport time\n" + CHILD.replace('if asked["text"] == "wait": sys.stdin.read()', 'if asked["text"] == "wait for ever": time.sleep(600)')
+    (child("0.9.4") / "misaki_process.py").write_text(LEAVES + stays % "0.9.4")
+    programs = brick.Misaki(_facts(tmp_path), patience=20.0 if last else 1.0)
+    own = Path((tmp_path / "said").read_text().splitlines()[0])
+    assert own.is_dir() and shared in own.parents and (own.parent / "cache").is_file()
+    if last:
+        programs.read(asked, "f", None)
+        programs.close()
+    else:
+        with pytest.raises(RuntimeError, match="did not answer"):
+            programs.read(asked, "f", None)
+    assert not programs.is_open and list(shared.iterdir()) == []
+    assert (tmp_path / "said").read_text().splitlines()[1:] == ([last] if last else [])
+
+
 def test_another_version_is_refused_and_leaves_no_process(tmp_path, child, monkeypatch):
     child("0.9.5")
     opened = []
@@ -236,4 +268,4 @@ def test_the_creator_s_programs_read_a_sentence(tmp_path):
     assert read == {2: ["\u02c8I \u0279\u02c8id \u026at"], 3: ["\u02c8I \u0279\u02c8\u025bd \u026at"]}      # to read, and what was read
     assert list(brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
     programs.close()
-    assert not programs.is_open
+    assert not programs.is_open and programs._process.returncode == 0          # it ended, it was not killed
