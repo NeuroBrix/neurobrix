@@ -50,26 +50,37 @@ _FLAG_TO_MODALITY = {
 }
 
 
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+
+
 def _load_json(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"ZERO FALLBACK: expected JSON object in {path}, got {type(data).__name__}.")
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): expected JSON object in {path}, got {type(data).__name__}.")
+    return data
+
+
+def _load_required_json(path: Path, where: str) -> Dict[str, Any]:
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): required container file {where} ({path}) is missing.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} ({path}) is not valid JSON: {exc}.") from exc
+    if not isinstance(data, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): expected JSON object in {where} ({path}), got {type(data).__name__}.")
     return data
 
 
 def _load_family_cfg(family: str) -> Dict[str, Any]:
-    if not family:
-        return {}
     cfg_path = _FAMILIES_DIR / f"{family}.yml"
-    if not cfg_path.is_file():
-        return {}
+    if not family or not cfg_path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): manifest.json 'family' = {family!r} has no family contract at {cfg_path}.")
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ValueError(f"ZERO FALLBACK: expected YAML mapping in {cfg_path}, got {type(data).__name__}.")
+    if not isinstance(data, dict) or not data:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): expected non-empty YAML mapping in {cfg_path}.")
     return data
 
 
@@ -347,11 +358,10 @@ def _sanitized_defaults(defaults: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _controls_descriptor(
-    family: str, root: Path, topo: Dict[str, Any], defs: Dict[str, Any],
+    family: str, root: Path, topo: Dict[str, Any], flow: Dict[str, Any], defs: Dict[str, Any],
     modes: Dict[str, Any], has_ref_audio: bool, chat_template_text: Optional[str], tokenizer: Any,
 ) -> Dict[str, Any]:
-    flow = topo.get("flow") or {}
-    is_diffusion = str(flow.get("type") or "") == DIFFUSION_FLOW
+    is_diffusion = read_fact(flow, "type", where="topology.json flow", kind=str) == DIFFUSION_FLOW
     # a negative prompt has a branch to feed when the denoisers guide by two passes (contract 2.2
     # config.guidance_mode cfg); embedded and none run one pass
     cfg_supported = is_diffusion and guidance_mode_of(root, topo) == "cfg"
@@ -439,11 +449,16 @@ def describe_container_capabilities(
 ) -> Dict[str, Any]:
     """Return a deterministic JSON-serializable capability descriptor for a container."""
     root = Path(cache_path)
-    man = manifest if manifest is not None else _load_json(root / "manifest.json")
-    topo = topology if topology is not None else _load_json(root / "topology.json")
+    man = manifest if manifest is not None else _load_required_json(root / "manifest.json", "manifest.json")
+    topo = topology if topology is not None else _load_required_json(root / "topology.json", "topology.json")
     defs = defaults if defaults is not None else _load_json(root / "runtime" / "defaults.json")
+    if not isinstance(man, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): manifest.json must be a JSON object, got {type(man).__name__}.")
+    if not isinstance(topo, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): topology.json must be a JSON object, got {type(topo).__name__}.")
 
-    family = str(man.get("family") or (topo.get("flow") or {}).get("family") or "")
+    family = read_fact(man, "family", where="manifest.json", kind=str)
+    flow = read_fact(topo, "flow", where="topology.json", kind=dict)
     family_cfg = _load_family_cfg(family)
     components = _packed_components(man, topo, root)
     has_vae_enc = _has_vae_encoder(topo, components)
@@ -455,7 +470,7 @@ def describe_container_capabilities(
         modes["default"], modes["supported"],
     )
 
-    controls = _controls_descriptor(family, root, topo, defs, modes, has_ref_audio, chat_template_text, tokenizer)
+    controls = _controls_descriptor(family, root, topo, flow, defs, modes, has_ref_audio, chat_template_text, tokenizer)
 
     return {
         "family": family,

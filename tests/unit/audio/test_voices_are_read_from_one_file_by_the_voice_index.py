@@ -175,6 +175,7 @@ def test_the_voices_route_answers_the_served_model_s_voices(tmp_path):
 def test_inspect_json_carries_the_voices(tmp_path, monkeypatch):
     from neurobrix.cli.commands import info
     _container(tmp_path)
+    (tmp_path / "topology.json").write_text(json.dumps({"flow": {"type": "tts_llm"}, "components": {}}))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"voice": "bf_b"}))
     emitted = {}
@@ -187,7 +188,7 @@ def test_inspect_json_carries_the_voices(tmp_path, monkeypatch):
             return cls()
 
         def get_manifest(self):
-            return {"model_name": "voiced"}
+            return {"model_name": "voiced", "nbx_container_version": "0.2", "family": "tts"}
 
         def list_components(self):
             return []

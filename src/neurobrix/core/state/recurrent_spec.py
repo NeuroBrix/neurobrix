@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import gated_delta_facts
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, graph_argument
 
 GDR_OP_TYPE = "custom::gated_delta_rule"
 _CONV_OP_TYPES = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d"})
@@ -144,21 +144,21 @@ def _extract_conv_params(
         return None
 
     if op_type == "aten::conv1d":
-        stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", 1))
-        pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", 0))
-        dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", 1))
-        ok_g, groups = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("groups", 1))
+        stride_l = _arg_int_list(graph_argument(attrs, "stride", 3, 1))
+        pad_l = _arg_int_list(graph_argument(attrs, "padding", 4, 0))
+        dil_l = _arg_int_list(graph_argument(attrs, "dilation", 5, 1))
+        groups = graph_argument(attrs, "groups", 6, 1)
         transposed = False
     else:
-        stride_l = _arg_int_list(args[3]) if len(args) > 3 else _arg_int_list(attrs.get("stride", [1]))
-        pad_l = _arg_int_list(args[4]) if len(args) > 4 else _arg_int_list(attrs.get("padding", [0]))
-        dil_l = _arg_int_list(args[5]) if len(args) > 5 else _arg_int_list(attrs.get("dilation", [1]))
-        ok_t, transposed = arg_scalar(args[6]) if len(args) > 6 else (True, attrs.get("transposed", False))
-        ok_g, groups = arg_scalar(args[8]) if len(args) > 8 else (True, attrs.get("groups", 1))
-        if not ok_t:
+        stride_l = _arg_int_list(graph_argument(attrs, "stride", 3, [1]))
+        pad_l = _arg_int_list(graph_argument(attrs, "padding", 4, [0]))
+        dil_l = _arg_int_list(graph_argument(attrs, "dilation", 5, 1))
+        transposed = graph_argument(attrs, "transposed", 6, False)
+        groups = graph_argument(attrs, "groups", 8, 1)
+        if not isinstance(transposed, bool):
             return None
 
-    if not ok_g or int(groups) != channels:
+    if not (isinstance(groups, int) and not isinstance(groups, bool)) or groups != channels:
         return None
     if not (stride_l and pad_l and dil_l) or len(stride_l) != 1 or len(pad_l) != 1 or len(dil_l) != 1:
         return None

@@ -46,12 +46,14 @@ def _identity_of(model: str):
     """(family, manifest model_name) of a cached model - the record key is the
     manifest's name, never the directory name (hub-slug installs differ)."""
     from neurobrix.cli.commands.run import find_model
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     from neurobrix.nbx import NBXContainer
-    manifest = NBXContainer.load(str(find_model(model))).get_manifest() or {}
-    family = manifest.get("family")
-    if not family:
-        raise RuntimeError(f"ZERO FALLBACK: 'family' missing in manifest for model '{model}'")
-    return family, manifest.get("model_name") or model
+    manifest = NBXContainer.load(str(find_model(model))).get_manifest()
+    if not isinstance(manifest, dict) or not manifest:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): manifest.json is missing or empty for model '{model}'.")
+    family = read_fact(manifest, "family", where="manifest.json", kind=str)
+    model_name = read_fact(manifest, "model_name", where="manifest.json", kind=str)
+    return family, model_name
 
 
 def _stimulus_of(args) -> Dict[str, Any]:

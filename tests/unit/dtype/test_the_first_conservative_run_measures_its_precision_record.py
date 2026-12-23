@@ -87,6 +87,7 @@ def _container(tmp_path, embedded=None):
     cache = tmp_path / MODEL
     cache.mkdir(exist_ok=True)
     (cache / "manifest.json").write_text(json.dumps({"model_name": MODEL, "family": "llm"}))
+    (cache / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive_generation"}, "components": {}}))
     for component, record in (embedded or {}).items():
         d = cache / "components" / component
         d.mkdir(parents=True, exist_ok=True)
@@ -262,6 +263,7 @@ def _container_named(tmp_path, name):
     cache = tmp_path / name
     cache.mkdir()
     (cache / "manifest.json").write_text(json.dumps({"model_name": name, "family": "llm"}))
+    (cache / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive_generation"}, "components": {}}))
     return str(cache)
 
 
