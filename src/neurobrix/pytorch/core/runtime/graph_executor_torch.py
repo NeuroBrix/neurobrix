@@ -14,8 +14,6 @@ after it, `execute_moe_fused` for a fused MoE op, `dump_tids` on request) -> `_g
 """
 from __future__ import annotations
 
-import base64
-import io
 import json
 import logging
 import math
@@ -505,7 +503,7 @@ def execute_moe_fused(self, op_data: Dict[str, Any]) -> Any:
     topk_weights_tid = attrs.get("topk_weights_tid")
     blended = topk_indices_tid is not None and topk_weights_tid is not None
     hidden_states_tid = attrs["hidden_states_tid"]
-    top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs.get("norm_topk_prob", True)
+    top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"]
     choice_routing = attrs.get("choice_routing")
     cb_tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
 
