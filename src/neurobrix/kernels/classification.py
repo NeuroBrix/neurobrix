@@ -24,8 +24,8 @@ _TRITON_OPS = {
     "relu", "silu", "gelu", "sigmoid", "tanh", "hardsigmoid", "hardswish",
     "leaky_relu", "elu", "mish", "selu", "softplus", "celu", "log_sigmoid",
 
-    # Unary math (16)
-    "neg", "exp", "exp2", "sin", "cos", "tan", "rsqrt", "sqrt", "abs", "log",
+    # Unary math (18)
+    "neg", "exp", "exp2", "sin", "cos", "tan", "rsqrt", "sqrt", "abs", "log", "log2", "log10",
     "reciprocal", "pow", "clamp", "clamp_min", "erf", "threshold",
 
     # Binary element-wise (14)

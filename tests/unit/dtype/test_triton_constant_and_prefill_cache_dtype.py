@@ -103,11 +103,9 @@ def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):
 
     import nbxtensor.nn.functional as _nf
     monkeypatch.setattr(_nf, "scaled_dot_product_attention", _fake_sdpa)
-    monkeypatch.setitem(
-        sys.modules,
-        "nbxtensor.memory.paged_kv",
-        SimpleNamespace(keys_seq_major=lambda q, k, pre: k, one_head_per_group=lambda x, h, g: x),
-    )
+    import nbxtensor.memory as _memory            # the door the interceptor reads both names at
+    monkeypatch.setattr(_memory, "keys_seq_major", lambda q, k, pre: k)
+    monkeypatch.setattr(_memory, "one_head_per_group", lambda x, h, g: x)
 
     interceptor = TritonAttentionInterceptor(_FakeCache(), num_heads=4)
     q = _FakeTensor("fp32")

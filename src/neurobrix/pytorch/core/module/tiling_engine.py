@@ -32,6 +32,7 @@ import torch.nn.functional as F
 
 # The plan Prism hands over is shared by both engines: plain Python, no tensor (one class, one object).
 from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
+from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.pytorch import tiling_sizes
 from neurobrix.pytorch.kernels.ops import residual_chain_torch as _chain
 from neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch import (
@@ -607,6 +608,11 @@ def _out_shape(op: Dict[str, Any], shape_of) -> Optional[List[int]]:
     return shape_of(outs[0]) if outs else None
 
 
+def _adds_plainly(op: Dict[str, Any]) -> bool:
+    """False for an `aten::add` that scales its second input: a band-streamed chain adds its terms as they are."""
+    return op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
+
+
 def _fork_and_merge(t_base_consumers: List[str], ops_by_uid, exec_idx) -> Optional[Tuple[str, str]]:
     """(merge_uid, chain_start_uid) among a fork's two consumers: the merge is the one aten::add, after the start."""
     c_a, c_b = t_base_consumers
@@ -618,7 +624,7 @@ def _fork_and_merge(t_base_consumers: List[str], ops_by_uid, exec_idx) -> Option
         merge_uid, chain_start_uid = c_b, c_a
     else:
         return None
-    if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1):
+    if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1) or not _adds_plainly(ops_by_uid[merge_uid]):
         return None
     return merge_uid, chain_start_uid
 
@@ -633,7 +639,7 @@ def _walk_chain(chain_start_uid: str, merge_uid: str, ops_by_uid, consumers) -> 
     for _ in range(_CHAIN_WALK_LIMIT):
         cur_op = ops_by_uid.get(cur_uid, {})
         category = _CHAIN_OP_TYPES.get(cur_op.get("op_type", ""))
-        if category is None:
+        if category is None or not _adds_plainly(cur_op):
             return None
         if category == "conv":
             in_shapes = cur_op.get("input_shapes", [])
@@ -752,6 +758,8 @@ def _inplace_add_interceptor(reuse_index: int) -> Callable:
         if not isinstance(target, torch.Tensor):
             raise TypeError(f"ZERO FALLBACK: an in-place add met a {type(target).__name__} as its target, not a torch "
                             f"tensor")
+        if reuse_index == 1 and float(alpha) != 1.0:        # b += alpha * a is not a + alpha * b
+            return torch.add(a, b, alpha=float(alpha))
         return _add_into(target, other, float(alpha))
     _inplace_add.self_manages_dtype = True
     return _inplace_add

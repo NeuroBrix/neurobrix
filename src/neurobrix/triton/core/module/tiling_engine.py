@@ -31,6 +31,7 @@ from pathlib import Path
 import nbxtensor
 from neurobrix.triton import tiling_sizes as _tiling_sizes   # the Triton branch's own sizes (red line R34)
 from neurobrix.core.module.tiling_engine import OpLevelTilingPlan  # noqa: F401 - the plan both branches read: one object
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 logger = logging.getLogger(__name__)
 
@@ -668,7 +669,15 @@ def _natural_add(args, kwargs, reuse_index: Optional[int]) -> Any:
             value = add_inplace(target, other)
             if value is not None:
                 return value
+    if float(alpha) != 1.0:
+        from nbxtensor.tuning import resolve_op
+        return resolve_op("add")(args[0], args[1], alpha=float(alpha))
     return args[0] + args[1]
+
+
+def _adds_plainly(op: Dict[str, Any]) -> bool:
+    """False for an `aten::add` that scales its second input: a band-streamed chain adds its terms as they are."""
+    return op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
 
 
 def _chain_roles(plan: OpLevelTilingPlan) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
@@ -1128,7 +1137,7 @@ class OpLevelTilingEngine:
             else:
                 continue
             # Sanity - merge must be AFTER chain_start in execution order
-            if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1):
+            if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1) or not _adds_plainly(ops_by_uid[merge_uid]):
                 continue
             # Walk the linear chain from chain_start. Each op must have
             # type in CHAIN_OP_TYPES and a single consumer (the next op).
@@ -1141,7 +1150,7 @@ class OpLevelTilingEngine:
                 cur_op = ops_by_uid.get(cur_uid, {})
                 cur_type = cur_op.get("op_type", "")
                 category = CHAIN_OP_TYPES.get(cur_type)
-                if category is None:
+                if category is None or not _adds_plainly(cur_op):
                     break
                 # Conv halo accumulation
                 if category == "conv":
@@ -1306,7 +1315,7 @@ class OpLevelTilingEngine:
                             from nbxtensor.nn.functional import add_inplace
                             return add_inplace(target, other)
                         from nbxtensor.tuning import resolve_op
-                        return resolve_op("add")(target, other, alpha=float(alpha))
+                        return resolve_op("add")(a, b, alpha=float(alpha))     # a + alpha * b, whichever dies
                     _refuse("in-place add", target)
                 _inplace_add.self_manages_dtype = True
                 return _inplace_add
