@@ -7,7 +7,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
 from neurobrix.core.flow.base import FlowContext
-from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
+from neurobrix.core.flow.audio_utils import log  # this file's pure names: one object, shared state
 
 
 def preprocess_text_input(ctx: FlowContext) -> None:
@@ -79,46 +79,3 @@ def postprocess_text_output(ctx: FlowContext) -> None:
 
     ctx.variable_resolver.resolved["global.transcription"] = text
     log.debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
-
-
-def postprocess_audio_output(ctx: FlowContext) -> None:
-    """Process TTS output: store the raw waveform the flow's decoder gave."""
-    # Read-and-clear the per-request content fraction so a stale ratio cannot
-    # crop a later warm-mode request routed through a different model (R30:
-    # the kokoro stage sets this in both modes; both must consume it).
-    content_ratio = ctx.variable_resolver.resolved.pop("global.audio_content_ratio", None)
-
-    # Raw waveform output: the decoder's library tensor, kept as it is (the output
-    # boundary reads it). Shape is read WITHOUT converting, so only the matching
-    # waveform is materialised - non-waveform outputs are never copied.
-    def _wave_shape(val):
-        return tuple(getattr(val, "shape", ()) or ())
-
-    def _engine_wave(val):
-        from neurobrix.core.runtime.tensor_compat import is_tensor
-        if is_tensor(val):
-            return val
-        return None
-
-    waveform = None
-    resolved = ctx.variable_resolver.resolved
-    for key in ["codec.decoder.output_0", "decoder.output_0", "global.output_audio"]:
-        val = resolved.get(key)
-        sh = _wave_shape(val)
-        if len(sh) >= 2 and sh[-1] > 1000:
-            waveform = _engine_wave(val)
-            if waveform is not None:
-                break
-
-    if waveform is None:
-        for val in resolved.values():
-            sh = _wave_shape(val)
-            if len(sh) == 3 and sh[1] == 1 and sh[2] > 1000:
-                waveform = _engine_wave(val)
-                if waveform is not None:
-                    break
-
-    if waveform is not None:
-        waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # the command line saves the file; a flow leaves its waveform in the resolver
-        ctx.variable_resolver.resolved["global.output_audio"] = waveform

@@ -444,7 +444,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
-| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; the body is WAV |
+| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; the body is WAV |
 | `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart), a sound file: the sound track of a video is not read; `audio_llm` needs `prompt`, its instruction, and a Whisper model takes it as a text the recording continues; `response_format` `json` or `text` |
 | `POST /v1/embeddings` | a family declaring an `embedding` output - none today | refused by name |
 

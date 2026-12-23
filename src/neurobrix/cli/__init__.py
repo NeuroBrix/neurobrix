@@ -141,7 +141,7 @@ def _add_audio_speech_flags(p):
     p.add_argument('--speaker', '--voice', default=None, dest='speaker',
                    help='Voice or speaker preset id (tts, speech)')
     p.add_argument('--language', default=None, dest='language',
-                   help='Spoken language code or name, or auto (stt, audio_llm)')
+                   help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
@@ -275,27 +275,6 @@ def _add_config_parser(subparsers) -> None:
                                help='one JSON record on stdout: {"key", "value", "default"}, or {"error"} (exit 1)')
 
 
-def _add_processor_parser(subparsers) -> None:
-    """`neurobrix processor fetch|install|list`: a model's declared sub-components (neurobrix/processors)."""
-    from neurobrix.processors.messages import COMMAND as PROCESSOR_COMMAND
-    processor_parser = subparsers.add_parser(
-        PROCESSOR_COMMAND,
-        help="A model's sub-components: fetch them ahead, carry them to an offline machine, list them",
-        description="A model's declared sub-components (a text front end, for one) are downloaded once, at its "
-                    "first run, and verified by the checksum its container states. These commands do it ahead.")
-    processor_sub = processor_parser.add_subparsers(dest='action')
-    processor_parser.set_defaults(processor_parser=processor_parser)
-    p_fetch = processor_sub.add_parser('fetch', help="download every sub-component a model declares")
-    p_fetch.add_argument('model', help='an installed model, as `neurobrix list` names it')
-    p_fetch.add_argument('--to', default=None, metavar='FOLDER',
-                         help='write the files to this folder (to carry them to an offline machine) instead of the cache')
-    p_install = processor_sub.add_parser('install', help='put a sub-component file into the cache')
-    p_install.add_argument('file', help='the file `neurobrix processor fetch --to` wrote')
-    p_install.add_argument('--for', dest='for_model', default=None, metavar='MODEL',
-                           help='check it at once against this installed model')
-    processor_sub.add_parser('list', help='the sub-components in the cache')
-
-
 #: the help of `autotune certify`'s two re-prove flags, kept beside the parser that reads them
 _REPROVE_GENERATOR_HELP = ('skip only the shapes certified for this card\'s class UNDER THE RUNNING code generator '
                            '(the Triton version and the backend hash); a proof made under another one is re-proven by this '
@@ -416,8 +395,8 @@ def _add_clean_subparser(subparsers):
                               help='Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); '
                                    'refused while an import downloads or checks one')
     clean_parser.add_argument('--cache', action='store_true',
-                              help='Delete every installed model from cache/; install artefacts, symbolic links and '
-                                   'the processors folder are left and named; refused while neurobrix serve runs')
+                              help='Delete every installed model from cache/; install artefacts and '
+                                   'symbolic links are left and named; refused while neurobrix serve runs')
     clean_parser.add_argument('--all', action='store_true', help='Delete both store and cache')
     clean_parser.add_argument('-y', '--yes', action='store_true', help='Skip confirmation prompt')
     clean_parser.add_argument('--dry-run', action='store_true', help='Say what would be deleted, with sizes; delete nothing')
@@ -652,7 +631,6 @@ def create_parser(show_dev: bool = False):
                                help='One NDJSON event per phase on stdout (info, license, download with byte '
                                     'counts, downloaded, extracting, installed, done | error); human lines on stderr')
 
-    _add_processor_parser(subparsers)
 
     # ========================================
     # LIST command
@@ -921,7 +899,6 @@ def main():
     importlib.import_module("neurobrix.cli.update_check").warn(args)
 
     from neurobrix.core.runtime.engines import PyTorchBranchNotInstalledError, TritonBranchNotInstalledError
-    from neurobrix.processors.messages import COMMAND as PROCESSOR_COMMAND
     try:
         if args.command == 'autotune':
             from neurobrix.cli.commands.autotune import cmd_autotune
@@ -945,9 +922,6 @@ def main():
                 sys.exit(int(_rc))
         elif args.command in CALLED:
             _run_called(args.command, args)
-        elif args.command == PROCESSOR_COMMAND:
-            from neurobrix.cli.commands.processor import cmd_processor
-            sys.exit(cmd_processor(args))
         elif args.command == 'coverage':
             from neurobrix.cli.commands.coverage import cmd_coverage
             return cmd_coverage(args)

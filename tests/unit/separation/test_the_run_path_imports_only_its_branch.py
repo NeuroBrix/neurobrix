@@ -6,7 +6,7 @@ runtime (`NBXRuntimeLoader`, the chosen branch's `RuntimeExecutor`, the `GraphEx
 it. A census shadow is installed by the Triton branch's start-up, at the choice, never before it.
 
 Each case drives the real command line (`neurobrix.cli.main`) in its own process on the CPU (no card in sight,
-`CUDA_VISIBLE_DEVICES=`), against a cache entry that holds only a manifest; the run is stopped where it would plan the
+`CUDA_VISIBLE_DEVICES=`), against a cache entry that holds only its manifest and its flow; the run is stopped where it would plan the
 container (`cli.commands.run.plan_container`, just after the choice and the executor import). The branch libraries
 loaded are read off `sys.modules` at the choice's entry and return (`branch_door.choose`, wrapped) and at that stop.
 The Triton case replaces the backend presence check only (`engine_choice.triton_backend_refusal`: a CPU-only host
@@ -66,7 +66,8 @@ main()
 def _run(tmp_path: Path, *flags: str, env: dict = None) -> tuple:
     cache = tmp_path / "cache"
     (cache / "fake").mkdir(parents=True, exist_ok=True)
-    (cache / "fake" / "manifest.json").write_text("{}")
+    (cache / "fake" / "manifest.json").write_text('{"model_name": "fake", "family": "llm"}')
+    (cache / "fake" / "topology.json").write_text('{"flow": {"type": "autoregressive_generation"}}')
     (tmp_path / "home").mkdir(exist_ok=True)
     e = dict(os.environ)
     for k in ("NBX_CENSUS", "NBX_CENSUS_DEVICES", "NBX_KEY_RECORD", "NBX_PRISM_BUDGET_MB"):

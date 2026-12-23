@@ -3,8 +3,7 @@
 `core/flow/stages/kokoro.py` and `vibevoice.py` sat in the tree for weeks reached by nothing (the
 native Kokoro handlers had no caller; the VibeVoice ones answered executions of the `audio` flow
 that no `audio` container declares) and still read raw vendor names the complete vocabulary renames.
-They were removed on 2026-10-04 (the supervisor's decision), the one function the audio flow
-reaches moving to `core/audio_frontend.py`. These cells keep an orphan from coming back unseen:
+They were removed on 2026-10-04 (the supervisor's decision). These cells keep an orphan from coming back unseen:
 
 * every flow type the catalogue declares (`data/catalogue_flows.json`, read from the 49 cached
   containers' topology.json) and every family declares (`config/families/*.yml` `execution.flow_type`) has
@@ -46,7 +45,8 @@ LABELS_ONLY = {
 DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}, "audio_llm": {"autoregressive"}}
 
 # A flow both branches inherit from one module of `core/flow`, which reads its stages.
-SHARED = {"encoder_decoder": ROOT / "core" / "flow" / "encoder_decoder.py"}
+SHARED = {"encoder_decoder": ROOT / "core" / "flow" / "encoder_decoder.py",
+          "audio": ROOT / "core" / "flow" / "spoken_text.py"}
 
 
 def _declared_flow_types():
@@ -144,10 +144,11 @@ def test_every_declared_flow_type_is_dispatched_in_both_engines():
 
 
 def test_the_audio_flow_runs_every_execution_its_containers_declare():
-    from neurobrix.pytorch.core.flow import audio as core_audio
-    from neurobrix.triton.flow import audio as triton_audio
-    assert core_audio.STAGE_EXECUTIONS == triton_audio.STAGE_EXECUTIONS
-    assert _executions("audio") <= set(core_audio.STAGE_EXECUTIONS)
+    from neurobrix.core.flow.spoken_text import STAGE_EXECUTIONS, SpokenText
+    from neurobrix.pytorch.core.flow.audio import AudioEngine
+    from neurobrix.triton.flow.audio import TritonAudioEngine
+    assert all(engine.execute is SpokenText.execute for engine in (AudioEngine, TritonAudioEngine))
+    assert _executions("audio") <= set(STAGE_EXECUTIONS)
 
 
 def test_a_flow_that_reads_executions_names_every_declared_one_and_the_others_are_pinned():

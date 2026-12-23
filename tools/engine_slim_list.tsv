@@ -73,12 +73,6 @@ wrapper	src/neurobrix/kernels/census_table.py	rows_for(root)	the tests read a ta
 wrapper	src/neurobrix/nbx/atomic_install.py	installing(allow_break)	the one deliberate opening of the install lock (a lock held by another host broken on purpose), named in the refusal a user reads
 wrapper	src/neurobrix/nbx/cache.py	extract(allow_replace)	the deliberate opening a refusal names (`extract(..., allow_replace=True)`, or its env): replacing a live model is said, never silent
 wrapper	src/neurobrix/nbx/weight_presence.py	AbsentWeightError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
-wrapper	src/neurobrix/processors/declaration.py	DeclarationRefused	a named refusal: its type says the container's processor declaration was refused, to the reader and to a caller that catches it (2026-11-16)
-wrapper	src/neurobrix/processors/espeak_ng/reader/data_files.py	DataFileError	a named refusal: a pinned data file that is absent or malformed, raised by the reader and its word reading (2026-11-16)
-wrapper	src/neurobrix/processors/espeak_ng/reader/data_files.py	_unescape	its own rule, not a hand-on: a backslash escapes the next character of a phoneme name in the vendor's phoneme files (2026-11-16)
-wrapper	src/neurobrix/processors/messages.py	ProcessorRefused	a named refusal: the one type of every sentence a person reads about a processor, raised by `messages.refusal` and caught by name (2026-11-16)
-wrapper	src/neurobrix/processors/store.py	find_spec(path)	the import system's MetaPathFinder protocol: `importlib` calls `find_spec(name, path, target)` positionally on every finder of `sys.meta_path` (2026-11-16)
-wrapper	src/neurobrix/processors/store.py	find_spec(target)	the same protocol method: its third positional parameter, given by `importlib` (2026-11-16)
 wrapper	src/neurobrix/pytorch/core/cfg/engine.py	execute_component_with_cfg	the CFG engine's public entry, called by both iterative handlers; the Triton engine's converts its inputs at the boundary first, so the two are not one
 wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	prefill(chunk)	in a file open PR 418 rewrites now: cured or kept there, so the two lots do not collide
 wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	unit_context	in a file open PR 418 rewrites now: cured or kept there, so the two lots do not collide

@@ -18,11 +18,10 @@ class ComponentHandler:
         """The inputs of the component's run. After the loop, the latent a VAE decodes is divided by its scale and
         shifted (`latent_statistics.decoded_latents`); the statistics of its channels are the flow's step."""
         from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents, is_vae, latent_scale
-        from neurobrix.core.runtime.tensor_compat import is_tensor
         if phase != "post_loop" or not is_vae(self.cache_path, self.component):
             return inputs
         scale = latent_scale(self.cache_path, self.component)
-        latents = [name for name, value in inputs.items() if is_tensor(value) and value.dim() in (4, 5)]
+        latents = [name for name, value in inputs.items() if len(getattr(value, "shape", ())) in (4, 5)]
         if len(latents) != 1:
             raise RuntimeError(f"ZERO FALLBACK: {self.component!r} decodes one latent and is handed {latents or 'none'} "
                                f"among {sorted(inputs)}.")

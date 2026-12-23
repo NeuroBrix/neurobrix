@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the prompt pulls at each step; the engine pulled the same at every step. The words a creator adds around a prompt
   (Open-Sora's frame rate and motion score, SANA-Video's motion score) are now added, Mochi's empty negative prompt is
   masked whole as its creator does, and a model with two text encoders reads the prompt through both of their tokenizers.
+- **Kokoro reads a text as its creator does, in eight languages**: words, numbers, names and letters are turned into
+  phonemes by the creator's own programs (misaki 0.9.4 and eSpeak NG 1.52.0), installed with neurobrix and run in a
+  process of their own; the nature of each English word is named by the network the model carries. American and
+  British English, Spanish, French, Hindi, Italian, Brazilian Portuguese and Mandarin are read with `--language`
+  (`language` on `/v1/audio/speech`); a voice of another language than the text is told in one line. A long text is
+  cut where the creator cuts it and each part is spoken in the voice's style for its own length. The commands
+  `neurobrix processor fetch`, `install` and `list` are gone: nothing is downloaded apart from the model any more.
 - **The image encoder of an image-to-video model reads the whole photo.** The view it is handed is resized to the
   size its creator declares, whatever the photo's proportions, instead of being cropped to the centre. Every setting
   of that view comes from the model file; a missing one is an error that names it.

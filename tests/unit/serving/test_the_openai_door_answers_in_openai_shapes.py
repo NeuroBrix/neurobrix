@@ -605,11 +605,8 @@ def test_speech_without_a_voice_the_model_needs_is_a_400_naming_voice(make, tmp_
     """A container shipping several voices and declaring none as its default: a request without `voice` is the
     request's omission, refused before the run by a 400 naming `voice` and the voices (it was a 500 from inside the
     flow, with a traceback in the daemon's log: the Mac's real-use campaign, Kokoro, 2026-11-12)."""
-    (tmp_path / "modules" / "voices").mkdir(parents=True)
-    for name in ("af_heart", "bm_lewis"):
-        (tmp_path / "modules" / "voices" / f"{name}.pt").write_bytes(b"")
     engine = FakeEngine(family="tts")
-    engine.package = _package("tts", str(tmp_path), {})
+    engine.package = _package("tts", str(tmp_path), {"voices": ["af_heart", "bm_lewis"]})
     _, base = make(engine)
     _assert_error(*_post(base + "/v1/audio/speech", {"model": "fake-model", "input": "hello"})[:2], 400,
                   param="voice")
