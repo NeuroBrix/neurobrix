@@ -639,7 +639,7 @@ def _transcribe_window(
     sec_per_mel: float, frames_per_sec: float,
     heard: Optional[np.ndarray], frames: int, before: Sequence[int],
     last_speech_ts: float, log: Callable[[str], None],
-) -> Tuple[Optional[np.ndarray], int, int, List[Dict[str, Any]], float, float]:
+) -> Tuple[Optional[np.ndarray], int, int, Optional[List[Dict[str, Any]]], float, float]:
     from neurobrix.core.module.audio.mel_dsp import whisper_window
     mel, win_size = whisper_window(sound, seek)
     size = min(win_size, clip_end - seek)
@@ -655,7 +655,7 @@ def _transcribe_window(
             break
     log(f"window at frame {seek}: {len(attempt.tokens)} tokens at temperature {attempt.temperature}")
     if nobody_speaks(attempt, rules):
-        return heard, frames, seek + size, [], attempt.temperature, last_speech_ts
+        return heard, frames, seek + size, None, attempt.temperature, last_speech_ts
     prev_seek, t_off = seek, float(seek * sec_per_mel)
     segs, next_seek, single_end = _slice_window_segments(
         attempt, rules, tokenizer, prev_seek, t_off, float(size * sec_per_mel), float(stride * sec_per_mel), stride, size
@@ -673,7 +673,7 @@ def _transcribe_window(
                 content, content_duration, frames_per_sec, last_speech_ts,
             )
             if skip_win:
-                return heard, frames, next_seek, [], attempt.temperature, last_speech_ts
+                return heard, frames, next_seek, None, attempt.temperature, last_speech_ts
         last_speech_ts = get_end(segs) or last_speech_ts
     return heard, frames, next_seek, segs, attempt.temperature, last_speech_ts
 
@@ -707,12 +707,14 @@ def transcribe_detailed(
                 decoder, sound, rules, tokenizer, start, detected_language, seek, clip_end,
                 content, content_duration, sec_per_mel, frames_per_sec, heard, frames, before, last_speech_ts, log,
             )
+            if segs is None:
+                continue
             for seg in segs:
                 if seg["start"] == seg["end"] or not _says_something(seg["tokens"], False, rules, tokenizer):
                     seg = {**seg, "text": "", "tokens": [], "words": []}
                 all_segments.append({"id": len(all_segments), **seg})
                 tokens.extend(seg["tokens"])
-            if segs and (not rules.keeps_text or temp > rules.previous_max_temperature):
+            if not rules.keeps_text or temp > rules.previous_max_temperature:
                 kept_from = len(tokens)
     out_tokens = tokens[given:]
     return {"tokens": out_tokens, "text": written(out_tokens, rules, tokenizer), "language": detected_language,

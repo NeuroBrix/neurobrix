@@ -1120,3 +1120,26 @@ def test_single_timestamp_ending_matches_creator():
     att_pair = L.Attempt([ts0, 5, ts0 + 50, ts0 + 50, 6], 0.0, -0.2, 0.0, 1.0)
     _, _, single_end_pair = L._slice_window_segments(att_pair, rules, Words(), 0, 0.0, 30.0, 0.02, 2, 3000)
     assert single_end_pair is False
+
+
+def test_empty_window_resets_prompt_above_temperature_threshold(monkeypatch):
+    from neurobrix.core.module.audio import stt_longform as L
+    from tests.unit.transcription_facts import declared, Words
+    rules = L.rules_of(declared(), {"temperature": 0.8}, Words())
+    seen_before = []
+    calls = iter([
+        (None, 1, 3000, [], 0.8, 0.0),
+        (None, 1, 6000, None, 0.8, 0.0),
+        (None, 1, 9000, [], 0.0, 0.0),
+    ])
+    def fake_win(decoder, sound, rules, tokenizer, start, det_lang, seek, clip_end,
+                 content, content_dur, sec_per_mel, fps, heard, frames, before, last_ts, log):
+        seen_before.append(list(before))
+        return next(calls)
+    monkeypatch.setattr(L, "_transcribe_window", fake_win)
+    sound = {"mel": np.zeros((80, 9000), dtype=np.float32), "frames": 3000, "content": 9000, "sample_rate": 16000, "hop_length": 160}
+    L.transcribe_detailed(object(), sound, rules, Words(), prompt="bonjour")
+    assert len(seen_before) == 3
+    assert seen_before[0] != []
+    assert seen_before[1] == []
+    assert seen_before[2] == []
