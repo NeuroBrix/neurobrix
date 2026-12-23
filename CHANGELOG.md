@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
+- YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
+- Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
+
 
 ### Added
 - **VACE video/mask control, serving, `control_scale`, and dual-expert `guidance_scale_2`** on both branches, CLI (`run`), and HTTP serving (`/v1/videos/generations`): VACE `--video` now follows the creator's aspect-preserving source-clip sizing, `spread_to_last` frame sampling, rotation, all-active video-only mask, greyscale mask preservation in folded masks, single-image mask broadcast, and first/last image conditioning through one shared brick used by both CLI and serving; `--control-scale` / `control_scale` reads `runtime/defaults.json` `control_scale` with no silent default; dual-expert video models honor `--cfg-2` / `guidance_scale_2` for the low-noise expert (`t < boundary`), apply `--cfg` alone to both experts, and run a single pass when neither scale guides.
