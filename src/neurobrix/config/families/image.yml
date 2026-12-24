@@ -34,6 +34,8 @@ inputs:
     - flag: "--cfg-normalization"
     - flag: "--cfg-truncation"
     - flag: "--guidance-interval"
+    - flag: "--lora-path"
+    - flag: "--lora-scale"
 
 modes:
   supported: ["t2i", "img2img", "inpainting"]

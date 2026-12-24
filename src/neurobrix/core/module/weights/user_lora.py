@@ -454,24 +454,37 @@ def parse_lora_target_files(
     items = [str(x).strip() for x in items if str(x).strip()]
     if not items:
         return {}
-    loop_comps = list((((topology or {}).get("flow") or {}).get("loop") or {}).get("components") or ())
+    flow = (topology or {}).get("flow") or {}
+    loop_comps = list((flow.get("loop") or {}).get("components") or ())
+    image_gen_comps: List[str] = []
     if not loop_comps:
-        raise ContractRefusal("ZERO FALLBACK: container declares no loop denoiser components for --lora-path.")
+        ig_comps = (flow.get("image_gen") or {}).get("components") or {}
+        if isinstance(ig_comps, Mapping):
+            for role in ("denoiser", "denoiser_with_reference"):
+                comp = ig_comps.get(role)
+                if isinstance(comp, str) and comp and comp not in image_gen_comps:
+                    image_gen_comps.append(comp)
+    denoisers = loop_comps or image_gen_comps
+    if not denoisers:
+        raise ContractRefusal("ZERO FALLBACK: container declares no denoiser components for --lora-path.")
     targets: Dict[str, List[Path]] = {}
     for entry in items:
         if "=" in entry:
             comp, path_str = entry.split("=", 1)
             comp = comp.strip()
-            if comp not in loop_comps:
-                raise ValueError(f"ZERO FALLBACK: --lora-path target component {comp!r} is not in loop denoisers {loop_comps}.")
-        else:
+            if comp not in denoisers:
+                raise ValueError(f"ZERO FALLBACK: --lora-path target component {comp!r} is not in denoisers {denoisers}.")
+            targets.setdefault(comp, []).append(Path(path_str.strip()))
+        elif loop_comps:
             if len(loop_comps) > 1:
                 raise ValueError(
                     f"ZERO FALLBACK: model has multiple denoisers {loop_comps}; specify component=path "
                     f"(e.g. --lora-path {loop_comps[0]}=file.safetensors) instead of an untargeted path."
                 )
-            comp, path_str = loop_comps[0], entry
-        targets.setdefault(comp, []).append(Path(path_str.strip()))
+            targets.setdefault(loop_comps[0], []).append(Path(entry))
+        else:
+            for comp in image_gen_comps:
+                targets.setdefault(comp, []).append(Path(entry))
     return targets
 
 
