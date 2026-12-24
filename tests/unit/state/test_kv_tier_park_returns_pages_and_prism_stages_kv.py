@@ -1,7 +1,7 @@
 """The KV host tier's copies are bounded on both branches, Prism reserves their staging buffer for a served plan only,
 and `KVTier` gives back every host page and never announces a position it did not write when a step fails.
 
-Sub-engines: Prism (`pytorch/prism`, `triton/prism`: `_kv_stage_reserve`, `per_card_kv.kv_stage_reserve`) and the state
+Sub-engines: Prism (`pytorch/prism`, `triton/prism`: `per_card_kv.served_stage_reserve`, `kv_stage_reserve`) and the state
 engine (`core/state/kv_tier.py`, `pytorch/core/runtime/graph/paged_kv_cache.py`, `pytorch/kv_pages.py`).
 """
 from __future__ import annotations
@@ -92,14 +92,15 @@ def test_pytorch_tier_offload_and_restore_go_group_by_group(monkeypatch):
 
 # -- 2 and 3. Prism reserves the staging buffer for a served plan, per card, in one point --------------------------------
 
-def _solver(branch, serve=True):
+def _solver(branch, monkeypatch, serve=True, page=1 << 20):
     S = _branch(f"neurobrix.{branch}.prism.solver")
+    P = _branch(f"neurobrix.{branch}.prism.per_card_kv")
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._serve_mode = serve
     s._kv_declared = lambda container: ("lm", {"layers": 8, "kv_heads": 2, "k_dim": 64, "v_dim": 64})
     s._kv_dtype = lambda declared: "float16"
-    s._kv_page_bytes = lambda entry, dtype, dev, cache_bytes: (1 << 20, 1 << 20)     # 2 MiB a layer's page
-    return S, s
+    monkeypatch.setattr(P, "kv_page_bytes", lambda entry, dtype, dev, cache_bytes: (page, page))   # a layer's K, V page
+    return S, P, s
 
 
 def _card(name):
@@ -113,35 +114,34 @@ def _stage_fn(branch):
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_a_served_plan_reserves_the_buffer_and_a_run_never(branch, monkeypatch):
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: None)
-    S, s = _solver(branch)
+    S, P, s = _solver(branch, monkeypatch)
     room = 10 << 30
-    left, stage = s._kv_stage_reserve(None, "single_gpu", [_card("cuda:0")], None, None, room)
+    left, stage = P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room)
     pages = room // (8 * (2 << 20))
     assert stage == {"cuda:0": _stage_fn(branch)(8, 1 << 20, 1 << 20, pages)} == {"cuda:0": 128 << 20}
     assert left == room - (128 << 20)
     # a small room: the buffer is the pages it holds, never more
-    left, stage = s._kv_stage_reserve(None, "single_gpu", [_card("cuda:0")], None, None, 3 * (16 << 20) + 5)
+    left, stage = P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, 3 * (16 << 20) + 5)
     assert stage == {"cuda:0": 3 * (16 << 20)} and left == 5
     # `neurobrix run`, a host strategy, or the tier turned off: nothing is reserved
-    _S, run = _solver(branch, serve=False)
-    assert run._kv_stage_reserve(None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
-    assert s._kv_stage_reserve(None, "cpu_execution", [_card("cuda:0")], None, None, room) == (room, {})
+    _S, _P, run = _solver(branch, monkeypatch, serve=False)
+    assert P.served_stage_reserve(run, None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
+    assert P.served_stage_reserve(s, None, "cpu_execution", [_card("cuda:0")], None, None, room) == (room, {})
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: 0)
-    assert s._kv_stage_reserve(None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
+    assert P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: 512)
-    assert s._kv_stage_reserve(None, "single_gpu", [_card("cuda:0")], None, None, room)[1] == {"cuda:0": 128 << 20}
+    assert P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room)[1] == {"cuda:0": 128 << 20}
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_each_card_reserves_for_its_own_layers(branch, monkeypatch):
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: None)
-    S, s = _solver(branch)
+    S, P, s = _solver(branch, monkeypatch, page=8 << 20)                               # 16 MiB a layer's page
     c0, c1 = _card("cuda:0"), _card("cuda:1")
-    s._kv_page_bytes = lambda entry, dtype, dev, cache_bytes: (8 << 20, 8 << 20)      # 16 MiB a layer's page
     share = {"cuda:0": 0.75, "cuda:1": 0.25}                                           # 6 and 2 of the 8 layers
     rooms = {"cuda:0": 6 << 30, "cuda:1": 2 << 30}
     room = 8 << 30
-    left, stage = s._kv_stage_reserve(None, "pipeline_parallel", [c0, c1], ({}, share),
+    left, stage = P.served_stage_reserve(s, None, "pipeline_parallel", [c0, c1], ({}, share),
                                       lambda d: rooms[d.device_string], room)
     page0, page1 = 6 * (16 << 20), 2 * (16 << 20)
     assert stage == {"cuda:0": (128 << 20) // page0 * page0, "cuda:1": (128 << 20) // page1 * page1}
@@ -152,8 +152,24 @@ def test_each_card_reserves_for_its_own_layers(branch, monkeypatch):
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
-def test_the_floor_is_never_lowered_and_the_refusal_names_the_buffer(branch):
-    S, s = _solver(branch)
+def test_a_page_is_read_from_the_cards_vendor_file(branch, monkeypatch):
+    P = _branch(f"neurobrix.{branch}.prism.per_card_kv")
+    PC = _branch(f"neurobrix.{branch}.prism.prefill_chunk")
+    import neurobrix.core.config.loader as L
+    entry = {"layers": 8, "kv_heads": 2, "k_dim": 64, "v_dim": 32}
+    with pytest.raises(RuntimeError, match="names no vendor file"):
+        P.kv_page_bytes(entry, "float16", _card("cuda:0"), 1 << 30)
+    monkeypatch.setattr(PC, "card_tables", lambda spec: ("nvidia", "volta", 16))
+    monkeypatch.setattr(L, "get_vendor_config", lambda vendor, arch: {
+        "memory": {"state_page_granule_bytes": 1 << 16, "async_release": False}})
+    kb, vb = P.kv_page_bytes(entry, "float16", SimpleNamespace(device_string="cuda:0", spec=object()), 1 << 30)
+    page = kb // (2 * 64 * 2)
+    assert kb == page * 2 * 64 * 2 and vb == page * 2 * 32 * 2 and page * 2 * 96 * 2 >= 1 << 16
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_floor_is_never_lowered_and_the_refusal_names_the_buffer(branch, monkeypatch):
+    S, P, s = _solver(branch, monkeypatch)
     floor = 1000
 
     def size(container, room, profile=None, kv_devices=None):
@@ -164,21 +180,24 @@ def test_the_floor_is_never_lowered_and_the_refusal_names_the_buffer(branch):
     s._compute_kv_cache_plan = size
     stage = {"cuda:0": 100}
     with pytest.raises(RuntimeError, match=r"staging buffer takes the rest: 0 MB on cuda:0 .*kv_host_tier_mb: 0"):
-        s._kv_plan_beside_the_stage(None, floor - 10, stage, None, None)
+        P.plan_beside_the_stage(s, None, floor - 10, stage, None, None)
     with pytest.raises(RuntimeError) as exc:                    # short even without the buffer: the cache's own words
-        s._kv_plan_beside_the_stage(None, floor - 200, stage, None, None)
+        P.plan_beside_the_stage(s, None, floor - 200, stage, None, None)
     assert "staging buffer" not in str(exc.value)
-    plan = s._kv_plan_beside_the_stage(None, floor, stage, None, None)
-    assert plan.stage_reserve == stage and plan.stage_reserve_bytes == 100
-    assert S.KVCachePlan(max_cache_len=1, num_layers=1, num_kv_heads=1, k_head_dim=1, v_head_dim=1, dtype="float16",
-                         memory_bytes=1, per_token_bytes=1).stage_reserve_bytes == 0
+    plan = P.plan_beside_the_stage(s, None, floor, stage, None, None)
+    assert plan.stage_reserve == stage
+    assert P.kv_plan_record(plan)["stage_reserve"] == stage
+    assert any(line.startswith("kv stage        0 MB on cuda:0 reserved") for line in P.kv_plan_lines(plan))
+    bare = S.KVCachePlan(max_cache_len=1, num_layers=1, num_kv_heads=1, k_head_dim=1, v_head_dim=1, dtype="float16",
+                         memory_bytes=1, per_token_bytes=1)
+    assert bare.stage_reserve == {} and not any(line.startswith("kv stage") for line in P.kv_plan_lines(bare))
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_candidate_cache_takes_the_buffer_off_before_sizing(branch, monkeypatch):
     """`_candidate_cache` reserves the buffer of each card from its `kv_share`, once, before the cache is sized."""
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: None)
-    S, s = _solver(branch)
+    S, P, s = _solver(branch, monkeypatch)
     s._mode = "compiled"
     c0, c1 = _card("cuda:0"), _card("cuda:1")
     gib = 1 << 30
@@ -217,7 +236,7 @@ def test_the_tier_says_the_buffer_stays_when_it_holds_back(monkeypatch, tmp_path
         KT.host_tier_cap_mb()
     sysyml.write_text("serving:\n  kv_host_tier_mb: null\n", encoding="utf-8")
     assert KT.host_tier_cap_mb() is None
-    plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(stage_reserve_bytes=128 << 20))
+    plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(stage_reserve={"cuda:0": 96 << 20, "cuda:1": 32 << 20}))
     assert "128 MB staging buffer for its copies stays reserved on the card" in KT._stage_kept(plan)
     assert KT._stage_kept(SimpleNamespace(kv_cache_plan=SimpleNamespace())) == ""
 

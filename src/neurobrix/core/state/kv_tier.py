@@ -518,8 +518,8 @@ def host_tier_cap_mb() -> Optional[float]:
 
 def _stage_kept(plan) -> str:
     """What an idle tier leaves on the card: the staging buffer Prism reserved for its copies (`KVCachePlan.stage_
-    reserve_bytes`), which stays reserved when the tier then holds back - said, never hidden."""
-    nb = int(getattr(getattr(plan, "kv_cache_plan", None), "stage_reserve_bytes", 0) or 0)
+    reserve`), which stays reserved when the tier then holds back - said, never hidden."""
+    nb = sum((getattr(getattr(plan, "kv_cache_plan", None), "stage_reserve", None) or {}).values())
     return f"; the plan's {nb / 2 ** 20:.0f} MB staging buffer for its copies stays reserved on the card" if nb else ""
 
 
