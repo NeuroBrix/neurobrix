@@ -20,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, FrozenSet, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -88,17 +88,26 @@ if TYPE_CHECKING:
 # DATACLASSES
 # =============================================================================
 
-def _consumed_weights(comp):
+def _consumed_weights(comp, flow_reads: bool = True):
     """[(name, stored bytes, shape, stored dtype)] of the weights the engines load for this component, or None.
 
     Two sources, both already in hand at plan time: the graph names which
     parameters ops consume, and `weights_index.json` gives each one's size.
     Neither is re-read from disk here -- the container carries them.
 
-    None means the question could not be answered from what is present, and
-    the caller then sizes by the file, which over-estimates. Under-estimating
+    None means the question could not be answered from what is present (no
+    valid graph, an empty order, a consumed parameter without the name the
+    index knows it by, a symbolic extent the index does not size), and the
+    caller then sizes by the file, which over-estimates. Under-estimating
     would plan a model into a budget it does not fit, so the asymmetry is
-    deliberate.
+    deliberate. A valid graph none of whose ops reads a weight answers [] -
+    nothing loaded, never "unknown" (CogVideoX-2b's `vae_encoder_tail`: 9 ops,
+    no parameter read, priced at the 822 MB of the VAE index it shares).
+
+    `flow_reads`: whether a flow reads this component's non-block weights by
+    name outside the graph (`flow_reads.components_read_by_the_flow`, the
+    executor's `GraphExecutor._consumed_in_loader_space` rule): those join the
+    consumed set only then.
     """
     graph = getattr(comp, "graph", None)
     index = getattr(comp, "weights_index", None) or getattr(comp, "weight_index", None)
@@ -122,7 +131,11 @@ def _consumed_weights(comp):
             t = tensors.get(tid)
             if t is None or not t.get("is_parameter"):
                 continue
-            name = t.get("weight_name") or tid
+            name = t.get("weight_name")
+            if not name:
+                if sizes:
+                    return None              # the index names its weights, this parameter is not named: no join
+                name = tid
             if name in seen:
                 continue
             seen.add(name)
@@ -139,14 +152,12 @@ def _consumed_weights(comp):
                     n *= d
                 entries.append((name, n * _dtypes().itemsize(t.get("dtype")),   # an unknown dtype is refused by name
                                 shape, t.get("dtype")))
-    if not seen:
-        return None
-    # What the engines LOAD is the consumed set plus every non-block weight
-    # (the token embedding, the head, the norms a flow reads by name outside
-    # the graph - GraphExecutor.consumed_in_loader_space). Budget the same
-    # set, or the plan under-estimates in the direction the docstring calls
-    # unsafe (review of 2026-09-13).
-    if sizes is not None:
+    # What the engines LOAD is the consumed set plus, for a component a flow
+    # reads by name (the token embedding, the head, the norms outside the
+    # graph), every non-block weight - GraphExecutor.consumed_in_loader_space.
+    # Budget the same set, or the plan under-estimates in the direction the
+    # docstring calls unsafe (review of 2026-09-13).
+    if sizes is not None and flow_reads:
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
             if name in seen or is_block_key(name):
@@ -157,11 +168,12 @@ def _consumed_weights(comp):
     return entries
 
 
-def _consumed_weight_bytes(comp, dtype_mult: float, quant=None):
+def _consumed_weight_bytes(comp, dtype_mult: float, quant=None, flow_reads: bool = True):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
     stored bytes, or None. `quant` (`quant_price.weight_quant`): a request that quantizes its weights; each weight the
-    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`)."""
-    entries = _consumed_weights(comp)
+    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`). `flow_reads`: as
+    `_consumed_weights`."""
+    entries = _consumed_weights(comp, flow_reads)
     if entries is None:
         return None
     return QP.priced_weight_bytes(entries, dtype_mult, quant)
@@ -3519,9 +3531,13 @@ class PrismSolver:
         # A component the request never loads (`_unloaded_by_request`) runs no activation: its walk would bind symbols
         # the request does not state (a VLM's vision tower on a text request: no height) and price nothing that runs.
         unloaded = self._unloaded_by_request(container)
+        # the components a flow reads non-block weights of by name, the executor's own rule (None: no flow declared)
+        read_by_the_flow = self._read_by_the_flow(container)
         for comp in components:
             # the dtype this component computes in, and what its stored weights weigh at it
             comp_dtype_str = component_dtypes[comp.name]
+            # its non-block weights are loaded beside the graph's only when a flow reads them (`_consumed_weights`)
+            flow_reads = read_by_the_flow is None or comp.name in read_by_the_flow
             dtype_mult = held_weight_factor(comp.weights_index, comp_dtype_str, comp.name)
             # the same stored -> executed factor sizes this component's streamed pieces (`_try_layer_streaming_against`)
             self.__dict__.setdefault("_weight_dtype_mult", {})[comp.name] = dtype_mult
@@ -3545,7 +3561,7 @@ class PrismSolver:
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
             # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, _quant := QP.weight_quant(_executed, input_config, comp_dtype_str, QP.planned_device_type(profile)))
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, flow_reads=flow_reads, quant=(_quant := QP.weight_quant(_executed, input_config, comp_dtype_str, QP.planned_device_type(profile))))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
@@ -3563,7 +3579,7 @@ class PrismSolver:
             if weight_bytes is None:
                 weight_bytes = sum(int(s * dtype_mult)
                                    for s in shard_sizes.get(comp.name, {}).values())
-            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed), dtype_mult, _quant))
+            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed, flow_reads), dtype_mult, _quant))
             arena_bytes = dense_arena_bytes = None
 
             # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
@@ -8270,6 +8286,17 @@ class PrismSolver:
         from neurobrix.core.runtime.speech_model import topology_as_asked
         flow = getattr(getattr(self, "_input_config", None), "flow", None)
         return topology_as_asked(getattr(container, "cache_path", None), getattr(flow, "asked", None))
+
+    def _read_by_the_flow(self, container) -> Optional[FrozenSet[str]]:
+        """The components a flow reads weights of by name outside their graph (`flow_reads.components_read_by_the_flow`,
+        the reader the executor loads by), or None when the container declares no flow: every component then keeps the
+        whole-executor rule, its non-block weights loaded beside the graph's."""
+        topology = self._flow_topology(container)
+        if not topology.get("flow"):
+            return None
+        from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
+        sizes = self._weight_sizes_by_component(container)
+        return components_read_by_the_flow(topology, lambda name: sizes.get(name) or {})
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.

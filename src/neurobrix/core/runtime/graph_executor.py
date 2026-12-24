@@ -1505,7 +1505,8 @@ class GraphExecutor:
         - the engine replays `execution_order` and nothing else - so loading
         it is pure cost. (A non-block one can: the flow handler reads the
         token embedding, the head and the norms by name, outside the graph;
-        `consumed_in_loader_space` keeps those whatever this set says.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
+        `consumed_in_loader_space` keeps those whatever this set says, for a
+        component the flow reads - `_flow_reads_component`.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
         5371 parameters have no consumer, **11781 MB of 30638**, 38% of the
         component. They are MoE experts the build never routed to; the graph
         holds a `mm` per expert it did route to, and none for the rest.
@@ -1514,11 +1515,16 @@ class GraphExecutor:
         that rewrites which tensors an op reads is reflected rather than
         second-guessed.
 
-        Returns None when the graph cannot answer - no dag, no tensors, or no
-        parameter carries a `weight_name`. None means "load everything",
-        which is what every caller did before this existed. That direction is
-        the safe one: loading a weight that is never read costs memory, while
-        skipping one that is read fails loudly at the first op that wants it.
+        Returns None when the graph cannot answer - no dag, no tensors, no
+        order, or a consumed parameter that carries no `weight_name` (Prism's
+        `_consumed_weights` cannot join it to the index either). None means
+        "load everything", which is what every caller did before this existed.
+        That direction is the safe one: loading a weight that is never read
+        costs memory, while skipping one that is read fails loudly at the first
+        op that wants it. A valid graph none of whose ops reads a parameter
+        answers the empty set: it consumes nothing, which is not "unknown"
+        (CogVideoX-2b's `vae_encoder_tail`: 9 ops, no weight, and an index it
+        shares with the whole VAE).
         """
         if os.environ.get("NBX_LOAD_ALL_WEIGHTS") == "1":
             # Diagnostic escape: load every weight in the shards, as before
@@ -1542,12 +1548,9 @@ class GraphExecutor:
                 t = tensors.get(tid)
                 if t is not None and t.get("is_parameter"):
                     name = t.get("weight_name")
-                    if name:
-                        consumed.add(name)
-        if not consumed:
-            # A component with no parameters at all, or a graph that names
-            # none of them: not a licence to skip everything.
-            return None
+                    if not name:
+                        return None      # a parameter the graph does not name: the loader's keys cannot be joined
+                    consumed.add(name)
         return consumed
 
     @staticmethod
@@ -1639,10 +1642,29 @@ class GraphExecutor:
         src = self._component_from if self._component_from is not None else self
         params = src._graph_param_names()
         ties = self._tied_weights()
+        flow_reads = self._flow_reads_component(nbx_path, component)
         self._pending_weight_binding = self.binding_of_the_loaded(
-            consumed, keys, params, encodes, self._flow_reads_weights, ties)
-        return self.consumed_in_loader_space(consumed, keys, params, encodes,
-                                             self._flow_reads_weights, ties)
+            consumed, keys, params, encodes, flow_reads, ties)
+        return self.consumed_in_loader_space(consumed, keys, params, encodes, flow_reads, ties)
+
+    def _flow_reads_component(self, nbx_path, component) -> bool:
+        """Whether a flow reads this component's non-block weights by name outside the graph, so its load keeps them
+        (`consumed_in_loader_space`): never for a piece (`_flow_reads_weights` False, its base holds them); for a
+        container whose topology declares a flow, only a component `flow_reads.components_read_by_the_flow` names -
+        Prism's `_consumed_weights` prices the same set. A container without a topology or a flow keeps the
+        whole-executor rule. Before, every component loaded its non-block keys: CogVideoX-2b's `vae_encoder_tail`,
+        whose graph reads no weight, loaded the 822 MB of the VAE index it shares."""
+        if not self._flow_reads_weights:
+            return False
+        path = os.path.join(str(nbx_path), "topology.json")
+        if not os.path.isfile(path):
+            return True
+        with open(path, encoding="utf-8") as f:
+            topology = json.load(f)
+        if not isinstance(topology, dict) or not topology.get("flow"):
+            return True
+        from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of
+        return component in components_read_by_the_flow(topology, index_of(nbx_path))
 
     def load_flow_read_weights(self, nbx_path, component, keys=None) -> int:
         """Load the component's NON-BLOCK weights onto this executor, and nothing else.

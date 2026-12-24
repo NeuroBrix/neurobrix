@@ -1481,12 +1481,12 @@ class ActivationProfiler:
                     in_shapes.append(self._resolve_shape(meta, symbol_map))
                 out_shapes = []
                 out_bytes_total = 0
-                is_view = op_type in VIEW_OP_TYPES       # allocates nothing while it runs
+                is_view = op_type in VIEW_OP_TYPES       # allocates nothing while it runs, unless torch copies it
                 for tid in out_tids:
                     meta = self.tensors.get(tid, {})
                     sh = self._resolve_shape(meta, symbol_map)
                     out_shapes.append(sh)
-                    if not is_view:
+                    if not is_view or storage.layouts.is_copied_by(op, tid, shape_of):
                         out_bytes_total += self._compute_size(sh, meta)
                 ws_bytes = estimate_op_workspace_bytes(
                     op_type, in_shapes, out_shapes, dtype_bytes,

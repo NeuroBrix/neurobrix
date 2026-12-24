@@ -74,10 +74,20 @@ def _tied_away(topology: Mapping[str, Any], stored: Stored) -> FrozenSet[tuple]:
 
 
 def _stage_weights(topology: Mapping[str, Any]) -> FrozenSet[tuple]:
-    """{(component, weight)} the audio stages read whole beside their component's graph."""
-    stages = (topology["flow"].get("audio") or {}).get("stages") or []
-    return frozenset((stage["component"], weight) for stage in stages
-                     for weight in (stage.get("auxiliary_weights") or {}).values())
+    """{(component, weight)} the audio stages read whole beside their component's graph, and those the speech-token
+    stage's weights are read from in each speech model a request may choose in its place (`speech_model.as_asked`
+    names the chosen model on the stage, whose `auxiliary_weights` it reads: chatterbox's `t3_mtl23ls_v2`)."""
+    flow = topology["flow"]
+    stages = (flow.get("audio") or {}).get("stages") or []
+    read = {(stage["component"], weight) for stage in stages
+            for weight in (stage.get("auxiliary_weights") or {}).values()}
+    from neurobrix.core.runtime.speech_model import speech_models
+    models = speech_models(topology)
+    if models:
+        said = [weight for stage in flow["stages"] if stage.get("role") == "speech_lm"
+                for weight in (stage.get("auxiliary_weights") or {}).values()]
+        read |= {(model, weight) for model in models for weight in said}
+    return frozenset(read)
 
 
 def components_read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> FrozenSet[str]:
