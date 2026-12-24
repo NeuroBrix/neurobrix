@@ -399,14 +399,16 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    tiling: Optional[TilingView] = None, shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
                    seams: Optional[Mapping[str, str]] = None,
-                   operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None) -> Dict[str, str]:
+                   operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None,
+                   handed: Optional[Dict[str, List[Tuple[str, str]]]] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}; `operand_reads`: {op uid: {input tid: the dtype the op READS it at}} where
     the runtime hands an op another buffer than the graph's producer wrote - a decode step's self-attention reads its
     keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
     `casts`, when given, is filled with each op's operand casts
-    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`). `seams`: {seam input tid: the dtype its producer
-    runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
-    one. `shape_of(tid)` answers a tensor's shape at the
+    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`); `handed`, when given, with those the engine makes
+    BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them.
+    `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a
+    seam enters in that dtype; absent, its built one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
     whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
     (`triton.dtype.triton_stores_fp64` for the Triton engines, `core.dtype.config.
@@ -488,10 +490,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if each is None:
                 each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
             out[tid] = each[i]
-        if casts is not None:
-            made = rule.operand_casts(uid, op, ins, seen)
-            if made:
-                casts[uid] = made
+        rule.record_casts(uid, op, ins, seen, casts, handed)
     if engine in ATEN_ENGINES and not stores_fp64:
         out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
     return out
@@ -545,10 +544,20 @@ class _Rules:
             if len(cons) == 1 and "convolution" in self.ops[cons[0]].get("op_type", ""):
                 self.fusable.setdefault(cons[0], u)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """The copies the engine makes of this op's operands while it runs: [(tensor id, dtype)], each a buffer of
-        that tensor's numel at that dtype. Each engine answers with its own rules."""
+        that tensor's numel at that dtype. Each engine answers with its own rules. `own` False leaves out the copies a
+        self-managed wrapper makes of its own operands: what stays is the dtypes the wrapper is CALLED with, from which
+        it decides its launch and its store (`launch_keys.bmm_out`)."""
         raise NotImplementedError
+
+    def record_casts(self, uid, op, ins, w, casts, handed) -> None:
+        """Writes this op's `operand_casts` in the tables the caller gave: every copy in `casts`, the ones made before
+        the wrapper is called in `handed`. An op that makes none has no entry."""
+        for table, own in ((casts, True), (handed, False)):
+            made = self.operand_casts(uid, op, ins, w, own=own) if table is not None else None
+            if made:
+                table[uid] = made
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
@@ -821,7 +830,7 @@ class _TritonRules(_Rules):
             r = _wider(r, self.remap_explicit(explicit))
         return r
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes - `_wrap_fp32`
         and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
         not at C, `_wrap_promote` widens the narrower ones (no wrapper reads its loads wide today:
@@ -851,11 +860,11 @@ class _TritonRules(_Rules):
             if is_built_fp32_island(op, self.graph_dtype):
                 return self._copies(fl, "float32")
             outer = self._copies(fl, c)                              # the one precision contract: operands at C
-            if c == "float16" and not self.native_bf16 and name == "bmm":
+            if own and c == "float16" and not self.native_bf16 and name == "bmm":
                 return outer + self._aligned(name, [(t, c) for t, _d in fl], ins)
             return outer
         if name in _tdt._SELF_MANAGED_OPS:
-            return self._aligned(name, fl, ins)
+            return self._aligned(name, fl, ins) if own else []
         if not self.half:
             return []
         if name in _tdt.AMP_FP32_OPS:
@@ -1055,7 +1064,7 @@ class _AtenRules(_Rules):
             return compiled_constant_dtype(built, self.c, self.graph_dtype)
         return compiled_weight_dtype(built, self.c)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`DtypeEngine.compile_op`'s wrapper for this op, in its order, and the operand copies it makes: an fp32
         wrapper `.float()`s every half operand, the lower-precision one `.to(C)`s every operand not at C, the
         promote one widens every narrower operand, the fp16 squaring guard upcasts both of `x * x`; the

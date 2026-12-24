@@ -87,6 +87,26 @@ def test_the_plan_prices_the_encoder_at_the_size_the_run_hands_it(tmp_path, phot
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("flow, images", [({}, 1), ({"vlm": {"vision_component": "image_encoder"}}, None)])
+def test_an_image_encoder_is_planned_for_the_one_image_it_reads(tmp_path, branch, flow, images):
+    """Wan2.1-I2V's encoder is built at a batch of three and runs one image, that guidance repeats afterwards."""
+    from importlib import import_module
+    prism = f"neurobrix.{branch}.prism"
+    topology = {"connections": [{"from": "global.pixel_values", "to": "image_encoder.pixels"}],
+                "components": {"image_encoder": {}}, "flow": {}}
+    held = import_module(f"{prism}.flow_bindings").FlowBindings(topology, _container(tmp_path), "a model")
+    held.flow = flow
+    held.pixel_view = lambda comp: {"pixels": (1, 3, 224, 224)}
+    held._received = held._own_rows = lambda *a: {}
+    dag = {"component_name": "image_encoder", "ops": {}, "execution_order": [],
+           "symbolic_context": {"symbols": {"s0": {"name": "batch", "trace_value": 3, "source": "input::pixels::dim_0"}}},
+           "tensors": {"input::pixels": {"input_name": "pixels", "is_input": True, "dtype": "float32", "shape": [
+               {"type": "symbol", "symbol_id": "s0", "trace_value": 3}, 3, 224, 224]}}}
+    asked = import_module(f"{prism}.profiler").InputConfig(height=480, width=832, batch_size=2)
+    assert held.overrides(dag, asked).get("s0") == images
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_an_upscaler_is_planned_at_the_size_of_its_image(tmp_path, branch):
     """An upscaler's network is fed `global.pixel_values` too: it was taken for a CLIP image encoder, priced at 224x224
     whatever the image, then refused at every plan. The image here is neither square nor 224."""

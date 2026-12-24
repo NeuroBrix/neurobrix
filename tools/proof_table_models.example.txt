@@ -1,4 +1,4 @@
-# The models of the certified census (src/neurobrix/config/census/nvidia/volta/{16g,32g}.jsonl, the same 55 on both
+# The models of the certified census (src/neurobrix/config/census/nvidia/volta/{16g,32g}.jsonl, the same 58 on both
 # classes), for tools/make_the_proof_table.py.
 #
 # One model per line: its cache entry, then, optionally, its request flags in shell syntax. A model alone runs the
@@ -25,6 +25,7 @@ MiniCPM-o-4_5
 Open-Sora-v2
 PixArt-Sigma-XL-2-1024-MS
 PixArt-XL-2-1024-MS
+Qwen2.5-Coder-7B-Instruct
 Qwen3-30B-A3B-Thinking-2507
 Qwen3-Coder-30B-A3B-Instruct
 Qwen3-Omni-30B-A3B-Instruct
@@ -49,6 +50,7 @@ Z-Image-Turbo
 canary-qwen-2.5b
 chatterbox
 deepseek-moe-16b-chat
+drct-x4
 gemma-4-E4B-it
 granite-3.1-1b-a400m-instruct
 granite-speech-3.3-8b
@@ -60,5 +62,6 @@ s1-mini
 swin2SR-classical-sr-x2-64
 swin2SR-classical-sr-x4-64
 swin2SR-realworld-sr-x4-64-bsrgan-psnr
+swinir-realworld-x4
 whisper-large
 whisper-large-v3-turbo

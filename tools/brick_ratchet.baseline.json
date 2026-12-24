@@ -643,7 +643,7 @@
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
-    74,
+    72,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._build_plan": [
