@@ -29,7 +29,8 @@ MB = 1024 ** 2
 
 
 def test_layer_streaming_says_its_tile_and_weights_overflow_the_rung(monkeypatch):
-    """A REAL compiled solve. Allegro at 256x640, 88 frames, on a 640 MB rung (589 MB usable): its VAE
+    """A REAL compiled solve. Allegro at 256x640, 88 frames, on a 640 MB rung (398 MB usable: the 242 MB the
+    runtime was measured to grow by on this architecture are off it): its VAE
     tiles to ~243 MB of activations, and its 423 MB of weights take that tile over the rung; a host too
     small to take what the card cannot leaves the cascade nothing, and the refusal must say what layer
     streaming found - before, that rung recorded nothing."""
@@ -49,7 +50,7 @@ def test_layer_streaming_says_its_tile_and_weights_overflow_the_rung(monkeypatch
     # tiles (Allegro's declared reference, once its container carries the declaration) over the rung.
     reasons = ("vae: its tile and weights still need", "vae: a spatial tile is not the untiled component",
                "vae: its vendor's tiles (mask_sum) need")
-    assert "cuda:0 (589 MB are usable there)" in line and any(r in line for r in reasons), msg
+    assert "cuda:0 (398 MB are usable there)" in line and any(r in line for r in reasons), msg
 
 
 def _encoder(tmp_path):

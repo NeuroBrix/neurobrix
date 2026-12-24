@@ -64,7 +64,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurobrix.core.runtime.op_arguments import VIEW_ARGS, view_arguments
@@ -95,6 +95,7 @@ class CapturedStepPrice:
     note: str = ""
     input_copy_bytes: int = 0
     unmeasured_on: Tuple[str, ...] = ()
+    phases: Tuple[str, ...] = ()      # the runs priced (`sequence_graph.DECODE`, `PREFILL`; `captured_reserve`)
 
     @property
     def total_bytes(self) -> int:
@@ -373,14 +374,63 @@ def prefill_reserve(profiler, input_config, is_decode: bool, profile, mode: str,
 
 
 def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
-                     served: bool = False) -> CapturedStepPrice:
+                     served: bool = False, captures: Optional["KeptCaptures"] = None, name: str = "") -> CapturedStepPrice:
     """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and,
     for a served request (`served`), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone
-    (`decode_reserve`, `prefill_reserve`)."""
-    from neurobrix.pytorch.core.runtime.graph.sequence_graph import PREFILL_KEYS_KEPT, STEPS_KEPT
+    (`decode_reserve`, `prefill_reserve`). `captures`: the only ones the plan being solved keeps, and where the ones
+    priced here are noted under the component's `name` (`solve_keeping_captures`; None: all, noted nowhere)."""
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import DECODE, PREFILL, PREFILL_KEYS_KEPT, STEPS_KEPT
     args = (profiler, input_config, is_decode, profile, mode, widths)
-    prefills = [prefill_reserve(*args)] * PREFILL_KEYS_KEPT if served else []
-    return kept_together([decode_reserve(*args)] * STEPS_KEPT + prefills)
+    phases = captures.phases if captures is not None else None
+    asked = [(DECODE, STEPS_KEPT, decode_reserve)] + ([(PREFILL, PREFILL_KEYS_KEPT, prefill_reserve)] if served else [])
+    kept = [(phase, count, price(*args)) for phase, count, price in asked if phases is None or phase in phases]
+    held = tuple(phase for phase, _, price in kept if price.note)
+    if held and captures is not None:
+        captures.priced[name] = held
+    return replace(kept_together([price for _, count, price in kept for _ in range(count)]), phases=held)
+
+
+@dataclass
+class KeptCaptures:
+    """The captured runs one solve may keep (`phases`; None: every one), and those it priced, by component."""
+    phases: Optional[Tuple[str, ...]] = None
+    priced: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+
+
+def solve_keeping_captures(solver, solve: Callable[[], Any]) -> Any:
+    """The plan of `solve()` with the captured runs it can keep. A captured run spares launches and holds memory: a
+    decoder that fits its card without one is held there without it, never streamed from the host to keep it. The
+    prefill's capture is given up first, then the decode step's, and only while the decoder is not held whole. The plan
+    states what it keeps on the decoder's allocation (`ComponentAllocation.captured_phases`), which the engine obeys.
+    Where nothing holds the decoder whole, one streamed at each pass keeps no capture - its passes replay none - and
+    any other is planned as first asked."""
+    name, phases, first = None, None, None
+    while True:
+        solver.captures, refusal = KeptCaptures(phases), None
+        try:
+            plan = solve()
+        except RuntimeError as exc:
+            plan, refusal = None, exc
+        name, priced = next(iter(solver.captures.priced.items()), (name, ()))
+        if name is not None and plan is not None:
+            plan.components[name].captured_phases = priced
+        if not priced or _place(plan, name) == "whole":
+            break
+        first, phases = first or plan, priced[:-1]
+    if first is not None and _place(plan, name) == "elsewhere":
+        return first
+    if refusal is not None:
+        raise refusal
+    return plan
+
+
+def _place(plan, name: str) -> str:
+    """How `plan` holds the component `name`: "whole" on its cards, "streamed" from the host at each pass, or
+    "elsewhere" (the host, an expert store, no plan)."""
+    alloc = plan.components[name] if plan is not None else None
+    if alloc is None or alloc.is_cpu or alloc.strategy == "expert_store":
+        return "elsewhere"
+    return "streamed" if alloc.strategy == "zero3" or name in (plan.layer_stream_plan or {}) else "whole"
 
 
 def kept_together(prices: List[CapturedStepPrice]) -> CapturedStepPrice:

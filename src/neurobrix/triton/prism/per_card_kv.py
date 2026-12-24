@@ -4,6 +4,21 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 
+def cut_beside_the_cache(cut, room_bytes: int, wanted_bytes: int):
+    """The cut (`cut(room) -> Partition`, `LayerPartitioner.hybrid`) of a decoder that holds pieces between runs, with
+    `wanted_bytes` of `room_bytes` left to its KV cache; half, then a quarter of them where no cut fits beside them all;
+    none at last, a cut that must then hold a piece. None: the plain cut stays. Pieces held to the last byte left an
+    answer of unnamed length 50 positions on a 16 GB card, where the plain cut left thousands."""
+    wanted = max(0, int(wanted_bytes))
+    for left in (wanted, wanted // 2, wanted // 4):
+        if 0 < left < room_bytes:
+            part = cut(room_bytes - left)
+            if part.fits and len(part.segments) > 1 and not (part.chunks or part.swapped):
+                return part
+    part = cut(room_bytes)
+    return part if part.fits and part.resident else None
+
+
 def fgp_per_card_weights_bytes(
     parse_blocks_fn, container, comp_name: str, mem, shard_map: Dict[str, str],
 ) -> Tuple[Dict[str, int], Dict[str, int]]:
@@ -120,32 +135,31 @@ def per_card_kv_accounting(
 
 
 def clamp_remaining_by_card_kv(
-    remaining: int, kv_growth_reserve: int, kv_only, bounded, per_card_kv,
-    kv_capacity_fn, kv_growth_fn,
+    remaining: int, kv_only, bounded, per_card_kv, kv_capacity_fn,
 ) -> int:
     """Clamp total remaining KV room by the tightest per-card block-sharded KV headroom."""
     if per_card_kv is None:
         return remaining
     held_by_card, kv_share = per_card_kv
     caps = [
-        int(max(kv_capacity_fn(d, bounded) - held_by_card[d.device_string] - kv_growth_fn([d], bounded), 0)
+        int(max(kv_capacity_fn(d, bounded) - held_by_card[d.device_string], 0)
             / kv_share[d.device_string])
         for d in kv_only if kv_share.get(d.device_string, 0.0) > 0
     ]
-    return min(remaining, min(caps) + kv_growth_reserve) if caps else remaining
+    return min(remaining, min(caps)) if caps else remaining
 
 
 def finalize_rung_kv_room(
-    per_card_fn, kv_capacity_fn, kv_growth_fn,
+    per_card_fn, kv_capacity_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
-    kv_already_counted, container, remaining: int, kv_growth_reserve: int, bounded,
+    kv_already_counted, container, remaining: int, bounded,
 ):
     """Compute optional per-card KV accounting and clamp remaining KV room for `_solve_at_rung`."""
     per_card_kv = (
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
-    remaining = clamp_remaining_by_card_kv(remaining, kv_growth_reserve, kv_only, bounded, per_card_kv, kv_capacity_fn, kv_growth_fn)
+    remaining = clamp_remaining_by_card_kv(remaining, kv_only, bounded, per_card_kv, kv_capacity_fn)
     return per_card_kv, remaining
 
 
@@ -200,15 +214,26 @@ def make_pages_policy_decision(memory_bytes: int):
     return PolicyDecision("pages", f"pages: the whole cache fits ({memory_bytes / 2**20:,.0f} MB)")
 
 
-def plan_bounded_cards(strat_name: str, strat_allocs, strat_devices, profile, unified_store_mb_fn):
-    """Return the set of device strings bounded by a non-multi-card plan (derived from the plan itself)."""
+def plan_bounded_cards(strat_name: str, strat_allocs, cards, kv_cards, profile, unified_store_mb_fn):
+    """The cards, among the ones the decode cache lives on (`cards`; the target first under layer streaming), whose
+    cache is sized from the USABLE part of the rung (`_kv_capacity_bytes`), read from the plan itself:
+
+    * an expert store on a unified device: it was accepted against that part and its expert cache is granted from it
+      after the decode cache. Sized against the rung, a served cache took the difference out of the store's floor and
+      the grant refused the plan at every rung (DeepSeek-Coder-V2-Lite on Apple silicon's profile);
+    * a component zero3 maps to a discrete card: its residency is granted the same way. Qwen3-Coder-30B-A3B served on
+      two V100-32GB, 25 769 MB of cache against 32 195, left 763 MB of the 29 619 usable, under the store's floor:
+      every block streamed from the host at every token (6.7 s a token, 2026-11-10);
+    * a decoder whose weight files are dealt over several cards (`tp:`): accepted against the usable part of each, its
+      cache beside them on its own cards (`kv_cards`). From the whole rung, 29 016 MB of files + 3 084 MB of cache
+      were planned on a card of 32 195 MB, out of memory in the first prefill (2026-11-11)."""
     if strat_name in ("cpu_execution", "cpu_streaming"):
         return frozenset()
     if strat_name == "layer_streaming":
-        return frozenset(d.device_string for d in strat_devices[:1])
-    store_devs = {
-        (a[0] if isinstance(a, tuple) else a)
-        for n, a in strat_allocs.items()
-        if unified_store_mb_fn(strat_name, n, a[0] if isinstance(a, tuple) else a, profile) is not None
-    }
-    return frozenset(store_devs & {d.device_string for d in strat_devices})
+        return frozenset(d.device_string for d in cards[:1])
+    places = [(n, str(a[0] if isinstance(a, tuple) else a)) for n, a in strat_allocs.items()]
+    bounded = {p for n, p in places if unified_store_mb_fn(strat_name, n, p, profile) is not None}
+    bounded |= {p.split(":", 1)[1] for _, p in places if p.startswith("zero3:")}
+    if any(p.startswith("tp:") for _, p in places):
+        bounded |= set(kv_cards or ())
+    return frozenset(bounded & {d.device_string for d in cards})

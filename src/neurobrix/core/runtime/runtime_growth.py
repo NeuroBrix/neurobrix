@@ -5,8 +5,8 @@ loads the kernels it needs (their modules and the local memory the driver reserv
 on the kernels the model's graph runs - 67 MB for HAT-L x4, 911 MB for Wan2.2-I2V-A14B on the rack's V100-SXM2
 (2026-10-28, NBX_LIVE_WATERMARK_TRACE) - and a plan cut to the card less the context alone runs out of memory by it.
 
-So the engine measures it on every run it can (Triton on an accelerator: driver used less the allocator's own live bytes,
-its pool included, at the run's end less the same reading before the executor exists) and records the largest seen, per
+So the engine measures it on every run it can (on a discrete accelerator, what the driver attributes to the process less
+what the engine's own allocator holds, at the run's end less the same reading before the executor exists) and records the largest seen, per
 architecture, in the engine store beside the calibration records, in the part of the branch that measured it
 (`calibration.store_dir`: the other branch never reads it). Prism reads it for the model it plans
 (`PrismSolver._runtime_growth`); a model never measured is planned against the vendor file's measured envelope.
@@ -16,8 +16,8 @@ another measuring code, or by none, is not this measurement. Measured 2026-10-29
 48 models - written by the no-card census shadow (the coverage check), whose allocator answers no device - and 202 MB
 for Wan2.2-I2V-A14B, written by a branch's different reading; this code measures 872 MB there (the envelope: 911). Its
 16 GB plan, cut to 202 MB, ran out of memory at an attention. A census shadow records nothing.
-stdlib (`untracked_mb` lives in the `triton` copy, `neurobrix.triton.core.runtime.runtime_growth`): no torch (R33), and a PyTorch run,
-which records its own reading (`COMPILED_MPS_METHOD`), imports no nbxtensor here (R34).
+stdlib: each branch reads its own allocator in its own copy (`untracked_mb`, `{pytorch,triton}/core/runtime/runtime_growth`),
+so no torch here (R33) and no nbxtensor in a PyTorch run (R34).
 """
 from __future__ import annotations
 
@@ -43,7 +43,12 @@ METHOD = "triton-process-held-less-allocator-live, run end less before the execu
 #: the compiled engine on MPS: driver peak less live peak (`max(driver) - max(live)`), never counting freed pool buffers
 #: between components as overhead concurrent with the live peak (`SampledDevicePeak.peak_excess`)
 COMPILED_MPS_METHOD = "mps-driver-peak-less-live-peak, peak excess over the run less before the executor (v2, 2026-12-17)"
+#: the compiled engine on a discrete card: what the driver attributes to this process less what torch has reserved
+COMPILED_PROCESS_METHOD = ("torch-process-held-less-reserved, run end less before the executor, on real devices "
+                           "(v1, 2026-12-24)")
 METHODS = {"triton": METHOD, "compiled": COMPILED_MPS_METHOD}
+#: the methods whose record an engine reads: one per kind of device it runs on (an architecture is of one kind)
+READ_METHODS = {"triton": (METHOD,), "compiled": (COMPILED_MPS_METHOD, COMPILED_PROCESS_METHOD)}
 
 
 def load(model: Optional[str], engine: str, architecture: str) -> Optional[float]:
@@ -54,15 +59,15 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
     if not p.is_file():
         return None
     value = (json.loads(p.read_text(encoding="utf-8")) or {}).get(str(architecture))
-    if not isinstance(value, dict) or value.get("method") != METHODS.get(engine):
+    if not isinstance(value, dict) or value.get("method") not in READ_METHODS.get(engine, ()):
         return None              # another method's figure, or one that states none: not this measurement
     return float(value["mb"])
 
 
 def record(model: Optional[str], engine: str, architecture: str, before: Dict[int, float],
-           after: Dict[int, float]) -> Optional[float]:
+           after: Dict[int, float], method: Optional[str] = None) -> Optional[float]:
     """Writes max(recorded by this method, the largest growth of any device this run) and returns the run's growth in
-    MB. Under the census shadow nothing is measured and nothing is written: its devices are no device. Nor during a
+    MB; `method`: the one that measured it, `METHODS[engine]` unless given. Under the census shadow nothing is measured and nothing is written: its devices are no device. Nor during a
     calibration, whose reference path no run takes: written by its small request, a first figure would replace the
     envelope the large one is planned against."""
     from neurobrix.core.dtype.calibration import calibrating
@@ -82,7 +87,7 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
     p = path(model, engine)
     data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
     prior = data.get(str(architecture))
-    method = METHODS[engine]
+    method = method or METHODS[engine]
     prior_mb = (float(prior["mb"]) if isinstance(prior, dict) and prior.get("method") == method else None)
     if prior_mb is None or grown > prior_mb:
         data[str(architecture)] = {"mb": grown, "method": method}

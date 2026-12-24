@@ -46,9 +46,10 @@ from tests.unit.runtime.test_a_decode_step_replays_as_one_sequence_graph import 
     _dag, _Growing, _RecordingBackend)
 
 
-def _sequence(w1, w2, backend=None, **backend_of):
+def _sequence(w1, w2, backend=None, captured_phases=None, **backend_of):
     dag = _dag()
     seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
+    seq.captured_phases = captured_phases
     seq.register_op_uid_interceptor("aten::mul::1", _Growing())
     seq.compile()
     seq.bind_weights({"param::w1": w1, "param::w2": w2})
@@ -104,6 +105,18 @@ def test_a_prefill_key_runs_normally_first_is_captured_second_and_replays_from_i
     # run 1 normal (nothing reaches the backend), run 2 two segments warmed up and captured, runs 3+ replayed
     assert ladder == [(0, 0, 0, 0), (1, 0, 2, 2), (1, 1, 2, 2), (1, 2, 2, 2), (1, 3, 2, 2), (1, 4, 2, 2)]
     assert seq._sequence_graph.captures == 0             # the decode steps' graph saw none of it
+
+
+def test_a_prefill_the_plan_gave_up_is_never_captured(weights):
+    """The plan held its decoder whole without this capture (`ComponentAllocation.captured_phases`): its memory is not there."""
+    backend = _RecordingBackend()
+    seq, r = _sequence(*weights, backend, captured_phases=(cg.DECODE,))
+    ref, rr = _sequence(*weights)
+    for x in _prompts([3] * 4):
+        assert torch.equal(_run(seq, r, x), _run(ref, rr, x, prefill=False))
+    graph = seq._prefill_sequence_graph
+    assert (graph.captures, backend.warmups) == (0, 0) and "the plan" in graph._off
+    assert not seq._sequence_graph._off, "the step it kept is captured as before"
 
 
 # ---------------------------------------------------------------------------
@@ -519,11 +532,16 @@ def test_a_one_shot_plan_prices_the_decode_step_alone_and_a_served_one_adds_the_
     args = (ActivationProfiler(graph), InputConfig(batch_size=1, seq_len=4096), True, profile(V100_16GB), "compiled",
             ExecutedWidths({tid: 2 for tid in graph["tensors"]}))
     decode = cgr.decode_reserve(*args)
-    assert cgr.captured_reserve(*args) == cgr.captured_reserve(*args, served=False) == decode
+    assert cgr.captured_reserve(*args) == cgr.captured_reserve(*args, served=False) == replace(decode, phases=("decode",))
+    both = cgr.captured_reserve(*args, served=True)
+    assert both.phases == ("decode", "prefill")
+    # a run the plan gave up costs nothing, and is no longer among the ones it keeps
+    assert cgr.captured_reserve(*args, served=True, captures=cgr.KeptCaptures(("decode",))) == replace(decode, phases=("decode",))
+    assert cgr.captured_reserve(*args, served=True, captures=cgr.KeptCaptures(())) == cgr.CapturedStepPrice()
     served = cgr.captured_reserve(*args, served=True)
     assert served.total_bytes == decode.total_bytes + cgr.prefill_reserve(*args).total_bytes > decode.total_bytes
     # the planner's served flag is the request's serve intent (`_serve_requested`), never toggled by a cold re-plan
     import inspect
     from neurobrix.pytorch.prism.solver import PrismSolver
-    assert 'widths, bool(getattr(self, "_serve_requested", False)))' in inspect.getsource(
+    assert 'widths, bool(getattr(self, "_serve_requested", False)), getattr(self, "captures", None), comp.name)' in inspect.getsource(
         PrismSolver._compute_memory)

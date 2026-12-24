@@ -29,7 +29,8 @@ def test_a_dedicated_card_plans_at_its_declared_figure_less_its_own_context(monk
     pin_host(monkeypatch, 257530, 200000, "an idle rack host")
     dev = PrismSolver()._prepare_devices(profile(V100_16GB))[0]
     # the law: the card's figure (the driver's total, 16 151 on this SKU) less the runtime's own context (306)
-    assert dev.recommended_mb == 16384 and dev.capacity_mb == 16151 - 306, (dev.recommended_mb, dev.capacity_mb)
+    # and the growth measured on this architecture during a run (242, `compiled_runtime_growth_mb` of its vendor file)
+    assert dev.recommended_mb == 16384 and dev.capacity_mb == 16151 - 306 - 242, (dev.recommended_mb, dev.capacity_mb)
     assert dev.capacity_mb == dev.budget_mb, "one figure every rung plans against"
 
 

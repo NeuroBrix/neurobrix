@@ -169,4 +169,9 @@ def test_brick_ratchet_passes() -> None:
         ln for ln in res.stdout.splitlines()
         if ln.strip() and not ln.startswith("resolved, run --update:") and any(t in ln for t in targets)
     ]
-    assert not worse and not res.stderr, f"brick_ratchet regressed in target files:\n{res.stdout}\n{res.stderr}"
+    # The twin notices of `lesson_guards.run_pregate_guards` are advisories, written on stderr and never a refusal: a
+    # branch that changes one side of a twin prints them with exit 0. Anything else on stderr is a failure.
+    errors = [ln for ln in res.stderr.splitlines() if ln.strip() and not ln.startswith("AVIS jumeau: ")]
+    said = f"{res.stdout}\n{res.stderr}"
+    assert res.returncode == 0, f"brick_ratchet refused:\n{said}"
+    assert not worse and not errors, f"brick_ratchet regressed in target files:\n{said}"

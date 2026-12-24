@@ -43,16 +43,18 @@ def _vendor_growth(monkeypatch, growth):
 
     def vendor(brand, arch):
         cfg = dict(real(brand, arch))
-        cfg["memory"] = {**(cfg.get("memory") or {}), "triton_runtime_growth_mb": growth}
+        cfg["memory"] = {**(cfg.get("memory") or {}), "triton_runtime_growth_mb": growth,
+                         "compiled_runtime_growth_mb": growth}
         return cfg
     monkeypatch.setattr(L, "get_vendor_config", vendor)
 
 
 def test_the_whole_rung_is_one_components_only_where_the_growth_is_measured(monkeypatch):
-    """Under Triton a component held whole may take the whole rung where the budget holds the runtime's measured growth;
+    """On either engine a component held whole may take the whole rung where the budget holds the runtime's measured growth;
     where the growth is not measured the whole-component fraction stands - dropped there, the margin it held would be
-    priced by nothing (the doctrine review of 2026-10-28). The compiled engine keeps the fraction."""
-    for growth, mode, whole in ((900, "triton", True), (None, "triton", False), (900, "compiled", False)):
+    priced by nothing (the doctrine review of 2026-10-28)."""
+    for growth, mode, whole in ((900, "triton", True), (None, "triton", False), (900, "compiled", True),
+                                (None, "compiled", False)):
         _vendor_growth(monkeypatch, growth)
         no_door(monkeypatch)
         pin_host(monkeypatch, 257530, 200000, "an idle rack host")
