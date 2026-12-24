@@ -54,6 +54,8 @@ inputs:
     - flag: "--rope-factor"
     - flag: "--max-tokens"
     - flag: "--fps"
+    - flag: "--lora-path"
+    - flag: "--lora-scale"
 
 modes:
   supported: ["text", "image", "audio"]
