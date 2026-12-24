@@ -50,8 +50,9 @@ def test_the_store_is_keyed_by_the_operand_the_product_is_given(monkeypatch, saf
     assert keys[0][-2] == stored
 
 
-def test_the_copy_the_product_makes_is_still_priced():
+@pytest.mark.parametrize("safe", [True, False])
+def test_the_copy_the_product_makes_is_priced_and_never_handed(safe):
     casts, handed = {}, {}
     RW.runtime_dtypes(_graph(), "float16", "triton", has_native_bf16=False, attention_operands="narrowest",
-                      contract=_contract(True), stores_fp64=False, casts=casts, handed=handed)
+                      contract=_contract(safe), stores_fp64=False, casts=casts, handed=handed)
     assert casts == {"p": [("a", "float32")]} and handed == {}

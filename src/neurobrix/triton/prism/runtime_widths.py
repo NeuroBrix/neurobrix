@@ -406,8 +406,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
     `casts`, when given, is filled with each op's operand casts
     ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`); `handed`, when given, with those the engine makes
-    BEFORE it calls the op's wrapper (`_Rules.handed_casts`): the operands as the wrapper receives them. `seams`: {seam input tid: the dtype its producer
-    runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
+    BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them.
+    `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
     one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
     whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
@@ -495,7 +495,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if made:
                 casts[uid] = made
         if handed is not None:
-            given = rule.handed_casts(uid, op, ins, seen)
+            given = rule.operand_casts(uid, op, ins, seen, own=False)
             if given:
                 handed[uid] = given
     if engine in ATEN_ENGINES and not stores_fp64:
@@ -551,15 +551,12 @@ class _Rules:
             if len(cons) == 1 and "convolution" in self.ops[cons[0]].get("op_type", ""):
                 self.fusable.setdefault(cons[0], u)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """The copies the engine makes of this op's operands while it runs: [(tensor id, dtype)], each a buffer of
-        that tensor's numel at that dtype. Each engine answers with its own rules."""
+        that tensor's numel at that dtype. Each engine answers with its own rules. `own` False leaves out the copies a
+        self-managed wrapper makes of its own operands: what stays is the dtypes the wrapper is CALLED with, from which
+        it decides its launch and its store (`launch_keys.bmm_out`)."""
         raise NotImplementedError
-
-    def handed_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
-        """`operand_casts` without the copies a self-managed wrapper makes of its own operands: the dtypes the wrapper
-        is CALLED with, from which it decides its launch and its store (`launch_keys.bmm_out`)."""
-        return self.operand_casts(uid, op, ins, w)
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
@@ -832,7 +829,7 @@ class _TritonRules(_Rules):
             r = _wider(r, self.remap_explicit(explicit))
         return r
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes - `_wrap_fp32`
         and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
         not at C, `_wrap_promote` widens the narrower ones (no wrapper reads its loads wide today:
@@ -840,57 +837,49 @@ class _TritonRules(_Rules):
         functions it calls (`launch_keys.conv_dtypes`, `mm_dtypes`, `addmm_dtypes`, `bmm_dtypes`). Measured: mochi's
         VAE chunk on the Triton engine, its fp32 conv input cast to fp16 by the lower-precision wrap, 1.2 GB over its
         price (2026-10-17). A non-contiguous operand's `.contiguous()` copy is not priced: the graph holds no strides."""
-        handed, own = self._wrapped_casts(uid, op, ins, w)
-        return handed + own
-
-    def handed_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
-        return self._wrapped_casts(uid, op, ins, w)[0]
-
-    def _wrapped_casts(self, uid, op, ins, w) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
-        """(the casts `wrap_op`'s wrapper makes before the call, the copies the called wrapper makes itself)."""
         moe = self.experts_cast(op, w)
         if moe is not None:
-            return moe, []
+            return moe
         c = self.c
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
         fl = [(t, d) for t, d, zero in self.floats(ins, w) if not zero]
         if not fl or name in _CASTS or name == "gated_delta_rule":
-            return [], []
+            return []
         seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
         if self.half and is_built_fp64(op):
-            return [(t, "float32") for t, d in fl if d in _HALF], []
+            return [(t, "float32") for t, d in fl if d in _HALF]
         if self.half and not seq_rms and (uid in self.contract.fp32_op_uids or (
                 uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS)):
-            return self._copies(fl, "float32"), []
+            return self._copies(fl, "float32")
         if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
-            return [], []
+            return []
         if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS
                 and ((c == "bfloat16" and self.native_bf16)
                      or (c == "float16" and self.contract.safe))):
             if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32"), []
+                return self._copies(fl, "float32")
             outer = self._copies(fl, c)                              # the one precision contract: operands at C
-            if c == "float16" and not self.native_bf16 and name == "bmm":
-                return outer, self._aligned(name, [(t, c) for t, _d in fl], ins)
-            return outer, []
+            if own and c == "float16" and not self.native_bf16 and name == "bmm":
+                return outer + self._aligned(name, [(t, c) for t, _d in fl], ins)
+            return outer
         if name in _tdt._SELF_MANAGED_OPS:
-            return [], self._aligned(name, fl, ins)
+            return self._aligned(name, fl, ins) if own else []
         if not self.half:
-            return [], []
+            return []
         if name in _tdt.AMP_FP32_OPS:
-            return self._copies(fl, "float32"), []
+            return self._copies(fl, "float32")
         if name in _tdt.AMP_FP16_OPS:
             if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32"), []                  # `_wrap_fp32`'s casts
+                return self._copies(fl, "float32")                      # `_wrap_fp32`'s casts
             if c == "float16" and name in _tdt._FP16_NEED_FP32:
-                return self._copies(fl, "float32"), []
-            return self._copies(fl, c), []
+                return self._copies(fl, "float32")
+            return self._copies(fl, c)
         if name in _tdt.AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
-            return (self._copies(fl, widest) if widest and _cached_itemsize(widest) > 2 else []), []
+            return self._copies(fl, widest) if widest and _cached_itemsize(widest) > 2 else []
         if self.guarded_mul(op, name, fl):
-            return [(t, "float32") for t in ins[:2]], []                # `_wrap_mul_safe`: each argument its own copy
-        return [], []
+            return [(t, "float32") for t in ins[:2]]                    # `_wrap_mul_safe`: each argument its own copy
+        return []
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
         """A self-managed wrapper's operands at launch, by the function it calls; a copy for each one moved."""
@@ -1074,7 +1063,7 @@ class _AtenRules(_Rules):
             return compiled_constant_dtype(built, self.c, self.graph_dtype)
         return compiled_weight_dtype(built, self.c)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`DtypeEngine.compile_op`'s wrapper for this op, in its order, and the operand copies it makes: an fp32
         wrapper `.float()`s every half operand, the lower-precision one `.to(C)`s every operand not at C, the
         promote one widens every narrower operand, the fp16 squaring guard upcasts both of `x * x`; the
