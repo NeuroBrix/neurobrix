@@ -41,7 +41,7 @@ from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (
     compute_kv_floor_bytes, cut_beside_the_cache, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, make_pages_policy_decision, per_card_kv_accounting,
+    finalize_rung_kv_room, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, served_stage_reserve,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -384,6 +384,10 @@ class KVCachePlan:
     max_context: Optional[int] = None
     # True when this plan was solved for serving (`_serve_requested`), so stateless served requests also chunk prefill.
     served: bool = False
+    # The KV host tier's staging buffer Prism reserved beside the cache on each card it lives on, {card: bytes}
+    # (`per_card_kv.kv_stage_reserve`): served plans only, while `serving.kv_host_tier_mb` is not 0. It stays reserved
+    # when the tier then holds back (`kv_tier_for` says so); empty for a run, which never pays it.
+    stage_reserve: Dict[str, int] = field(default_factory=dict)
 
     @property
     def head_dim(self) -> int:
@@ -1022,12 +1026,12 @@ class PrismSolver:
                                                             component_memory, strat_devices, profile,
                                                             total_allocated)
         remaining = max(total_capacity - total_allocated, 0)
-        remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining)
+        _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining)
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
             remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
         try:
-            kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
-                kv_devices=kv_cards)
+            remaining, stage = served_stage_reserve(getattr(self, "_serve_mode", False), lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d) - _per_card_kv[0][d.device_string], remaining)
+            kv_plan = plan_beside_the_stage(lambda room: self._compute_kv_cache_plan(container, room, profile=profile, kv_devices=kv_cards), remaining, stage)
         except RuntimeError as exc:
             # The whole-precision cache does not fit this rung: the state engine's policies are scored
             # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;
@@ -8760,13 +8764,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
               for name in ("tiling_exactness", "component_stream", "component_tails")},
            "stream_declined": dict(getattr(plan, "stream_declined", None) or {})}
     if plan.kv_cache_plan is not None:
-        kv = plan.kv_cache_plan
-        rec["kv_cache"] = {"max_cache_len": kv.max_cache_len, "memory_bytes": int(kv.memory_bytes), "dtype": kv.dtype,
-                           "num_layers": getattr(kv, "num_layers", None), "num_kv_heads": getattr(kv, "num_kv_heads", None),
-                           "k_head_dim": getattr(kv, "k_head_dim", None), "v_head_dim": getattr(kv, "v_head_dim", None),
-                           "session_reach": getattr(kv, "session_reach", None),
-                           "prefill_chunk": getattr(kv, "prefill_chunk", None), "served": bool(getattr(kv, "served", False)),
-                           "prefill_chunk_reason": getattr(kv, "prefill_chunk_reason", "")}
+        rec["kv_cache"] = kv_plan_record(plan.kv_cache_plan)
     if plan.cfg_split_components:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
@@ -8864,11 +8862,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                      f"expert cache {_ews['expert_cache_mb']:.0f} ({_ews['cached_experts_per_layer']} more per "
                      f"layer, on {_ews['rung_source']}) - stated, not used to place")
     if plan.kv_cache_plan is not None:
-        kv = plan.kv_cache_plan
-        lines.append(f"kv cache        up to {kv.max_cache_len} tokens, {kv.memory_bytes / 2**20:.0f} MB, {kv.dtype}")
-        lines.append(f"kv session      reach {kv.session_reach if kv.session_reach is not None else 'none stated'}, "
-                     f"prefill chunk {kv.prefill_chunk if kv.prefill_chunk else 'one per turn'} - "
-                     f"{kv.prefill_chunk_reason or 'no reason recorded'}")
+        lines.extend(kv_plan_lines(plan.kv_cache_plan))
     if plan.margin_mb:
         lines.append(f"margin          {plan.margin_mb} MB held back per card"
                      + (f"  ({plan.margin_reason})" if plan.margin_reason else ""))
