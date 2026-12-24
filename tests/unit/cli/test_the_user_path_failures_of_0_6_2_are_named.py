@@ -138,7 +138,8 @@ def test_a_first_launch_measures_the_requested_models_stored_dtypes_only(tmp_pat
         for comp, dtype, size in comps:
             d = root / "components" / comp
             (d / "weights").mkdir(parents=True)
-            (d / "weights" / "w.safetensors").write_bytes(b"\0" * size)
+            with open(d / "weights" / "w.safetensors", "wb") as f:
+                f.truncate(size)                        # sparse: the size is what the probe reads
             (d / "weights_index.json").write_text(json.dumps({"tensors": {"w": {"dtype": dtype, "size_bytes": size}}}))
         (root / "manifest.json").write_text(json.dumps({"model_name": name}))
         return root
