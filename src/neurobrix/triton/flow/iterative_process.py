@@ -27,6 +27,7 @@ from neurobrix.triton import i2v_conditioning
 from neurobrix.triton import vace_control_conditioning
 from neurobrix.triton import packed_video_conditioning
 from neurobrix.core.runtime.resolution.packed_latent_spec import latent_packing_spec
+from neurobrix.triton.guidance_conditioning import size_text_position_ids
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
 import neurobrix.triton.kernels.torch_interop as _torch_interop
@@ -216,6 +217,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
             # 1. Pre-loop execution
             pre_loop = flow.get("pre_loop", [])
             self._execute_pre_loop(pre_loop, do_cfg)
+            # The text position ids pair with the text states token for token: sized on the states the pre-loop made.
+            size_text_position_ids(self.ctx)
 
             if _UNLOAD_DIAG:
                 _vram_probe("after_pre_loop_returns")

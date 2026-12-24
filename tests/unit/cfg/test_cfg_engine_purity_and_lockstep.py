@@ -97,10 +97,11 @@ def test_guidance_conditioning_synthesizes_even_at_guidance_scale_le_1(branch, g
     g = ctx.variable_resolver.get("global.guidance")
     g_arr = g.numpy() if hasattr(g, "numpy") else np.asarray(g)
     assert np.allclose(g_arr, np.array([guidance_scale], dtype=np.float32))
-    txt_ids = ctx.variable_resolver.get("global.txt_ids")
     img_ids = ctx.variable_resolver.get("global.img_ids")
-    assert tuple(txt_ids.shape) == (1, 16, 3)
     assert tuple(img_ids.shape) == (1, 64, 3)
+    # txt_ids wait for the pre-loop: their length is the text states', never the build-time stimulus (#3963).
+    with pytest.raises(KeyError):
+        ctx.variable_resolver.get("global.txt_ids")
 
 
 def test_cfg_engines_have_no_coordinate_grid_synthesis():
