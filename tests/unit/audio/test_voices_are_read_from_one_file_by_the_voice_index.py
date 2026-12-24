@@ -188,7 +188,7 @@ def test_inspect_json_carries_the_voices(tmp_path, monkeypatch):
             return cls()
 
         def get_manifest(self):
-            return {"model_name": "voiced", "nbx_container_version": "0.2", "family": "tts"}
+            return {"license": "apache-2.0", "model_name": "voiced", "nbx_container_version": "0.2", "family": "tts"}
 
         def list_components(self):
             return []

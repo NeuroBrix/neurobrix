@@ -129,6 +129,7 @@ def test_a_sound_knows_the_message_it_stands_in():
              {"role": "assistant", "content": "y"}, {"role": "user", "content": [{"type": "audio", "path": "a"}]}]
     for sounds in (sounds_of({MESSAGES: turns}), media_asked(turns)[1]):
         assert sounds == ["a", "b", "a"] and [sound.turn for sound in sounds] == [0, 0, 2]
+        assert not any(sound.of_a_video or sound.last or sound.span for sound in sounds)
 
 
 # ---- the vectors, in each branch ---------------------------------------------------------------------------------------

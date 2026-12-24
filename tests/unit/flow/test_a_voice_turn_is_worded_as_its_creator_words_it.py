@@ -140,7 +140,16 @@ def test_what_a_task_lacks_is_named_with_the_option_that_gives_it(given, error, 
         _said(_model(tmp_path), **{"mode": "text", "prompt": "say", **given})
 
 
+def test_the_turn_of_a_task_its_wordings_cannot_say_is_refused(tmp_path):
+    model = _model(tmp_path)
+    (tmp_path / "runtime").mkdir(exist_ok=True)
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(model.defaults))
+    with pytest.raises(RuntimeError, match="en or zh"):
+        R.reference_turn({"flow": {"speech": CLONES}}, tmp_path, {**ANA, "global.task": "omni", "global.language": "fr"})
+
+
 def test_a_container_without_the_wordings_reads_no_task(tmp_path):
+    assert R.voice_tasks({}) == {}
     runs, said = _said(_model(tmp_path, words={}), mode="text", prompt="say", task="omni", language="en")
     assert "task" not in runs and "language" not in runs and "--task" in said and "--language" in said
 

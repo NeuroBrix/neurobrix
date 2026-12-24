@@ -77,14 +77,13 @@ def sound_facts(cache_path, types: Sequence[str]) -> dict:
 _LAST_STRETCH = 1600
 
 
-def _samples(audio, facts: dict, whole: Optional[Dict[str, np.ndarray]] = None) -> np.ndarray:
+def _samples(audio, facts: dict, whole: Dict[str, np.ndarray]) -> np.ndarray:
     """The samples of the sound at the path `audio`, or `audio` itself when it is samples at the model's own rate. Of the
     sound of a video, its span; `whole`: the sounds of the videos already read, by their paths."""
     if isinstance(audio, np.ndarray):
         return audio
     if not (isinstance(audio, SaidIn) and audio.of_a_video):
         return sound_file(str(audio), facts["sound_loading"], facts["sample_rate"])
-    whole = {} if whole is None else whole
     if audio not in whole:
         whole[audio] = sound_file(str(audio), facts["sound_loading"], facts["sample_rate"], of_a_video=True)
     if audio.span is None:
@@ -100,7 +99,7 @@ def named(audio) -> str:
 
 def read_sound(audio_path: str, facts: dict) -> Sound:
     """The sound at `audio_path` as the front end `facts` (`sound_facts`, one of `FRAMES`) names makes it."""
-    audio = _samples(audio_path, facts)
+    audio = _samples(audio_path, facts, {})
     if facts["type"] == "waveform_frames":
         width = facts["samples_per_token"]
         return Sound(np.pad(audio, (0, -len(audio) % width)).reshape(1, -1, width).astype(np.float32), None)

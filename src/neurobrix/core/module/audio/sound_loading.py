@@ -153,7 +153,7 @@ def _local_file(path) -> str:
     return text
 
 
-def _opened(file: str, loading: SoundLoading, of_a_video: bool = False) -> Tuple[np.ndarray, int]:
+def _opened(file: str, loading: SoundLoading, of_a_video: bool) -> Tuple[np.ndarray, int]:
     """(samples [n, channels] in float32, rate) of a file at its own rate."""
     import soundfile
     try:
@@ -182,7 +182,7 @@ def _asked_of_ffmpeg(file: str, options) -> subprocess.CompletedProcess:
     return subprocess.run([*command, *options], stdin=subprocess.DEVNULL, capture_output=True)
 
 
-def _ffmpeg(file: str, options, of_a_video: bool = False) -> bytes:
+def _ffmpeg(file: str, options, of_a_video: bool) -> bytes:
     """What ffmpeg writes on its output for `file` with the creator's `options`; a video is refused, unless its sound is
     what is asked."""
     done = _asked_of_ffmpeg(file, options)

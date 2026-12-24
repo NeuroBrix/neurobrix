@@ -158,6 +158,11 @@ def test_a_video_and_its_sound_are_written_in_the_order_of_their_instants(sound,
     assert [(run.sense, run.at, run.end - run.start) for run in turn.runs if run.sense == "video"] == [("video", 0, 2), ("video", 2, 2)]
 
 
+def test_two_groups_of_a_video_stand_their_seconds_apart():
+    at = on_three_planes([("text", 1, None), ("visual", 4, (2, 1, 2, 26.0)), ("text", 1, None)])
+    assert at.held[:, 0].tolist() == [[0, 1, 1, 27, 27, 28], [0, 1, 1, 1, 1, 28], [0, 1, 2, 1, 2, 28]]
+
+
 def test_a_sound_that_goes_on_after_its_video_leaves_the_text_after_its_own_end(tmp_path):
     """The creator starts what follows one past the last run of the set, and what is generated one past the largest of all."""
     tall = ("video", [VisualGroup((60,), (1, 60, 1))])
@@ -175,6 +180,9 @@ def test_a_talker_lays_a_heard_video_only_while_an_image_is_still_to_come(tmp_pa
     whole = [(0, len(after.ids))]
     np.testing.assert_array_equal(of_a_talker(after, whole, len(after.ids) + 1).held[:, :, :-1], on_three_planes(after.segments()).held)
     _, before = _turn(tmp_path / "b", "qwen3_omni", BY_TIME, [picture, FILM], [3], [shown, _film(None), SAY])
+    _, between = _turn(tmp_path / "c", "qwen3_omni", BY_TIME, [picture, FILM, picture], [3], [shown, _film(None), shown, SAY])
+    np.testing.assert_array_equal(of_a_talker(between, [(0, len(between.ids))], len(between.ids) + 1).held[:, :, :-1],
+                                  on_three_planes(between.segments()).held)
     told, read = of_a_talker(before, [(0, len(before.ids))], len(before.ids) + 1).held, on_three_planes(before.segments()).held
     start = before.runs[1].start
     np.testing.assert_array_equal(told[:, :, :start], read[:, :, :start])

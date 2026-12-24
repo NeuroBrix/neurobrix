@@ -172,6 +172,7 @@ def test_the_places_are_read_in_pieces_in_rows_and_in_segments(tmp_path):
     assert turn.spans("video", "image") == ((2, 10),) and turn.spans("audio") == ((12, 15),) and turn.spans("image") == ()
     assert turn.segments() == [("text", 2, None), ("visual", 8, (2, 2, 2, 26.0)), ("text", 2, None),
                                    ("text", 3, None), ("text", 5, None)]
+    assert turn.segments(12, 20) == [("text", 3, None), ("text", 5, None)] and turn.segments(0, 12) == turn.segments()[:3]
     rows = turn.row_ids(0)
     assert rows[2:10] == [0] * 8 and rows[12:15] == [0] * 3 and [r for r in rows if r] == [i for i in turn.ids if i not in (8, 10)]
 
@@ -283,6 +284,12 @@ def test_a_sense_that_made_no_vector_is_refused(sense, vectors, tmp_path):
     held = Container(tmp_path, "gemma")
     with pytest.raises(RuntimeError, match="made no vector"):
         held.turn(sounds=[vectors]) if sense == "audio" else held.turn(held.seen("image", VisualGroup((vectors,))))
+
+
+def test_one_empty_sense_among_others_is_refused(tmp_path):
+    held = Container(tmp_path, "gemma")
+    with pytest.raises(RuntimeError, match="made no vector"):
+        held.turn(held.seen("image", SQUARE), sounds=[0])
 
 
 # -- the request -----------------------------------------------------------------------------------------------------
@@ -454,3 +461,9 @@ def test_a_conversation_and_the_sounds_read_for_it_are_the_same_number(counts, t
     held = Container(tmp_path, "qwen3_omni")
     with pytest.raises(RuntimeError, match=r"0 image\(s\) or video\(s\) and 2 sound\(s\); 1 and"):
         brick.placed_prompt(held.ctx, held.vlm, two, [held.seen("image", SQUARE)], counts)
+
+
+def test_a_conversation_and_the_images_read_for_it_are_the_same_number(tmp_path):
+    held = Container(tmp_path, "qwen3_omni")
+    with pytest.raises(RuntimeError, match=r"0 image\(s\) or video\(s\) and 0 sound\(s\); 1 and 0"):
+        brick.placed_prompt(held.ctx, held.vlm, SAID, [held.seen("image", SQUARE)], ())
