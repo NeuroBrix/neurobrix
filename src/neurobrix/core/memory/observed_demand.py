@@ -107,10 +107,15 @@ def merge_observed(persisted_act_mb: Optional[Mapping[str, float]],
         if prev is None:
             merged[comp] = val
         elif isinstance(val, Mapping):
-            act = max(float(prev.get("activation_mb", 0.0)), float(val.get("activation_mb", 0.0)))
-            out = dict(val)
-            out["activation_mb"] = act
-            merged[comp] = out
+            # Persisted floors come from batched runs (cfg_split=False); never mix a batched
+            # persisted floor into a cfg_split=True in-process observation.
+            if bool(val.get("cfg_split", False)) != bool(prev.get("cfg_split", False)):
+                merged[comp] = dict(val)
+            else:
+                act = max(float(prev.get("activation_mb", 0.0)), float(val.get("activation_mb", 0.0)))
+                out = dict(val)
+                out["activation_mb"] = act
+                merged[comp] = out
         else:
             merged[comp] = {"activation_mb": float(prev["activation_mb"]), "demand_mb": float(val)}
     return merged

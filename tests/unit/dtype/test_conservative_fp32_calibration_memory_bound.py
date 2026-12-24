@@ -28,16 +28,25 @@ from neurobrix.pytorch.core.dtype.engine import DtypeEngine
 from neurobrix.pytorch.core.device_utils import oom_figures, oom_total_capacity_bytes
 
 
-def test_calibration_magnitude_never_materialises_expanded_mask_finite_or_inf():
+def test_calibration_magnitude_never_materialises_expanded_mask_finite_or_inf(monkeypatch):
     """A [2, 24, 44776, 44776] expanded view (358.50 GiB if materialised!) over a
     [2, 1, 1, 44776] base (358 KiB) must measure exact finite max and nonfinite flag
-    without allocating more than O(B * N) bytes."""
+    without allocating or scanning more than O(B * N) elements."""
+    orig_norm = torch.linalg.vector_norm
+    seen_shapes = []
+
+    def _spy_norm(x, *a, **kw):
+        seen_shapes.append(tuple(x.shape))
+        return orig_norm(x, *a, **kw)
+
+    monkeypatch.setattr(torch.linalg, "vector_norm", _spy_norm)
     base = torch.zeros((2, 1, 1, 44776), dtype=torch.float32)
     base[0, 0, 0, 10] = -3.5
     base[1, 0, 0, 20] = 7.25
     expanded = base.expand(2, 24, 44776, 44776)
 
     mx, nf = pt_cal.magnitude(expanded)
+    assert seen_shapes == [(2, 1, 1, 44776)]
     assert not bool(nf.item())
     assert mx.item() == pytest.approx(7.25)
 
@@ -615,5 +624,143 @@ def test_other_component_oom_under_cfg_split_plan_declines_failed_plan(branch, m
     ex._completed = {"text_encoder", "transformer"}
     ex._last_oom_extra = ("vae", 1500.0, 16151.0)
     ex._replan_after_oom("vae", "OOM", 5000.0)
+    assert ex.plan.strategy != "cpu_execution"
+    assert all(a.device == "cuda:0" for a in ex.plan.components.values())
+
+
+def test_exceeds_card_floors_activation_mb_at_tried_mb():
+    """When a single allocation (`tried_mb`) exceeds card capacity (`cap_mb`),
+    `_replan_after_oom` must floor `activation_mb` at `tried_mb` even if
+    `demand_mb - weight_mb` was smaller."""
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    from neurobrix.core.runtime.replan import Replan
+
+    p0 = SimpleNamespace(
+        strategy="lazy_sequential",
+        loading_mode="lazy",
+        kv_cache_plan=None,
+        components={"transformer": SimpleNamespace(devices=["cuda:0"], dtype="float16", strategy="lazy_sequential")},
+        component_memory={"transformer": SimpleNamespace(weight_mb=20000.0, overhead_bytes=0)},
+        cfg_split_components=[],
+    )
+    p1 = SimpleNamespace(
+        strategy="cpu_execution",
+        loading_mode="lazy",
+        kv_cache_plan=None,
+        components={"transformer": SimpleNamespace(devices=["cpu"], dtype="float32", strategy="cpu_execution")},
+        component_memory={"transformer": SimpleNamespace(weight_mb=20000.0, overhead_bytes=0)},
+        cfg_split_components=[],
+    )
+    ex = object.__new__(RuntimeExecutor)
+    ex.plan = p0
+    ex.executors = {"transformer": SimpleNamespace(_weights_loaded=False, _weights={})}
+    ex._completed = set()
+    ex._oom_strategies = set()
+    ex._oom_observed = {}
+    ex._replanned = set()
+    ex.strategy = None
+    ex._persistent_mode = False
+    ex._flow_ctx = None
+    ex._release_for_a_new_plan = lambda: False
+    ex._take_plan = lambda p, changed, persistent: setattr(ex, "plan", p)
+    ex.hold_components = lambda *a: None
+    ex._held_beside_after_replan = lambda *a: []
+    ex.replan = Replan(is_device_oom=lambda _e: True, record_growth=lambda: 0.0, solve=lambda **_kw: p1, consented=lambda: True)
+    # demand_mb=50000 - weight_mb=20000 = 30000 < tried_mb=40000 > cap_mb=32000
+    ex._last_oom_extra = ("transformer", 40000.0, 32000.0)
+    ex._replan_after_oom("transformer", "OOM", 50000.0)
+    assert ex._oom_observed["transformer"]["activation_mb"] == pytest.approx(40000.0)
+    assert ex._oom_observed["transformer"]["tried_mb"] == pytest.approx(40000.0)
+
+
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("branch_demand", [12500.0, 14000.0, 15500.0])
+def test_persisted_batched_record_never_overrides_cfg_split_branch_demand(branch, branch_demand, monkeypatch, tmp_path):
+    """QA regression (round 2): with CLI `record_observed` persisting the batched OOM to
+    `observed_demand.json` and `solve_smart` loading it back via `merge_observed`, a
+    subsequent OOM under `cfg_split` must stay priced at `branch_demand` (GPU) instead of
+    inheriting the persisted batched activation floor (CPU/refusal)."""
+    import dataclasses
+    import importlib
+    from neurobrix.core.memory import observed_demand as od
+    import neurobrix.core.runtime.precision_contract as pc
+    import tests.unit.prism.test_a_consented_busy_card_ends_on_the_cpu_never_refused as T
+
+    MB = 1 << 20
+    act_batch = {"pytorch": 9000.0, "triton": 5000.0}[branch]
+
+    class _Flow:
+        def __init__(self, split=()):
+            self.cfg_split_components = frozenset(split)
+
+        def split_guidance(self, loop):
+            return _Flow(loop)
+
+        def __getattr__(self, k):
+            if k.startswith("__"):
+                raise AttributeError(k)
+            return lambda *a, **kw: None
+
+    monkeypatch.setattr(od, "path", lambda model, engine: tmp_path / "observed_demand.json")
+    monkeypatch.setattr(pc, "registry_model_name", lambda p: "m")
+
+    solver, cont, prof, ic, mode, mod = T._solver(branch, monkeypatch, free_mb=T.DECLARED_MB)
+    (tmp_path / "m.nbx").write_bytes(b"")
+    cont.cache_path = str(tmp_path / "m.nbx")
+
+    def _mem(c, n, ic_, *a, **kw):
+        sp = bool(getattr(getattr(ic_, "flow", None), "cfg_split_components", None))
+        acts = {"text_encoder": 166.0, "transformer": act_batch / (2 if sp else 1), "vae": 2048.0}
+        return {
+            k: mod.ComponentMemory(
+                component_name=k,
+                weight_bytes=int(T.COMPONENTS[k][0] * MB),
+                activation_bytes=int(acts[k] * MB),
+                overhead_bytes=0,
+            )
+            for k in T.COMPONENTS
+        }
+
+    monkeypatch.setattr(solver, "_compute_memory", _mem)
+    monkeypatch.setattr(solver, "_guidance_loop", lambda *a, **kw: ["transformer"])
+    ic = dataclasses.replace(ic, batch_size=2, guidance_passes=2, flow=_Flow())
+
+    eng = importlib.import_module(f"neurobrix.{branch}.prism.host_footprint").engine_of(mode)
+    arch = str(prof.devices[0].architecture)
+
+    E = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    R = importlib.import_module("neurobrix.core.runtime.replan").Replan
+    ex = object.__new__(E)
+    ex.executors = {n: SimpleNamespace(_weights_loaded=False, _weights={}) for n in T.COMPONENTS}
+    ex._completed = set()
+    ex._oom_strategies = set()
+    ex._oom_observed = {}
+    ex._replanned = set()
+    ex.strategy = None
+    ex._persistent_mode = False
+    ex._flow_ctx = None
+    ex._release_for_a_new_plan = lambda: False
+    ex._take_plan = lambda p, changed, persistent: setattr(ex, "plan", p)
+    ex.hold_components = lambda *a: None
+    ex._held_beside_after_replan = lambda *a: []
+    ex.replan = R(
+        is_device_oom=lambda e: True,
+        record_growth=lambda: 0.0,
+        solve=lambda **kw: solver.solve_smart(cont, prof, ic, mode=mode, **kw),
+        consented=lambda: True,
+        record_observed=lambda c, mb: od.record_persisted("m", eng, arch, c, mb),
+    )
+    ex.plan = solver.solve_smart(cont, prof, ic, mode=mode)
+
+    # OOM #1: batched CFG (21 060 MB) -> persists 18 000 MB to observed_demand.json, replans to cfg_split
+    ex._last_oom_extra = ("transformer", 6000.0, 16151.0)
+    ex._replan_after_oom("transformer", "OOM", 21060.0)
+    assert (tmp_path / "observed_demand.json").is_file()
+    assert "transformer" in ex.plan.cfg_split_components
+
+    # OOM #2: single branch at branch_demand -> solve_smart loads observed_demand.json, merge_observed must NOT mix!
+    ex._last_oom_extra = ("transformer", 3000.0, 16151.0)
+    ex._replan_after_oom("transformer", "OOM", branch_demand)
     assert ex.plan.strategy != "cpu_execution"
     assert all(a.device == "cuda:0" for a in ex.plan.components.values())
