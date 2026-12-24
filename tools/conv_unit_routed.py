@@ -48,6 +48,15 @@ def bind_profile(yml):
     return tuning.matrix_unit()
 
 
+def release_profile():
+    """Close the profile file `bind_profile` put in force: the library's device file is the one it held before. A caller
+    that binds in a process that goes on (a test) releases it; nothing bound, nothing to do."""
+    global _BOUND_PROFILE_CTX
+    ctx, _BOUND_PROFILE_CTX = _BOUND_PROFILE_CTX, None
+    if ctx is not None:
+        ctx.__exit__(None, None, None)
+
+
 def bucket_widths(key):
     """Every input width that keys `key`'s width: the whole W bucket of a one-row conv (none when the key's width is
     no ladder top), the key's own width for a 2-D conv."""
@@ -126,9 +135,12 @@ def main(argv=None):
     unit = bind_profile(a[0])
     print("\t".join(COLS))
     bad = 0
-    for r in rows(a[1], unit):
-        bad += r[5] == "EXCEPTION"
-        print("\t".join(map(str, r)))
+    try:
+        for r in rows(a[1], unit):
+            bad += r[5] == "EXCEPTION"
+            print("\t".join(map(str, r)))
+    finally:
+        release_profile()
     print(f"# exceptions {bad}", file=sys.stderr)
     if bad:
         print(f"conv_unit_routed: {bad} EXCEPTION row(s), which must be 0: exit {EXIT_EXCEPTION}", file=sys.stderr)

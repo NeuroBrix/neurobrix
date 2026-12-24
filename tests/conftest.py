@@ -333,6 +333,33 @@ def _branch_door_unchosen():
     branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None
 
 
+@pytest.fixture(autouse=True)
+def _library_bindings_restored():
+    """Each test leaves the library's process bindings as it found them, whatever its outcome and whatever file it sits
+    in: the hardware profile and the kernels' float64 declared to the library (`nbxtensor.tuning.bind_hardware`, which
+    restores them and the ladder cache at its exit), the compile target unbound (`backend.launcher.bind_target(None)`:
+    the host's driver answers again, what the first test of a process starts from) and the device description in force
+    forgotten (`nbxtensor.backend.device_files.forget`: read again under that target at its next use).
+
+    A census, a benchmark or a tool binds them for a one-shot process and keeps them; a test process is not one-shot.
+    Before 2026-12-24 only the census and tools directories restored the target: the benchmark's `bind_profile` left
+    the V100 target bound for every file after it in the worker, and the vendor-tile convolution cell priced a small
+    convolution as lighter in chunks (red after it, green alone; `tests/unit/test_suite_order_isolation.py`). In 2026-09
+    the same leak compiled every later kernel test for NVIDIA on a Mac (about 412 reds in an in-order run). Without the
+    library there is nothing to restore."""
+    if importlib.util.find_spec("nbxtensor") is None:
+        yield
+        return
+    from nbxtensor import tuning
+    from nbxtensor.backend import device_files, launcher     # the modules, not a door a test may have replaced
+    with tuning.bind_hardware(None):
+        try:
+            yield
+        finally:
+            launcher.bind_target(None)
+            device_files.forget()
+
+
 @pytest.fixture
 def branch_side(request, _branch_door_unchosen):
     """THE fixture of a test that reads a vendor file outside a command that chose its branch: the branch door's choice
