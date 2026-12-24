@@ -296,9 +296,8 @@ class GraphExecutor:
         # deferred_drain_cliff_bytes`), handed to the Triton sequence; None drains at the profile's.
         self._deferred_drain_cliff_bytes: Optional[int] = None
         # Prism's attention scores budget for this component (`ComponentAllocation.attention_scores_budget_bytes`),
-        # handed to the compiled engines; None where the plan states none.
-        # The runs Prism keeps captured for this component (`ComponentAllocation.captured_phases`), handed to the
-        # compiled sequence; None where the plan states none.
+        # and the runs it keeps captured (`ComponentAllocation.captured_phases`): both handed to the PyTorch branch's
+        # compiled sequence, None where the plan states none (no budget; every run may be captured).
         self._attention_scores_budget_bytes = self.captured_phases = None
         self._compiled_seq = self._weight_map_held = None  # compiled sequence and its held weight map
         self._compiled_exec_count = 0  # Track executions for verbose control
@@ -3009,7 +3008,8 @@ class GraphExecutor:
         # unload_weights Step 1c retention hazard - and the execution context). The sequences themselves stay. A
         # persistent executor keeps its weights, so its arena keeps them bound and the compiled sequence keeps the
         # sequence graphs captured over them: a served prefill or decode key seen in one request is captured and
-        # replayed in the next (a weight that moved since drops its captured run at the replay's own check). Any
+        # replayed in the next, where the plan keeps that run captured (`captured_phases`; a run it gave up to hold the
+        # model whole stays eager). A weight that moved since drops its captured run at the replay's own check. Any
         # other executor drops every slot: R2 rebinds fresh weights into the same slots.
         if self._compiled_seq is not None:
             assert hasattr(self._compiled_seq, '_arena')
