@@ -262,36 +262,38 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
             fcntl.flock(lk, fcntl.LOCK_UN)
 
 
+# The ladder the launch of each padded-row family reads its row count on: the one the library's own synthesis hands
+# `H.Room.row_shape` on a discrete card.
+_B = _tuning.autotune_bucket()
+_ROW_LADDERS = {"softmax.forward": _B.SOFTMAX_ROWS, "softmax.forward_looped": _B.SOFTMAX_ROWS,
+                "mean.forward": _B.REDUCE_ROWS, "sum.forward": _B.REDUCE_ROWS, "amax.forward": _B.REDUCE_ROWS,
+                "layernorm.forward": _B.LAYER_NORM_ROWS, "rmsnorm.forward": _B.RMS_NORM_ROWS,
+                "rmsnorm.residual_fused": _B.RMS_NORM_ROWS, "groupnorm.forward": "M"}
+
+
 def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
-    """On a unified-memory device, the key a padded-row kernel is DRAWN at: the class's top where its phase price fits
-    the card, else the shortest row that forms the key - `Room.row_shape`'s rule, which a unified device skipped: its
-    bound is the phase price, so it was called with no card and drew every softmax at its top; Apple silicon's census on
-    00e31765 refused HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card while the shortest row of
-    the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves.
-    Which kernels these are is the library's declaration: `padded_row` (the key carries a padded row length,
-    `launch_keys.softmax_feat_bucket`) and `element_count_key` (its first field is an element count on the `elements`
-    ladder), read through `nbxtensor.kernel_names.traits`."""
+    """On a unified-memory device, the key a class is DRAWN at, bounded by its phase price (`price_key`) where a
+    discrete card bounds it by its operands (`H.Room`). The key filed is the census's; only the drawn size moves.
+
+    A padded-row kernel (`_ROW_LADDERS`) follows `Room.row_shape`: the class's top where it fits, else its shortest row
+    at the same rows, else that row at the fewest rows of their class. HAT-L's 2 621 440 rows of 1 024 were refused at
+    27 GB of a 19 GB card while rows of 513 hold (2026-10-24); a one-row `amax` of 2**31 was refused at the 8 rows of its
+    class. An element-wise kernel (`element_count_key`) follows `Room.ew_count`: the top, else the class's floor. The
+    open class's key is its label (68 719 476 736 elements), no count a run reaches: priced there it was refused at
+    2 TB (2026-10-24). A class nothing holds is returned at its smallest, for `_refuse_unified` to refuse."""
     if card_bytes is None:
         return key
-    traits = kernel_names.traits(qual)
-    if not (traits.padded_row or traits.element_count_key):
-        return key
-    pr = price_key(qual, tuner, key)
-    if traits.element_count_key:
-        # `Room.ew_count`'s rule on the phase price: the class's top where it fits, else its floor. The open class's key is
-        # its label (68 719 476 736 elements on the four-row ladder), no count a run reaches: priced there, every Apple
-        # profile refused it at 2 TB and canary / granite-speech missed it under certified-only (2026-10-24 13:43)
-        if pr is None or pr["peak"] <= card_bytes:
-            return key
-        class_floor = _tuning.autotune_bucket().class_floor
-        return (class_floor("elements", int(key[0])),) + tuple(key[1:])
-
-    if pr is None or pr["peak"] <= card_bytes:
-        return key
-    shortest = H.shortest_row(int(key[1]))
-    if shortest is None:
-        return key                              # no shorter row forms the key: priced, and refused, at its top
-    return (key[0], shortest) + tuple(key[2:])
+    fits = lambda drawn: (pr := price_key(qual, tuner, drawn)) is None or pr["peak"] <= card_bytes    # noqa: E731
+    ladder = _ROW_LADDERS.get(qual)
+    if ladder is not None:
+        shortest = H.shortest_row(int(key[1]))
+        if shortest is None or fits(key):
+            return key                          # no shorter row forms the key: priced at its top
+        drawn = (key[0], shortest) + tuple(key[2:])
+        return drawn if fits(drawn) else (_B.class_floor(ladder, int(key[0])),) + drawn[1:]
+    if kernel_names.traits(qual).element_count_key and not fits(key):
+        return (_B.class_floor("elements", int(key[0])),) + tuple(key[1:])
+    return key
 
 
 def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
