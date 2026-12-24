@@ -137,11 +137,18 @@ def _consumed_weights(comp, flow_reads: bool = True):
         op = ops.get(op_uid) or {}
         for tid in (op.get("input_tensor_ids") or []):
             t = tensors.get(tid)
-            if t is None or not t.get("is_parameter"):
+            if t is None or not (
+                t.get("is_parameter")
+                or t.get("source") == "weight"
+                or (str(tid).startswith("param::") and not t.get("constant"))
+            ):
                 continue
-            if not t.get("weight_name") and sizes:
+            name = t.get("weight_name") or t.get("name") or (
+                str(tid)[7:] if str(tid).startswith("param::") else None
+            )
+            if not name and sizes:
                 return None                  # the index names its weights, this parameter is not named: no join
-            name = t.get("weight_name") or tid
+            name = name or tid
             if name in seen:
                 continue
             seen.add(name)

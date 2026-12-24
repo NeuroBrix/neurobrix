@@ -1546,8 +1546,14 @@ class GraphExecutor:
             op = ops.get(op_uid) or {}
             for tid in (op.get("input_tensor_ids") or []):
                 t = tensors.get(tid)
-                if t is not None and t.get("is_parameter"):
-                    name = t.get("weight_name")
+                if t is not None and (
+                    t.get("is_parameter")
+                    or t.get("source") == "weight"
+                    or (str(tid).startswith("param::") and not t.get("constant"))
+                ):
+                    name = t.get("weight_name") or t.get("name") or (
+                        str(tid)[7:] if str(tid).startswith("param::") else None
+                    )
                     if not name:
                         return None      # a parameter the graph does not name: the loader's keys cannot be joined
                     consumed.add(name)

@@ -53,15 +53,16 @@ def _solver(branch):
 
 def _vae_component(name, reads=(), named=True):
     """A component of the VAE: its graph names every VAE parameter and its ops read `reads` of them."""
-    tensors = {f"param::{k}": {"is_parameter": True, "shape": [b // 2], "dtype": "float16",
-                               **({"weight_name": k} if named else {})} for k, b in VAE.items()}
+    tid_of = (lambda k: f"param::{k}") if named else (lambda k: f"w::{k}")
+    tensors = {tid_of(k): {"is_parameter": True, "shape": [b // 2], "dtype": "float16",
+                           **({"weight_name": k} if named else {})} for k, b in VAE.items()}
     tensors["input::x"] = {"is_parameter": False, "shape": [4, 8], "dtype": "float16"}
     tensors["y"] = {"is_parameter": False, "shape": [4, 8], "dtype": "float16"}
     ops = {"neg": {"op_type": "aten::neg", "input_tensor_ids": ["input::x"], "output_tensor_ids": ["y"]}}
     order = ["neg"]
     for i, k in enumerate(reads):
         tensors[f"o{i}"] = {"is_parameter": False, "shape": [4, 8], "dtype": "float16"}
-        ops[f"mul{i}"] = {"op_type": "aten::mul", "input_tensor_ids": ["y", f"param::{k}"], "output_tensor_ids": [f"o{i}"]}
+        ops[f"mul{i}"] = {"op_type": "aten::mul", "input_tensor_ids": ["y", tid_of(k)], "output_tensor_ids": [f"o{i}"]}
         order.append(f"mul{i}")
     graph = {"tensors": tensors, "ops": ops, "execution_order": order, "input_tensor_ids": ["input::x"],
              "output_tensor_ids": ["y"], "component_name": name}
@@ -99,7 +100,7 @@ def test_a_parameter_the_graph_does_not_name_cannot_be_joined_to_the_index(branc
     assert S._consumed_weight_bytes(unnamed, 1.0, flow_reads=False) is None
     # without an index, the graph's own shape sizes it, under the tensor id
     alone = SimpleNamespace(graph=unnamed.graph, weights_index=None)
-    assert S._consumed_weights(alone) == [("param::decoder.conv_in.weight", 300, [150], "float16")]
+    assert S._consumed_weights(alone) == [("w::decoder.conv_in.weight", 300, [150], "float16")]
 
 
 def test_the_triton_arena_of_a_component_that_reads_no_weight_is_empty():
@@ -216,6 +217,45 @@ def test_a_graph_that_reads_no_weight_consumes_the_empty_set_and_an_unnamed_one_
         {"decoder.conv_in.weight"}
     assert _executor(_vae_component("vae", reads=("decoder.conv_in.weight",), named=False),
                      None).consumed_weight_names() is None
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_param_prefix_and_source_weight_are_consumed_without_is_parameter(branch):
+    """A graph that marks a weight via `source == 'weight'` or `param::*` (without `is_parameter: True`)
+    is bound by the executor and must be counted by both `consumed_weight_names` and `_consumed_weights`;
+    an inline `param::constant_T_0` with `constant: True` is not a stored weight."""
+    S = _solver(branch)
+    graph = {
+        "tensors": {
+            "input::x": {"shape": [2, 3], "dtype": "float32"},
+            "param::block.0.attn.query.weight": {
+                "source": "weight", "weight_name": "block.0.attn.query.weight", "shape": [3, 3], "dtype": "float32",
+            },
+            "param::block.0.attn.key.weight": {"shape": [3, 3], "dtype": "float32"},
+            "w_val": {"source": "weight", "weight_name": "block.0.attn.value.weight", "shape": [3, 3], "dtype": "float32"},
+            "param::constant_T_0": {"constant": True, "constant_data": "AA==", "shape": [3], "dtype": "float32"},
+            "o0": {"shape": [2, 3], "dtype": "float32"},
+            "o1": {"shape": [2, 3], "dtype": "float32"},
+            "o2": {"shape": [2, 3], "dtype": "float32"},
+            "o3": {"shape": [2, 3], "dtype": "float32"},
+        },
+        "ops": {
+            "m0": {"op_type": "aten::mm", "input_tensor_ids": ["input::x", "param::block.0.attn.query.weight"], "output_tensor_ids": ["o0"]},
+            "m1": {"op_type": "aten::mm", "input_tensor_ids": ["o0", "param::block.0.attn.key.weight"], "output_tensor_ids": ["o1"]},
+            "m2": {"op_type": "aten::mm", "input_tensor_ids": ["o1", "w_val"], "output_tensor_ids": ["o2"]},
+            "a3": {"op_type": "aten::add", "input_tensor_ids": ["o2", "param::constant_T_0"], "output_tensor_ids": ["o3"]},
+        },
+        "execution_order": ["m0", "m1", "m2", "a3"],
+        "input_tensor_ids": ["input::x"],
+        "output_tensor_ids": ["o3"],
+        "component_name": "dit",
+    }
+    expected = {"block.0.attn.query.weight", "block.0.attn.key.weight", "block.0.attn.value.weight"}
+    index = {"tensors": {k: {"size_bytes": 36, "shape": [3, 3], "dtype": "float32"} for k in expected}}
+    comp = SimpleNamespace(name="dit", graph=graph, weights_index=index)
+    assert _executor(comp, None).consumed_weight_names() == expected
+    assert {e[0] for e in S._consumed_weights(comp, flow_reads=False)} == expected
+    assert S._consumed_weight_bytes(comp, 1.0, flow_reads=False) == 3 * 36
 
 
 def test_the_executor_loads_no_weight_of_a_tail_no_flow_reads(tmp_path):
