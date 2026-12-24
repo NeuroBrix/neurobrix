@@ -46,12 +46,12 @@ def _runs_a_triton_kernel(CL, op_name: str) -> bool:
 def bind_profile(hardware: str):
     """The device the instances are derived for, bound as the census binds it (`derived_census.derive`): the
     profile, the vendor's key ladders, the wrappers' profile."""
+    from neurobrix.triton.dtype import declare_hardware_profile
     from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton import census as _census
-    from nbxtensor._impl.ops import wrappers as W
     prof = load_profile(hardware)
     _census._bind_target(hardware, None)
-    W.set_hardware_profile(prof)
+    declare_hardware_profile(prof)
     return prof
 
 
@@ -326,7 +326,7 @@ def main(argv=None) -> int:
     ap.add_argument("--hardware", required=True, help="the hardware profile id the census was derived for")
     a = ap.parse_args(argv)
     bind_profile(a.hardware)
-    from nbxtensor.ops.wrappers import has_native_bf16
+    from nbxtensor.dtype.policy import has_native_bf16
     wanted = census_ops(a.census)
     models = a.models.split(",") if a.models else sorted(wanted)
     out = Path(a.out)
