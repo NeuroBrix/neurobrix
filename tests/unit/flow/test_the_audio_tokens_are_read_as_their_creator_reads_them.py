@@ -173,6 +173,12 @@ class _Host(np.ndarray):
     def clone(self):
         return self.copy()
 
+    def narrow(self, dim, start, length):
+        dim = dim % self.ndim
+        idx = [slice(None)] * self.ndim
+        idx[dim] = slice(start, start + length)
+        return self[tuple(idx)]
+
 
 @pytest.fixture(params=["pytorch", "triton"])
 def branch(request, monkeypatch):
