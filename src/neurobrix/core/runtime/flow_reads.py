@@ -22,6 +22,17 @@ from neurobrix.core.runtime.tied_weights import ties_across
 Stored = Callable[[str], Collection[str]]
 
 
+def param_weight_name(tid: Any, tensor: Any) -> Optional[str]:
+    """Weight name of a graph parameter tensor (`''` if unnamed), or `None` if `tensor` is not a stored parameter."""
+    if not isinstance(tensor, dict):
+        return None
+    s = str(tid)
+    is_prefixed = s.startswith("param::")
+    if not (tensor.get("is_parameter") or tensor.get("source") == "weight" or (is_prefixed and not tensor.get("constant"))):
+        return None
+    return tensor.get("weight_name") or tensor.get("name") or (s[7:] if is_prefixed else "")
+
+
 def _graph_declares_stored_weights(root: Path, component: str) -> bool:
     """True when `components/<component>/graph.json` declares parameter weights not tied to another component."""
     gp = root / "components" / component / "graph.json"

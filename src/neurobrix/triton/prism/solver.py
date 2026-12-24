@@ -82,7 +82,7 @@ from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
-from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, read_by_the_flow
+from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, param_weight_name, read_by_the_flow
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
@@ -134,18 +134,10 @@ def _consumed_weights(comp, flow_reads: bool = True):
         sizes = index.get("tensors") if isinstance(index.get("tensors"), dict) else None
 
     for op_uid in order:
-        op = ops.get(op_uid) or {}
-        for tid in (op.get("input_tensor_ids") or []):
+        for tid in ((ops.get(op_uid) or {}).get("input_tensor_ids") or []):
             t = tensors.get(tid)
-            if t is None or not (
-                t.get("is_parameter")
-                or t.get("source") == "weight"
-                or (str(tid).startswith("param::") and not t.get("constant"))
-            ):
+            if (name := param_weight_name(tid, t)) is None:
                 continue
-            name = t.get("weight_name") or t.get("name") or (
-                str(tid)[7:] if str(tid).startswith("param::") else None
-            )
             if not name and sizes:
                 return None                  # the index names its weights, this parameter is not named: no join
             name = name or tid

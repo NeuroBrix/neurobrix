@@ -1541,19 +1541,11 @@ class GraphExecutor:
         if not isinstance(tensors, dict) or not isinstance(ops, dict) or not order:
             return None
 
+        from neurobrix.core.runtime.flow_reads import param_weight_name
         consumed = set()
         for op_uid in order:
-            op = ops.get(op_uid) or {}
-            for tid in (op.get("input_tensor_ids") or []):
-                t = tensors.get(tid)
-                if t is not None and (
-                    t.get("is_parameter")
-                    or t.get("source") == "weight"
-                    or (str(tid).startswith("param::") and not t.get("constant"))
-                ):
-                    name = t.get("weight_name") or t.get("name") or (
-                        str(tid)[7:] if str(tid).startswith("param::") else None
-                    )
+            for tid in ((ops.get(op_uid) or {}).get("input_tensor_ids") or []):
+                if (name := param_weight_name(tid, tensors.get(tid))) is not None:
                     if not name:
                         return None      # a parameter the graph does not name: the loader's keys cannot be joined
                     consumed.add(name)
