@@ -60,9 +60,12 @@ _CHILD = textwrap.dedent("""
     assert stats == {"allocated_mb": 3.0, "reserved_mb": 5.0, "total_mb": 16.0, "free_mb": 11.0}, stats
     assert loader.device_arch_string("Apple M4 Pro") == "apple-m4-pro"
 
-    card = types.SimpleNamespace(index=0, has_unified_memory=False)
-    for mode in ("compiled", "sequential"):        # the PyTorch modes read no Triton growth baseline
+    card = types.SimpleNamespace(index=0, has_unified_memory=True)
+    for mode in ("compiled", "sequential"):        # unified memory: the sampler reads its growth, no baseline
         assert run.growth_baseline(mode, types.SimpleNamespace(devices=[card])) is None
+    from neurobrix.pytorch.core.runtime import runtime_growth as reader      # a discrete card's, PyTorch's own reader
+    sys.modules["torch"].version = types.SimpleNamespace(cuda=None)
+    assert reader.untracked_mb([0]) is None
 
     rg._root = lambda: Path(sys.argv[1])           # the PyTorch growth record, written with no Triton import
     assert rg.record("m", "compiled", "apple_silicon", {0: 10.0}, {0: 25.0}) == 15.0

@@ -37,5 +37,5 @@ def test_the_growth_baseline_reads_the_profiles_cards_only(monkeypatch):
     asked = []
     monkeypatch.setattr(runtime_growth, "untracked_mb", lambda devs: asked.append(list(devs)) or {d: 0.0 for d in devs})
     profile = NS(devices=[NS(index=2, has_unified_memory=False)])
-    _, devs, _ = run.growth_baseline("triton", profile)
+    _, _, devs, _ = run.growth_baseline("triton", profile)
     assert devs == [2] and asked == [[2]]

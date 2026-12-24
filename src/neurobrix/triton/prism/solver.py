@@ -904,7 +904,12 @@ class PrismSolver:
             band = self._margin_mb(spec.memory_mb)
             return band, f"{band} MB, the allocator's reserve"
         band = int(spec.memory_mb - self._part_of_rung_mb(spec.memory_mb, spec))
-        return (band, f"{band} MB, held for the runtime's growth during a run, not measured on this device") if band else (None, "")
+        if not band:
+            return None, ""
+        given = getattr(self, "_margin_given_mb", {}).get(strategy, 0)
+        words = f"{band - given} MB, held for the runtime's growth during a run, not measured on this device"
+        return band - given, words + (f": {given} of its {band} MB went to the decode cache, so that the model is held "
+                                      f"whole; the first run measures the growth" if given else "")
 
     @staticmethod
     def _alloc_devices(alloc) -> set:
@@ -958,6 +963,24 @@ class PrismSolver:
         kept = [m for n, m in mem.items() if n not in transient]
         return (sum(loaded(m) for m in kept) + max((activation(m) for m in kept), default=0)
                 + max((loaded(m) + activation(m) for n, m in mem.items() if n in transient), default=0))
+
+    def _kv_room_past_the_margin(self, strat_name: str, container, dev, room: int, held: int) -> int:
+        """The decode cache's room beside components held whole on `dev`. Where the runtime's growth is not measured
+        there, a share of the card stands for it (`_part_of_rung_mb`), and that share never refuses a model the card
+        holds: a request whose cache lacks room for its own positions only by the share takes them out of it, those
+        positions and no more. The plan says what is left (`_stated_margin`), and its first run measures the
+        growth (`runtime_growth.record`). The Triton drain's floor is a plan promise, not a margin: it stays off."""
+        self._margin_given_mb = {**getattr(self, "_margin_given_mb", {}), strat_name: 0}
+        if dev.spec is None or self._runtime_growth_fact(dev.spec) is not None:
+            return room
+        asked = self._kv_min_bytes(container)
+        rung_mb = self._effective_capacity_mb(dev) - self._deferred_drain_floor_mb(dev)
+        if dev.spec.has_unified_memory and engine_of(getattr(self, "_mode", "compiled")) == "triton":
+            rung_mb -= self._load_copies_mb or 0
+        if room >= asked or int(rung_mb * 2**20) - held < asked:
+            return room
+        self._margin_given_mb[strat_name] = -((self._kv_capacity_bytes(dev, set()) - held - asked) // 2**20)
+        return asked
 
     def _kv_devices(self, strat_allocs: Dict, profile=None) -> Optional[set]:
         """The memory pools the decode cache lives in: the decoder's own cards (the cache sits beside the layers that
@@ -2886,6 +2909,8 @@ class PrismSolver:
                                                                     total_allocated)
                 remaining = max(total_capacity - total_allocated, 0)
                 _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, _bounded)
+                if strat_name in ("single_gpu", "single_gpu_lifecycle"):
+                    remaining = self._kv_room_past_the_margin(strat_name, container, _cards[0], remaining, total_allocated)
                 try:
                     kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
                         kv_devices=self._kv_devices(strat_allocs, profile))

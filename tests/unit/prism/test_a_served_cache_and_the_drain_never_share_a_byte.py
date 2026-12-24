@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.pytorch.prism import InputConfig, PrismSolver
+from neurobrix.triton.prism import InputConfig, PrismSolver, loader as triton_loader
 from neurobrix.nbx import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_32GB, container_root, no_door, pin_host, pin_no_calibration,
                                               pin_shared_card, profile)
@@ -49,8 +49,8 @@ def test_the_cache_the_components_and_the_drain_fit_the_cards_rung(monkeypatch, 
         return out
     s._compute_memory = spy
     c = NBXContainer.load(str(container_root(model)))
-    p = s.solve_smart(c, profile(V100_32GB), InputConfig(batch_size=1), serve_mode=True, mode="triton")
-    dev = s._prepare_devices(profile(V100_32GB))[0]
+    p = s.solve_smart(c, profile(V100_32GB, loader=triton_loader), InputConfig(batch_size=1), serve_mode=True, mode="triton")
+    dev = s._prepare_devices(profile(V100_32GB, loader=triton_loader))[0]
     lm = s._lm_component_name
     kv_est = s._estimate_kv_cache_bytes(c)
     held = 0

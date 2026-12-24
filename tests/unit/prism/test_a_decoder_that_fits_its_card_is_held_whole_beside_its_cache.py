@@ -23,12 +23,13 @@ from neurobrix.pytorch.prism.sequence_graph_reserve import solve_keeping_capture
 from neurobrix.pytorch.prism.solver import ComponentMemory
 from neurobrix.triton.prism import PrismSolver as TritonPrismSolver
 from neurobrix.triton.prism.solver import ComponentMemory as TritonComponentMemory
-from tests.unit.prism._pinned_machine import (V100_16GB, container_root, no_door, pin_dedicated_card, pin_no_calibration,
-                                              profile)
+from tests.unit.prism._pinned_machine import (V100_16GB, container_root, no_door, pin_dedicated_card, pin_host,
+                                              pin_no_calibration, profile)
 
 MIB = 1024 * 1024
 RUNG = 15845.0
 CARD = NS(device_string="cuda:0", spec=NS())
+WHOLE = ("single_gpu", "single_gpu_lifecycle")
 MODEL = "Qwen2.5-Coder-7B-Instruct"
 
 
@@ -52,6 +53,30 @@ def test_a_plan_states_the_band_it_kept(cls):
     assert s._stated_margin("op_level_tiling", spec)[0] == s._margin_mb(10000)
 
 
+@pytest.mark.parametrize("cls", [PrismSolver, TritonPrismSolver])
+@pytest.mark.parametrize("growth,room,held,want,given", [
+    (None, 100, 14700, 500, True),            # refused by the share alone: the asked positions, no more
+    (None, 900, 13000, 900, False),           # the room holds the request already
+    (None, 0, 15700, 0, False),               # the card itself does not hold it
+    ((242.0, "measured"), 100, 14700, 100, False),   # a measured growth yields nothing
+])
+def test_a_share_that_stands_for_an_unmeasured_growth_refuses_no_model_the_card_holds(cls, growth, room, held, want, given):
+    s, spec = cls(), NS(memory_mb=RUNG, has_unified_memory=False)
+    dev = NS(device_string="cuda:0", spec=spec)
+    s._effective_capacity_mb, s._runtime_growth_fact = (lambda d: RUNG), (lambda spec: growth)
+    s._kv_min_bytes = lambda c: 500 * MIB
+    if cls is TritonPrismSolver:
+        s._deferred_drain_floor_mb, s._mode = (lambda d: 0.0), "triton"
+    kept = s._stated_margin("single_gpu", spec)[0]
+    assert s._kv_room_past_the_margin("single_gpu", None, dev, room * MIB, held * MIB) == want * MIB
+    left, why = s._stated_margin("single_gpu", spec)
+    assert ("went to the decode cache" in why) is given
+    if given:
+        assert abs(left - (RUNG - held - want)) <= 1, "what is left of the card, said"
+    else:
+        assert left == kept
+
+
 # --- what a whole plan holds ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("cls,mem", [(PrismSolver, ComponentMemory), (TritonPrismSolver, TritonComponentMemory)])
@@ -70,7 +95,7 @@ def test_a_whole_plan_holds_every_component_and_the_dearest_activation(cls, mem)
 
 # --- the 7B on the rack's 16 GB card ------------------------------------------------------------------------------------
 
-def _plan(monkeypatch, mode, asked):
+def _plan(monkeypatch, mode, asked, card=V100_16GB):
     """The 7B decoder's run plan on the rack's 16 GB card, idle, through the CLI's own request; the room each cache was
     sized in, the winner's last."""
     from neurobrix.cli import create_parser
@@ -79,6 +104,7 @@ def _plan(monkeypatch, mode, asked):
     no_door(monkeypatch)
     pin_no_calibration(monkeypatch)
     pin_dedicated_card(monkeypatch, 16151, 306, "the rack's V100-16GB, nothing else on it")
+    pin_host(monkeypatch, 257530, 230000, "the rack")
     monkeypatch.delenv(DISABLE_SWITCH, raising=False)
     c = NBXContainer.load(str(container_root(MODEL)))
     man = c.get_manifest() or {}
@@ -86,9 +112,9 @@ def _plan(monkeypatch, mode, asked):
             "--max-tokens", str(asked)] + (["--triton"] if mode == "triton" else [])
     if mode == "triton":
         from neurobrix.triton.prism import loader as triton_loader
-        s, hw = TritonPrismSolver(), profile(V100_16GB, loader=triton_loader)
+        s, hw = TritonPrismSolver(), profile(card, loader=triton_loader)
     else:
-        s, hw = PrismSolver(), profile(V100_16GB)
+        s, hw = PrismSolver(), profile(card)
     rooms, sized = [], s._compute_kv_cache_plan
 
     def _sized(container, remaining, **kw):
@@ -96,7 +122,7 @@ def _plan(monkeypatch, mode, asked):
         return sized(container, remaining, **kw)
     monkeypatch.setattr(s, "_compute_kv_cache_plan", _sized)
     return s, s.solve(c, hw, request_input_config(create_parser().parse_args(argv), man, man.get("family"), c.cache_path),
-                      mode=mode), rooms
+                      mode=mode), rooms, c
 
 
 @pytest.mark.parametrize("asked", [120, 4096, 4300])
@@ -104,18 +130,28 @@ def _plan(monkeypatch, mode, asked):
 def test_the_7b_is_held_whole_exactly_where_it_fits_with_its_cache(monkeypatch, mode, asked):
     """Whole where what it holds and the cache of the asked length stay inside the capacity, and only there: the plan
     whose cache filled the budget on 2026-11-15 is one the capacity refuses."""
-    s, plan, rooms = _plan(monkeypatch, mode, asked)
+    s, plan, rooms, container = _plan(monkeypatch, mode, asked)
     cache, mem = plan.kv_cache_plan, plan.component_memory
     assert cache.max_cache_len >= asked and cache.memory_bytes <= rooms[-1]
-    s._effective_capacity_mb = lambda d: RUNG
     card = NS(device_string="cuda:0", spec=profile(V100_16GB).devices[0])
+    s._effective_capacity_mb = lambda d: RUNG - s._runtime_growth_fact(card.spec)[0]
     usable = (s._usable_mb if mode == "compiled" else s._whole_usable_mb)(card)
     s._lm_component_name = "model"
-    held = s._whole_held_bytes("single_gpu", mem, 0, None, card)
-    whole = plan.components["model"].strategy != "zero3" and not plan.components["model"].is_cpu
+    held = s._whole_held_bytes("single_gpu", mem, s._estimate_kv_cache_bytes(container), None, card)
+    whole = plan.components["model"].strategy in WHOLE
     assert whole == (held + asked * cache.per_token_bytes <= usable * MIB), (held / MIB, usable, s._rejected)
     if whole:
         assert held + cache.memory_bytes <= (usable + 1) * MIB, "never a cache past the capacity"
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton"])
+def test_the_7b_is_held_whole_on_a_card_nobody_measured(monkeypatch, mode):
+    """The same 16 GB on an architecture whose growth no run has recorded: whole, and the plan says what it kept."""
+    card = {**V100_16GB, "id": "scenario-unmeasured-16gb",
+            "devices": [{**V100_16GB["devices"][0], "model": "an unmeasured 16 GB card", "architecture": "turing"}]}
+    s, plan, *_ = _plan(monkeypatch, mode, 4096, card)
+    assert plan.components["model"].strategy in WHOLE, s._rejected
+    assert plan.kv_cache_plan.max_cache_len >= 4096 and plan.margin_mb > 0 and "not measured" in plan.margin_reason
 
 
 # --- the captures a plan gives up ------------------------------------------------------------------------------------------
