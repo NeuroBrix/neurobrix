@@ -120,7 +120,8 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
                   max_context: Optional[int] = None,
                   prompt_rows: int = 0) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
-    request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin) or the
+    request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin; a package
+    without max_tokens: the request + margin when the run's prompt is counted, `prompt_rows` > 0, else the window) or the
     effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
     minimum."""
     cap = validate_max_context(max_context)
@@ -130,9 +131,16 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
     window = effective_kv_window(raw_window, cap)
     upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)
     if not serve and floor_max_tokens:
-        # a run's own request past the package's bound (a long prompt, an image's positions) is what it holds: the
-        # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
-        upper = max(upper, kv_min_tokens(floor_max_tokens, prompt_margin, False))
+        asked = kv_min_tokens(floor_max_tokens, prompt_margin, False)
+        if not max_tokens and int(prompt_rows) > 0:
+            # a package that names no max_tokens: a run whose prompt the plan counted (`floor_max_tokens` = prompt +
+            # --max-tokens) holds what it asks, + margin, never the whole window; without a counted prompt (turns come
+            # later, a conversation) the request alone would cut it, so the window stays
+            upper = asked
+        else:
+            # a run's own request past the package's bound (a long prompt, an image's positions) is what it holds: the
+            # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
+            upper = max(upper, asked)
     upper = min(upper, window) if window else upper
     grown = max(int(remaining_bytes), 0) // int(token_bytes) if token_bytes > 0 else 0
     # the floor is the request's when it names fewer tokens than the package (a run's --max-tokens)
