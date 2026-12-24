@@ -70,7 +70,7 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
     asked = request_of(params)
     request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
     batch_size, guidance_passes = request_batch(asked, defaults, 1, topology, cache_path)
-    fields = {"batch_size": batch_size, "guidance_passes": guidance_passes}
+    fields = {"batch_size": batch_size, "guidance_passes": guidance_passes, "lora_path": params.get("lora_path")}
     if decode_session:
         spoken = _spoken_config(params, planned, defaults, topology, cache_path)
         rf = params.get("rope_factor")
@@ -83,7 +83,9 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
                     return dataclasses.replace(spoken or planned, rope_factor=float(rf), **fields)
         if spoken is not None:
             return dataclasses.replace(spoken, **fields)
-        return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None
+        return (dataclasses.replace(planned, **fields)
+                if batch_size > planned.batch_size or fields["lora_path"] != getattr(planned, "lora_path", None)
+                else None)
     from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
     clip = vace_video_geometry(cache_path, topology, defaults, asked.video, asked.mask_image) if asked.video else None
     if clip is not None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import struct
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -33,6 +33,24 @@ _ST_DTYPES = {
 class LoraDelta(NamedTuple):
     target_key: str
     delta_f32: np.ndarray
+
+
+def read_safetensors_header(path: Path) -> Dict[str, Any]:
+    """Read only the JSON header of a `.safetensors` file without loading tensor payloads."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"ZERO FALLBACK: LoRA file not found: {p}")
+    file_size = p.stat().st_size
+    if file_size < 8:
+        raise ValueError(f"ZERO FALLBACK: invalid safetensors file (too short): {p}")
+    with p.open("rb") as fh:
+        hdr_len = struct.unpack("<Q", fh.read(8))[0]
+        if 8 + hdr_len > file_size:
+            raise ValueError(f"ZERO FALLBACK: corrupt safetensors header in {p}")
+        header = json.loads(fh.read(hdr_len).decode("utf-8"))
+    if not isinstance(header, dict):
+        raise ValueError(f"ZERO FALLBACK: invalid safetensors header object in {p}")
+    return header
 
 
 def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
@@ -138,6 +156,38 @@ def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:
     return {orig: dst for orig, dst in mappings.items() if isinstance(dst, str)}
 
 
+def parse_lora_target_files(
+    topology: Mapping[str, Any],
+    raw_lora_path: Any,
+) -> Dict[str, List[Path]]:
+    """Parse `--lora-path` (`str` or sequence of `str`) into `{component_name: [Path, ...]}`."""
+    if raw_lora_path is None:
+        return {}
+    items = list(raw_lora_path) if isinstance(raw_lora_path, (list, tuple)) else [raw_lora_path]
+    items = [str(x).strip() for x in items if str(x).strip()]
+    if not items:
+        return {}
+    loop_comps = list((((topology or {}).get("flow") or {}).get("loop") or {}).get("components") or ())
+    if not loop_comps:
+        raise ContractRefusal("ZERO FALLBACK: container declares no loop denoiser components for --lora-path.")
+    targets: Dict[str, List[Path]] = {}
+    for entry in items:
+        if "=" in entry:
+            comp, path_str = entry.split("=", 1)
+            comp = comp.strip()
+            if comp not in loop_comps:
+                raise ValueError(f"ZERO FALLBACK: --lora-path target component {comp!r} is not in loop denoisers {loop_comps}.")
+        else:
+            if len(loop_comps) > 1:
+                raise ValueError(
+                    f"ZERO FALLBACK: model has multiple denoisers {loop_comps}; specify component=path "
+                    f"(e.g. --lora-path {loop_comps[0]}=file.safetensors) instead of an untargeted path."
+                )
+            comp, path_str = loop_comps[0], entry
+        targets.setdefault(comp, []).append(Path(path_str.strip()))
+    return targets
+
+
 def parse_lora_request(
     topology: Mapping[str, Any],
     defaults: Mapping[str, Any],
@@ -160,25 +210,160 @@ def parse_lora_request(
         raise ContractRefusal(
             "ZERO FALLBACK: --lora-scale is required when --lora-path is given (this container declares no default lora_scale)."
         )
-    loop_comps = list((((topology or {}).get("flow") or {}).get("loop") or {}).get("components") or ())
-    if not loop_comps:
-        raise ContractRefusal("ZERO FALLBACK: container declares no loop denoiser components for --lora-path.")
-    targets: Dict[str, List[Tuple[Path, float]]] = {}
-    for entry in items:
-        if "=" in entry:
-            comp, path_str = entry.split("=", 1)
-            comp = comp.strip()
-            if comp not in loop_comps:
-                raise ValueError(f"ZERO FALLBACK: --lora-path target component {comp!r} is not in loop denoisers {loop_comps}.")
-        else:
-            if len(loop_comps) > 1:
+    by_comp = parse_lora_target_files(topology, items)
+    return {comp: [(p, scale) for p in paths] for comp, paths in by_comp.items()}
+
+
+def extract_lora_base_names(header: Mapping[str, Any]) -> List[str]:
+    """Extract and validate LoRA pair base names from a safetensors header without reading tensor data."""
+    downs: Dict[str, Tuple[int, ...]] = {}
+    ups: Dict[str, Tuple[int, ...]] = {}
+    for key, meta in header.items():
+        if key == "__metadata__" or not isinstance(meta, Mapping):
+            continue
+        shape = tuple(int(d) for d in (meta.get("shape") or ()))
+        matched = False
+        for suf in _A_SUFFIXES:
+            if key.endswith(suf):
+                downs[key[:-len(suf)]] = shape
+                matched = True
+                break
+        if matched:
+            continue
+        for suf in _B_SUFFIXES:
+            if key.endswith(suf):
+                ups[key[:-len(suf)]] = shape
+                break
+    bases = sorted(set(downs) | set(ups))
+    for base in bases:
+        if base not in downs or base not in ups:
+            raise ValueError(f"ZERO FALLBACK: incomplete LoRA pair for {base!r} (missing A/down or B/up).")
+        a_shape, b_shape = downs[base], ups[base]
+        valid_ndim = (
+            len(a_shape) in (2, 3, 4, 5)
+            and (
+                (len(b_shape) == len(a_shape) and all(k == 1 for k in b_shape[2:]))
+                or (len(a_shape) in (3, 4, 5) and len(b_shape) == 2)
+            )
+        )
+        if not valid_ndim or b_shape[1] != a_shape[0]:
+            raise ValueError(f"ZERO FALLBACK: incompatible LoRA shapes for {base!r}: B={b_shape}, A={a_shape}.")
+        if a_shape[0] <= 0:
+            raise ValueError(f"ZERO FALLBACK: invalid LoRA rank {a_shape[0]} for {base!r}.")
+    if not bases:
+        raise ValueError("ZERO FALLBACK: no LoRA weight pairs found in safetensors file.")
+    return bases
+
+
+def resolve_lora_target_keys(
+    cache_path: Path,
+    component: str,
+    lora_paths: Sequence[Path],
+) -> Set[str]:
+    """Resolve the deduplicated set of NeuroTax weight keys touched by `lora_paths` (header-only I/O)."""
+    forward = _load_neurotax_map(cache_path, component)
+    keys: Set[str] = set()
+    for path in lora_paths:
+        header = read_safetensors_header(path)
+        for base in extract_lora_base_names(header):
+            stripped = _strip_lora_prefix(base)
+            candidates = (f"{base}.weight", f"{stripped}.weight", base, stripped)
+            found = False
+            for cand in candidates:
+                if cand in forward:
+                    keys.add(forward[cand])
+                    found = True
+                    break
+            if not found:
                 raise ValueError(
-                    f"ZERO FALLBACK: model has multiple denoisers {loop_comps}; specify component=path "
-                    f"(e.g. --lora-path {loop_comps[0]}=file.safetensors) instead of an untargeted path."
+                    f"ZERO FALLBACK: LoRA key {base!r} (from {path}) does not match any tensor in "
+                    f"components/{component}/neurotax_map.json."
                 )
-            comp, path_str = loop_comps[0], entry
-        targets.setdefault(comp, []).append((Path(path_str.strip()), scale))
-    return targets
+    return keys
+
+
+def resolve_lora_targets_for_plan(
+    cache_path: Path,
+    topology: Mapping[str, Any],
+    raw_lora_path: Any,
+) -> Dict[str, Set[str]]:
+    """Resolve `{component_name: {neurotax_weight_keys}}` for Prism planning from `--lora-path`."""
+    by_comp = parse_lora_target_files(topology, raw_lora_path)
+    return {comp: resolve_lora_target_keys(Path(cache_path), comp, paths) for comp, paths in by_comp.items()}
+
+
+def lora_backup_weight_bytes(
+    entries: Sequence[Tuple[str, int, Any, Any]],
+    target_keys: Set[str],
+    dtype_mult: float,
+    held_quant: Optional[Mapping[str, int]] = None,
+) -> int:
+    """Bytes held by the original-weight backup tensors kept beside LoRA-fused weights for one component."""
+    if not target_keys:
+        return 0
+    total = 0
+    for name, stored_bytes, _shape, _dtype in entries:
+        if name in target_keys:
+            if held_quant and name in held_quant:
+                total += int(held_quant[name])
+            else:
+                total += int(int(stored_bytes) * dtype_mult)
+        elif name.endswith("_scale") and name[:-6] in target_keys:
+            if not (held_quant and name[:-6] in held_quant):
+                total += int(int(stored_bytes) * dtype_mult)
+    return total
+
+
+def plan_lora_targets(container: Any, topology: Mapping[str, Any], input_config: Any) -> Dict[str, Set[str]]:
+    """Resolve `{component: {neurotax_weight_keys}}` for PrismSolver._compute_memory when `input_config.lora_path` is set."""
+    raw_lora = getattr(input_config, "lora_path", None)
+    if not raw_lora:
+        return {}
+    cache_path = getattr(container, "cache_path", None) or getattr(container, "_cache_path", None)
+    if cache_path is None:
+        raise ContractRefusal("ZERO FALLBACK: container has no cache_path; cannot price user LoRA backup weights.")
+    return resolve_lora_targets_for_plan(cache_path, topology, raw_lora)
+
+
+def component_lora_backup_bytes(
+    executed_comp: Any,
+    target_keys: Optional[Set[str]],
+    entries: Optional[Sequence[Tuple[str, int, Any, Any]]],
+    dtype_mult: float,
+    quant: Any,
+) -> int:
+    """Compute original-weight backup bytes for one component during Prism memory accounting."""
+    if not target_keys:
+        return 0
+    if entries is None:
+        widx = getattr(executed_comp, "weights_index", None) or getattr(executed_comp, "weight_index", None)
+        wtensors = widx.get("tensors") if isinstance(widx, dict) and isinstance(widx.get("tensors"), dict) else widx
+        if isinstance(wtensors, dict):
+            entries = [
+                (k, int(m.get("size_bytes", 0)), m.get("shape"), m.get("dtype"))
+                for k, m in wtensors.items() if isinstance(m, dict)
+            ]
+    if entries is None:
+        return 0
+    return lora_backup_weight_bytes(entries, target_keys, dtype_mult, held_quant=(quant.held if quant is not None else None))
+
+
+def scale_sizes_for_lora(
+    sizes_by_comp: Mapping[str, Mapping[str, int]],
+    wmult: Mapping[str, float],
+    lora_keys_by_comp: Mapping[str, Set[str]],
+) -> Dict[str, Dict[str, int]]:
+    """Scale per-key weight sizes by `wmult` and double LoRA-targeted keys (original + fused held during segment)."""
+    out: Dict[str, Dict[str, int]] = {}
+    for name, sizes in sizes_by_comp.items():
+        mult = wmult.get(name)
+        tkeys = lora_keys_by_comp.get(name)
+        out[name] = {
+            k: (int(v * mult) if mult is not None else v)
+            * (2 if tkeys and (k in tkeys or (k.endswith("_scale") and k[:-6] in tkeys)) else 1)
+            for k, v in sizes.items()
+        }
+    return out
 
 
 def compute_lora_delta_np(

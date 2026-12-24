@@ -1072,7 +1072,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
         rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
-        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
+        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None), lora_path=getattr(args, "lora_path", None),
         decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)

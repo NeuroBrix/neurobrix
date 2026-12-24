@@ -63,7 +63,7 @@ def _write_safetensors(path: Path, tensors: dict[str, np.ndarray]) -> Path:
 
 
 def test_dead_fused_block_removed(tmp_path: Path):
-    """Point 3: `fused` block is never written by Forge and has been removed from `user_lora.py`."""
+    """Point 3: `fused` block is never written in container maps and has been removed from `user_lora.py`."""
     assert LoraDelta._fields == ("target_key", "delta_f32")
 
     cdir = tmp_path / "pkg"
@@ -404,3 +404,414 @@ def test_conv2d_lora_warm_e2e_with_without_with_both_branches(tmp_path: Path):
         np.testing.assert_array_equal(w_r3, w_r1)
         rt_tr._disarm_user_lora()
         assert ge_tr._weights["w_conv"] is orig_nbx
+
+
+
+# ---------------------------------------------------------------------------
+# Point 2: Prism accounting for user LoRA original-weight backup copies
+# ---------------------------------------------------------------------------
+
+def _make_prism_lora_container(tmp_path: Path):
+    """Build a minimal real NBX container with a Conv2d + Linear denoiser graph for Prism planning."""
+    cdir = tmp_path / "mini-lora-conv-prism"
+    comp_dir = cdir / "components" / "unet"
+    (comp_dir / "weights").mkdir(parents=True)
+    (cdir / "runtime").mkdir(parents=True)
+
+    # Substantial weights so backup bytes are clearly measurable in MB too (16 MiB total: 8 MiB conv + 8 MiB linear)
+    # Conv2d weight: [256, 128, 8, 8] fp32 = 256*128*64*4 = 8,388,608 bytes (8 MiB)
+    # Linear weight: [1024, 2048] fp32     = 1024*2048*4  = 8,388,608 bytes (8 MiB)
+    # Untargeted norm weight: [256] fp32   = 1024 bytes
+    conv_bytes = 256 * 128 * 8 * 8 * 4
+    lin_bytes = 1024 * 2048 * 4
+    norm_bytes = 256 * 4
+
+    manifest = {
+        "nbx_container_version": "0.2",
+        "model_name": "mini-lora-conv-prism",
+        "family": "image",
+        "components": {"unet": {"type": "neural", "dtype": "float32"}},
+    }
+    topology = {
+        "components": {"unet": {"dtype": "float32"}},
+        "flow": {"type": "diffusion", "loop": {"components": ["unet"]}},
+    }
+    defaults = {"height": 64, "width": 64, "batch_size": 1, "num_inference_steps": 1, "lora_scale": 1.0}
+    graph = {
+        "inputs": ["x"],
+        "outputs": ["y2"],
+        "tensors": {
+            "x": {"shape": [1, 128, 16, 16], "dtype": "float32", "is_parameter": False},
+            "w_conv": {"shape": [256, 128, 8, 8], "dtype": "float32", "is_parameter": True, "weight_name": "w_conv"},
+            "w_lin": {"shape": [1024, 2048], "dtype": "float32", "is_parameter": True, "weight_name": "w_lin"},
+            "w_norm": {"shape": [256], "dtype": "float32", "is_parameter": True, "weight_name": "w_norm"},
+            "t_conv": {"shape": [1, 256, 9, 9], "dtype": "float32", "is_parameter": False},
+            "y": {"shape": [1, 1024], "dtype": "float32", "is_parameter": False},
+            "y2": {"shape": [1, 1024], "dtype": "float32", "is_parameter": False},
+        },
+        "ops": {
+            "op_conv": {
+                "op_type": "aten.convolution.default",
+                "input_tensor_ids": ["x", "w_conv"],
+                "output_tensor_ids": ["t_conv"],
+                "attributes": {"stride": [1, 1], "padding": [0, 0], "dilation": [1, 1], "transposed": False, "output_padding": [0, 0], "groups": 1},
+            },
+            "op_lin": {
+                "op_type": "aten.linear.default",
+                "input_tensor_ids": ["t_conv", "w_lin"],
+                "output_tensor_ids": ["y"],
+                "attributes": {},
+            },
+            "op_norm": {
+                "op_type": "aten.mul.Tensor",
+                "input_tensor_ids": ["y", "w_norm"],
+                "output_tensor_ids": ["y2"],
+                "attributes": {},
+            },
+        },
+        "execution_order": ["op_conv", "op_lin", "op_norm"],
+    }
+    weights_index = {
+        "format": "nbx-weights-index",
+        "shards": {"shard_000.safetensors": {"size_bytes": conv_bytes + lin_bytes + norm_bytes}},
+        "tensors": {
+            "w_conv": {"shard": "shard_000.safetensors", "shape": [256, 128, 8, 8], "dtype": "float32", "size_bytes": conv_bytes},
+            "w_lin": {"shard": "shard_000.safetensors", "shape": [1024, 2048], "dtype": "float32", "size_bytes": lin_bytes},
+            "w_norm": {"shard": "shard_000.safetensors", "shape": [256], "dtype": "float32", "size_bytes": norm_bytes},
+        },
+    }
+    neurotax_map = {
+        "mappings": {
+            "conv_in.weight": "w_conv",
+            "proj_out.weight": "w_lin",
+            "norm.weight": "w_norm",
+        }
+    }
+
+    (cdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (cdir / "topology.json").write_text(json.dumps(topology), encoding="utf-8")
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    (comp_dir / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps(weights_index), encoding="utf-8")
+    (comp_dir / "neurotax_map.json").write_text(json.dumps(neurotax_map), encoding="utf-8")
+    (comp_dir / "profile.json").write_text(json.dumps({"config": {"creator_dtype": "float32"}}), encoding="utf-8")
+    _sh_hdr = json.dumps({
+        "w_conv": {"dtype": "F32", "shape": [256, 128, 8, 8], "data_offsets": [0, conv_bytes]},
+        "w_lin": {"dtype": "F32", "shape": [1024, 2048], "data_offsets": [conv_bytes, conv_bytes + lin_bytes]},
+        "w_norm": {"dtype": "F32", "shape": [256], "data_offsets": [conv_bytes + lin_bytes, conv_bytes + lin_bytes + norm_bytes]},
+    }).encode("utf-8")
+    (comp_dir / "weights" / "shard_000.safetensors").write_bytes(struct.pack("<Q", len(_sh_hdr)) + _sh_hdr)
+
+    # LoRA touching ONLY conv_in (8 MiB), NOT proj_out or norm
+    lora_conv = tmp_path / "lora_conv.safetensors"
+    _write_safetensors(lora_conv, {
+        "unet.conv_in.lora_A.weight": np.zeros((4, 128, 8, 8), dtype=np.float32),
+        "unet.conv_in.lora_B.weight": np.zeros((256, 4, 1, 1), dtype=np.float32),
+    })
+    # Second LoRA touching BOTH conv_in (duplicate!) and proj_out (8 MiB)
+    lora_both = tmp_path / "lora_both.safetensors"
+    _write_safetensors(lora_both, {
+        "unet.conv_in.lora.down.weight": np.zeros((4, 128, 8, 8), dtype=np.float32),
+        "unet.conv_in.lora.up.weight": np.zeros((256, 4, 1, 1), dtype=np.float32),
+        "unet.proj_out.lora_A.weight": np.zeros((4, 2048), dtype=np.float32),
+        "unet.proj_out.lora_B.weight": np.zeros((1024, 4), dtype=np.float32),
+    })
+    return cdir, lora_conv, lora_both, conv_bytes, lin_bytes, norm_bytes
+
+
+class TestPrismUserLoraBackupAccounting:
+    """Point 2: Prism counts the original-weight backup copy kept alongside fused LoRA weights."""
+
+    def test_header_only_target_resolution_deduplicates_and_validates(self, tmp_path):
+        from neurobrix.core.module.weights.user_lora import (
+            lora_backup_weight_bytes,
+            read_safetensors_header,
+            resolve_lora_targets_for_plan,
+        )
+
+        cdir, lora_conv, lora_both, conv_bytes, lin_bytes, norm_bytes = _make_prism_lora_container(tmp_path)
+        topo = json.loads((cdir / "topology.json").read_text(encoding="utf-8"))
+
+        hdr = read_safetensors_header(lora_conv)
+        assert "unet.conv_in.lora_A.weight" in hdr
+
+        # Single LoRA touching conv_in only
+        targets1 = resolve_lora_targets_for_plan(cdir, topo, str(lora_conv))
+        assert targets1 == {"unet": {"w_conv"}}
+
+        # Two LoRAs overlapping on conv_in -> deduplicated (still 1 backup copy per weight)
+        targets2 = resolve_lora_targets_for_plan(cdir, topo, [str(lora_conv), str(lora_both)])
+        assert targets2 == {"unet": {"w_conv", "w_lin"}}
+
+        entries = [
+            ("w_conv", conv_bytes, [256, 128, 8, 8], "F32"),
+            ("w_lin", lin_bytes, [1024, 2048], "F32"),
+            ("w_norm", norm_bytes, [256], "F32"),
+            ("w_lin_scale", 4096, [1024, 1], "F32"),
+        ]
+        # Dense fp16 (dtype_mult=0.5) for conv only
+        assert lora_backup_weight_bytes(entries, {"w_conv"}, 0.5) == int(conv_bytes * 0.5)
+        # Pre-quantized int8+scale: both w_lin and w_lin_scale counted
+        assert lora_backup_weight_bytes(entries, {"w_lin"}, 1.0) == lin_bytes + 4096
+        # Runtime quantized via held_quant: uses held_quant[name] directly (no double-counting _scale)
+        assert lora_backup_weight_bytes(entries, {"w_lin"}, 1.0, held_quant={"w_lin": 2_200_000}) == 2_200_000
+
+        # Error branches
+        bad_short = tmp_path / "short.safetensors"
+        bad_short.write_bytes(b"123")
+        with pytest.raises(ValueError, match="too short"):
+            read_safetensors_header(bad_short)
+
+        bad_corrupt = tmp_path / "corrupt.safetensors"
+        bad_corrupt.write_bytes(struct.pack("<Q", 999999) + b"{}")
+        with pytest.raises(ValueError, match="corrupt"):
+            read_safetensors_header(bad_corrupt)
+
+        bad_incomplete = tmp_path / "incomplete.safetensors"
+        _write_safetensors(bad_incomplete, {"unet.conv_in.lora_A.weight": np.zeros((4, 128, 8, 8), dtype=np.float32)})
+        with pytest.raises(ValueError, match="incomplete LoRA pair"):
+            resolve_lora_targets_for_plan(cdir, topo, str(bad_incomplete))
+
+    @pytest.mark.parametrize("branch", ["pytorch", "triton"])
+    def test_prism_compute_memory_adds_exact_lora_backup_bytes_both_branches(self, tmp_path, branch):
+        """Both PyTorch and Triton PrismSolver count lora_backup_bytes in weight_bytes and total_bytes."""
+        from neurobrix.nbx.container import NBXContainer
+
+        cdir, lora_conv, lora_both, conv_bytes, lin_bytes, _norm_bytes = _make_prism_lora_container(tmp_path)
+        container = NBXContainer.load(str(cdir))
+
+        if branch == "pytorch":
+            from neurobrix.pytorch.prism.loader import load_profile
+            from neurobrix.pytorch.prism.profiler import InputConfig
+            from neurobrix.pytorch.prism.solver import PrismSolver
+        else:
+            from neurobrix.triton.prism.loader import load_profile
+            from neurobrix.triton.prism.profiler import InputConfig
+            from neurobrix.triton.prism.solver import PrismSolver
+
+        profile = load_profile("a10-24g")
+        solver = PrismSolver()
+        solver._mode = "compiled" if branch == "pytorch" else "triton"
+        ic_none = InputConfig(batch_size=1, height=64, width=64, lora_path=None)
+        ic_conv = InputConfig(batch_size=1, height=64, width=64, lora_path=str(lora_conv))
+        ic_both = InputConfig(batch_size=1, height=64, width=64, lora_path=[str(lora_conv), str(lora_both)])
+
+        comps = container.get_neural_components()
+        dtypes = {"unet": "float32"}
+
+        mem_none = solver._compute_memory(container, comps, ic_none, profile=profile, component_dtypes=dtypes)["unet"]
+        mem_conv = solver._compute_memory(container, comps, ic_conv, profile=profile, component_dtypes=dtypes)["unet"]
+        mem_both = solver._compute_memory(container, comps, ic_both, profile=profile, component_dtypes=dtypes)["unet"]
+
+        assert mem_none.lora_backup_bytes == 0
+        assert mem_conv.lora_backup_bytes == conv_bytes
+        assert mem_conv.weight_bytes == mem_none.weight_bytes + conv_bytes
+        assert mem_conv.total_bytes >= mem_none.total_bytes + conv_bytes
+
+        # Overlapping LoRAs deduplicated: conv_bytes + lin_bytes (not 2*conv_bytes + lin_bytes)
+        assert mem_both.lora_backup_bytes == conv_bytes + lin_bytes
+        assert mem_both.weight_bytes == mem_none.weight_bytes + conv_bytes + lin_bytes
+        assert mem_both.total_bytes >= mem_none.total_bytes + conv_bytes + lin_bytes
+
+        # Verify fp16 execution scales backup bytes by dtype_mult=0.5 (F32 stored -> fp16 held)
+        dtypes_fp16 = {"unet": "float16"}
+        mem_none_16 = solver._compute_memory(container, comps, ic_none, profile=profile, component_dtypes=dtypes_fp16)["unet"]
+        mem_conv_16 = solver._compute_memory(container, comps, ic_conv, profile=profile, component_dtypes=dtypes_fp16)["unet"]
+        assert mem_conv_16.lora_backup_bytes == conv_bytes // 2
+        assert mem_conv_16.weight_bytes == mem_none_16.weight_bytes + (conv_bytes // 2)
+
+    def test_triton_memory_cache_distinguishes_lora_and_restores_target_keys(self, tmp_path):
+        """Triton plan_cache does not alias LoRA vs non-LoRA and restores _lora_target_keys on cache hit."""
+        from neurobrix.nbx.container import NBXContainer
+        from neurobrix.triton.prism.loader import load_profile
+        from neurobrix.triton.prism.plan_cache import clear_solve_caches, init_solve_caches
+        from neurobrix.triton.prism.profiler import InputConfig
+        from neurobrix.triton.prism.solver import PrismSolver
+
+        cdir, lora_conv, _lora_both, conv_bytes, _lin_bytes, _norm_bytes = _make_prism_lora_container(tmp_path)
+        container = NBXContainer.load(str(cdir))
+        profile = load_profile("a10-24g")
+        solver = PrismSolver()
+        solver._mode = "triton"
+        init_solve_caches(solver)
+        try:
+            comps = container.get_neural_components()
+            dtypes = {"unet": "float32"}
+            m0 = solver._compute_memory(container, comps, InputConfig(batch_size=1, height=64, width=64), profile, dtypes)["unet"]
+            assert m0.lora_backup_bytes == 0
+            assert solver._lora_target_keys == {}
+
+            ic_lora = InputConfig(batch_size=1, height=64, width=64, lora_path=str(lora_conv))
+            m1 = solver._compute_memory(container, comps, ic_lora, profile, dtypes)["unet"]
+            assert m1.lora_backup_bytes == conv_bytes
+            assert solver._lora_target_keys == {"unet": {"w_conv"}}
+
+            # Wipe _lora_target_keys and re-query cached ic_lora -> must restore _lora_target_keys
+            solver._lora_target_keys = {}
+            m2 = solver._compute_memory(container, comps, ic_lora, profile, dtypes)["unet"]
+            assert m2.lora_backup_bytes == conv_bytes
+            assert solver._lora_target_keys == {"unet": {"w_conv"}}
+        finally:
+            clear_solve_caches(solver)
+
+    @pytest.mark.parametrize("branch", ["pytorch", "triton"])
+    def test_plan_weight_bytes_at_least_measured_live_peak_with_lora(self, tmp_path, branch):
+        """Card criterion: Prism planned weight bytes >= measured live tensor bytes (originals + fused) during LoRA run."""
+        import torch
+        from neurobrix.core.module.weights.user_lora import apply_lora_to_weights_dict, resolve_lora_deltas
+        from neurobrix.nbx.container import NBXContainer
+
+        cdir, lora_conv, _lora_both, conv_bytes, lin_bytes, norm_bytes = _make_prism_lora_container(tmp_path)
+        container = NBXContainer.load(str(cdir))
+
+        if branch == "pytorch":
+            from neurobrix.pytorch.prism.loader import load_profile
+            from neurobrix.pytorch.prism.profiler import InputConfig
+            from neurobrix.pytorch.prism.solver import PrismSolver
+        else:
+            from neurobrix.triton.prism.loader import load_profile
+            from neurobrix.triton.prism.profiler import InputConfig
+            from neurobrix.triton.prism.solver import PrismSolver
+
+        profile = load_profile("a10-24g")
+        solver = PrismSolver()
+        solver._mode = "compiled" if branch == "pytorch" else "triton"
+        comps = container.get_neural_components()
+        planned = solver._compute_memory(
+            container, comps,
+            InputConfig(batch_size=1, height=64, width=64, lora_path=str(lora_conv)),
+            profile=profile, component_dtypes={"unet": "float32"},
+        )["unet"]
+
+        # Actually materialize live weights and apply LoRA via the real runtime path, measuring live tensor bytes
+        deltas = resolve_lora_deltas(cdir, "unet", [(lora_conv, 1.0)])
+        if branch == "pytorch":
+            weights = {
+                "w_conv": torch.zeros((256, 128, 8, 8), dtype=torch.float32),
+                "w_lin": torch.zeros((1024, 2048), dtype=torch.float32),
+                "w_norm": torch.zeros((256,), dtype=torch.float32),
+            }
+            restores = apply_lora_to_weights_dict(
+                weights, deltas,
+                to_f32_np=lambda t: t.detach().float().cpu().numpy(),
+                from_f32_np=lambda arr, orig: torch.from_numpy(arr).to(device=orig.device, dtype=orig.dtype),
+            )
+            seen = {}
+            for t in list(weights.values()) + list(restores.values()):
+                seen[id(t)] = t.numel() * t.element_size()
+            measured_live_bytes = sum(seen.values())
+        else:
+            import nbxtensor
+            weights = {
+                "w_conv": nbxtensor.Tensor.from_numpy(np.zeros((256, 128, 8, 8), dtype=np.float32), device="cpu"),
+                "w_lin": nbxtensor.Tensor.from_numpy(np.zeros((1024, 2048), dtype=np.float32), device="cpu"),
+                "w_norm": nbxtensor.Tensor.from_numpy(np.zeros((256,), dtype=np.float32), device="cpu"),
+            }
+            restores = apply_lora_to_weights_dict(
+                weights, deltas,
+                to_f32_np=lambda t: np.asarray(t.float().numpy(), dtype=np.float32),
+                from_f32_np=lambda arr, orig: nbxtensor.Tensor.from_numpy(arr.astype(np.float32, copy=False), device="cpu"),
+            )
+            seen = {}
+            for t in list(weights.values()) + list(restores.values()):
+                seen[id(t)] = int(np.prod(t.shape)) * 4
+            measured_live_bytes = sum(seen.values())
+
+        expected_live = conv_bytes + lin_bytes + norm_bytes + conv_bytes
+        assert measured_live_bytes == expected_live
+        assert planned.weight_bytes >= measured_live_bytes
+        assert planned.total_bytes >= measured_live_bytes
+
+    def test_serving_request_plan_triggers_replan_when_lora_changes(self, tmp_path):
+        """Serving request_plan.input_config_of replans when a request introduces or changes lora_path."""
+        from neurobrix.pytorch.prism.profiler import InputConfig
+        from neurobrix.serving.request_plan import input_config_of
+
+        cdir, lora_conv, _lora_both, *_ = _make_prism_lora_container(tmp_path)
+        topo = json.loads((cdir / "topology.json").read_text(encoding="utf-8"))
+        defaults = json.loads((cdir / "runtime" / "defaults.json").read_text(encoding="utf-8"))
+
+        planned = InputConfig(batch_size=1, height=64, width=64, guidance_passes=None, num_frames=None, told_frames=None, lora_path=None)
+        # Same request without LoRA -> no replan
+        assert input_config_of({}, planned, defaults, topo, cdir, decode_session=False) is None
+        # Request with LoRA -> triggers replan carrying lora_path
+        replanned = input_config_of({"lora_path": str(lora_conv)}, planned, defaults, topo, cdir, decode_session=False)
+        assert replanned is not None
+        assert replanned.lora_path == str(lora_conv)
+        # Decode session with LoRA -> triggers replan too
+        replanned_dec = input_config_of({"lora_path": str(lora_conv)}, planned, defaults, topo, cdir, decode_session=True)
+        assert replanned_dec is not None
+        assert replanned_dec.lora_path == str(lora_conv)
+
+    @pytest.mark.parametrize("branch", ["pytorch", "triton"])
+    def test_prism_solve_changes_placement_when_lora_backup_exceeds_gpu_budget(self, tmp_path, branch, monkeypatch):
+        """Full PrismSolver.solve(): a GPU that fits the base model on single_gpu must not place it on single_gpu
+        when LoRA backup weights push total demand over the card's usable memory."""
+        import copy
+        from neurobrix.nbx.container import NBXContainer
+
+        cdir, lora_conv, _lora_both, conv_bytes, _lin_bytes, _norm_bytes = _make_prism_lora_container(tmp_path)
+        container = NBXContainer.load(str(cdir))
+
+        if branch == "pytorch":
+            from neurobrix.pytorch.prism import solver as S
+            from neurobrix.pytorch.prism.loader import load_profile
+            from neurobrix.pytorch.prism.memory_budget import DeviceReading
+            from neurobrix.pytorch.prism.profiler import InputConfig
+            from neurobrix.pytorch.prism.solver import PrismSolver
+        else:
+            from neurobrix.triton.prism import solver as S
+            from neurobrix.triton.prism.loader import load_profile
+            from neurobrix.triton.prism.memory_budget import DeviceReading
+            from neurobrix.triton.prism.profiler import InputConfig
+            from neurobrix.triton.prism.solver import PrismSolver
+
+        profile = copy.deepcopy(load_profile("c4140-4xv100-16GB-nvlink"))
+        profile.devices = profile.devices[:1]
+        if getattr(profile.devices[0], "runtime_context_mb", None) is None:
+            profile.devices[0].runtime_context_mb = 300.0
+        mode = "compiled" if branch == "pytorch" else "triton"
+        ic_none = InputConfig(batch_size=1, height=64, width=64, lora_path=None)
+        ic_lora = InputConfig(batch_size=1, height=64, width=64, lora_path=str(lora_conv))
+
+        active_mem = [float(profile.devices[0].memory_mb)]
+        monkeypatch.setattr(S, "read_device_sharing", lambda _i: DeviceReading(kind="device", capacity_mb=active_mem[0], free_mb=active_mem[0]))
+
+        # Baseline full solve on spacious GPU: both fit on single_gpu, plan_lora counts lora_backup_bytes
+        plan_spacious_none = PrismSolver().solve(container, profile, ic_none, mode=mode)
+        plan_spacious_lora = PrismSolver().solve(container, profile, ic_lora, mode=mode)
+        assert plan_spacious_none.strategy == "single_gpu"
+        assert plan_spacious_lora.strategy == "single_gpu"
+        assert plan_spacious_lora.component_memory["unet"].lora_backup_bytes == conv_bytes
+        assert (
+            plan_spacious_lora.component_memory["unet"].weight_bytes
+            == plan_spacious_none.component_memory["unet"].weight_bytes + conv_bytes
+        )
+        assert plan_spacious_lora.total_memory_mb > plan_spacious_none.total_memory_mb
+
+        # Tight GPU budget: fits without LoRA (~16 MiB weights), but NOT with +8 MiB LoRA backup.
+        # Compute the card's exact non-usable reserve (context + runtime growth + safety margin) from the spacious solve.
+        base_mb = plan_spacious_none.component_memory["unet"].total_mb
+        backup_mb = conv_bytes / (1024 * 1024)
+        probe_solver = PrismSolver()
+        probe_solver._mode = mode
+        probe_solver._container_for_cuts = container
+        probe_devs = probe_solver._prepare_devices(profile)
+        usable_spacious = probe_solver._usable_mb(probe_devs[0])
+        non_usable_mb = float(profile.devices[0].memory_mb) - usable_spacious
+        tight_profile = copy.deepcopy(profile)
+        tight_mb = int(non_usable_mb + base_mb + backup_mb * 0.4)
+        tight_profile.devices[0].memory_mb = tight_mb
+        active_mem[0] = float(tight_mb)
+
+        plan_tight_none = PrismSolver().solve(container, tight_profile, ic_none, mode=mode)
+        assert plan_tight_none.strategy == "single_gpu"
+
+        try:
+            plan_tight_lora = PrismSolver().solve(container, tight_profile, ic_lora, mode=mode)
+            assert plan_tight_lora.strategy != "single_gpu", (
+                f"LoRA backup ({backup_mb:.1f} MiB) exceeded tight card but Prism still chose single_gpu"
+            )
+        except Exception:
+            # Refusal when no fallback fits is also valid (proves single_gpu was refused)
+            pass

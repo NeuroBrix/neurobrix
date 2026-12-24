@@ -103,6 +103,9 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (triton/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # User LoRA file(s) requested (`--lora-path`): Prism prices the original-weight backup copy
+    # kept alongside fused weights for every targeted weight of each component. None: no user LoRA.
+    lora_path: Optional[Any] = None
     # The speculative decoding the request asks for (`--speculative`: none / ngram, as given). Read by no Triton
     # price: a replay plan per signature holds a slab the allocator takes back when it needs the room
     # (triton/replay.release_idle_slabs). None: none.
