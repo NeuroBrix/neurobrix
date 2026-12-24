@@ -6,6 +6,7 @@ Runs cleanly in both `nbx_t214` (PyTorch + PEFT + nbxtensor) and `nbx_notorch` (
 from __future__ import annotations
 
 import json
+import re
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,9 @@ from neurobrix.core.module.weights.user_lora import (
     _load_neurotax_map,
     apply_lora_to_weights_dict,
     compute_lora_delta_np,
+    extract_lora_base_names,
     extract_lora_pairs_detailed,
+    lora_backup_weight_bytes,
     resolve_lora_deltas,
     resolve_lora_target_keys,
     scale_sizes_for_lora,
@@ -66,7 +69,7 @@ def _write_safetensors(path: Path, tensors: dict[str, np.ndarray]) -> Path:
 
 def test_dead_fused_block_removed(tmp_path: Path):
     """Point 3: `fused` block is never written in container maps and has been removed from `user_lora.py`."""
-    assert LoraDelta._fields == ("target_key", "delta_f32")
+    assert LoraDelta._fields == ("target_key", "delta_f32", "dora_magnitude_f32")
 
     cdir = tmp_path / "pkg"
     (cdir / "components" / "transformer").mkdir(parents=True)
@@ -1137,3 +1140,260 @@ class TestDiffusersMetadataKohyaAndLegacyParity:
         deltas = {d.target_key: d.delta_f32 for d in resolve_lora_deltas(cdir, "unet", [(lora_path, 0.5)])}
         np.testing.assert_allclose(deltas["nbx.attn1.to_q"], compute_lora_delta_np(Aq, Bq, 4.0, 0.5), atol=1e-6)
         np.testing.assert_allclose(deltas["nbx.attn1.to_out.0"], compute_lora_delta_np(Ao, Bo, 4.0, 0.5), atol=1e-6)
+
+
+# =============================================================================
+# 7. Arbitration pass: strict unknown keys, dora_scale warning, DoRA, lora_B.bias
+# =============================================================================
+
+
+def test_unknown_lora_keys_refused_by_name_runtime_and_prism(tmp_path: Path):
+    """Every unrecognized LoRA tensor key (including .diff / .diff_b) is refused by name at runtime and Prism planning."""
+    rng = np.random.default_rng(71)
+    a = rng.standard_normal((2, 4)).astype(np.float32)
+    b = rng.standard_normal((4, 2)).astype(np.float32)
+
+    for bad_key in (
+        "blocks.0.attn.to_q.diff",
+        "blocks.0.attn.to_q.diff_b",
+        "blocks.0.attn.to_q.mystery_param",
+    ):
+        sd = {
+            "blocks.0.attn.to_q.lora_A.weight": a,
+            "blocks.0.attn.to_q.lora_B.weight": b,
+            bad_key: np.zeros((4,), dtype=np.float32),
+        }
+        with pytest.raises(ValueError, match=re.escape(bad_key)):
+            extract_lora_pairs_detailed(sd)
+
+        safe_name = bad_key.replace(".", "_")
+        lora_path = tmp_path / f"bad_{safe_name}.safetensors"
+        _write_safetensors(lora_path, sd)
+        cdir = tmp_path / f"c_{safe_name}"
+        (cdir / "components" / "unet").mkdir(parents=True)
+        (cdir / "components" / "unet" / "neurotax_map.json").write_text(
+            json.dumps({"blocks.0.attn.to_q.weight": "nbx.q.w"}), encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match=re.escape(bad_key)):
+            resolve_lora_target_keys(cdir, "unet", [lora_path])
+
+    # Orphan bias / dora magnitude / alpha keys refused in both runtime and header reader
+    for orphan_key, orphan_shape in (
+        ("orphan.layer.lora_B.bias", (4,)),
+        ("orphan.layer.lora_magnitude_vector", (4,)),
+        ("orphan.layer.alpha", ()),
+    ):
+        sd = {
+            "blocks.0.attn.to_q.lora_A.weight": a,
+            "blocks.0.attn.to_q.lora_B.weight": b,
+            orphan_key: np.ones(orphan_shape, dtype=np.float32),
+        }
+        with pytest.raises(ValueError, match="orphan"):
+            extract_lora_pairs_detailed(sd)
+        hdr = {k: {"shape": list(v.shape), "dtype": "F32", "data_offsets": [0, 0]} for k, v in sd.items()}
+        with pytest.raises(ValueError, match="orphan"):
+            extract_lora_base_names(hdr)
+
+
+def test_dora_scale_key_warns_and_is_stripped_runtime_and_prism(tmp_path: Path):
+    """Only exception to unknown-key refusal: .dora_scale emits a UserWarning and is stripped (diffusers parity)."""
+    rng = np.random.default_rng(73)
+    a = rng.standard_normal((2, 4)).astype(np.float32)
+    b = rng.standard_normal((4, 2)).astype(np.float32)
+    sd = {
+        "blocks.0.attn.to_q.lora_down.weight": a,
+        "blocks.0.attn.to_q.lora_up.weight": b,
+        "blocks.0.attn.to_q.dora_scale": np.ones((4,), dtype=np.float32),
+    }
+    with pytest.warns(UserWarning, match="dora_scale"):
+        pairs = extract_lora_pairs_detailed(sd)
+    assert len(pairs) == 1 and pairs[0].base == "blocks.0.attn.to_q"
+
+    lora_path = tmp_path / "with_dora_scale.safetensors"
+    _write_safetensors(lora_path, sd)
+    cdir = tmp_path / "c_dora_scale"
+    (cdir / "components" / "unet").mkdir(parents=True)
+    (cdir / "components" / "unet" / "neurotax_map.json").write_text(
+        json.dumps({"blocks.0.attn.to_q.weight": "nbx.q.w"}), encoding="utf-8"
+    )
+    with pytest.warns(UserWarning, match="dora_scale"):
+        assert resolve_lora_target_keys(cdir, "unet", [lora_path]) == {"nbx.q.w"}
+
+
+def test_dora_and_lora_bias_parity_against_diffusers_unet_and_both_branches(tmp_path: Path):
+    """Exact parity with diffusers save_lora_adapter + fuse_lora for DoRA (Linear+Conv2d) and lora_bias=True (Linear+Conv2d), plus warm PyTorch and Triton."""
+    torch_mod = pytest.importorskip("torch")
+    diffusers = pytest.importorskip("diffusers")
+    peft = pytest.importorskip("peft")
+
+    def make_unet():
+        torch_mod.manual_seed(0)
+        return diffusers.UNet2DConditionModel(
+            sample_size=8, in_channels=4, out_channels=4,
+            block_out_channels=(32, 64), layers_per_block=1,
+            cross_attention_dim=16, attention_head_dim=8, norm_num_groups=8,
+            down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"),
+            up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+        ).eval()
+
+    # 1. DoRA (Linear to_q + Conv2d conv1) at scale=1.0 and scale=0.5
+    dora_dir = tmp_path / "dora"
+    dora_dir.mkdir()
+    m = make_unet()
+    m.add_adapter(peft.LoraConfig(r=4, lora_alpha=8, target_modules=["conv1", "to_q"], use_dora=True))
+    for n, param in m.named_parameters():
+        if "lora_A" in n or "lora_B" in n:
+            torch_mod.nn.init.normal_(param, std=0.05)
+        elif "lora_magnitude_vector" in n:
+            param.data.mul_(1.15)
+    m.save_lora_adapter(dora_dir, weight_name="dora.safetensors")
+
+    base_sd = {k: v.detach().numpy().copy() for k, v in make_unet().state_dict().items()}
+    cdir = tmp_path / "c_dora"
+    (cdir / "components" / "unet").mkdir(parents=True)
+    (cdir / "components" / "unet" / "neurotax_map.json").write_text(
+        json.dumps({k: k for k in base_sd}), encoding="utf-8"
+    )
+    for scale in (1.0, 0.5):
+        ref_m = make_unet()
+        ref_m.load_lora_adapter(str(dora_dir), weight_name="dora.safetensors", prefix=None)
+        ref_m.fuse_lora(lora_scale=scale)
+        ref_sd = {
+            k.replace(".base_layer", ""): v.detach().numpy()
+            for k, v in ref_m.state_dict().items()
+            if "lora_" not in k and k.replace(".base_layer", "") in base_sd
+        }
+        deltas = resolve_lora_deltas(cdir, "unet", [(dora_dir / "dora.safetensors", scale)])
+        assert any(d.dora_magnitude_f32 is not None for d in deltas)
+        # PyTorch branch warm with -> without -> with
+        pt_w = {k: torch_mod.from_numpy(v.copy()) for k, v in base_sd.items()}
+        restores = apply_lora_to_weights_dict(
+            pt_w, deltas,
+            to_f32_np=lambda t: t.detach().cpu().to(torch_mod.float32).numpy(),
+            from_f32_np=lambda a, orig: torch_mod.from_numpy(np.ascontiguousarray(a)).to(dtype=orig.dtype),
+        )
+        max_err = max(float(np.max(np.abs(pt_w[k].numpy() - ref_sd[k]))) for k in ref_sd)
+        assert max_err < 1e-6, f"DoRA PyTorch max_err={max_err} at scale={scale}"
+        pt_w.update(restores)
+        assert max(float(np.max(np.abs(pt_w[k].numpy() - base_sd[k]))) for k in base_sd) == 0.0
+
+    # Triton (nbxtensor) branch warm DoRA with -> without -> with
+    if _HAS_NBXTENSOR:
+        deltas_1 = resolve_lora_deltas(cdir, "unet", [(dora_dir / "dora.safetensors", 1.0)])
+        ref_m1 = make_unet()
+        ref_m1.load_lora_adapter(str(dora_dir), weight_name="dora.safetensors", prefix=None)
+        ref_m1.fuse_lora(lora_scale=1.0)
+        ref_sd1 = {
+            k.replace(".base_layer", ""): v.detach().numpy()
+            for k, v in ref_m1.state_dict().items()
+            if "lora_" not in k and k.replace(".base_layer", "") in base_sd
+        }
+        tr_w = {k: nbxtensor.Tensor.from_numpy(v.copy(), device="cpu") for k, v in base_sd.items()}
+        restores_tr = apply_lora_to_weights_dict(
+            tr_w, deltas_1,
+            to_f32_np=lambda t: np.asarray(t.numpy(), dtype=np.float32),
+            from_f32_np=lambda a, orig: nbxtensor.Tensor.from_numpy(np.ascontiguousarray(a), device="cpu"),
+        )
+        max_err_tr = max(float(np.max(np.abs(np.asarray(tr_w[k].numpy()) - ref_sd1[k]))) for k in ref_sd1)
+        assert max_err_tr < 1e-6, f"DoRA Triton max_err={max_err_tr}"
+        tr_w.update(restores_tr)
+        assert max(float(np.max(np.abs(np.asarray(tr_w[k].numpy()) - base_sd[k]))) for k in base_sd) == 0.0
+
+    # 2. lora_bias=True on Conv2d (conv1) + Linear with bias (to_out.0) at scale=1.0 and scale=0.5
+    bias_dir = tmp_path / "bias"
+    bias_dir.mkdir()
+    mb = make_unet()
+    mb.add_adapter(peft.LoraConfig(r=4, lora_alpha=8, target_modules=["conv1", "to_out.0"], lora_bias=True))
+    for n, param in mb.named_parameters():
+        if "lora_A" in n or "lora_B" in n:
+            torch_mod.nn.init.normal_(param, std=0.05)
+    mb.save_lora_adapter(bias_dir, weight_name="bias.safetensors")
+
+    for scale in (1.0, 0.5):
+        ref_mb = make_unet()
+        ref_mb.load_lora_adapter(str(bias_dir), weight_name="bias.safetensors", prefix=None)
+        ref_mb.fuse_lora(lora_scale=scale)
+        ref_sdb = {
+            k.replace(".base_layer", ""): v.detach().numpy()
+            for k, v in ref_mb.state_dict().items()
+            if "lora_" not in k and k.replace(".base_layer", "") in base_sd
+        }
+        deltas_b = resolve_lora_deltas(cdir, "unet", [(bias_dir / "bias.safetensors", scale)])
+        bias_targets = {d.target_key for d in deltas_b if d.target_key.endswith(".bias")}
+        assert bias_targets, "expected bias deltas for conv1 and to_out.0"
+        pt_wb = {k: torch_mod.from_numpy(v.copy()) for k, v in base_sd.items()}
+        restores_b = apply_lora_to_weights_dict(
+            pt_wb, deltas_b,
+            to_f32_np=lambda t: t.detach().cpu().to(torch_mod.float32).numpy(),
+            from_f32_np=lambda a, orig: torch_mod.from_numpy(np.ascontiguousarray(a)).to(dtype=orig.dtype),
+        )
+        max_err_b = max(float(np.max(np.abs(pt_wb[k].numpy() - ref_sdb[k]))) for k in ref_sdb)
+        assert max_err_b < 1e-6, f"lora_bias PyTorch max_err={max_err_b} at scale={scale}"
+        pt_wb.update(restores_b)
+        assert max(float(np.max(np.abs(pt_wb[k].numpy() - base_sd[k]))) for k in base_sd) == 0.0
+
+    # 3. Prism accounts for the kept backup copy of bias tensors in addition to weight tensors
+    target_keys = resolve_lora_target_keys(cdir, "unet", [bias_dir / "bias.safetensors"])
+    bias_keys = {k for k in target_keys if k.endswith(".bias")}
+    weight_keys = {k for k in target_keys if k.endswith(".weight")}
+    assert bias_keys and weight_keys
+    entries = [(k, int(v.nbytes), list(v.shape), str(v.dtype)) for k, v in base_sd.items()]
+    with_bias_bytes = lora_backup_weight_bytes(entries, target_keys, dtype_mult=1.0)
+    weight_only_bytes = lora_backup_weight_bytes(entries, weight_keys, dtype_mult=1.0)
+    expected_bias_bytes = sum(int(base_sd[k].nbytes) for k in bias_keys)
+    assert with_bias_bytes == weight_only_bytes + expected_bias_bytes
+    scaled = scale_sizes_for_lora(
+        {"unet": {k: int(v.nbytes) for k, v in base_sd.items()}},
+        {"unet": 1.0},
+        {"unet": target_keys},
+    )
+    for bk in bias_keys:
+        assert scaled["unet"][bk] == 2 * int(base_sd[bk].nbytes)
+
+
+def test_dora_conv1d_conv3d_and_bias_missing_refusal(tmp_path: Path):
+    """DoRA works on Conv1d and Conv3d (1, out, 1, ...) and lora_B.bias on a biasless layer is refused by name."""
+    rng = np.random.default_rng(79)
+    for name, w_shape, mag_shape in (
+        ("conv1d", (8, 4, 3), (1, 8, 1)),
+        ("conv3d", (6, 4, 3, 3, 3), (1, 6, 1, 1, 1)),
+    ):
+        w = rng.standard_normal(w_shape).astype(np.float32)
+        a = rng.standard_normal((2,) + w_shape[1:]).astype(np.float32) * 0.1
+        b = rng.standard_normal((w_shape[0], 2) + (1,) * (len(w_shape) - 2)).astype(np.float32) * 0.1
+        mag = np.abs(rng.standard_normal(mag_shape).astype(np.float32)) + 0.5
+        lora_path = tmp_path / f"{name}_dora.safetensors"
+        _write_safetensors(lora_path, {
+            f"{name}.lora_A.weight": a,
+            f"{name}.lora_B.weight": b,
+            f"{name}.lora_magnitude_vector": mag,
+        })
+        cdir = tmp_path / f"c_{name}"
+        (cdir / "components" / "net").mkdir(parents=True)
+        (cdir / "components" / "net" / "neurotax_map.json").write_text(
+            json.dumps({f"{name}.weight": f"nbx.{name}.w"}), encoding="utf-8"
+        )
+        deltas = resolve_lora_deltas(cdir, "net", [(lora_path, 1.0)])
+        weights = {f"nbx.{name}.w": w.copy()}
+        apply_lora_to_weights_dict(weights, deltas, to_f32_np=lambda x: x, from_f32_np=lambda x, _: x)
+        eff = w + compute_lora_delta_np(a, b, 2.0, 1.0)
+        wnorm = np.linalg.norm(eff.reshape(w_shape[0], -1), axis=1).astype(np.float32)
+        expected = (mag.reshape(w_shape[0]) / wnorm).reshape((w_shape[0],) + (1,) * (eff.ndim - 1)) * eff
+        np.testing.assert_allclose(weights[f"nbx.{name}.w"], expected, atol=1e-6)
+
+    # Bias LoRA targeting a layer with no bias in neurotax_map.json is refused explicitly
+    lora_nobias = tmp_path / "nobias.safetensors"
+    _write_safetensors(lora_nobias, {
+        "proj.lora_A.weight": rng.standard_normal((2, 4)).astype(np.float32),
+        "proj.lora_B.weight": rng.standard_normal((4, 2)).astype(np.float32),
+        "proj.lora_B.bias": rng.standard_normal((4,)).astype(np.float32),
+    })
+    cdir_nb = tmp_path / "c_nobias"
+    (cdir_nb / "components" / "net").mkdir(parents=True)
+    (cdir_nb / "components" / "net" / "neurotax_map.json").write_text(
+        json.dumps({"proj.weight": "nbx.proj.w"}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="proj"):
+        resolve_lora_deltas(cdir_nb, "net", [(lora_nobias, 1.0)])
+    with pytest.raises(ValueError, match="proj"):
+        resolve_lora_target_keys(cdir_nb, "net", [lora_nobias])

@@ -8,9 +8,11 @@ legacy diffusers (`.processor.` / `to_*_lora`), and Kohya underscore formats, wi
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import struct
+import warnings
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
@@ -40,6 +42,15 @@ _B_SUFFIXES = (
     ".lora_B.default.weight", ".lora_B.weight", ".lora.up.weight", ".lora_up.weight",
     ".lora_linear_layer.up.weight", "_lora.up.weight",
 )
+_B_BIAS_SUFFIXES = (
+    ".lora_B.default.bias", ".lora_B.bias", ".lora.up.bias", ".lora_up.bias",
+    ".lora_linear_layer.up.bias", "_lora.up.bias",
+)
+_DORA_MAG_SUFFIXES = (
+    ".lora_magnitude_vector.default.weight", ".lora_magnitude_vector.weight", ".lora_magnitude_vector",
+)
+_DORA_SCALE_SUFFIXES = (".dora_scale",)
+_logger = logging.getLogger(__name__)
 _ST_DTYPES = {
     "F32": np.float32, "F16": np.float16, "F64": np.float64,
     "I8": np.int8, "I16": np.int16, "I32": np.int32, "I64": np.int64, "U8": np.uint8,
@@ -49,6 +60,7 @@ _ST_DTYPES = {
 class LoraDelta(NamedTuple):
     target_key: str
     delta_f32: np.ndarray
+    dora_magnitude_f32: Optional[np.ndarray] = None
 
 
 class LoraPair(NamedTuple):
@@ -57,6 +69,8 @@ class LoraPair(NamedTuple):
     b_arr: np.ndarray
     alpha: float
     use_rslora: bool = False
+    b_bias: Optional[np.ndarray] = None
+    dora_magnitude: Optional[np.ndarray] = None
 
 
 def read_safetensors_header(path: Path) -> Dict[str, Any]:
@@ -141,7 +155,7 @@ def _strip_lora_prefix(name: str) -> str:
 
 
 def _parse_lora_tensor_key(key: str) -> Optional[Tuple[str, str]]:
-    """Classify a LoRA safetensors key into `('A'|'B'|'alpha', base)`, normalizing legacy `.processor.`."""
+    """Classify a LoRA safetensors key into kind + base, normalizing legacy `.processor.`."""
     norm = key.replace(".processor.", ".")
     for suf in _A_SUFFIXES:
         if norm.endswith(suf):
@@ -149,9 +163,70 @@ def _parse_lora_tensor_key(key: str) -> Optional[Tuple[str, str]]:
     for suf in _B_SUFFIXES:
         if norm.endswith(suf):
             return "B", norm[:-len(suf)]
+    for suf in _B_BIAS_SUFFIXES:
+        if norm.endswith(suf):
+            return "B_bias", norm[:-len(suf)]
+    for suf in _DORA_MAG_SUFFIXES:
+        if norm.endswith(suf):
+            return "dora_mag", norm[:-len(suf)]
+    for suf in _DORA_SCALE_SUFFIXES:
+        if norm.endswith(suf):
+            return "dora_scale", norm[:-len(suf)]
     if norm.endswith(".alpha"):
         return "alpha", norm[:-len(".alpha")]
     return None
+
+
+def _warn_ignored_dora_scale(key: str) -> None:
+    """Emit a warning when stripping a `dora_scale` key (matching diffusers loaders)."""
+    msg = f"Ignoring unsupported LoRA key {key!r} (dora_scale is stripped, matching diffusers loaders)."
+    warnings.warn(msg, UserWarning, stacklevel=3)
+    _logger.warning(msg)
+
+
+def _validate_dora_mag_shape(shape: Tuple[int, ...], out_channels: int, base: str) -> None:
+    """Validate DoRA magnitude vector shape `(out,)` or `(1, out, 1, ...)` against `out_channels`."""
+    valid = (
+        shape == (out_channels,)
+        or (len(shape) >= 2 and shape[0] == 1 and shape[1] == out_channels and all(d == 1 for d in shape[2:]))
+    )
+    if not valid:
+        raise ValueError(
+            f"ZERO FALLBACK: incompatible DoRA magnitude shape {shape} for {base!r} "
+            f"(expected ({out_channels},) or (1, {out_channels}, 1, ...))."
+        )
+
+
+def _check_orphan_lora_keys(
+    base_set: Set[str],
+    b_biases: Mapping[str, Any],
+    dora_mags: Mapping[str, Any],
+    alpha_bases: Set[str],
+) -> None:
+    """Refuse bias, DoRA magnitude, or alpha keys whose layer has no matching A/B LoRA pair."""
+    for orphan in sorted(set(b_biases) - base_set):
+        raise ValueError(f"ZERO FALLBACK: orphan LoRA bias for {orphan!r} (missing A/down and B/up pair).")
+    for orphan in sorted(set(dora_mags) - base_set):
+        raise ValueError(f"ZERO FALLBACK: orphan DoRA magnitude vector for {orphan!r} (missing A/down and B/up pair).")
+    for orphan in sorted(alpha_bases - base_set):
+        raise ValueError(f"ZERO FALLBACK: orphan LoRA alpha for {orphan!r} (missing A/down and B/up pair).")
+
+
+def _validate_lora_ab_shapes(base: str, a_shape: Tuple[int, ...], b_shape: Tuple[int, ...]) -> Tuple[int, int]:
+    """Validate Linear or Conv1d/2d/3d LoRA `(A, B)` shapes and return `(rank, out_channels)`."""
+    valid_ndim = (
+        len(a_shape) in (2, 3, 4, 5)
+        and (
+            (len(b_shape) == len(a_shape) and all(k == 1 for k in b_shape[2:]))
+            or (len(a_shape) in (3, 4, 5) and len(b_shape) == 2)
+        )
+    )
+    if not valid_ndim or b_shape[1] != a_shape[0]:
+        raise ValueError(f"ZERO FALLBACK: incompatible LoRA shapes for {base!r}: B={b_shape}, A={a_shape}.")
+    rank = int(a_shape[0])
+    if rank <= 0:
+        raise ValueError(f"ZERO FALLBACK: invalid LoRA rank {rank} for {base!r}.")
+    return rank, int(b_shape[0])
 
 
 def _match_pattern_key(pattern_keys: Sequence[str], key_to_match: str) -> str:
@@ -218,19 +293,19 @@ def _resolve_pair_alpha_and_rslora(
     return float(rank), use_rslora
 
 
-def extract_lora_pairs_detailed(
+def _collect_lora_tensor_buckets(
     tensors: Mapping[str, np.ndarray],
-    *,
-    adapter_metadata: Optional[Mapping[str, Any]] = None,
-) -> List[LoraPair]:
-    """Pair `(lora_A/down, lora_B/up)` tensors with resolved `alpha` and `use_rslora` (peft/diffusers parity)."""
+) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray], Dict[str, float], Dict[str, np.ndarray], Dict[str, np.ndarray]]:
+    """Group LoRA safetensors arrays by kind (`A`, `B`, `alpha`, `B_bias`, `dora_mag`), refusing unknown keys."""
     downs: Dict[str, np.ndarray] = {}
     ups: Dict[str, np.ndarray] = {}
     alphas: Dict[str, float] = {}
+    b_biases: Dict[str, np.ndarray] = {}
+    dora_mags: Dict[str, np.ndarray] = {}
     for key, arr in tensors.items():
         parsed = _parse_lora_tensor_key(key)
         if parsed is None:
-            continue
+            raise ValueError(f"ZERO FALLBACK: unsupported/unknown LoRA tensor key {key!r}.")
         kind, base = parsed
         if kind == "A":
             downs[base] = arr
@@ -238,27 +313,41 @@ def extract_lora_pairs_detailed(
             ups[base] = arr
         elif kind == "alpha":
             alphas[base] = float(np.asarray(arr).reshape(-1)[0])
+        elif kind == "B_bias":
+            b_biases[base] = arr
+        elif kind == "dora_mag":
+            dora_mags[base] = arr
+        elif kind == "dora_scale":
+            _warn_ignored_dora_scale(key)
+    return downs, ups, alphas, b_biases, dora_mags
+
+
+def extract_lora_pairs_detailed(
+    tensors: Mapping[str, np.ndarray],
+    *,
+    adapter_metadata: Optional[Mapping[str, Any]] = None,
+) -> List[LoraPair]:
+    """Pair LoRA tensors with alpha, rslora, optional `lora_B.bias`, and DoRA magnitude (refusing unknown keys)."""
+    downs, ups, alphas, b_biases, dora_mags = _collect_lora_tensor_buckets(tensors)
     bases = sorted(set(downs) | set(ups))
+    _check_orphan_lora_keys(set(bases), b_biases, dora_mags, set(alphas))
     pairs: List[LoraPair] = []
     for base in bases:
         if base not in downs or base not in ups:
             raise ValueError(f"ZERO FALLBACK: incomplete LoRA pair for {base!r} (missing A/down or B/up).")
         a_arr = np.asarray(downs[base], dtype=np.float32)
         b_arr = np.asarray(ups[base], dtype=np.float32)
-        valid_ndim = (
-            a_arr.ndim in (2, 3, 4, 5)
-            and (
-                (b_arr.ndim == a_arr.ndim and all(k == 1 for k in b_arr.shape[2:]))
-                or (a_arr.ndim in (3, 4, 5) and b_arr.ndim == 2)
+        rank, out_ch = _validate_lora_ab_shapes(base, tuple(a_arr.shape), tuple(b_arr.shape))
+        b_bias_arr = np.asarray(b_biases[base], dtype=np.float32) if base in b_biases else None
+        if b_bias_arr is not None and b_bias_arr.shape != (out_ch,):
+            raise ValueError(
+                f"ZERO FALLBACK: incompatible LoRA bias shape {b_bias_arr.shape} for {base!r} (expected ({out_ch},))."
             )
-        )
-        if not valid_ndim or b_arr.shape[1] != a_arr.shape[0]:
-            raise ValueError(f"ZERO FALLBACK: incompatible LoRA shapes for {base!r}: B={b_arr.shape}, A={a_arr.shape}.")
-        rank = int(a_arr.shape[0])
-        if rank <= 0:
-            raise ValueError(f"ZERO FALLBACK: invalid LoRA rank {rank} for {base!r}.")
+        dora_mag_arr = np.asarray(dora_mags[base], dtype=np.float32) if base in dora_mags else None
+        if dora_mag_arr is not None:
+            _validate_dora_mag_shape(tuple(dora_mag_arr.shape), out_ch, base)
         alpha, use_rslora = _resolve_pair_alpha_and_rslora(base, rank, alphas, adapter_metadata)
-        pairs.append(LoraPair(base=base, a_arr=a_arr, b_arr=b_arr, alpha=alpha, use_rslora=use_rslora))
+        pairs.append(LoraPair(base, a_arr, b_arr, alpha, use_rslora, b_bias_arr, dora_mag_arr))
     if not pairs:
         raise ValueError("ZERO FALLBACK: no LoRA weight pairs found in safetensors file.")
     return pairs
@@ -277,11 +366,22 @@ def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:
     return {orig: dst for orig, dst in mappings.items() if isinstance(dst, str)}
 
 
-def _build_underscore_index(forward: Mapping[str, str]) -> Dict[str, Optional[str]]:
-    """Build `{dot_to_underscore_stem: neurotax_key}` for universal Kohya key resolution; None marks collision."""
+def _build_underscore_index(
+    forward: Mapping[str, str],
+    *,
+    param_suffix: str = ".weight",
+) -> Dict[str, Optional[str]]:
+    """Build `{dot_to_underscore_stem: neurotax_key}` for Kohya resolution; None marks collision."""
     idx: Dict[str, Optional[str]] = {}
     for orig, dst in forward.items():
-        stem = orig[:-7] if orig.endswith(".weight") else orig
+        if param_suffix == ".weight":
+            if orig.endswith(".bias"):
+                continue
+            stem = orig[:-7] if orig.endswith(".weight") else orig
+        else:
+            if not orig.endswith(param_suffix):
+                continue
+            stem = orig[:-len(param_suffix)]
         u = stem.replace(".", "_")
         if u in idx and idx[u] != dst:
             idx[u] = None
@@ -296,15 +396,19 @@ def _resolve_base_to_neurotax(
     underscore_index: Mapping[str, Optional[str]],
     path: Path,
     component: str,
+    *,
+    param_suffix: str = ".weight",
 ) -> str:
-    """Map a parsed LoRA base name (PEFT, diffusers, legacy diffusers, or Kohya) to a NeuroTax weight key."""
+    """Map a parsed LoRA base name (PEFT, diffusers, legacy diffusers, or Kohya) to a NeuroTax key."""
     stripped = _strip_lora_prefix(base)
-    candidates: List[str] = [f"{base}.weight", f"{stripped}.weight", base, stripped]
+    candidates: List[str] = [f"{base}{param_suffix}", f"{stripped}{param_suffix}"]
+    if param_suffix == ".weight":
+        candidates.extend((base, stripped))
     if stripped.endswith(".to_out") or stripped == "to_out":
-        candidates.extend((f"{stripped}.0.weight", f"{base}.0.weight"))
+        candidates.extend((f"{stripped}.0{param_suffix}", f"{base}.0{param_suffix}"))
     for src_suf, dst_suf in _LEGACY_PROJ_ALIASES:
         if stripped.endswith(src_suf):
-            candidates.append(f"{stripped[:-len(src_suf)]}{dst_suf}.weight")
+            candidates.append(f"{stripped[:-len(src_suf)]}{dst_suf}{param_suffix}")
     for cand in candidates:
         if cand in forward:
             return forward[cand]
@@ -397,41 +501,50 @@ def parse_lora_request(
     return {comp: [(p, scale) for p in paths] for comp, paths in by_comp.items()}
 
 
-def extract_lora_base_names(header: Mapping[str, Any]) -> List[str]:
-    """Extract and validate LoRA pair base names from a safetensors header without reading tensor data."""
+def extract_lora_base_names(header: Mapping[str, Any]) -> Tuple[List[str], List[str]]:
+    """Extract and validate `(weight_bases, bias_bases)` from a safetensors header (refusing unknown keys)."""
     downs: Dict[str, Tuple[int, ...]] = {}
     ups: Dict[str, Tuple[int, ...]] = {}
+    b_biases: Dict[str, Tuple[int, ...]] = {}
+    dora_mags: Dict[str, Tuple[int, ...]] = {}
+    alpha_bases: Set[str] = set()
     for key, meta in header.items():
-        if key == "__metadata__" or not isinstance(meta, Mapping):
+        if key == "__metadata__":
             continue
+        if not isinstance(meta, Mapping):
+            raise ValueError(f"ZERO FALLBACK: invalid safetensors header entry for {key!r}.")
         parsed = _parse_lora_tensor_key(key)
         if parsed is None:
-            continue
+            raise ValueError(f"ZERO FALLBACK: unsupported/unknown LoRA tensor key {key!r}.")
         kind, base = parsed
         shape = tuple(int(d) for d in (meta.get("shape") or ()))
         if kind == "A":
             downs[base] = shape
         elif kind == "B":
             ups[base] = shape
+        elif kind == "B_bias":
+            b_biases[base] = shape
+        elif kind == "dora_mag":
+            dora_mags[base] = shape
+        elif kind == "alpha":
+            alpha_bases.add(base)
+        elif kind == "dora_scale":
+            _warn_ignored_dora_scale(key)
     bases = sorted(set(downs) | set(ups))
+    _check_orphan_lora_keys(set(bases), b_biases, dora_mags, alpha_bases)
     for base in bases:
         if base not in downs or base not in ups:
             raise ValueError(f"ZERO FALLBACK: incomplete LoRA pair for {base!r} (missing A/down or B/up).")
-        a_shape, b_shape = downs[base], ups[base]
-        valid_ndim = (
-            len(a_shape) in (2, 3, 4, 5)
-            and (
-                (len(b_shape) == len(a_shape) and all(k == 1 for k in b_shape[2:]))
-                or (len(a_shape) in (3, 4, 5) and len(b_shape) == 2)
+        _, out_ch = _validate_lora_ab_shapes(base, downs[base], ups[base])
+        if base in b_biases and b_biases[base] != (out_ch,):
+            raise ValueError(
+                f"ZERO FALLBACK: incompatible LoRA bias shape {b_biases[base]} for {base!r} (expected ({out_ch},))."
             )
-        )
-        if not valid_ndim or b_shape[1] != a_shape[0]:
-            raise ValueError(f"ZERO FALLBACK: incompatible LoRA shapes for {base!r}: B={b_shape}, A={a_shape}.")
-        if a_shape[0] <= 0:
-            raise ValueError(f"ZERO FALLBACK: invalid LoRA rank {a_shape[0]} for {base!r}.")
+        if base in dora_mags:
+            _validate_dora_mag_shape(dora_mags[base], out_ch, base)
     if not bases:
         raise ValueError("ZERO FALLBACK: no LoRA weight pairs found in safetensors file.")
-    return bases
+    return bases, sorted(b_biases)
 
 
 def resolve_lora_target_keys(
@@ -439,14 +552,18 @@ def resolve_lora_target_keys(
     component: str,
     lora_paths: Sequence[Path],
 ) -> Set[str]:
-    """Resolve the deduplicated set of NeuroTax weight keys touched by `lora_paths` (header-only I/O)."""
+    """Resolve deduplicated NeuroTax weight and bias keys touched by `lora_paths` (header-only I/O)."""
     forward = _load_neurotax_map(cache_path, component)
-    underscore_index = _build_underscore_index(forward)
+    underscore_w = _build_underscore_index(forward, param_suffix=".weight")
+    underscore_b = _build_underscore_index(forward, param_suffix=".bias")
     keys: Set[str] = set()
     for path in lora_paths:
         header = read_safetensors_header(path)
-        for base in extract_lora_base_names(header):
-            keys.add(_resolve_base_to_neurotax(base, forward, underscore_index, path, component))
+        weight_bases, bias_bases = extract_lora_base_names(header)
+        for base in weight_bases:
+            keys.add(_resolve_base_to_neurotax(base, forward, underscore_w, path, component, param_suffix=".weight"))
+        for base in bias_bases:
+            keys.add(_resolve_base_to_neurotax(base, forward, underscore_b, path, component, param_suffix=".bias"))
     return keys
 
 
@@ -534,6 +651,11 @@ def scale_sizes_for_lora(
     return out
 
 
+def _lora_effective_scale(alpha: float, rank: int, lora_scale: float, *, use_rslora: bool = False) -> np.float32:
+    denom = math.sqrt(float(rank)) if use_rslora else float(rank)
+    return np.float32((float(alpha) / denom) * float(lora_scale))
+
+
 def compute_lora_delta_np(
     a_arr: np.ndarray,
     b_arr: np.ndarray,
@@ -543,9 +665,7 @@ def compute_lora_delta_np(
     use_rslora: bool = False,
 ) -> np.ndarray:
     """Compute exact `float32` LoRA weight delta matching peft/diffusers for Linear (2D) and Conv1d/2d/3d (3D/4D/5D)."""
-    rank = float(a_arr.shape[0])
-    denom = math.sqrt(rank) if use_rslora else rank
-    scale = np.float32((float(alpha) / denom) * float(lora_scale))
+    scale = _lora_effective_scale(alpha, int(a_arr.shape[0]), lora_scale, use_rslora=use_rslora)
     b_2d = b_arr.reshape(b_arr.shape[0], b_arr.shape[1])
     a_2d = a_arr.reshape(a_arr.shape[0], -1)
     out_shape = (b_arr.shape[0],) + a_arr.shape[1:]
@@ -557,9 +677,10 @@ def resolve_lora_deltas(
     component: str,
     lora_files: Sequence[Tuple[Path, float]],
 ) -> List[LoraDelta]:
-    """Load LoRA files for `component` and compute exact `float32` deltas for Linear and Conv1d/2d/3d weights."""
+    """Load LoRA files for `component` and compute exact `float32` deltas (Linear, Conv1d/2d/3d, DoRA, bias)."""
     forward = _load_neurotax_map(cache_path, component)
-    underscore_index = _build_underscore_index(forward)
+    underscore_w = _build_underscore_index(forward, param_suffix=".weight")
+    underscore_b = _build_underscore_index(forward, param_suffix=".bias")
     deltas: List[LoraDelta] = []
     for path, lora_scale in lora_files:
         tensors, raw_meta = load_safetensors_with_metadata_np(path)
@@ -569,16 +690,36 @@ def resolve_lora_deltas(
             delta = compute_lora_delta_np(
                 pair.a_arr, pair.b_arr, pair.alpha, lora_scale, use_rslora=pair.use_rslora
             )
-            dst = _resolve_base_to_neurotax(pair.base, forward, underscore_index, path, component)
-            deltas.append(LoraDelta(dst, delta))
+            dst = _resolve_base_to_neurotax(pair.base, forward, underscore_w, path, component, param_suffix=".weight")
+            deltas.append(LoraDelta(dst, delta, pair.dora_magnitude))
+            if pair.b_bias is not None:
+                scale = _lora_effective_scale(pair.alpha, int(pair.a_arr.shape[0]), lora_scale, use_rslora=pair.use_rslora)
+                bias_delta = (pair.b_bias * scale).astype(np.float32, copy=False)
+                dst_bias = _resolve_base_to_neurotax(
+                    pair.base, forward, underscore_b, path, component, param_suffix=".bias"
+                )
+                deltas.append(LoraDelta(dst_bias, bias_delta))
     return deltas
+
+
+def _apply_dora_magnitude_np(eff: np.ndarray, magnitude_f32: np.ndarray, target_key: str) -> np.ndarray:
+    """Rescale `(W + delta)` by `magnitude / ||W + delta||_2` along output channels (peft DoRA merge parity)."""
+    out_ch = eff.shape[0]
+    if magnitude_f32.size != out_ch:
+        raise ValueError(
+            f"ZERO FALLBACK: DoRA magnitude size {magnitude_f32.size} does not match "
+            f"weight out_channels {out_ch} for {target_key!r}."
+        )
+    wnorm = np.linalg.norm(eff.reshape(out_ch, -1), axis=1).astype(np.float32)
+    dora_factor = (magnitude_f32.reshape(out_ch) / wnorm).reshape((out_ch,) + (1,) * (eff.ndim - 1))
+    return (dora_factor * eff).astype(np.float32, copy=False)
 
 
 def apply_deltas_np(
     base_weight_f32: np.ndarray,
     deltas: Sequence[LoraDelta],
 ) -> np.ndarray:
-    """Apply one or more `LoraDelta`s onto a `float32` copy of `base_weight_f32`."""
+    """Apply one or more `LoraDelta`s (including optional DoRA magnitude rescaling) onto a `float32` copy."""
     eff = np.array(base_weight_f32, dtype=np.float32, copy=True)
     for d in deltas:
         if tuple(d.delta_f32.shape) != tuple(eff.shape):
@@ -586,6 +727,8 @@ def apply_deltas_np(
                 f"ZERO FALLBACK: LoRA delta shape {tuple(d.delta_f32.shape)} does not match weight shape {tuple(eff.shape)}."
             )
         eff = eff + d.delta_f32
+        if d.dora_magnitude_f32 is not None:
+            eff = _apply_dora_magnitude_np(eff, d.dora_magnitude_f32, d.target_key)
     return eff
 
 
