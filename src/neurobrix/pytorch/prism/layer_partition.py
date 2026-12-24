@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime.liveness import ViewStorage
+from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
 from neurobrix.pytorch import dtype_rules as _dtypes
@@ -421,7 +422,8 @@ class LayerPartitioner:
         # produced - and drove the curve negative, reporting a peak of 0 on a
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
-        storage = ViewStorage()
+        beside: Dict[str, int] = {}
+        storage = ViewStorage(TorchRules())
         for i, op_uid in enumerate(self.order):
             op = self.ops.get(op_uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
@@ -431,8 +433,11 @@ class LayerPartitioner:
                 if t is not None and not t.get("is_parameter") and tid not in alive:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
-                    storage.made(op_uid, op, tid, alive, self._shape)
-            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + storage.copied_by_torch(op) + self._op_extra.get(op_uid, 0))
+                    storage.laid(op_uid, op, tid, self._shape)
+                    storage.made(op_uid, op, tid, alive)
+            beside[op_uid] = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
+                op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]))
+            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + beside[op_uid])
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
             for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
@@ -444,6 +449,14 @@ class LayerPartitioner:
         # search (`partition`) cuts again many times over the same curve
         self._curve_memo = list(curve)
         self._op_peak_memo = list(during)
+        self._beside_memo = beside
+
+    def _held_beside(self, op_uid: str) -> int:
+        """What an op holds while it runs beside its inputs and its outputs: what the solver priced (`op_extra`), its
+        operands' casts, and the copies its kernel makes of the ones that do not lie row-major."""
+        if getattr(self, "_beside_memo", None) is None:
+            self._walk_liveness()
+        return self._beside_memo.get(op_uid, 0)
 
     def _op_weight_names(self, op_uid: str) -> Set[str]:
         names: Set[str] = set()
@@ -687,7 +700,7 @@ class LayerPartitioner:
                 op_in = in_bytes + sum(size[t] for t in new_in)
                 outs = [t for t in op.get("output_tensor_ids") or [] if t in size and t not in active]
                 in_op = act_bytes + sum(size[t] for t in outs)
-                extra = self._op_extra.get(self.order[i], 0)      # what the op holds beside them while it runs
+                extra = self._held_beside(self.order[i])      # what the op holds beside them while it runs
                 need = op_w + op_in + max(run_peak, in_op + extra)
                 if need > budget_bytes:
                     if i == s:
@@ -906,7 +919,7 @@ class LayerPartitioner:
                 op = self.ops.get(uid) or {}
                 reads = {root.get(t, t) for t in op.get("input_tensor_ids") or [] if root.get(t, t) in size}
                 outs = {t for t in op.get("output_tensor_ids") or [] if t in size}
-                out.append(sum(size[t] for t in reads | outs) + self._op_extra.get(uid, 0))
+                out.append(sum(size[t] for t in reads | outs) + self._held_beside(uid))
             self._parked_curve_memo = out
         return list(self._parked_curve_memo)
 
