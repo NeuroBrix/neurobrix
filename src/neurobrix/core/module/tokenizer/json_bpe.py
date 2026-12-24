@@ -511,70 +511,70 @@ class _PreTokenizer:
                 start = idx + len(literal)
 
     def _split_one(self, text: str, rx, literal, behavior: str, invert: bool) -> List[str]:
+        r"""Exact mirror of tokenizers 0.22.2 NormalizedString::split (normalizer.rs).
+
+        Each match span and each non-match gap is kept as its own tagged segment `(seg, is_match)`.
+        `invert=True` flips `is_match` on each segment WITHOUT merging adjacent matches, so e.g.
+        `[\p{N}]` or `\p{N}{1,3}` with `behavior="Removed", invert=True` emits `'1024'` as
+        `['1','0','2','4']` / `['102','4']` rather than coalescing them into `'1024'`.
+        """
         if text == "":
             return []
         spans = list(self._matches(text, rx, literal))
-        if invert:
-            # matched regions become the "gaps" and vice versa
-            spans = self._complement(spans, len(text))
         if not spans:
-            return [text]
+            return [] if (invert and behavior == "Removed") else [text]
 
-        out: List[str] = []
-        cursor = 0
-        if behavior == "Isolated":
-            for s, e in spans:
-                if s > cursor:
-                    out.append(text[cursor:s])
-                out.append(text[s:e])
-                cursor = e
-            if cursor < len(text):
-                out.append(text[cursor:])
-        elif behavior == "Removed":
-            for s, e in spans:
-                if s > cursor:
-                    out.append(text[cursor:s])
-                cursor = e
-            if cursor < len(text):
-                out.append(text[cursor:])
-        elif behavior == "MergedWithPrevious":
-            # delimiter attaches to the preceding gap
-            for s, e in spans:
-                out.append(text[cursor:e])
-                cursor = e
-            if cursor < len(text):
-                out.append(text[cursor:])
-        elif behavior == "MergedWithNext":
-            # delimiter attaches to the following gap
-            for s, e in spans:
-                if s > cursor:
-                    out.append(text[cursor:s])
-                cursor = s
-            out.append(text[cursor:])
-        elif behavior == "Contiguous":
-            # collapse consecutive matches; emit gap, then merged-match run
-            for s, e in spans:
-                if s > cursor:
-                    out.append(text[cursor:s])
-                out.append(text[s:e])
-                cursor = e
-            if cursor < len(text):
-                out.append(text[cursor:])
-        else:
-            return [text]
-        return [x for x in out if x != ""]
-
-    @staticmethod
-    def _complement(spans: List[Tuple[int, int]], length: int) -> List[Tuple[int, int]]:
-        comp: List[Tuple[int, int]] = []
+        tagged: List[Tuple[str, bool]] = []
         cursor = 0
         for s, e in spans:
             if s > cursor:
-                comp.append((cursor, s))
+                tagged.append((text[cursor:s], False))
+            tagged.append((text[s:e], True))
             cursor = e
-        if cursor < length:
-            comp.append((cursor, length))
-        return comp
+        if cursor < len(text):
+            tagged.append((text[cursor:], False))
+        if invert:
+            tagged = [(seg, not is_m) for seg, is_m in tagged]
+
+        if behavior == "Removed":
+            return [seg for seg, is_m in tagged if not is_m]
+        if behavior == "Isolated":
+            return [seg for seg, _ in tagged]
+        if behavior == "MergedWithPrevious":
+            out: List[str] = []
+            prev_was_match = True
+            for seg, is_m in tagged:
+                if is_m and not prev_was_match and out:
+                    out[-1] += seg
+                else:
+                    out.append(seg)
+                prev_was_match = is_m
+            return out
+        if behavior == "MergedWithNext":
+            out = []
+            pending = ""
+            for seg, is_m in tagged:
+                if is_m:
+                    if pending:
+                        out.append(pending)
+                    pending = seg
+                else:
+                    out.append(pending + seg)
+                    pending = ""
+            if pending:
+                out.append(pending)
+            return out
+        if behavior == "Contiguous":
+            out = []
+            prev_is_m = None
+            for seg, is_m in tagged:
+                if out and prev_is_m == is_m:
+                    out[-1] += seg
+                else:
+                    out.append(seg)
+                prev_is_m = is_m
+            return out
+        return [text]
 
     # -- Digits ------------------------------------------------------------
     def _digits_all(self, spec: dict, pieces: List[str]) -> List[str]:
