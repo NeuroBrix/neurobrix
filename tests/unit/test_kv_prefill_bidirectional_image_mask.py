@@ -67,6 +67,7 @@ def _install_triton_cpu_harness(monkeypatch):
     def _require(attn_mask, rows: int, where: str, window=None, spans=(), start: int = 0):
         if attn_mask is None:
             return
+        spans = PK._whole_spans(spans, start, rows)
         if tuple(int(x) for x in attn_mask.shape[-2:]) != (rows, rows):
             raise RuntimeError(
                 f"ZERO FALLBACK: a prefill chunk's attention ({where}) carries a graph mask "
@@ -113,6 +114,7 @@ def _install_triton_cpu_harness(monkeypatch):
     def _chunk_attention(cache, layer_idx, q, start, heads, scale, dropout_p, memo,
                          contract_half=False, window=None, spans=()):
         rows = int(q.shape[2])
+        spans = PK._whole_spans(spans, int(start), rows)
         keys = start + rows
         mask = _chunk_mask(int(q._device_idx), start, rows, keys, memo, window, spans)
         k_all = np.concatenate(cache.stored_k[layer_idx], axis=2)
