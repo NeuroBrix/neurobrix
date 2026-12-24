@@ -1,3 +1,4 @@
+"""Container runtime loader: opens a validated .nbx cache into an immutable RuntimePackage."""
 import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional

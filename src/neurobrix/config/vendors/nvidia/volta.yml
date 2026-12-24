@@ -3,15 +3,8 @@
 # Compute Capability: 7.0
 #
 # validation_status: validated_empirical
-#   This is the only architecture with hardware available
-#   (4x V100). Empirically validated end-to-end in
-#   P-TRITON-MOE-DETERMINISM-RESIDUAL (2026-05-19): Qwen3-30B-A3B,
-#   TinyLlama-1.1B, DeepSeek-MoE-16b, Sana_1600M_1024px (R29 PNG).
-#   The `memory.sdpa_math_max_scores_bytes` key is the empirically-
-#   derived Ch4bis budget (see its inline justification below).
-#   Pre-existing keys (block_sizes / sdpa_thresholds) carry their
-#   own inline provenance comments and were not re-audited this
-#   workstream.
+#   Values measured on NVIDIA Volta (V100) hardware; per-key measurement
+#   provenance and rationales are documented inline.
 
 # Device string mapping - maps vendor to torch device prefix
 device_prefix: "cuda"
@@ -129,7 +122,7 @@ memory:
   # only: PixArt-Sigma 1024 triton measured the same (30 s wall, driver peak 11 799 MB) at 0.25 and at 0.0,
   # its 455 fits at 0.25 becoming exact hits at 0.0 (NBX_ALLOC_STATS, 2026-10-22).
   alloc_pool_fit_slack_fraction: 0.0
-  # Triton deferred-free queue policy (audit #2 F1, P-TRITON-LIVE-SET).
+  # Triton deferred-free queue policy.
   # PRESSURE-SENSITIVE: the queue always drains at `cliff` (throughput
   # ceiling - identical to the historical 2 GB behavior when the device has
   # headroom, so NO runtime regression), and drains EARLY (queue >= floor)

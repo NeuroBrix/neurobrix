@@ -9,12 +9,8 @@
 # cdna2.yml and cdna3.yml now exist; this one is CDNA1 alone.
 #
 # validation_status: hand_curated_from_docs
-#   No AMD CDNA hardware available locally (V100 only). Pre-existing
-#   keys are hand-curated from ROCm/HIP + AMD Instinct documentation
-#   and were NOT empirically validated here. The
-#   `memory.sdpa_math_max_scores_bytes` key was added 2026-05-19
-#   (P-TRITON-MOE-DETERMINISM-RESIDUAL) for R10 schema parity with
-#   volta.yml; its value/rationale is documented inline.
+#   Values derived from ROCm/HIP and AMD Instinct architecture
+#   documentation; per-key sources and rationales are documented inline.
 
 # Device string mapping - HIP uses CUDA-like API via ROCm
 # PyTorch on ROCm still uses "cuda" device string
