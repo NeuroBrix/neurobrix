@@ -3,7 +3,7 @@
 Sub-engine #3 (Executor, PyTorch branch): runs component graphs on PyTorch tensors.
 
 Key files:
-- `executor.py`: `RuntimeExecutor` orchestrating setup, replanning, and flow dispatch.
+- `executor.py`: `RuntimeExecutor` coordinating setup, replanning, and flow dispatch.
 - `graph_executor_torch.py`: PyTorch execution backend for `GraphExecutor`.
 - `graph/compiled_sequence.py`: arena-based compiled hot loop (`CompiledSequence`).
 - `graph/sequential_dispatcher.py`: op-by-op reference and debugging dispatcher.
