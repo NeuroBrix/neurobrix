@@ -52,7 +52,11 @@ other value moved.
 key with main's under its own pin 6fe1f56, whose every figure was the one stored; they differ by these keys only:
 `autotune.timed_interval` added to every library device file; the ladders `autotune.buckets` `gemm_rows`,
 `softmax_rows`, `layer_norm_rows`, `rms_norm_rows`, `reduce_rows` and `splits` added on nvidia/volta and apple/apple_m4_pro;
-`precision.stores_fp64.triton` true on the 13 classes whose chip has float64 (every nvidia and amd class, intel/pvc)."""
+`precision.stores_fp64.triton` true on the 13 classes whose chip has float64 (every nvidia and amd class, intel/pvc).
+2026-12-24 (pin nbxtensor 711a48e): the width ladder of a one-row convolution, `autotune.buckets.W` of nvidia/volta, is
+exact to 4, a quarter-octave to 256, an eighth to 8 192 and a quarter-octave above. Its two entries (vendor nvidia/volta,
+active 7.0) are re-derived: with the former ladder put back under the new pin each is the figure stored before, so no
+other value moved."""
 import hashlib
 import json
 import subprocess

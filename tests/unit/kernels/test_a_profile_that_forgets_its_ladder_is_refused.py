@@ -81,8 +81,13 @@ def test_every_shipped_profile_answers_without_refusing():
         profile = vendor_file(p) or {}
         for dim in ("M", "N", "K", "W"):
             ladder = ladder_for(dim, profile)
-            # the bucket the profile's own ladder gives 226: the step of the first rung that reaches it, rounded up
-            upper, step = next((u, s) for u, s in ladder if u is None or 226 <= u)
+            # the bucket the profile's own ladder gives 226: the step of the first rung that reaches it, rounded up; a
+            # rung that cuts its octaves (`per_octave: n`) steps by 1/n of the octave from the rung below that holds 226
+            rung = next(i for i, (upper, _) in enumerate(ladder) if upper is None or 226 <= upper)
+            step = ladder[rung][1]
+            if not isinstance(step, int):
+                octave = next(o for o in (ladder[rung - 1][0] * 2 ** j for j in range(9)) if o < 226 <= 2 * o)
+                step = octave // step.n
             expected = math.ceil(226 / step) * step
             assert bucket_of(dim, 226, profile) == expected, f"{p} {dim}: ladder {ladder}"
             rounded += expected != 226
