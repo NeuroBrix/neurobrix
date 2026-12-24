@@ -105,7 +105,7 @@ def prompt_tokens(model: str, prompt: str) -> int:
 def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dict,
                      has_native_bf16: bool, sdpa_budget_bytes: int, sdpa_min_rows: int,
                      sdpa_max_chunks: int, unhandled: collections.Counter, tiling=None,
-                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None):
+                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None, bounded=None):
     """[(op uid, kernel qual, key tuple)] for one component at one symbol binding (`out_dtypes`, when given, filled
     with every tensor's runtime dtype at that binding). `tiling` is
     the plan's `TilingView` for the component (its op-level tiling, empty when it has none).
@@ -113,7 +113,8 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     contract island - their own operands only, the widths downstream unchanged.
 
     A component that makes a LENGTH as it runs (`born_lengths`) is derived at every key class of that length, from one
-    to the greatest its container declares for this binding: every op at the greatest, then the ops that read the
+    to the greatest its container declares for this binding, or the request bounds (`bounded` {symbol: length}, the plan's
+    own `FlowBindings.born_lengths`): every op at the greatest, then the ops that read the
     length at each extent `census.bisect_extent` asks for - never at the one length the build happened to make."""
     g = sequence_graph(model, comp, cdtype, mode)
 
@@ -127,7 +128,7 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
         return at(symbols, only=_sdpa_uids(g), widths=out_dtypes)
     try:
         groups = born_lengths(model, comp, cdtype, mode)
-        greatest = {b.sid: b.greatest(symbols) for grp in groups for b in grp}
+        greatest = {b.sid: b.greatest(symbols, bounded or {}) for grp in groups for b in grp}
     except LengthNotDeclared as e:
         unhandled[f"{comp}: {e}"] += 1          # a partial table would certify a partial model
         return []
@@ -464,6 +465,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     conv_band_bytes = _TS.conv2d_band_bytes()
     out = []
     half = cdtype in ("float16", "bfloat16")
+    graph_d = DType[str(g["torch_dtype"]).replace("torch.", "")] if g.get("torch_dtype") else None
     for uid in g["execution_order"]:
         if only is not None and uid not in only:
             continue
@@ -487,7 +489,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         try:
             launches = _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
                                     sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes,
-                                    unhandled, tf_u, decode_kv, loaded_dt=dt0)
+                                    unhandled, tf_u, decode_kv, loaded_dt=dt0, graph_d=graph_d)
         except AnnotationContradiction as e:
             unhandled[f"annotation contradicts its build - {str(e).split(' dim ')[0]}"] += 1
             continue
@@ -504,6 +506,8 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
             out.append((uid, q_, key))
     out += _elementwise_rows(g, ops, shape, only, LK)
     out += _widening_check_rows(g, ops, shape, dt, only, LK)
+    if cdtype == "float16" and not contract.safe:
+        out += _range_measure_rows(g, ops, shape, dt0, only, LK)
     return out
 
 
@@ -533,6 +537,25 @@ def _widening_check_rows(g, ops, shape, dt, only, LK) -> list:
             n = _prod(shape(t))
             if n > 0:
                 rows += [(uid, q_, key) for q_, key in LK.row_reduce_launches("amax", 1, n, LK.F32)]
+    return rows
+
+
+def _range_measure_rows(g, ops, shape, dt, only, LK) -> list:
+    """The measure a float16 component's first run takes of every floating output (`triton/range_census.observe`: amax of
+    |x| over the whole tensor, one row, in the dtype the run stores it in - fp64 included; a complex one on its real
+    view)."""
+    parts = {"complex64": LK.F32, "complex128": LK.DType.float64}
+    rows = []
+    for uid in g["execution_order"]:
+        if only is not None and uid not in only:
+            continue
+        for tid in ops[uid].get("output_tensor_ids") or ():
+            x = dt(tid)
+            pair = x.name in parts
+            x = parts.get(x.name, x)
+            n = _prod(shape(tid)) * (2 if pair else 1)
+            if n > 0 and x.name in ("float16", "bfloat16", "float32", "float64"):
+                rows += [(uid, q_, key) for q_, key in LK.row_reduce_launches("amax", 1, n, x)]
     return rows
 
 
@@ -799,10 +822,13 @@ class BornLength:
     def __init__(self, sid, uid, most, ops):
         self.sid, self.uid, self.most, self.ops = sid, uid, most, frozenset(ops) | {uid}
 
-    def greatest(self, symbols: dict) -> int:
-        """The greatest length at the binding `symbols` of the graph's inputs."""
+    def greatest(self, symbols: dict, bounded: dict) -> int:
+        """The greatest length at the binding `symbols` of the graph's inputs; one the container declares unbounded has
+        the greatest the request gives it (`bounded`), as the plan's (`symbols.size_output_symbols`)."""
         from neurobrix.core.runtime import symexpr
         if self.most is None:
+            if self.sid in bounded:
+                return int(bounded[self.sid])
             raise LengthNotDeclared(f"the length {self.sid} that {self.uid} makes has no greatest one "
                                     f"(constraints.max is null): its keys have no end")
         return symexpr.evaluate(self.most, lambda s, _node=None: symbols[s], symexpr.SHAPE)
@@ -905,10 +931,11 @@ _KEYED_KINDS = frozenset({
 
 def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
                  sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes, unhandled,
-                 tile_factor=None, decode_kv=None, loaded_dt=None):
+                 tile_factor=None, decode_kv=None, loaded_dt=None, graph_d=None):
     """The launches of one op; None when the op launches no autotuned kernel. `loaded_dt(tid)`: a tensor's runtime
     dtype as its producer or loader holds it, before an island's casts - the dtype of what an op reads by name rather
-    than receives as an operand (the fused MoE's expert weights)."""
+    than receives as an operand (the fused MoE's expert weights). `graph_d`: the dtype the graph was built in, by which
+    a convolution of a narrower compute stores wide until a range is measured (`launch_keys.conv_out_dtype`)."""
     from nbxtensor import DType
     if kind not in _KEYED_KINDS:
         return None
@@ -1227,7 +1254,9 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 launches = []
                 for h_in in heights:
                     launches += LK.conv_launches([x_s[0], x_s[1], h_in, x_s[3]], w_s, stride, padding, dilation,
-                                                 transposed, groups, xd, wd, comp_d, conv_band_bytes)
+                                                 transposed, groups, xd, wd, comp_d, conv_band_bytes,
+                                                 graph=graph_d, contract_half=contract.safe and
+                                                 not contract.fp32_op_uids.intersection(tile_factor[3]))
             elif tile_factor is not None and nd == 2 and not transposed:
                 # Prism's op-level tiled conv (`tiled_conv2d_spatial`, self-managed: no AMP cast -
                 # its per-band conv2d_wrapper narrows and stores at the compute dtype).
@@ -1235,12 +1264,12 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                     x_s[0], x_s[1], x_s[2], x_s[3], w_s[0], w_s[2], w_s[3], stride[0], stride[1],
                     padding[0], padding[1], dilation[0], dilation[1], groups, dt(ins[0]), dt(ins[1]),
                     C_ if C_ in (DType.float16, DType.bfloat16) else None, conv_band_bytes,
-                    tile_factor)
+                    tile_factor, graph=graph_d, contract_half=contract.safe)
             else:
                 launches = LK.conv_launches(x_s, w_s, stride, padding, dilation, transposed, groups,
                                             xd, wd, comp_d, conv_band_bytes, native_bf16=has_native_bf16,
                                             contract_half=contract.safe, output_padding=at.get("output_padding", 0),
-                                            chunked=tile_factor == IN_CHUNKS)
+                                            chunked=tile_factor == IN_CHUNKS, graph=graph_d)
         elif kind == "aten::lstm":
             # aten::lstm(input, (h0, c0), params, has_biases, num_layers, dropout, train,
             # bidirectional, batch_first) - `lstm_wrapper`'s signature, the args as built
@@ -2458,7 +2487,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             def at_symbols(here, comp=comp, c=c):
                 return derive_component(a.model, comp, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
                                         max_chunks, unhandled, tiling=plan_tiling(plan, comp)[0],
-                                        tiled_tf=plan_tiling(plan, comp)[1])
+                                        tiled_tf=plan_tiling(plan, comp)[1], bounded=ic.flow.born_lengths(g))
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
                            walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
                                               f"{a.model}/{comp}"))
@@ -2469,7 +2498,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
 
             def launches(comp_, here, pins=frozenset(), c=c, view=view, tiled_tf=tiled_tf):
                 return derive_component(a.model, comp_, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
-                                        max_chunks, unhandled, tiling=view, tiled_tf=tiled_tf, pins=pins)
+                                        max_chunks, unhandled, tiling=view, tiled_tf=tiled_tf, pins=pins, bounded=ic.flow.born_lengths(g))
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in launched_whole_or_sliced(
                 launches, comp, comp_v, b, sliced_bindings(a.model, comp, b, plan, unhandled)))
     defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \

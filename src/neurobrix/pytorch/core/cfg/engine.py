@@ -23,7 +23,7 @@ from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR as _I2V_CONDITION_VAR, condition_channel_dim as _i2v_channel_dim
-from neurobrix.pytorch.core.runtime.resolution import flux_video_conditioning as _fluxv
+from neurobrix.pytorch.core.runtime.resolution import packed_video_conditioning as _packedv
 from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import apply as _i2v_apply
 from neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning import (
     CONTROL_VAR as _VACE_CONTROL_VAR,
@@ -309,7 +309,7 @@ class CFGEngine(CFGSteps):
             if isinstance(_v, torch.Tensor) and _v.dim() >= 1 and _v.shape[0] == 1:
                 extra_restore[from_port] = _v
                 _neg = _negatives.get(from_port, _v)
-                _blank = [torch.zeros_like(_v) if from_port == _fluxv.COND_VAR else _neg] * (n - 2)
+                _blank = [torch.zeros_like(_v) if from_port == _packedv.COND_VAR else _neg] * (n - 2)
                 self._ctx.variable_resolver.set(from_port, torch.cat([*_blank, _neg, _v], dim=0))
 
         if batched_mask is not None:

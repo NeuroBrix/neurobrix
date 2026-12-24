@@ -69,8 +69,13 @@ def front_end(cache_path) -> str:
     return read_fact(read_member(Path(cache_path) / MEMBER), "type", where=MEMBER, kind=str)
 
 
-def visual_facts(cache_path, sense: str) -> Dict[str, Any]:
-    """Every setting an image or a video of this container is prepared by."""
+#: The settings one call of a creator's program takes for all it is shown, where a video is its frames given as images: the
+#: images beside a video are cut and numbered as its frames are.
+_OF_ONE_CALL = {"minicpm_adaptive_slice": ("max_slice_nums", "use_image_id")}
+
+
+def visual_facts(cache_path, sense: str, beside_a_video: bool = False) -> Dict[str, Any]:
+    """Every setting an image or a video of this container is prepared by; `beside_a_video`: the conversation shows one."""
     block = visual_block(cache_path, sense)
     if block is None:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {MEMBER} 'video' is null: its creator takes no video.")
@@ -94,8 +99,11 @@ def visual_facts(cache_path, sense: str) -> Dict[str, Any]:
     # what the creator writes after the closing token: a creator whose chat template writes it has no such key
     if "text_after" in block:
         facts["text_after"] = read_fact(block, "text_after", where=where, kind=str)
+    facts["exif_transpose"] = read_fact(block, "exif_transpose", where=where, kind=bool)
     if sense == "image":
-        facts["exif_transpose"] = read_fact(block, "exif_transpose", where=where, kind=bool)
+        if beside_a_video and kind in _OF_ONE_CALL:
+            of_the_video = visual_facts(cache_path, "video")
+            facts.update({key: of_the_video[key] for key in _OF_ONE_CALL[kind]})
         return facts
     return {**facts, **_frame_facts(block, where)}
 

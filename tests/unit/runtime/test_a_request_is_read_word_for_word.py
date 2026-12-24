@@ -66,7 +66,7 @@ def test_a_text_alone_is_refused_by_the_chat_of_a_model_that_answers_about_a_sou
         raise request_options.MissingInput("--audio", "m answers about a sound only")
     monkeypatch.setattr(request_options, "refuse_a_missing_input", refuse)
     served = SimpleNamespace(supported=("chat",), strict=False, refusal=lambda mode: None, required=[], family="audio_llm",
-                             mode_arg=lambda mode: {}, takes_tools=True, package=package)
+                             mode_arg=lambda mode: {}, converses_in="chat", package=package)
     with pytest.raises(errors.ApiError) as refused:
         routes._prepare_non_agent_chat(None, served, "m", {"messages": [{"role": "user", "content": "why?"}]}, {}, None, None, "", {})
     assert (refused.value.status, refused.value.param) == (400, "audio")
@@ -125,7 +125,7 @@ def test_an_image_kept_in_part_starts_as_its_own_mode_says(monkeypatch, branch, 
     monkeypatch.setattr(latent_conditioning, "has_vace_control", lambda *a: False)
     monkeypatch.setattr(latent_conditioning, "latent_start", lambda *a: ("vae_encoder", picture, 1, 0.6))
     monkeypatch.setattr(latent_statistics, "latent_scale", lambda root, name: (root, name))
-    flow = SimpleNamespace(_pixart_mode=mode, _apply_step_spacing=lambda *a: None, _condition_pixart_masked_latents=lambda *a: a, ctx=SimpleNamespace(
+    flow = SimpleNamespace(_masked_start_mode=mode, _apply_step_spacing=lambda *a: None, _condition_masked_start_latents=lambda *a: a, ctx=SimpleNamespace(
         pkg=SimpleNamespace(cache_path="root", topology={}, manifest={}),
         variable_resolver=SimpleNamespace(get=lambda name, default=None: "t2i" if name == "global.mode" else default)))
     started = handler._maybe_condition_vae_latents(flow, noise, "global.latents", driver, 3)

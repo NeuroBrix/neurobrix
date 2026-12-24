@@ -90,9 +90,9 @@ def _cells(count):
     return {2: (1, 1, 2), 4: (1, 2, 2), 8: (2, 2, 2)}[count]
 
 
-def seen_by(root, creator, sense, counts):
+def seen_by(root, creator, sense, counts, beside_a_video=False):
     """An image or a video of the container of `creator` whose groups take `counts` places each."""
-    facts = visual_facts(root, sense)
+    facts = visual_facts(root, sense, beside_a_video)
     kind, given = facts["type"], [(n,) if isinstance(n, int) else n for n in counts]
     if kind.startswith("native_patch_grid"):
         groups = [VisualGroup(runs, _cells(sum(runs)), 0.25 + 65.5 * i) for i, runs in enumerate(given)]
@@ -163,7 +163,7 @@ class Walk:
         tokens = root / "modules" / "tokenizer" / "tokenizer_config.json"
         tokens.parent.mkdir(parents=True, exist_ok=True)
         tokens.write_text(json.dumps(config(boi_token="<i>", eoi_token="</i>")))
-        self.visuals = [seen_by(root, creator, sense, counts) for sense, counts in visuals]
+        self.visuals = [seen_by(root, creator, sense, counts, any(s == "video" for s, _ in visuals)) for sense, counts in visuals]
         block = {"image_variable": "global.image", "prompt_variable": "global.prompt", "prompt_order": order,
                  "vision_component": VISION, "vision_projection_component": PROJ if PROJ in self.graphs else None,
                  "audio_component": AUDIO, "audio_projection_component": APROJ if APROJ in self.graphs else None,

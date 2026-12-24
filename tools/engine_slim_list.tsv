@@ -2,8 +2,8 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 269becbbd453d40f8491014bffcb6976f5a3edb3
-# engine_lines: 131368
+# nbxtensor: 21583807e42fb0c9a829d0289f3a1f8b29d365e6
+# engine_lines: 133422
 # findings: 121
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
@@ -15,13 +15,13 @@ dead	src/neurobrix/pytorch/neurotax/__init__.py	NeuroTaxParser.normalize_parent_
 duplicate	src/neurobrix/core/optim/passes/algebraic.py	scalar	nbxtensor's twin is a function local to its residual-chain reader: the library exposes nothing to import, and the library never imports the engine
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__call__	each sampler class's own call (the dispatch picks a class by strategy); two classes' calls coincide today
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__init__	the compiled twin of triton/samplers.py's, which imports no torch (R33) and so cannot inherit from this module
-duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
+duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_masked_latent` / `_channel_padded_latent` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/pytorch/kernels/ops/fusion_store_torch.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/core/module/tiling_engine.py	_compute_axis_positions	the library's tile_starts is not yet public (nbxtensor _impl/ops/tiles.py): the next library lot exposes it and this calls it
 duplicate	src/neurobrix/triton/fusion_store.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/i2v_conditioning.py	_to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
-duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
+duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_masked_latent` / `_channel_padded_latent` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of core/module/autoregressive/samplers.py, which imports torch at module level (R33)
 fact	src/neurobrix/core/dtype/creator.py	dtype size table at line 29	the widths of the three number types the contract lets a creator state; core serves both branches and the PyTorch one never imports the library (R34), so it cannot ask it
 wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (the build stamp a comparison ignores), pinned by its test

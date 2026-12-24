@@ -17,7 +17,7 @@ execution:
   flow_type: "autoregressive_generation"
 
 inputs:
-  required: [["--prompt", "--messages"]]
+  required: [["--prompt", "--input-image", "--input-video", "--audio", "--messages"]]     # a text, or something to look at or listen to
   optional:
     - flag: "--input-image"
       triggers_mode: "text"
@@ -44,6 +44,7 @@ inputs:
     - flag: "--top-p"
     - flag: "--repetition-penalty"
     - flag: "--presence-penalty"
+    - flag: "--reasoning-effort"
     - flag: "--template-arg"
     - flag: "--documents"
     - flag: "--citations"
@@ -58,6 +59,7 @@ modes:
   supported: ["text", "image", "audio"]
   default: null
   multimodal_strict: true
+
 
 output:
   default_extension_per_mode:

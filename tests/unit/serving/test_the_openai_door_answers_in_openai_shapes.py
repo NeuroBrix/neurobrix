@@ -96,6 +96,7 @@ class FakeEngine:
         self.tokenizer = PieceTokenizer(pieces, special)
         self.tokenizer.opening = opening
         self.template = template
+        self.tokenizer.chat_template_text = lambda: self.template
         self.answer = list(answer if answer is not None else range(len(pieces)))
         self.step_s = step_s
         self.calls = []

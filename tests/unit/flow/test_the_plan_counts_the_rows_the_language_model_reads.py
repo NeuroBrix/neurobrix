@@ -190,3 +190,20 @@ def test_the_run_pairs_the_vectors_the_plan_counted(side, monkeypatch):
 
 def test_a_model_that_neither_sees_nor_hears_counts_nothing_here(tmp_path):
     assert prompt_rows.prompt_rows({"flow": {"type": "autoregressive"}}, tmp_path, None, {"global.prompt": "say"}, (), ()) is None
+
+
+def test_the_text_of_a_question_is_written_by_the_block_that_describes_the_prompt_and_a_sound_alone_has_none(listening, tmp_path):
+    (tmp_path / "modules" / "processor").mkdir(parents=True)
+    (tmp_path / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"part_separator": ""}))
+    defaults = tmp_path / "runtime" / "defaults.json"
+    defaults.write_text(json.dumps({**json.loads(defaults.read_text()), "prompt_template": None}))
+    tokenizer = MarkTokenizer({"<sound>": 77}, {"audio": "<sound>"})
+    ears = {**LISTENING, "flow": {**LISTENING["flow"], "prompt_order": ["audio", "text"]}}
+    eyes = {**LISTENING, "flow": {"type": "vlm", "vlm": {"prompt_order": ["audio", "text"]}}}
+    text = lambda topology, **asked: prompt_rows.prompt_text(  # noqa: E731
+        topology, tmp_path, tokenizer, {f"global.{name}": said for name, said in asked.items()})
+    assert text(ears, audio_path="a.wav") == ""
+    for topology in (ears, eyes):
+        assert text(topology, prompt="say") == "<user>say<bot>"
+        assert text(topology, prompt="say", audio_path="a.wav") == "<user><|nbx audio 0|>say<bot>"
+    assert text(eyes, audio_path="a.wav") == "<user><|nbx audio 0|><bot>", "a model that sees too is asked to answer the sound"

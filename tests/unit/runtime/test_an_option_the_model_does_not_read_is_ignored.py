@@ -230,9 +230,11 @@ def test_a_model_of_several_media_reads_an_option_in_its_own_mode(tmp_path):
 
 
 def test_what_goes_with_another_input_is_read_with_it_alone(tmp_path):
-    sees = _container(tmp_path / "b", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {}})
+    sees = _container(tmp_path / "b", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {"frame_sampling": "fps_linspace"}})
     assert settle(sees, {"prompt": "hi", "fps": 2.0}).unread == ("fps",)
     assert settle(sees, {"prompt": "hi", "input_video": "a.mp4", "fps": 2.0}).unread == ()
+    counts = _container(tmp_path / "d", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {"frame_sampling": "uniform_count"}})
+    assert settle(counts, {"prompt": "hi", "input_video": "a.mp4", "fps": 2.0}).unread == ("fps",)
     grows = _container(tmp_path / "c", "upscaler", {"type": "forward_pass"})
     assert settle(grows, {"input_image": "a.png"}).unread == ()
 
@@ -666,3 +668,12 @@ def test_the_speech_route_takes_a_voice_for_each_speaker(monkeypatch, tmp_path):
         with pytest.raises(errors.ApiError, match=next(iter(wrong))) as refused:
             routes.audio_speech(door, None, {"model": "m", "input": "hi", **wrong})
         assert refused.value.status == 400
+
+
+@pytest.mark.parametrize("family,flow", [("llm", LLM), ("vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}),
+                                         ("audio_llm", {"type": "audio_llm"}), ("multimodal", {"type": "multimodal", "vlm": {"vision_component": "vision"}})])
+def test_a_level_of_reasoning_is_read_by_a_template_that_names_it(tmp_path, family, flow):
+    asked = {"prompt": "hi", "reasoning_effort": "low", **({"mode": "text"} if family == "multimodal" else {})}
+    for name, template in (("reads", "{{ reasoning_effort|default('xhigh') }}"), ("silent", "{{ messages }}")):
+        assert settle(_container(tmp_path / name, family, flow, template=template), dict(asked)).unread == (
+            () if name == "reads" else ("reasoning_effort",))

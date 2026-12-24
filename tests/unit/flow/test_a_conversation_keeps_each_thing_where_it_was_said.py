@@ -249,8 +249,8 @@ def test_a_model_that_only_transcribes_hears_a_conversation_of_one_sound(tmp_pat
 
 
 def test_the_rate_of_the_frames_is_asked_of_the_videos_alone(monkeypatch, tmp_path):
-    from neurobrix.core.module.vision import input_processor
-    monkeypatch.setattr(input_processor, "read_visual", lambda root, sense, path, fps=None: (path, fps))
+    from neurobrix.core.module.vision import input_processor, visual
+    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, fps=None, beside_a_video=False: (path, fps, beside_a_video))
     shown = input_processor.conversation_visuals({"flow": {"type": "vlm", "vlm": {"image_variable": "global.seen"}}}, tmp_path, [
         {"role": "user", "content": [_part("video", "a.mp4"), _part("image", "b.png")]}], 4.0)
-    assert shown == {"global.seen": (("a.mp4", 4.0), ("b.png", None))}
+    assert shown == {"global.seen": (("a.mp4", 4.0, True), ("b.png", None, True))}

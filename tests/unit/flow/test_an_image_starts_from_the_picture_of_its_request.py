@@ -36,7 +36,7 @@ def _container(root, start=START):
                 "components": {"vae_encoder": {"condition_image_fit": FIT}, "transformer": {}}}
     for name, member in (("manifest.json", {"family": "image", "model_name": "some-image"}), ("topology.json", topology),
                          ("runtime/defaults.json", DEFAULTS), ("components/vae_encoder/profile.json", {"config": VAE}),
-                         ("components/transformer/profile.json", {"config": {**PLAIN, **({"picture_start": start} if start else {})}})):
+                         ("components/transformer/profile.json", {"config": {**PLAIN, "latent_packing": None, **({"picture_start": start} if start else {})}})):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(json.dumps(member), encoding="utf-8")
     return root, topology

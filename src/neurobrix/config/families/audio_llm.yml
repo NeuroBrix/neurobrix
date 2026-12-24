@@ -21,6 +21,7 @@ inputs:
     - flag: "--top-p"
     - flag: "--repetition-penalty"
     - flag: "--presence-penalty"
+    - flag: "--reasoning-effort"
     - flag: "--template-arg"
     - flag: "--documents"
     - flag: "--citations"
@@ -37,8 +38,6 @@ modes:
   default: "text"
   multimodal_strict: false
 
-tools:
-  in_a_conversation: true     # a function may be called from the voice, where the container's chat template writes calls
 
 output:
   default_extension_per_mode:

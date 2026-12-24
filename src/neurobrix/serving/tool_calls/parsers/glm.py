@@ -13,7 +13,7 @@ never prose.
 """
 import re
 
-from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, read_blocks
 
 _BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 _PAIR_RE = re.compile(r"\s*<arg_key>(.*?)</arg_key>\s*<arg_value>(.*?)</arg_value>", re.DOTALL)
@@ -44,19 +44,4 @@ class GlmToolCallParser(ToolCallParser):
     inner_markers = _INNER
 
     def parse(self, text: str) -> ParseResult:
-        result = ParseResult()
-
-        def _consume(match: "re.Match[str]") -> str:
-            call = _call(match.group(1))
-            (result.calls.append(call) if call is not None else result.malformed.append(match.group(0)))
-            return ""
-
-        prose = _BLOCK_RE.sub(_consume, text)
-        hits = [i for i in (prose.find(m) for m in ("<tool_call>", "</tool_call>", *_INNER)) if i >= 0]
-        if hits:                       # a block cut before its end, or a marker that sat in no block
-            result.malformed.append(prose[min(hits):].strip())
-            prose = prose[:min(hits)]
-        result.prose = prose.strip()
-        if result.malformed:
-            result.calls = []          # never half-taken: the loop re-asks for the whole turn
-        return result
+        return read_blocks(text, _BLOCK_RE, _call, ("<tool_call>", "</tool_call>", *_INNER))

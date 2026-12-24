@@ -26,6 +26,9 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
                                "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
                                "_first_card_of_each_model", "_measure_on"},
+           # how a value lies: PyTorch's rules are asked of torch and read in its sources, Triton's of the tensor library
+           "operand_rules.py": {"TorchRules", "_a_product_copies", "_is_row_major", "_laid", "_row_major", "_term_by_term",
+                                "_viewed"},
            # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
            # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
            # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
@@ -60,6 +63,7 @@ TRITON_ONLY = {
         "serves_nothing_certified", "smallest_container",
     },
     "attention_scratch.py": {"triton_scratch"},
+    "operand_rules.py": {"LibraryRules"},
     # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct),
     # the conversions it makes on the host and the keys it places whole (a held piece's, a channels-innermost one's)
     "host_footprint.py": {"triton_load_transient_bytes", "triton_conversions",

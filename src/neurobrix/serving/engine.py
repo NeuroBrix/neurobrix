@@ -693,11 +693,27 @@ class InferenceEngine:
             result.update(extract_result(outputs, self._family or "",
                                          self._executor,
                                          mode=kwargs.get("mode")))
+        if result.get("token_ids"):
+            result.update(self._reply_of(inputs, result["token_ids"]))
         if _upscale_orig_hw is not None:
             # Metadata for save_output's exact-size crop
             # (D-UPSCALE-SERVING-CROP) - the server passes it back.
             result["_upscale_orig_hw"] = _upscale_orig_hw
         return result
+
+    def _reply_of(self, inputs: Dict[str, Any], ids: list) -> Dict[str, Any]:
+        """What a request's answer `ids` says beside its text: the bound they were decoded under, and for a conversation
+        whose model reasons, its answer (`content`) apart from its reasoning (`reasoning_content`)."""
+        bound = self._max_tokens(inputs)
+        said = {} if bound is None else {"max_tokens": int(bound)}
+        if inputs.get("global.messages"):
+            from neurobrix.serving.openai_api.turn import marks_of_a_request, read_reply
+            tokenizer = self._executor.modules.get("tokenizer")
+            marks, opens = marks_of_a_request(self._pkg, tokenizer, inputs)
+            if marks is not None:
+                turn = read_reply(tokenizer, ids, marks, opens)
+                said.update(content=turn.content, reasoning_content=turn.reasoning)
+        return said
 
     def _constraint_of(self, grammar):
         """The decode constraint of a request's grammar (core/state/constraint.constraint_for), None for none; its
@@ -1228,7 +1244,7 @@ class InferenceEngine:
         """The reply of one `complete` turn from its generation `result` (the agent path's and the stateless one's alike)."""
         generated = result.get("token_ids") or []
         from neurobrix.serving.tool_calls.parsers import select_parser
-        from neurobrix.serving.text_stream import MarkerDecoder
+        from neurobrix.core.runtime.reply_marks import MarkerDecoder
         parser = select_parser(self.chat_template_text(), self._family if tools else None)   # the family's: tools given
         keep = list(parser.kept_markers()) if parser is not None else []
         from neurobrix.core.runtime.reply_boundary import reply_gap
@@ -1517,8 +1533,9 @@ class InferenceEngine:
 
         tokenizer = self._executor.modules.get("tokenizer")
         if tokenizer is not None and hasattr(tokenizer, 'decode'):
-            from neurobrix.core.runtime.reply_boundary import reply_gap, without_reply_gap
-            text = without_reply_gap(tokenizer.decode(token_ids, skip_special_tokens=True), reply_gap(tokenizer))
+            from neurobrix.core.runtime.reply_boundary import reply_gap
+            from neurobrix.core.runtime.reply_marks import ReplyText
+            text = ReplyText(tokenizer, reply_gap(tokenizer)).of(token_ids)
 
         return {
             "text": text,

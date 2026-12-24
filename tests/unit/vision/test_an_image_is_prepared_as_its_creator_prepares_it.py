@@ -271,3 +271,14 @@ def test_a_creator_who_does_not_resize_takes_whole_squares_alone(creator, unit, 
     patch = FRONT_ENDS[creator]["patch_size"]
     with pytest.raises(RuntimeError, match=f"is not made of whole squares of {unit}, and this model does not resize"):
         _read(tmp_path, creator, kept[0] + patch, kept[1], do_resize=False)
+
+
+def test_an_image_read_alone_is_read_beside_no_video(tmp_path, monkeypatch):
+    from neurobrix.core.module.vision import visual
+    asked = []
+    monkeypatch.setattr(visual, "visual_facts", lambda root, sense, beside: asked.append((sense, beside)) or {"type": "none", "exif_transpose": False})
+    monkeypatch.setitem(visual._PREPARED, "none", lambda *made: made)
+    path = _picture(tmp_path, 30, 40)
+    visual.read_visual(tmp_path, "image", path)
+    visual.read_visuals(tmp_path, [("image", path)])
+    assert asked == [("image", False)] * 2

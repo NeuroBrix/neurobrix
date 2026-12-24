@@ -153,23 +153,27 @@ class IterativeSteps:
         return True
 
     def _pack_loop_state(self, state, state_key: str, components, prepare):
-        """The latents as the loop's denoiser reads them, folded in patches when it reads tokens, with what `_packing_info`
-        keeps to unfold them. A video folded so is given its positions and its image condition by the branch's `prepare`
-        (`flux_video_conditioning`); a picture of the same family has its own built path for them."""
+        """The latents as the loop's denoiser reads them, folded in patches when `config.latent_packing`
+        declares `packed: true`, with what `_packing_info` keeps to unfold them."""
         self._packing_info = None
-        if self._flux_family and state.dim() == 5:               # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
+        packing = getattr(self, "_latent_packing", None)
+        if not packing:
+            return state
+        p = int(packing["patch_size"])
+        if state.dim() == 5:                                     # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
             _, channels, frames, height, width = state.shape
-            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5}
-            state = self._pack_latents_5d(state)
-        elif state.dim() == 4 and self._detect_packing(components) is not None:
+            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5, "patch_size": p}
+            state = self._pack_latents_5d(state, p)
+        elif state.dim() == 4:                                   # [B, C, H, W] -> [B, (H/p)*(W/p), C*p^2]
             _, channels, height, width = state.shape
-            self._packing_info = {"channels": channels, "height": height, "width": width}
-            state = self._pack_latents(state)
+            self._packing_info = {"channels": channels, "height": height, "width": width, "patch_size": p}
+            state = self._pack_latents(state, p)
         else:
             return state
         self.ctx.variable_resolver.set(state_key, state)
         if "frames" in self._packing_info:
-            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
+            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {},
+                    lambda x: self._pack_latents_5d(x, p))
         return state
 
     def _restored_images(self, latents, restore):
@@ -242,31 +246,21 @@ class IterativeSteps:
         return {"high": high, "low": low, "boundary": ratio * driver.num_train_timesteps}
 
     @staticmethod
-    def _pack_latents(latents):
-        """
-        Pack 4D latents to 3D for Flux-style transformers.
-
-        [B, C, H, W] -> [B, (H/2)*(W/2), C*4]
-
-        Matches diffusers FluxPipeline._pack_latents.
-        """
+    def _pack_latents(latents, patch_size: int):
+        """Pack 4D latents to 3D patch tokens: [B, C, H, W] -> [B, (H/p)*(W/p), C*p^2]."""
         batch_size, channels, height, width = latents.shape
-        latents = latents.view(batch_size, channels, height // 2, 2, width // 2, 2)
+        p = int(patch_size)
+        latents = latents.view(batch_size, channels, height // p, p, width // p, p)
         latents = latents.permute(0, 2, 4, 1, 3, 5)
-        latents = latents.reshape(batch_size, (height // 2) * (width // 2), channels * 4)
+        latents = latents.reshape(batch_size, (height // p) * (width // p), channels * p * p)
         return latents
 
     @staticmethod
-    def _unpack_latents(latents, height: int, width: int, channels: int):
-        """
-        Unpack 3D latents back to 4D spatial form.
-
-        [B, seq, packed_dim] -> [B, C, H, W]
-
-        Matches diffusers FluxPipeline._unpack_latents.
-        """
+    def _unpack_latents(latents, height: int, width: int, channels: int, patch_size: int):
+        """Unpack 3D patch tokens back to 4D spatial latents: [B, seq, C*p^2] -> [B, C, H, W]."""
         batch_size = latents.shape[0]
-        latents = latents.view(batch_size, height // 2, width // 2, channels, 2, 2)
+        p = int(patch_size)
+        latents = latents.view(batch_size, height // p, width // p, channels, p, p)
         latents = latents.permute(0, 3, 1, 4, 2, 5)
         latents = latents.reshape(batch_size, channels, height, width)
         return latents
@@ -460,22 +454,22 @@ class IterativeSteps:
                 vr.set("global.guidance_scale", d_cfg)
         guidances = defaults.get("guidances")
         if isinstance(guidances, dict) and guidances.get("default") == "embedded" and isinstance(guidances.get("classifier_free"), dict):
-            from neurobrix.core.module.vision.image_guidance import resolve_flex_guidance
-            asked_flex = dict(vr.resolved)
+            from neurobrix.core.module.vision.image_guidance import resolve_embedded_or_cfg_guidance
+            asked_guidance = dict(vr.resolved)
             if not exp_cfg:
-                asked_flex.pop("global.guidance_scale", None)
+                asked_guidance.pop("global.guidance_scale", None)
             if not exp_steps:
-                asked_flex.pop("global.num_inference_steps", None)
-            flex = resolve_flex_guidance(defaults, asked_flex)
-            if flex["mode"] == "classifier_free":
-                if not exp_cfg and flex.get("guidance_scale") is not None:
-                    vr.set("global.guidance_scale", float(flex["guidance_scale"]))
-                if not exp_steps and flex.get("num_inference_steps") is not None:
-                    vr.set("global.num_inference_steps", int(flex["num_inference_steps"]))
-                self._override_do_cfg = bool(flex["do_cfg"])
-                if getattr(self, "_cfg_engine", None) is not None and flex.get("guidance_scale") is not None:
-                    self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", flex["guidance_scale"]))
-        self._init_pixart_masked_start()
+                asked_guidance.pop("global.num_inference_steps", None)
+            g_spec = resolve_embedded_or_cfg_guidance(defaults, asked_guidance)
+            if g_spec["mode"] == "classifier_free":
+                if not exp_cfg and g_spec.get("guidance_scale") is not None:
+                    vr.set("global.guidance_scale", float(g_spec["guidance_scale"]))
+                if not exp_steps and g_spec.get("num_inference_steps") is not None:
+                    vr.set("global.num_inference_steps", int(g_spec["num_inference_steps"]))
+                self._override_do_cfg = bool(g_spec["do_cfg"])
+                if getattr(self, "_cfg_engine", None) is not None and g_spec.get("guidance_scale") is not None:
+                    self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", g_spec["guidance_scale"]))
+        self._init_masked_start()
 
     def _finish_main_loop(self, progress, ckpt, sc) -> None:
         progress.done()
@@ -498,14 +492,14 @@ class IterativeSteps:
         self._apg_state = None
         self._frame_start_clean = None
 
-    def _init_pixart_masked_start(self) -> None:
+    def _init_masked_start(self) -> None:
         """Arm C11 PixArt-XL inpaint/reference state with real container `resolution_binning` on `(H, 2*W)`."""
-        self._pixart_mode = None
-        self._pixart_unguided_state = None
-        self._pixart_mask = None
-        self._pixart_init_latents = None
-        self._pixart_noise = None
-        self._pixart_req_hw = None
+        self._masked_start_mode = None
+        self._masked_start_unguided_state = None
+        self._masked_start_mask = None
+        self._masked_start_init_latents = None
+        self._masked_start_noise = None
+        self._masked_start_req_hw = None
         vr = self.ctx.variable_resolver
         has_img = (vr.resolved.get("global.image") is not None) or bool(
             vr.resolved.get("global.input_image") or vr.resolved.get("global.image_path")
@@ -528,10 +522,10 @@ class IterativeSteps:
         if ms_cfg is None:
             return
         from PIL import Image
-        from neurobrix.core.module.vision.pixart_modes import (
-            prepare_pixart_mask, prepare_pixart_reference_canvas, resolve_pixart_image_mode,
+        from neurobrix.core.module.vision.masked_start_modes import (
+            prepare_inpaint_mask, prepare_reference_canvas, resolve_masked_start_mode,
         )
-        self._pixart_mode = resolve_pixart_image_mode(
+        self._masked_start_mode = resolve_masked_start_mode(
             has_input_image=has_img, has_mask_image=has_mask, has_reference_image=has_ref,
         )
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
@@ -543,26 +537,26 @@ class IterativeSteps:
         else:
             h = int(vr.resolved.get("global.height") or defaults.get("height") or 1024)
             w = int(vr.resolved.get("global.width") or defaults.get("width") or 1024)
-        self._pixart_req_hw = (h, w)
-        bucket_fn = self._pixart_bucket_fn()
+        self._masked_start_req_hw = (h, w)
+        bucket_fn = self._masked_start_bucket_fn()
         thr = float((ms_cfg.get("mask") or {}).get("threshold", 0.5))
-        if self._pixart_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
+        if self._masked_start_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
             c_col = int((ms_cfg.get("reference") or {}).get("canvas_color", 255))
             ref_im = Image.open(vr.resolved["global.reference_image"]).convert("RGB")
-            canvas, mask_pil, bhw = prepare_pixart_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
-            self._pixart_mask = prepare_pixart_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
-            self._pixart_canvas = canvas
-            self._stage_pixart_encoder_image(canvas, bhw)
-            self._rebind_pixart_reference_size(vr, bhw)
-        elif self._pixart_mode == "inpaint" and isinstance(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"), str):
+            canvas, mask_pil, bhw = prepare_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
+            self._masked_start_mask = prepare_inpaint_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
+            self._masked_start_canvas = canvas
+            self._stage_masked_start_encoder_image(canvas, bhw)
+            self._rebind_reference_size(vr, bhw)
+        elif self._masked_start_mode == "inpaint" and isinstance(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"), str):
             bhw = bucket_fn(h, w)
             m_im = Image.open(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"))
-            self._pixart_mask = prepare_pixart_mask(m_im, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
+            self._masked_start_mask = prepare_inpaint_mask(m_im, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
             img_src = vr.resolved.get("global.input_image") or vr.resolved.get("global.image_path")
             if isinstance(img_src, str):
-                self._stage_pixart_encoder_image(Image.open(img_src).convert("RGB"), bhw)
+                self._stage_masked_start_encoder_image(Image.open(img_src).convert("RGB"), bhw)
 
-    def _rebind_pixart_reference_size(self, vr, bhw) -> None:
+    def _rebind_reference_size(self, vr, bhw) -> None:
         vr.set("global.height", bhw[0])
         vr.set("global.width", bhw[1])
         for attr in ("defaults", "runtime_defaults"):
@@ -574,7 +568,7 @@ class IterativeSteps:
         if existing is not None and hasattr(existing, "shape") and len(existing.shape) == 4 and (int(existing.shape[2]) != bhw[0] // 8 or int(existing.shape[3]) != bhw[1] // 8):
             vr.resolved.pop(state_key, None)
 
-    def _stage_pixart_encoder_image(self, pil_img, bhw) -> None:
+    def _stage_masked_start_encoder_image(self, pil_img, bhw) -> None:
         """Resize `pil_img` to `(bhw[0], bhw[1])` with LANCZOS, normalize to [-1, 1], and stage for `vae_encoder`."""
         import numpy as np
         from PIL import Image
@@ -583,7 +577,7 @@ class IterativeSteps:
         nchw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
         self.ctx.variable_resolver.set("global.image", self._numpy_to_branch_tensor(nchw))
 
-    def _condition_pixart_masked_latents(self, vae_latent, current_state, driver, strength: float, scale, state_key: str):
+    def _condition_masked_start_latents(self, vae_latent, current_state, driver, strength: float, scale, state_key: str):
         """PixArt-XL `masked_start` conditioning (Amendment 59 C: `steps_less_kept`, save `init_latents` and `noise`)."""
         from neurobrix.core.runtime.resolution.latent_statistics import encoded_latents
         num_steps = len(driver.timesteps)
@@ -596,13 +590,13 @@ class IterativeSteps:
             c = int(scale.channels)
             vae_latent = vae_latent.narrow(1, 0, c) if hasattr(vae_latent, "narrow") else vae_latent[:, :c]
         scaled = encoded_latents(vae_latent, scale)
-        self._pixart_init_latents = scaled
-        self._pixart_noise = current_state
+        self._masked_start_init_latents = scaled
+        self._masked_start_noise = current_state
         out = (current_state * driver.init_noise_sigma) if float(strength) >= 1.0 else driver.add_noise(scaled, current_state)
         self.ctx.variable_resolver.set(state_key, out)
         return out, len(driver.timesteps)
 
-    def _pixart_bucket_fn(self):
+    def _masked_start_bucket_fn(self):
         """Return `(h, w) -> (bucket_h, bucket_w)` using the container's `resolution_binning` table when declared."""
         from neurobrix.core.runtime.resolution.resolution_binning import classify, read_contract
         contract = read_contract(self.ctx.pkg.topology)
@@ -610,38 +604,38 @@ class IterativeSteps:
             return lambda bh, bw: (bh, bw)
         return lambda bh, bw: classify(bh, bw, contract)
 
-    def _step_with_pixart_keep(self, driver, model_output, current_state, step_idx: int, num_steps: int):
+    def _step_with_masked_keep(self, driver, model_output, current_state, step_idx: int, num_steps: int):
         """Run `driver.step` and, when PixArt `masked_start` is active, apply `keep: after_each_step` AFTER step (C11)."""
         nxt = driver.step(model_output, current_state)
         nxt = self._restore_frame_start(nxt)
-        if getattr(self, "_pixart_mode", None) is None or getattr(self, "_pixart_mask", None) is None:
+        if getattr(self, "_masked_start_mode", None) is None or getattr(self, "_masked_start_mask", None) is None:
             return nxt
-        from neurobrix.core.module.vision.pixart_modes import blend_masked_latents
-        if self._pixart_mode == "reference":
-            self._pixart_unguided_state = nxt
-        init_lat = getattr(self, "_pixart_init_latents", None)
+        from neurobrix.core.module.vision.masked_start_modes import blend_masked_latents
+        if self._masked_start_mode == "reference":
+            self._masked_start_unguided_state = nxt
+        init_lat = getattr(self, "_masked_start_init_latents", None)
         if init_lat is None:
             return nxt
-        noise = getattr(self, "_pixart_noise", None)
+        noise = getattr(self, "_masked_start_noise", None)
         target = driver.add_noise(init_lat, noise) if (step_idx < num_steps - 1 and noise is not None) else init_lat
-        blended = blend_masked_latents(self._to_numpy_f32(nxt), self._to_numpy_f32(target), self._pixart_mask)
+        blended = blend_masked_latents(self._to_numpy_f32(nxt), self._to_numpy_f32(target), self._masked_start_mask)
         out = self._from_numpy_on_device(blended, nxt)
         return self._restore_frame_start(out)
 
-    def _crop_pixart_reference_if_needed(self, post_loop: List[str]) -> None:
+    def _crop_reference_if_needed(self, post_loop: List[str]) -> None:
         """Crop right half of double-width PixArt reference image after decoding (C11)."""
-        if getattr(self, "_pixart_mode", None) != "reference" or not post_loop or self._pixart_req_hw is None:
+        if getattr(self, "_masked_start_mode", None) != "reference" or not post_loop or self._masked_start_req_hw is None:
             return
         import numpy as np
         from PIL import Image
-        from neurobrix.core.module.vision.pixart_modes import crop_pixart_reference_right_half
+        from neurobrix.core.module.vision.masked_start_modes import crop_reference_right_half
         key = f"{post_loop[-1]}.output_0"
         t = self.ctx.variable_resolver.resolved.get(key)
         if t is None:
             return
         arr = self._to_numpy_f32(t)
         img_u8 = np.round(np.clip((arr[0].transpose(1, 2, 0) * 0.5 + 0.5) * 255.0, 0, 255)).astype(np.uint8)
-        cropped = np.asarray(crop_pixart_reference_right_half(Image.fromarray(img_u8), requested_hw=self._pixart_req_hw), dtype=np.float32)
+        cropped = np.asarray(crop_reference_right_half(Image.fromarray(img_u8), requested_hw=self._masked_start_req_hw), dtype=np.float32)
         out_nchw = ((cropped / 255.0) * 2.0 - 1.0).transpose(2, 0, 1)[None].astype(np.float32)
         self.ctx.variable_resolver.resolved[key] = self._from_numpy_on_device(out_nchw, t)
 
@@ -720,7 +714,7 @@ class IterativeSteps:
         from neurobrix.core.config.container_contract import component_config, read_fact
         from neurobrix.core.module.vision.image_guidance import (
             build_skip_self_attention_mask, guidance_interval_active,
-            parse_guidance_interval, resolve_flex_guidance, resolve_pag_config,
+            parse_guidance_interval, resolve_embedded_or_cfg_guidance, resolve_pag_config,
         )
         vr = self.ctx.variable_resolver
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
@@ -728,12 +722,12 @@ class IterativeSteps:
         batch = int(scaled_state.shape[0])
         solver, sched_name, step_i, sigma_t = self._step_sigma_and_sched(vr, defaults)
         sw = cfg.get("guidance_embedding_switch") if isinstance(cfg, dict) else None
-        flex_flag = None
+        embed_guidance_flag = None
         if isinstance(sw, dict) and sw.get("input"):
-            flex = resolve_flex_guidance(defaults, vr.resolved)
-            flex_flag = int(flex["use_guidance_embedding"])
-            if flex["mode"] == "classifier_free":
-                do_cfg = bool(flex["do_cfg"])
+            g_spec = resolve_embedded_or_cfg_guidance(defaults, vr.resolved)
+            embed_guidance_flag = int(g_spec["use_guidance_embedding"])
+            if g_spec["mode"] == "classifier_free":
+                do_cfg = bool(g_spec["do_cfg"])
         cfg_above = cfg.get("cfg_active_above") if isinstance(cfg, dict) else None
         if do_cfg and cfg_above is not None and float(guidance_scale) <= float(cfg_above):
             do_cfg = False
@@ -767,9 +761,9 @@ class IterativeSteps:
                     pag_skip_spec = (skip_decl["input"], zeros)
                 else:
                     self._stage_switch_var(vr, skip_decl["input"], self._from_numpy_on_device(zeros, scaled_state))
-        if flex_flag is not None and isinstance(sw, dict) and sw.get("input"):
+        if embed_guidance_flag is not None and isinstance(sw, dict) and sw.get("input"):
             n_rows = (3 if (pag_scale is not None or image_pull is not None) else 2) * batch if do_cfg else batch
-            self._stage_switch_var(vr, sw["input"], self._from_numpy_on_device(np.full((n_rows,), flex_flag, dtype=np.int64), scaled_state))
+            self._stage_switch_var(vr, sw["input"], self._from_numpy_on_device(np.full((n_rows,), embed_guidance_flag, dtype=np.int64), scaled_state))
         self._step_apg_ctx = apg_ctx
         self._step_stg_spec = stg_spec
         return do_cfg, pag_scale, pag_skip_spec
@@ -780,7 +774,7 @@ class IterativeSteps:
             return False
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
         vr = self.ctx.variable_resolver
-        from neurobrix.core.module.vision.pixart_modes import consistency_decode_loop, resolve_decoder_choice
+        from neurobrix.core.module.vision.masked_start_modes import consistency_decode_loop, resolve_decoder_choice
         if resolve_decoder_choice(defaults, vr.resolved) != "consistency_decoder":
             return False
         from neurobrix.core.config.container_contract import ContractRefusal, component_config
@@ -824,7 +818,7 @@ class IterativeSteps:
                 comp_name, scaled_state, scaled_timestep, step_do_cfg, guidance_scale, list_spec, flow_conv,
             )
         if step_do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
-            unguided = getattr(self, "_pixart_unguided_state", None)
+            unguided = getattr(self, "_masked_start_unguided_state", None)
             apg_ctx = getattr(self, "_step_apg_ctx", None)
             stg_spec = getattr(self, "_step_stg_spec", None)
             if pag_scale is None and pag_skip_spec is None and unguided is None and apg_ctx is None and stg_spec is None:

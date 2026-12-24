@@ -33,8 +33,9 @@ class _Resolver:
 
 
 class _Ctx:
-    def __init__(self, defaults):
+    def __init__(self, defaults, packing=None):
         self.variable_resolver = _Resolver(defaults)
+        self.container = type("_C", (), {"config": {"latent_packing": packing}})() if packing is not None else None
 
 
 def _as_numpy(v):
@@ -56,7 +57,8 @@ def _engine(engine):
 def test_three_axis_text_ids_are_zeros(engine, shape):
     ctx = _Ctx({"latent_height": 48, "latent_width": 64})
     _engine(engine)(ctx, ["hidden_states", "txt_ids", "img_ids"],
-                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 3]})
+                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 3]},
+                    packing={"pos_id_layout": "txt_ids_3ch_zero", "packed": True, "patch_size": 2})
     ids = _as_numpy(ctx.variable_resolver.values["global.txt_ids"])
     assert list(ids.shape) == shape
     assert int(np.abs(ids).max()) == 0, "a three-axis text id carries a position"
@@ -67,7 +69,8 @@ def test_three_axis_text_ids_are_zeros(engine, shape):
 def test_four_axis_text_ids_carry_the_sequence_coordinate_last(engine, shape):
     ctx = _Ctx({"latent_height": 48, "latent_width": 64})
     _engine(engine)(ctx, ["hidden_states", "txt_ids", "img_ids"],
-                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 4]})
+                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 4]},
+                    packing={"pos_id_layout": "txt_ids_4ch_sequence", "packed": True, "patch_size": 2})
     ids = _as_numpy(ctx.variable_resolver.values["global.txt_ids"]).reshape(-1, 4)
     n = ids.shape[0]
     assert np.array_equal(ids[:, -1], np.arange(n)), "the fourth axis is the text sequence coordinate"

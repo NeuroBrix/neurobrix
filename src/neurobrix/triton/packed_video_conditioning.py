@@ -1,6 +1,6 @@
 """FLUX-video (Open-Sora-v2) positional-id + cond synthesis (triton mode).
 
-R33/R34-pure mirror of ``pytorch/core/runtime/resolution/flux_video_conditioning.py``.
+R33/R34-pure mirror of ``pytorch/core/runtime/resolution/packed_video_conditioning.py``.
 Open-Sora-v2's MMDiT is a FLUX-style packed-latent video denoiser; the vendor
 pipeline prepares, OUTSIDE the built graph:
   * FLUX 3-axis positional  img_ids [B, num_tokens, 3] over the (T, H/p, W/p) grid
@@ -20,7 +20,7 @@ vendor import.
 import nbxtensor
 import numpy as np
 from typing import Any, Callable, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, image_places, is_flux_family  # noqa: F401
+from neurobrix.core.runtime.resolution.packed_latent_spec import conditioning_shapes, image_places, latent_packing_spec  # noqa: F401
 
 from nbxtensor import Tensor
 
@@ -56,14 +56,13 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict, images: dict, pa
     """
     dev_idx = packed_state.device.index
     dtype = packed_state.dtype
-    b, num_tokens, packed_dim = packed_state.shape
+    b, num_tokens, _ = packed_state.shape
     c = int(packing_info["channels"])
     t = int(packing_info["frames"])
     txt = _resolve_txt(ctx)
     txt_seq = int(txt.shape[1]) if txt is not None else 0
-    # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C)) - the one shape rule
-    shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
-                              int(packing_info["width"]), txt_seq)
+    shp = conditioning_shapes(b, num_tokens, c, t, int(packing_info["height"]),
+                              int(packing_info["width"]), txt_seq, int(packing_info["patch_size"]))
     lh, lw = shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw). Built in

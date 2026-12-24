@@ -67,7 +67,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from neurobrix.core.runtime.op_arguments import optional_argument
+from neurobrix.core.runtime.op_arguments import VIEW_ARGS, view_arguments
 from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIXES, ZERO_ALLOC_OP_TYPES
 
@@ -129,41 +129,6 @@ def eager_rule() -> Callable[[str, Dict[str, Any], set], bool]:
     return eager
 
 
-#: where each view's layout arguments sit: (name, position in the op's schema, default; None where the schema has none)
-VIEW_ARGS = {"aten::slice": (("dim", 1, 0), ("step", 4, 1)), "aten::narrow": (("dim", 1, None),),
-             "aten::split": (("dim", 2, 0),), "aten::split_with_sizes": (("dim", 2, 0),), "aten::chunk": (("dim", 2, 0),),
-             "aten::select": (("dim", 1, None),), "aten::unbind": (("dim", 1, 0),),
-             "aten::transpose": (("dim0", 1, None), ("dim1", 2, None)), "aten::permute": (("dims", 1, None),),
-             "aten::as_strided": (("stride", 2, None),)}
-
-
-def _number(v):
-    """An argument as the graph writes it (a bare value, `{"type": "scalar", "value": ...}`, `{"type": "list", ...}`)
-    as an int or a list of ints; None where it is not one (a symbol, a tensor)."""
-    if isinstance(v, dict):
-        v = v.get("value") if v.get("type") in ("scalar", "list") else None
-    if isinstance(v, list):
-        items = [_number(x) for x in v]
-        return items if all(isinstance(x, int) for x in items) else None
-    return v if isinstance(v, int) and not isinstance(v, bool) else None
-
-
-def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
-    """The layout arguments of the view `kind`, read where the graph keeps the op's call: its positional `args`, then
-    its `kwargs`, then the named attribute; an argument absent everywhere takes its schema default. One that is absent
-    with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
-    said: Dict[str, Any] = {}
-    for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = optional_argument(attrs, name, pos)
-        if raw is None:
-            raw = default
-        said[name] = _number(raw)
-        if said[name] is None:
-            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "
-                               f"number: its layout, and the copy an fp32 operand of it gets, is not priced")
-    return said
-
-
 def _dense(shape) -> List[int]:
     strides, acc = [], 1
     for n in reversed(shape):
@@ -172,12 +137,12 @@ def _dense(shape) -> List[int]:
     return strides
 
 
-def _view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
+def view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
     """The strides of the view `op`'s output `out` (its shape at the request), from its input's (`src`, `src_strides`)
-    and the op's own arguments (`_view_args`, which refuses a view whose arguments do not settle its layout); None where
+    and the op's own arguments (`view_arguments`, which refuses a view whose arguments do not settle its layout); None where
     they cannot be followed: a reshape of a strided input, or an input whose strides are not known."""
     kind = op.get("op_type")
-    a = _view_args(uid, kind, op.get("attributes") or {})      # refused by name whatever the input's layout
+    a = view_arguments(uid, kind, op.get("attributes") or {})      # refused by name whatever the input's layout
     if src_strides is None:
         return None
     if not (kind in VIEW_ARGS or kind in BROADCAST_VIEWS or kind == "aten::t"):
@@ -232,7 +197,7 @@ def _layout_kind(shape, strides: Optional[List[int]]) -> Optional[str]:
 def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], Dict[str, str]]:
     """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, {a view
     that is not contiguous: its layout, `_layout_kind`}): a view lives in its input's buffer, a captured op's other
-    outputs in their own and dense. A view's strides follow its chain of views (`_view_strides`): a later view that
+    outputs in their own and dense. A view's strides follow its chain of views (`view_strides`): a later view that
     gives a dense layout back is read dense."""
     seg_of: Dict[str, Optional[int]] = {}
     root: Dict[str, Optional[str]] = {}
@@ -252,7 +217,7 @@ def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Di
             if view:
                 src = profiler.tensor_shape(ins[0], symbol_map)
                 out = profiler.tensor_shape(t, symbol_map)
-                strides[t] = _view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
+                strides[t] = view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
                 if kind := _layout_kind(out, strides[t]):
                     layout[t] = kind
         made.update(outs)

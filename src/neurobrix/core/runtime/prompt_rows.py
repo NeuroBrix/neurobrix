@@ -25,6 +25,19 @@ def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: M
     return _placed_rows(topology, cache_path, graph, _with_its_sounds(asked, heard), visuals, heard)
 
 
+def prompt_text(topology: Mapping[str, Any], cache_path, tokenizer, asked: Mapping[str, Any], shown: Sequence[str] = ()) -> str:
+    """The conversation of a request to a model that sees or hears, as the text its creator's template makes of it: a mark
+    stands for each medium. `shown`: the senses of what is shown beside a prompt. A sound to transcribe is no conversation:
+    an empty text."""
+    from neurobrix.core.flow.conversation import is_a_sound_alone
+    from neurobrix.core.flow.placed_prompt import conversation_of, written_conversation
+    flow = topology["flow"]
+    if flow.get("type") == "audio_llm" and is_a_sound_alone(asked):
+        return ""
+    ctx, block = _context(topology, cache_path, asked, tokenizer), flow.get("vlm") or flow
+    return written_conversation(ctx, block, conversation_of(ctx, block, asked.get("global.prompt"), [SimpleNamespace(sense=s) for s in shown]))[0]
+
+
 def media_asked(messages: Optional[Sequence[Mapping[str, Any]]], image=None, video=None,
                 sound=None) -> Tuple[List[Tuple[str, str]], List[str]]:
     """(the images and videos a request shows, each with its sense, the sounds it gives to listen to), in order: those its
@@ -40,14 +53,14 @@ def _with_its_sounds(asked: Mapping[str, Any], heard: Sequence[str]) -> Dict[str
     return dict(asked) if asked.get(MESSAGES) or not heard else {**asked, "global.audio_path": heard[0]}
 
 
-def _context(topology, cache_path, asked: Mapping[str, Any]):
+def _context(topology, cache_path, asked: Mapping[str, Any], tokenizer=None):
     """What the flow's prompt functions read of a run: the container's files, its tokenizer and the request's variables."""
     from neurobrix.core.runtime.heard_sounds import container_defaults
     from neurobrix.core.runtime.lm_facts import defaults_of_the_request
     from neurobrix.core.runtime.prompt_length import container_tokenizer
     defaults = defaults_of_the_request(container_defaults(cache_path), topology, asked)
     return SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=defaults, topology=topology),
-                           modules={"tokenizer": container_tokenizer(cache_path)},
+                           modules={"tokenizer": tokenizer or container_tokenizer(cache_path)},
                            variable_resolver=SimpleNamespace(
                                resolved=dict(asked), get=lambda name, default=None: asked.get(name, default)))
 

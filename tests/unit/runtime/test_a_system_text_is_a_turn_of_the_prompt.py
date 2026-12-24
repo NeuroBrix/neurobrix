@@ -194,7 +194,7 @@ def _asked_over_http(monkeypatch, tmp_path, messages):
     monkeypatch.setattr(media_params, "served_package", lambda door: SimpleNamespace(
         cache_path=tmp_path, manifest={"model_name": model.name, "family": "vlm"}, topology=model.topology, defaults=model.defaults))
     served = SimpleNamespace(supported=("text", "chat"), strict=False, refusal=lambda mode: None, family="vlm",
-                             mode_arg=lambda mode: {}, required=(), takes_tools=False,
+                             mode_arg=lambda mode: {}, required=(), converses_in="chat",
                              package=SimpleNamespace(cache_path=tmp_path, topology=model.topology))
     seen = []
     door = SimpleNamespace(daemon=SimpleNamespace(_call_engine=lambda name, params: seen.append(params)))

@@ -1,0 +1,81 @@
+"""The first run of a float16 component has measured no range: it stores its convolutions in fp32 (`launch_keys.conv_out_dtype`)
+and measures every floating output (`triton/range_census.observe`: amax of the whole tensor, in the dtype it is stored in, fp64
+included). Later runs do neither. A key of either missing from the census stopped the first launch on a V100: VibeVoice's
+encoder at (32, 1, 655360, ...) and the fp64 time embedding of two diffusion models."""
+import collections
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+
+import derived_census as D  # noqa: E402
+from nbxtensor import DType  # noqa: E402
+from nbxtensor.ops import launch_keys as LK  # noqa: E402
+from neurobrix.triton import census as _census  # noqa: E402
+from tests.unit._compute_kept import set_for_test  # noqa: E402
+
+OPS = {"conv": {"op_type": "aten::convolution", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["y"],
+                "attributes": {"args": [], "kwargs": {}, "stride": [1], "padding": [3], "dilation": [1], "groups": 32, "transposed": False}},
+       "wave": {"op_type": "aten::mul", "input_tensor_ids": ["y"], "output_tensor_ids": ["half", "wide", "pair", "count", "none"], "attributes": {}}}
+SHAPES = {"x": (1, 32, 700), "w": (32, 1, 7), "y": (1, 32, 700), "half": (2, 3), "wide": (4, 100), "pair": (5, 50), "count": (9,), "none": (0, 4)}
+DTYPES = {"x": "float16", "w": "float16", "y": "float32", "half": "float16", "wide": "float64", "pair": "complex128", "count": "int64", "none": "float32"}
+
+
+@pytest.fixture(autouse=True)
+def on_a_v100(monkeypatch):
+    from neurobrix.triton.prism.loader import load_profile
+    _census._bind_target("c4140-4xv100-16GB-nvlink", None)
+    set_for_test(monkeypatch, hardware_profile=load_profile("c4140-4xv100-16GB-nvlink"))
+
+
+def _launches(monkeypatch, cdtype="float16", safe=False, graph="bfloat16", islands=(), tiled=None):
+    from neurobrix.triton.prism import runtime_widths as RW
+    g = {"ops": OPS, "execution_order": ["conv", "wave"], "torch_dtype": graph, "tensors": {}, "symbolic_context": {}}
+    contract = RW.PrecisionContract(safe, frozenset(islands), frozenset(), "the synthetic graph")
+    monkeypatch.setattr(D, "sequence_graph", lambda *a: g)
+    monkeypatch.setattr(D, "_contract", lambda *a: contract)
+    monkeypatch.setattr(D, "_shape_fn", lambda *a: SHAPES.__getitem__)
+    monkeypatch.setattr(D, "_widths_at", lambda *a: (dict(DTYPES), {}))
+    monkeypatch.setattr(D, "built_island_uids", lambda *a: frozenset())
+    return D._derive_at("m", "c", cdtype, "triton", {}, False, 0, 1, 1, collections.Counter(), tiled_tf=tiled)
+
+
+def _stored(found, kernel=LK.DEPTHWISE):
+    return {key[-1] for _uid, k, key in found if k == kernel}
+
+
+def test_a_first_run_stores_a_convolution_in_fp32_and_a_later_one_in_half(monkeypatch):
+    assert _stored(_launches(monkeypatch)) == {"fp32"}
+    assert _stored(_launches(monkeypatch, safe=True)) == {"fp16"}
+    assert _stored(_launches(monkeypatch, safe=True, islands=["conv"])) == {"fp32"}, "an op whose range is too wide stays wide"
+    assert _stored(_launches(monkeypatch, graph="torch.float16")) == {"fp16"}, "a graph built in fp16 holds no wider value"
+
+
+def test_a_first_run_measures_every_floating_output_in_the_dtype_it_is_stored_in(monkeypatch):
+    amax = LK.ROW_REDUCE["amax"]
+    measured = collections.Counter((uid, key[1:]) for uid, kernel, key in _launches(monkeypatch) if kernel == amax)
+    want = [("conv", 32 * 700, DType.float32), ("wave", 6, DType.float16), ("wave", 400, DType.float64), ("wave", 500, DType.float64)]
+    want = collections.Counter((uid, LK.row_reduce_launches("amax", 1, n, x)[0][1][1:]) for uid, n, x in want)
+    assert measured == want, "a complex value by its real view, a count and an empty value not at all"
+    assert not [k for _u, k, _key in _launches(monkeypatch, safe=True) if k == amax], "a run whose ranges are known measures none"
+    assert not [k for _u, k, _key in _launches(monkeypatch, cdtype="float32") if k == amax]
+
+
+def test_the_measure_reads_a_value_as_it_is_stored_whatever_the_last_op_casts(monkeypatch):
+    """The last op runs in fp32: the casts of its operands are its own, no other value is measured wider for them."""
+    amax = LK.ROW_REDUCE["amax"]
+    alone, cast = ([row for row in _launches(monkeypatch, islands=there) if row[1] == amax] for there in ((), ("wave",)))
+    assert alone and cast == alone
+
+
+@pytest.mark.parametrize("cut", [2, ("chain", 2, 1, ("conv", "next"))], ids=["in bands", "in a chain of bands"])
+def test_a_convolution_cut_in_bands_stores_as_a_whole_one(monkeypatch, cut):
+    monkeypatch.setitem(SHAPES, "x", (1, 8, 64, 64))
+    monkeypatch.setitem(SHAPES, "w", (8, 1, 3, 3))
+    monkeypatch.setitem(OPS, "conv", {**OPS["conv"], "attributes": {**OPS["conv"]["attributes"], "stride": [1, 1], "padding": [1, 1], "dilation": [1, 1], "groups": 8}})
+    assert _stored(_launches(monkeypatch, tiled={"conv": cut})) == {"fp32"}
+    assert _stored(_launches(monkeypatch, safe=True, tiled={"conv": cut})) == {"fp16"}
+    if isinstance(cut, tuple):
+        assert _stored(_launches(monkeypatch, safe=True, islands=["next"], tiled={"conv": cut})) == {"fp32"}, "one width a chain"

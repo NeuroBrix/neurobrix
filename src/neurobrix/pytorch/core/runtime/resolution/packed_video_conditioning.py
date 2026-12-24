@@ -12,12 +12,12 @@ are not produced by any built component, so NeuroBrix synthesizes them at runtim
 
 DATA-DRIVEN + gated: only fires for a loop denoiser that declares an ``img_ids``
 input (FLUX-family only - CogVideoX / Wan / Mochi do not). Inert for every other
-model. Mirror: ``triton/flux_video_conditioning.py`` (NBXTensor, R33-pure).
+model. Mirror: ``triton/packed_video_conditioning.py`` (NBXTensor, R33-pure).
 """
 
 import torch
 from typing import Any, Callable, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, image_places, is_flux_family  # noqa: F401
+from neurobrix.core.runtime.resolution.packed_latent_spec import conditioning_shapes, image_places, latent_packing_spec  # noqa: F401
 
 IMG_IDS_VAR = "global.img_ids"
 TXT_IDS_VAR = "global.txt_ids"
@@ -50,13 +50,13 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict, images: di
     """
     device = packed_state.device
     dtype = packed_state.dtype
-    b, num_tokens, packed_dim = packed_state.shape
+    b, num_tokens, _ = packed_state.shape
     c = int(packing_info["channels"])
     t = int(packing_info["frames"])
     txt = _resolve_txt(ctx)
     txt_seq = int(txt.shape[1]) if txt is not None else 0
-    shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
-                              int(packing_info["width"]), txt_seq)
+    shp = conditioning_shapes(b, num_tokens, c, t, int(packing_info["height"]),
+                              int(packing_info["width"]), txt_seq, int(packing_info["patch_size"]))
     lh, lw = shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw).

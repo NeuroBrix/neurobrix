@@ -35,39 +35,39 @@
   "status": 400
  },
  "chat-family|json_object|tools+auto|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+named-unknown|false": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+named-unknown|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+named|false": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+named|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+none|false": {
   "code": "unsupported_parameter",
@@ -77,25 +77,25 @@
   "status": 400
  },
  "chat-family|json_object|tools+none|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+required|false": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools+required|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_object|tools|false": {
   "code": "unsupported_parameter",
@@ -105,11 +105,11 @@
   "status": 400
  },
  "chat-family|json_object|tools|unset": {
-  "code": "unsupported_parameter",
+  "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "`response_format` is not supported by this server: only text or json_schema (json_object has no schema to enforce)",
-  "param": "response_format",
-  "status": 400
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
+  "param": null,
+  "status": 409
  },
  "chat-family|json_schema-unenforceable|none|false": {
   "code": "unsupported_parameter",
@@ -119,7 +119,7 @@
   "status": 400
  },
  "chat-family|json_schema-unenforceable|none|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [
    [
     "schema",
@@ -129,9 +129,9 @@
     }
    ]
   ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "chat-family|json_schema-unenforceable|required-without-tools|false": {
   "code": null,
@@ -156,76 +156,36 @@
  },
  "chat-family|json_schema-unenforceable|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -238,46 +198,22 @@
  },
  "chat-family|json_schema-unenforceable|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema-unenforceable|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -290,16 +226,8 @@
  },
  "chat-family|json_schema-unenforceable|tools|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "pattern": "a+",
-     "type": "string"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -311,7 +239,7 @@
   "status": 400
  },
  "chat-family|json_schema|none|unset": {
-  "code": "model_does_not_serve_endpoint",
+  "code": null,
   "compiled": [
    [
     "schema",
@@ -328,9 +256,9 @@
     }
    ]
   ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "message": null,
   "param": null,
-  "status": 409
+  "status": 200
  },
  "chat-family|json_schema|required-without-tools|false": {
   "code": null,
@@ -355,111 +283,36 @@
  },
  "chat-family|json_schema|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -472,67 +325,22 @@
  },
  "chat-family|json_schema|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|json_schema|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -545,23 +353,8 @@
  },
  "chat-family|json_schema|tools|unset": {
   "code": "model_does_not_serve_endpoint",
-  "compiled": [
-   [
-    "schema",
-    {
-     "properties": {
-      "city": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "city"
-     ],
-     "type": "object"
-    }
-   ]
-  ],
-  "message": "/v1/chat/completions with response_format json_schema: the loaded model fake-model (family vlm) does not serve it: a grammar binds the agent path's decode; this family serves chat without it",
+  "compiled": [],
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -603,35 +396,35 @@
  "chat-family|none|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -645,21 +438,21 @@
  "chat-family|none|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|none|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -673,7 +466,7 @@
  "chat-family|none|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -715,35 +508,35 @@
  "chat-family|text|tools+auto|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+named-unknown|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+named-unknown|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+named|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+named|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -757,21 +550,21 @@
  "chat-family|text|tools+none|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+required|false": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
  "chat-family|text|tools+required|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
@@ -785,7 +578,7 @@
  "chat-family|text|tools|unset": {
   "code": "model_does_not_serve_endpoint",
   "compiled": [],
-  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its family does not declare the agent mode",
+  "message": "/v1/chat/completions with tools: the loaded model fake-model (family vlm) does not serve it: its chat template declares no tool-call format",
   "param": null,
   "status": 409
  },
