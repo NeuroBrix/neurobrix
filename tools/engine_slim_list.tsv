@@ -2,8 +2,8 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 269becbbd453d40f8491014bffcb6976f5a3edb3
-# engine_lines: 131368
+# nbxtensor: 21583807e42fb0c9a829d0289f3a1f8b29d365e6
+# engine_lines: 132811
 # findings: 121
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
