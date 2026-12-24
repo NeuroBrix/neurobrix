@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SRC_ROOT = ROOT / "src" / "neurobrix"
 
 # Standard CamelCase class names (e.g. RuntimeExecutor, NativeATenDispatcher, TritonCFGEngine).
-CAMEL_CLASS_RE = re.compile(r"\b([A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+)\b")
+CAMEL_CLASS_RE = re.compile(r"\b([A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)\b")
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 
 # Well-known external/non-engine proper nouns or third-party class names that may appear
