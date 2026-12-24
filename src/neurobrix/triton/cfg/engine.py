@@ -322,7 +322,7 @@ class TritonCFGEngine(CFGSteps):
         self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep
 
         batched = {encoder_key: batched_hidden, state_key: batched_state}
-        self._stage_pag_skip(batched, pag_skip_spec, lambda a: Tensor.from_numpy(a, device=batched_state.device.index))
+        self._stage_pag_skip(batched, pag_skip_spec, lambda a: Tensor.from_numpy(a, device=batched_state.device.index), comp_name, n, extra_restore)
         if batched_mask is not None:
             batched["global.encoder_attention_mask"] = batched_mask
         noise_pred_batched = self._guidance_pass(comp_name, batched, batched_timestep,

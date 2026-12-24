@@ -79,15 +79,21 @@ class InputResolver:
 
         # A component the topology connects to nothing is run by its flow, which binds each input under the name the
         # component's graph gives it.
+        bound: Dict[str, Any] = {}
+        self._bind_staged_graph_inputs(comp_name, bound)
+        return bound
+
+    def _bind_staged_graph_inputs(self, comp_name: str, bound: Dict[str, Any]) -> None:
+        """Bind graph-declared inputs staged by the flow under `<comp>.<name>` or `global.<name>` when not already bound."""
         dag = getattr(self._executors.get(comp_name), "_dag", None) or {}
-        bound = {}
         for spec in dag.get("tensors", {}).values():
             name = spec.get("input_name")
-            for key in (f"{comp_name}.{name}", f"global.{name}") if name else ():
+            if not name or name in bound:
+                continue
+            for key in (f"{comp_name}.{name}", f"global.{name}"):
                 if key in self._variable_resolver.resolved:
                     bound[name] = self._variable_resolver.resolved[key]
                     break
-        return bound
 
     def _resolve_declared_connections(self, comp_name: str) -> Dict[str, Any]:
         resolved = {
@@ -95,6 +101,7 @@ class InputResolver:
             for input_name, sources in self._connections_index[comp_name].items()
         }
         self._merge_staged_list_inputs(comp_name, resolved)
+        self._bind_staged_graph_inputs(comp_name, resolved)
         return resolved
 
     def _merge_staged_list_inputs(self, comp_name: str, resolved: Dict[str, Any]) -> None:

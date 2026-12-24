@@ -284,7 +284,10 @@ class CFGSteps:
         guided_head = self.apply_guidance(cond.narrow(1, 0, gc), uncond.narrow(1, 0, gc), guidance_scale, formula)
         return self._cat_channel_dim(guided_head, cond.narrow(1, gc, c_rest))
 
-    def _stage_pag_skip(self, batched: dict, pag_skip_spec, make_tensor_fn) -> None:
+    def _stage_pag_skip(
+        self, batched: dict, pag_skip_spec, make_tensor_fn,
+        comp_name: str | None = None, n: int | None = None, extra_restore: dict | None = None,
+    ) -> None:
         if pag_skip_spec is not None:
             name, arr = pag_skip_spec
             t = make_tensor_fn(arr)
@@ -294,6 +297,31 @@ class CFGSteps:
             if key != name:
                 batched[name] = t
                 self._ctx.variable_resolver.set(name, t)
+        if comp_name is not None and n is not None and extra_restore is not None:
+            self._collect_staged_branch_switches(comp_name, n, batched, extra_restore)
+
+    def _collect_staged_branch_switches(self, comp_name: str, n: int, batched: dict, extra_restore: dict) -> None:
+        """Register 1D [n] per-branch switch tensors staged on the resolver for `comp_name` graph inputs so
+        `by_branch()` splits them [0..n-1] and `_restore_batched_cfg_state` restores them afterwards."""
+        executors = getattr(self._ctx, "executors", None) or {}
+        dag = getattr(executors.get(comp_name), "_dag", None) or {}
+        vr_resolved = self._ctx.variable_resolver.resolved
+        for spec in dag.get("tensors", {}).values():
+            name = spec.get("input_name")
+            if not name:
+                continue
+            for key in (f"{comp_name}.{name}", f"global.{name}"):
+                if key in batched or key in extra_restore or key not in vr_resolved:
+                    continue
+                val = vr_resolved[key]
+                shape = getattr(val, "shape", None)
+                if shape is not None and len(shape) == 1 and int(shape[0]) == n:
+                    batched[key] = val
+                    extra_restore[key] = val
+                    if key == f"global.{name}" and name in vr_resolved and name not in batched:
+                        batched[name] = vr_resolved[name]
+                        extra_restore[name] = vr_resolved[name]
+                    break
 
     @staticmethod
     def _batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n: int, pag_scale, cat_fn, stg_spec=None):
