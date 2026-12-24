@@ -288,6 +288,8 @@ def test_a_guided_speech_decode_is_measured_with_its_negative_context(tmp_path, 
     monkeypatch.setattr(D, "CACHE", tmp_path)
     monkeypatch.setattr(D, "container_tokenizer", lambda model: Words())
     monkeypatch.setattr(D, "_text_head_sites", lambda model, topo: [])
+    heard = []
+    monkeypatch.setattr(D, "_next_token_speech_sites", lambda model, topo, script: heard.append(len(script.ids)) or [])
     speaking(tmp_path / "M")
     defaults = {**DEFAULTS, "guidance_scale": scale, "max_tokens": 6,
                 "lm_config": {"num_layers": 2, "num_heads": 4, "hidden_size": 32, "max_position_embeddings": 64}}
@@ -303,6 +305,7 @@ def test_a_guided_speech_decode_is_measured_with_its_negative_context(tmp_path, 
     defaults.update(max_tokens=None, max_length_times=2, lm_config={**defaults["lm_config"], "max_position_embeddings": 4096})
     unbounded = {name: high for name, _, high, _ in D.extent_sites("M", topology, defaults, plan, "a b")}
     assert unbounded["lm decode KV length"] == 3 * asked
+    assert heard == [asked, asked]                      # its sound is keyed from the script the prompt was measured on
 
 
 def test_the_decode_cache_is_the_sessions_own_choice():

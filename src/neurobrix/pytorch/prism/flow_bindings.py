@@ -527,8 +527,10 @@ class FlowBindings:
         out = self._received(comp, dag, input_config)
         view = self.pixel_view(comp)
         if view:
+            # an image encoder reads the one image of the request (`image_dsp.clip_view_np`), whatever batch its graph was
+            # built at: guidance repeats its output. A vision tower's declared extent says nothing of its batch.
             out.update({sid: v for sid, v in bind_from_shapes(dag, view).items()
-                        if (table.get(sid) or {}).get("name") != "batch"})
+                        if not self.flow.get("vlm") or (table.get(sid) or {}).get("name") != "batch"})
         pair = self.pass_batch(comp)                 # the items ONE pass takes, the batch every figure is priced at
         if pair:
             for sid, info in table.items():

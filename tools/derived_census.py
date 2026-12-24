@@ -26,6 +26,7 @@ import argparse
 import collections
 import contextlib
 import functools
+import itertools
 import json
 import operator
 import os
@@ -105,7 +106,7 @@ def prompt_tokens(model: str, prompt: str) -> int:
 def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dict,
                      has_native_bf16: bool, sdpa_budget_bytes: int, sdpa_min_rows: int,
                      sdpa_max_chunks: int, unhandled: collections.Counter, tiling=None,
-                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None, bounded=None):
+                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None, bounded=None, spoken=None):
     """[(op uid, kernel qual, key tuple)] for one component at one symbol binding (`out_dtypes`, when given, filled
     with every tensor's runtime dtype at that binding). `tiling` is
     the plan's `TilingView` for the component (its op-level tiling, empty when it has none).
@@ -115,7 +116,12 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     A component that makes a LENGTH as it runs (`born_lengths`) is derived at every key class of that length, from one
     to the greatest its container declares for this binding, or the request bounds (`bounded` {symbol: length}, the plan's
     own `FlowBindings.born_lengths`): every op at the greatest, then the ops that read the
-    length at each extent `census.bisect_extent` asks for - never at the one length the build happened to make."""
+    length at each extent `census.bisect_extent` asks for - never at the one length the build happened to make.
+
+    `spoken`: (the longest segment a text is cut into, the component's symbols at a segment of n) for a network that
+    reads one segment at a time. The plan is made at the longest and a text speaks segments of every length, so every op
+    is derived at each key class of the segment, and an op that also reads a length the component makes at one segment
+    and one length of every class of both."""
     g = sequence_graph(model, comp, cdtype, mode)
 
     def at(syms, only=None, widths=None):
@@ -133,18 +139,30 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
         unhandled[f"{comp}: {e}"] += 1          # a partial table would certify a partial model
         return []
     top = {**symbols, **greatest}
-    out = set(at(top, widths=out_dtypes))
+    out, segments = set(at(top, widths=out_dtypes)), {}
+    if spoken is not None:
+        longest, symbols_at = spoken
+        out |= walked_lengths({"segment": longest}, lambda at_n: at({**symbols_at(at_n["segment"]), **greatest}),
+                              f"{model}/{comp}", classes=segments)
     for grp in groups:
-        ops_ = frozenset().union(*(b.ops for b in grp))
+        ops_, made = frozenset().union(*(b.ops for b in grp)), {}
         out |= walked_lengths({b.sid: greatest[b.sid] for b in grp}, lambda at_n: at({**top, **at_n}, only=ops_),
-                              f"{model}/{comp}")
+                              f"{model}/{comp}", classes=made)
+        for n in segments.get("segment", ()):
+            here = {**symbols_at(n), **greatest}
+            for lengths in itertools.product(*made.values()):
+                try:
+                    out.update(at({**here, **dict(zip(made, lengths))}, only=ops_))
+                except NegativeExtent:
+                    continue
     return sorted(out, key=lambda t: (t[0] or "", t[1], repr(t[2])))
 
 
-def walked_lengths(greatest: dict, derive, what: str) -> set:
+def walked_lengths(greatest: dict, derive, what: str, classes: dict = None) -> set:
     """The launches `derive({name: n})` gives at every key class of the lengths `greatest` {name: the greatest one}
     bounds, each from 1, nested: `census.bisect_extent` on the first, every class of the others at each of its extents.
-    An extent below the greatest that the graph's own algebra does not admit (`NegativeExtent`) launches nothing."""
+    An extent below the greatest that the graph's own algebra does not admit (`NegativeExtent`) launches nothing.
+    `classes`, when given, is filled with one extent of every key class met: {name: [n, ...]}."""
     from neurobrix.kernels import census as _census
     names, found = sorted(greatest), set()
 
@@ -165,6 +183,9 @@ def walked_lengths(greatest: dict, derive, what: str) -> set:
                 seen[n] = frozenset((q_, k) for _u, q_, k in got)
             return seen[n]
         _census.bisect_extent(1, max(1, greatest[names[i]]), at)
+        if classes is not None:
+            met = classes.setdefault(names[i], [])
+            met.extend(sorted(set({keys: n for n, keys in seen.items()}.values()) - set(met)))
         if i == 0:
             print(f"[derived] length {what} {names[0]} 1..{greatest[names[0]]}: {len(set(seen.values()))} key "
                   f"class(es) in {len(seen)} derivation(s)", flush=True)
@@ -420,9 +441,9 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         rt, op_casts = _widths_at(
             (model, comp, str(cdtype), engine, bool(has_native_bf16), str(align), bool(fp64), _tiling_key(tiling),
              _reads_key(reads)), shape,
-            lambda shape_of, casts: RW.runtime_dtypes(
+            lambda shape_of, handed: RW.runtime_dtypes(
                 g, cdtype, engine, has_native_bf16=has_native_bf16, attention_operands=align, contract=contract,
-                stores_fp64=fp64, tiling=tiling, shape_of=shape_of, casts=casts, operand_reads=reads), g)
+                stores_fp64=fp64, tiling=tiling, shape_of=shape_of, handed=handed, operand_reads=reads), g)
     except AnnotationContradiction as e:
         # The width pass reads the shapes too (the matmul store rule reads M): a component whose
         # annotation contradicts itself is not derivable as a whole - named, never guessed.
@@ -482,7 +503,8 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         if op_casts.get(uid):
             # an op the dtype engine wraps (an AMP fp32 op: a norm, a softmax...): its half operands cast to fp32 before
             # the wrapper (and the triton-sequential one leaves custom::rms_norm alone) - the operands as the KERNEL
-            # receives them, `runtime_widths`' own casts, the rule the engine runs. Read for the norms only, a softmax
+            # receives them, `runtime_widths`' own casts, the rule the engine runs; never the copy a wrapper makes itself
+            # (`bmm` widens its fp16 operand for the launch and stores by the one it was given). Read for the norms only, a softmax
             # was keyed at its stored bf16 where the run hands it fp32 (canary-qwen-2.5b on Apple, 2026-10-23)
             _c = dict(op_casts.get(uid, ()))
             dt = (lambda tid, _c=_c, _d=dt: DType[_c[tid]] if tid in _c else _d(tid))
@@ -549,11 +571,18 @@ def _range_measure_rows(g, ops, shape, dt, only, LK) -> list:
     for uid in g["execution_order"]:
         if only is not None and uid not in only:
             continue
-        for tid in ops[uid].get("output_tensor_ids") or ():
-            x = dt(tid)
+        for at, tid in enumerate(ops[uid].get("output_tensor_ids") or ()):
+            # the mean and the inverse deviation a layer norm gives beside its output are fp32 whatever the output's
+            # dtype (`norm_wrappers.native_layer_norm`)
+            x = LK.F32 if at and ops[uid]["op_type"] == "aten::native_layer_norm" else dt(tid)
             pair = x.name in parts
             x = parts.get(x.name, x)
-            n = _prod(shape(tid)) * (2 if pair else 1)
+            dims = shape(tid)
+            if at and ops[uid]["op_type"] == "aten::native_layer_norm":
+                # one value for each normalized row of the output, whatever extent the build wrote on the statistic
+                dims = shape(ops[uid]["output_tensor_ids"][0])
+                dims = dims[:len(dims) - len(_arg(ops[uid], 1))]
+            n = _prod(dims) * (2 if pair else 1)
             if n > 0 and x.name in ("float16", "bfloat16", "float32", "float64"):
                 rows += [(uid, q_, key) for q_, key in LK.row_reduce_launches("amax", 1, n, x)]
     return rows
@@ -918,7 +947,7 @@ _FUSED_ELEMENTWISE_KINDS = ("custom::swiglu_fused", "custom::geglu_fused", "cust
 _KEYED_KINDS = frozenset({
     "aten::native_layer_norm", "aten::layer_norm", "custom::rms_norm", "aten::rms_norm",
     "aten::mm", "aten::bmm", "aten::addmm", "aten::baddbmm", "aten::mv", "aten::addmv", "aten::convolution", "aten::conv1d",
-    "aten::conv_transpose1d", "aten::conv_transpose2d",
+    "aten::conv2d", "aten::conv_transpose1d", "aten::conv_transpose2d",
     "aten::lstm", "aten::_fft_r2c", "aten::_fft_c2r", "aten::linear", "aten::matmul", "aten::stft",
     "aten::istft", "aten::scaled_dot_product_attention", "aten::_scaled_dot_product_attention",
     "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
@@ -1209,7 +1238,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             launches = LK.addmm_launches(M, K, b_s[-1], dt(ins[1]), dt(ins[2]), dt(ins[0]), has_native_bf16,
                                          bias_row=len(bias_s) == 1 or (len(bias_s) == 2 and bias_s[0] == 1),
                                          contract_half=contract.safe)
-        elif kind in ("aten::convolution", "aten::conv1d", "aten::conv_transpose1d", "aten::conv_transpose2d"):
+        elif kind in ("aten::convolution", "aten::conv1d", "aten::conv2d", "aten::conv_transpose1d", "aten::conv_transpose2d"):
             at = o.get("attributes") or {}
             if kind.startswith("aten::conv_transpose"):
                 # aten::conv_transpose{1,2}d(input, weight, bias, stride, padding, output_padding, groups, dilation),
@@ -1631,15 +1660,43 @@ def generation_bound(defaults: dict, asked, open_bound) -> int:
     return int(decode_bound(max_tokens_of({"global.max_tokens": asked}, defaults, open_bound=open_bound)))
 
 
+def _word_tagger_sites(model: str, topo: dict, comps: set, prompt: str) -> list:
+    """The networks that name the words of a text before its phonemes are known (`flow.text_front_end`), each at every
+    length the front end hands it (`core/components/text_to_phonemes`): the tagger one row per word of a part of the
+    text, the transformer one window of pieces at a time (`words.json`'s own `window`). A segment never holds more words
+    than phonemes, nor a part of the text more words than characters."""
+    import re
+    from neurobrix.core.components.text_to_phonemes import front_end_of
+    from neurobrix.core.module.tokenizer.word_pieces import piece_table
+    if (topo.get("flow") or {}).get("text_front_end") is None:
+        return []
+    facts = front_end_of(topo, CACHE / model)
+    words = max(facts.max_phonemes, *(len(part) for part in re.split(facts.split_pattern, prompt)))
+    sites = []
+    for comp, greatest, shape in (
+            (facts.tagger, lambda: words, lambda n, built: [n, *built[1:]]),
+            (facts.transformer_tagger, lambda: piece_table(CACHE / model / "components" / facts.transformer_tagger
+                                                           / "words.json").window, lambda n, built: [1, n])):
+        if comp not in comps:
+            continue
+        (name, built), = [(t["input_name"], t["shape"]) for t in raw_graph(model, comp)["tensors"].values()
+                          if t.get("input_name")]
+        sites.append((f"{comp} words", 1, greatest(),
+                      lambda n, comp=comp, name=name, built=built, shape=shape: [(comp, {name: shape(n, built)})]))
+    return sites
+
+
 def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str = "",
                  audio_path=None, max_tokens_req=None, image_path=None, has_native_bf16: bool = False,
-                 sdpa=(0, 1, 1)):
+                 sdpa=(0, 1, 1), voice=None):
     """The flows' value-derived extents - each site of `census.walk_extent` in the Triton flows -
     as (name, lo, hi, chain) with chain(n) = [(component, {input: shape} | callable of the
-    previous stage's outputs)], built from the flows' own functions and bounds."""
+    previous stage's outputs)], built from the flows' own functions and bounds. `voice`: the request's variables that name
+    the voice it speaks in (`voice_asked`)."""
     from neurobrix.core.runtime_values import require_max_tokens, window_bound
     comps = {c["name"] for c in plan["components"]}
     flow = topo.get("flow") or {}
+    asked = {**(voice or {}), "global.prompt": prompt}
     sites = []
     # dual_ar (triton/flow/dual_ar.py `_decode_codes`): the acoustic code grid [1, codebooks, n]
     # through codec.quantizer, whose features feed every later codec stage; n in 1..max_tokens.
@@ -1653,28 +1710,24 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             return [("codec.quantizer", {"indices": [1, cb, n]})] + [
                 (c, lambda outs: {"x": next(iter(outs.values()))}) for c in later]
         # The slow model on its KV cache (core/flow/decoder_cache): the prefill over the prompt grid
-        # [1, rows, P] (P the prompt column count, the flows' own `dual_ar_prompt_ids` over
-        # `tts_llm_token_ids`), then one column per generated position against the cache.
+        # [1, rows, P] (P the prompt column count, the flow's own `prompt_length`, the voices the request
+        # imitates included), then one column per generated position against the cache.
         if "model" in comps:
-            from neurobrix.core.flow.audio_utils import (apply_tts_template, dual_ar_ids, dual_ar_prompt_ids,
-                                                         tts_llm_token_ids)
-            from neurobrix.core.module.tokenizer.contract import facts_of
+            from neurobrix.core.flow.dual_ar import prompt_length
             from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
             root = CACHE / model
-            tok = load_tokenizer_from_path(root / "modules" / "tokenizer", None)
-            # the flows' own reads: the modality id the container declares (`dual_ar_ids`), the BOS of the
-            # tokenizer's contract facts (contract 2.3), never a token name nor a runtime default
-            modality_id = dual_ar_ids(json.loads((root / "topology.json").read_text()), defaults, model)[1]
-            tpl = defaults.get("tts_prompt_template")
-            text_ids = tts_llm_token_ids(tok, apply_tts_template(prompt, tpl), templated=tpl is not None)
-            P = len(dual_ar_prompt_ids(text_ids, facts_of(tok, f"{model} census").bos_token_id, modality_id, tok,
-                                       voice=None, defaults=defaults))
+            declared = json.loads((root / "topology.json").read_text())
+            P = prompt_length(declared, defaults, load_tokenizer_from_path(root / "modules" / "tokenizer", None), asked)
             gm = json.loads((root / "components" / "model" / "graph.json").read_text())
             rows = gm["tensors"]["input::inp"]["shape"][1]
 
             sites.append(("codec frames", 1, generation_bound(
                 defaults, max_tokens_req, lambda: window_bound(defaults, P)), chain))
             sites.extend(_decoder_sites(model, "model", plan, P, lambda n, rows=rows: {"inp": [1, rows, n]}))
+            heard = ((declared["flow"].get("dual_ar") or {}).get("reference"))
+            if heard:                       # each sound a request imitates, a whole number of code frames (`reference_sound`)
+                sites.append((f"{heard['component']} reference frames", 1, heard["max_frames"], lambda n: [
+                    (heard["component"], _named(model, heard["component"], [1, 1, n * heard["frame_samples"]]))]))
     # the codec of generated audio tokens (triton/flow/autoregressive.py `_decode_audio_tokens`): it runs once per
     # window, and every window has the one extent its stage declares.
     from neurobrix.core.flow.audio_utils import audio_token_codec
@@ -1682,6 +1735,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if codec is not None:
         window = (codec.component, {name: [1, codec.window_frames * len(places)] for name, places in codec.layout.items()})
         sites.append((f"{codec.component} audio window", 1, 1, lambda _n, st=[window]: st))
+    sites.extend(_word_tagger_sites(model, topo, comps, prompt))
     # autoregressive text (triton/flow/autoregressive.py): after the prefill, each decode step runs
     # the LM at ONE position against the KV cache - its length P + 1 .. P + max_tokens, K/V the
     # cache's (the plan's kv_cache: dtype, KV heads), through the interceptor's attention call.
@@ -1742,7 +1796,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = lm_component(topo)
         root = CACHE / model
         tok = container_tokenizer(model)
-        P = len(NTD.spoken_script(tok, topo, root, defaults, {"global.prompt": prompt}).ids)
+        script = NTD.spoken_script(tok, topo, root, defaults, asked)
+        P = len(script.ids)
         mt = NTD.most_spoken_steps({"global.max_tokens": max_tokens_req}, defaults, P)
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
@@ -1770,13 +1825,16 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))
         sites.extend(_text_head_sites(model, topo))
+        sites.extend(_next_token_speech_sites(model, topo, script))
     # tts_llm (triton/flow/tts_llm.py): the speech LM on its KV cache - the prefill over the whole
     # context [cond, text, speech starts] (L0 = cond + text + starts: the conditioning encoder's output length, the
     # flow's own `tts_llm_text_ids`, one start token per declared position), then one position per speech token;
     # CFG runs its uncond context as a second branch of the same cache, batch 1. Its audio is
-    # the speech leg's token2wav (topology.flow.speech), which no site here derives.
+    # the speech leg's (topology.flow.speech), in the container's voice or a reference sound's.
     if flow.get("type") == "tts_llm" and prompt:
         sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt))
+        sites.extend(_speech_leg_sites(model, topo, generation_bound(
+            defaults, max_tokens_req, lambda: require_max_tokens(max_tokens_req, defaults))))
     # vlm (triton/flow/vlm.py): the image through the container's own preparation,
     # the vision tower on its patch grid (value-bound symbols from the grid itself), then the LM
     # over the WHOLE context every step - the prompt with its places for the image's vectors
@@ -1815,22 +1873,134 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt):
                           lambda n, dim=dim: {"inputs_embeds": [1, n, dim], "position_ids": [1, n]})
 
 
+def _named(model, comp, *shapes) -> dict:
+    """{input name: shape}, the shapes in the order the component's graph declares its inputs - the flows' own
+    binding (`core/flow/speech_ref_dsp.bound_inputs`)."""
+    g = raw_graph(model, comp)
+    return {g["tensors"][tid]["input_name"]: list(shape)
+            for tid, shape in zip(g["input_tensor_ids"], shapes, strict=True)}
+
+
+def voice_asked(args) -> dict:
+    """The request's variables that name the voice it speaks in, as the flows read them."""
+    return {f"global.{name}": getattr(args, name, None) for name in ("speaker", "no_voice", "reference_audio", "reference_text")}
+
+
+def _next_token_speech_sites(model, topo, script):
+    """The sound of a next-token diffusion (triton/flow/next_token_diffusion.py): the voices of `script` through their
+    encoder and its connector, up to the longest of them; then what one spoken step runs, whatever the request: one
+    latent through its decoder's stream and the chunk it makes through the semantic encoder's, first or later, and the
+    rows of both through their connectors."""
+    from neurobrix.core.module.temporal_stream_runner import stream_input
+    from neurobrix.core.runtime.lm_facts import next_token_parts
+    from neurobrix.triton.prism import temporal_stream as _ts
+    parts = next_token_parts(topo)
+    decoder, listener = parts.acoustic_tokenizer, parts.semantic_tokenizer
+
+    def chunk(comp, kind, frames):
+        # the declared states beside the chunk, at the one row a request speaks
+        decl, name = _ts.load(CACHE / model, comp), f"{comp}{VARIANT}stream_{kind}"
+        graph = raw_graph(model, name)
+        shapes = {t["input_name"]: list(t["shape"]) for t in graph["tensors"].values() if t.get("input_name")}
+        shapes[stream_input(decl)][2] = frames
+        return (name, {k: [1, *v[1:]] for k, v in shapes.items()}), _ts.output_frames(decl, kind, frames)
+
+    def connected(comp, voices, frames):
+        width = raw_graph(model, comp)
+        (tid,) = width["input_tensor_ids"]
+        return comp, _named(model, comp, [voices, frames, width["tensors"][tid]["shape"][-1]])
+    step = []
+    for kind in ("first", "next"):
+        spoken, samples = chunk(decoder, kind, 1)
+        step += [spoken, chunk(listener, kind, samples)[0]]
+    step += [connected(parts.acoustic_connector, 1, 1), connected(parts.semantic_connector, 1, 1)]
+    sites = [("spoken step", 1, 1, lambda _n: step)]
+    if script.sounds is not None:
+        voices, _, samples = script.sounds.shape
+        rows = max(script.frames)
+        each = -(-samples // rows)
+        sites.append((f"{parts.acoustic_encoder} voice frames", 1, rows, lambda n: [
+            (parts.acoustic_encoder, _named(model, parts.acoustic_encoder, [voices, 1, min(n * each, samples)])),
+            connected(parts.acoustic_connector, voices, n)]))
+    return sites
+
+
+def _speech_leg_sites(model, topo, max_tokens):
+    """The voice and the sound of a speech-token TTS (triton/flow/tts_llm.py, triton/flow/speech_cfm.py), whose extents
+    are a reference sound's and the generated codes': the reference through its encoders, up to the seconds the leg
+    reads of it, the source sound another voice says again (`--audio`) up to `max_tokens` codes, the conditioning over
+    the codes the speech LM keeps, then 1 to `max_tokens` codes through the flow, the vocoder and the watermark."""
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.flow.speech_cfm import constant_shapes, encoder_trim
+    from neurobrix.core.runtime.speech_model import COND_ENCODER, of_many_languages, tts_llm_stages
+    where = "topology.json flow.speech"
+    sp = read_fact(topo["flow"], "speech", where="topology.json flow", kind=dict)
+    slots, voc = sp["components"], sp["vocoder"]
+    fbank, whisper, windows = (sp[k] for k in ("speaker_encoder_dsp", "speech_tokenizer_dsp", "voice_encoder_dsp"))
+    seconds = read_fact(sp, "s3gen_reference_max_seconds", where=where, kind=int)
+    up, bins = voc["up_rate"], voc["mel_bins"]
+    # frames of the tokenizer's mel per code: both rates are the container's
+    frames_per_s = whisper["sample_rate"] // whisper["hop_length"]
+    codes_per_s = voc["ref_sample_rate"] // voc["ref_hop_length"] // up
+    heard = seconds * frames_per_s
+    sites = [
+        (f"{slots['speaker_encoder']} reference frames", 1, int(seconds * 1000 / fbank["frame_shift"]),
+         lambda n: [(slots["speaker_encoder"], _named(model, slots["speaker_encoder"], [1, n, fbank["n_mels"]]))]),
+        (f"{slots['speech_tokenizer']} sound frames", 1, max(heard, max_tokens * frames_per_s // codes_per_s),
+         lambda n: [(slots["speech_tokenizer"],
+                     _named(model, slots["speech_tokenizer"], [1, whisper["n_mels"], n], [1]))])]
+    ve = tts_llm_stages(topo)[0]["component"]
+    # a window every `partial_hop_frames` of the sound, the last one kept when partly covered
+    most = -(-seconds * windows["sample_rate"] // windows["hop_length"] // windows["partial_hop_frames"])
+    sites.append((f"{ve} windows", 1, most,
+                  lambda n: [(ve, _named(model, ve, [n, windows["partial_frames"], windows["n_mels"]]))]))
+    conds = [COND_ENCODER, *(m["cond_encoder"] for m in ((of_many_languages(topo) or {}).get("models") or {}).values())]
+    fixed = {c: {t["input_name"]: t["shape"] for t in raw_graph(model, c)["tensors"].values() if t.get("input_name")}
+             for c in conds}
+    for cond in dict.fromkeys(conds):
+        def conditioned(n, cond=cond, own=fixed[cond]):
+            # one voice, `n` speech codes wherever the graph takes the prompt's
+            return [(cond, {name: [1, n, *shape[2:]] if "prompt" in name else [1, *shape[1:]]
+                            for name, shape in own.items()})]
+        sites.append((f"{cond} prompt codes", 1, whisper["t3_cond_prompt_len"], conditioned))
+    mark = sp["watermark"]["sample_rate"]
+    spoken = {name: shape for name, shape in constant_shapes(CACHE / model).items() if name.endswith(".prompt_tokens")}
+    longest = max([seconds * codes_per_s, *(shape[1] for shape in spoken.values())])
+
+    def said(n):
+        # `n` codes in all, the voice's then at least one to say
+        voice = min(n - 1, longest)
+        frames = up * n - encoder_trim(voc)
+        both = [[2, bins, frames], [2, 1, frames], [2, bins, frames], [2], [2, bins],
+                [2, bins, frames]]
+        return [(slots["flow_encoder"], _named(model, slots["flow_encoder"], [1, n], [1, voc["spk_embed_dim"]],
+                                               [1, up * voice, bins])),
+                (slots["flow_decoder"], dict(zip(("x", "mask", "mu", "t", "spks", "cond"), both))),
+                (slots["vocoder"], _named(model, slots["vocoder"], [1, bins, frames - up * voice])),
+                (slots["watermark"], lambda outs: _named(
+                    model, slots["watermark"], [1, -(-outs["output_0"][-1] * mark // voc["sample_rate"])]))]
+    sites.append(("speech codes", 2, longest + max_tokens, said))
+    return sites
+
+
 class _Stub:
     """The attributes the frontend helpers read from a flow context - nothing else."""
     def __init__(self, **kw):
         self.__dict__.update(kw)
 
 
-def _text_head_sites(model, topo):
+def _text_head_sites(model, topo, reread=1):
     """The site of the head a decoding flow runs after every step of its decoder (`triton/flow/logits_head.py`): the
-    component the container names, on the last position's row alone. None when the decoder's graph gives the logits."""
+    component the container names, on the last position's row alone, or on every row of a text of up to `reread` ids
+    reread in one pass (`EncoderDecoderFlow.align`). None when the decoder's graph gives the logits."""
     from neurobrix.core.runtime.lm_facts import head_component
     head = head_component(topo)
     if head is None:
         return []
     (spec,) = [t for t in raw_graph(model, head)["tensors"].values() if t.get("input_name")]
-    step = [(head, {spec["input_name"]: [1, 1, int(spec["shape"][-1])]})]
-    return [(f"{head} last position", 1, 1, lambda _n: step)]
+    width = int(spec["shape"][-1])
+    return [(f"{head} {'last position' if reread == 1 else 'rows of a reread text'}", 1, reread,
+             lambda n: [(head, {spec["input_name"]: [1, n, width]})])]
 
 
 #: The flows that draw a token through `triton/samplers.CombinedSampler`.
@@ -1873,15 +2043,22 @@ def _encoder_decoder_sites(model, topo, defaults, plan):
     before = prompt_margin(defaults)
     reach = min(_cache_reach(model, dec, plan, 1), before + int(decode_bound(defaults.get("max_tokens"))))
     self_uids = set(kvp["self_attn_uids"])
+    # The word times reread the whole text in one pass (`EncoderDecoderFlow.align`): a decoder that hands its alignment
+    # scores is prefilled up to the cache's reach, any other one up to the text before a window.
+    rereads = any(gd[t].get("output_name") == "alignment_scores" for t in raw_graph(model, dec)["output_tensor_ids"])
 
     def prefill(n):
-        return [(dec, {ids_in: [1, n], enc_in: list(frames), "__kv__": {"prefill": True, "uids": self_uids}})]
+        # through the KV interceptor, which aligns the self-attention's operands to the cache's dtype
+        return [(dec, {ids_in: [1, n], enc_in: list(frames),
+                       "__kv__": {"prefill": True, "dtype": dtype, "uids": self_uids}})]
 
     def step(n):
         return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": {
             "len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids}})]
-    return [(f"{dec} prefill (the text before a window)", 1, min(before, reach), prefill),
-            (f"{dec} self-attention KV length", 2, reach, step), *_text_head_sites(model, topo)]
+    return [(f"{dec} prefill (the text before a window{', the reread for word times' if rereads else ''})", 1,
+             reach if rereads else min(before, reach), prefill),
+            (f"{dec} self-attention KV length", 2, reach, step),
+            *_text_head_sites(model, topo, reach if rereads else 1)]
 
 
 def vlm_contract(model: str, topo: dict):
@@ -2161,14 +2338,14 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
 
 
 def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unhandled, prompt="",
-                   audio_path=None, max_tokens_req=None, image_path=None):
+                   audio_path=None, max_tokens_req=None, image_path=None, voice=None):
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys, and the draw's (`drawn_from`) - nothing runs."""
     from neurobrix.kernels import census as _census
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
-                                            max_tokens_req, image_path, has_native_bf16, sdpa):
+                                            max_tokens_req, image_path, has_native_bf16, sdpa, voice):
         seen = {}
 
         def at(n):
@@ -2176,7 +2353,9 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                 keys = set()
                 outs = None
                 for comp, feed in chain(n):
-                    view, tiled_tf = plan_tiling(plan, comp)
+                    # a stream's chunk graphs run on piece executors, which carry no op-level tiling
+                    view, tiled_tf = plan_tiling({} if VARIANT in comp else plan, comp)
+                    dtype = dtypes[component_file(comp)[0]]
                     if isinstance(feed, dict) and "__decode__" in feed:
                         # one position: every batch / sequence symbol at 1, the cache's K and V
                         from nbxtensor import DType
@@ -2186,7 +2365,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                                 for sid, i in ((g.get("symbolic_context") or {})
                                                .get("symbols") or {}).items()}
                         d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
-                        launches = derive_component(model, comp, dtypes[comp], mode, syms,
+                        launches = derive_component(model, comp, dtype, mode, syms,
                                                     has_native_bf16, *sdpa, unhandled, tiling=view,
                                                     tiled_tf=tiled_tf, decode_kv=d)
                         keys |= set(launches)
@@ -2203,7 +2382,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     if kv is not None and "dtype" in kv:
                         from nbxtensor import DType
                         kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
-                    launches, outs = run_at_inputs(model, comp, dtypes[comp], mode, inputs,
+                    launches, outs = run_at_inputs(model, comp, dtype, mode, inputs,
                                                    has_native_bf16, sdpa, unhandled, tiling=view,
                                                    tiled_tf=tiled_tf, decode_kv=kv)
                     keys |= set(launches)
@@ -2415,7 +2594,9 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # Every other flow: the component's symbols as Prism binds them for THIS request - the run's own
     # InputConfig (`run.request_input_config`, from the request parsed by the CLI's own parser)
     # through `ActivationProfiler.build_symbol_map` at the request (no placement floor).
+    import dataclasses as _dc
     from neurobrix.cli.commands.run import request_input_config
+    from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.connections import lengths_fed
     from neurobrix.triton.prism.profiler import ActivationProfiler
     if "op_level_tiling_ops" not in plan:
@@ -2424,10 +2605,10 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     manifest = json.loads((CACHE / a.model / "manifest.json").read_text())
     args = settled_args(a.model, manifest, request, a.mode, a.hardware)
     ic = request_input_config(args, manifest, manifest.get("family"), CACHE / a.model)
+    segment = longest_segment(topo, CACHE / a.model)
     if plan.get("cfg_split_components"):
         # The plan runs these components' guidance branches one pass each (`ExecutionPlan.
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
-        import dataclasses as _dc
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
     if flow.get("type") == "vlm" and vlm_contract(a.model, topo) is not None:
         runs = vlm_runs(a.model, topo)
@@ -2444,9 +2625,9 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     _audio = (REPO / request[request.index("--audio") + 1]) if "--audio" in request else None
     _mt_req = args.max_tokens if getattr(args, "max_tokens", None) is not None else None
     _image = getattr(args, "input_image", None)
-    covered = {comp for _n, lo, _h, chain in extent_sites(a.model, topo, _defaults, plan, _prompt,
+    covered = {component_file(comp)[0] for _n, lo, _h, chain in extent_sites(a.model, topo, _defaults, plan, _prompt,
                                                            _audio, _mt_req, _image, prof.has_native_bf16,
-                                                           (budget, min_rows, max_chunks))
+                                                           (budget, min_rows, max_chunks), voice_asked(args))
                for comp, _f in chain(lo)
                if not (isinstance(_f, dict) and "__decode__" in _f)}   # decode ADDS to the prefill
     for c in plan["components"]:
@@ -2491,14 +2672,19 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
                            walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
                                               f"{a.model}/{comp}"))
+        # A model that reads phonemes is planned at its longest segment: the plan's own map at each shorter one.
+        spoken = None if fed or not segment else (segment, lambda n, g=g, sids=tuple(syms): {
+            sid: int(v) for sid, v in ActivationProfiler(g).build_symbol_map(
+                _dc.replace(ic, seq_len=n), placement_floor=False).items() if sid in sids})
         for comp_v, b in cut_bindings(a.model, comp, g, syms, plan):
             # A temporal stream's chunks run on piece executors that carry no op-level tiling (the plan's op-level
             # cut was sized on the clip's whole extent; the chunk is priced and run untiled): derived untiled too.
             view, tiled_tf = plan_tiling({} if VARIANT in comp_v else plan, comp)
 
-            def launches(comp_, here, pins=frozenset(), c=c, view=view, tiled_tf=tiled_tf):
+            def launches(comp_, here, pins=frozenset(), c=c, view=view, tiled_tf=tiled_tf, spoken=spoken, whole=b == syms):
                 return derive_component(a.model, comp_, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
-                                        max_chunks, unhandled, tiling=view, tiled_tf=tiled_tf, pins=pins, bounded=ic.flow.born_lengths(g))
+                                        max_chunks, unhandled, tiling=view, tiled_tf=tiled_tf, pins=pins,
+                                        bounded=ic.flow.born_lengths(g), spoken=spoken if whole else None)
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in launched_whole_or_sliced(
                 launches, comp, comp_v, b, sliced_bindings(a.model, comp, b, plan, unhandled)))
     defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
@@ -2506,7 +2692,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     for uid, q_, key in derive_extents(a.model, a.mode, topo, defaults, plan, prof.has_native_bf16,
                                        (budget, min_rows, max_chunks), unhandled, prompt=_prompt,
                                        audio_path=_audio, max_tokens_req=_mt_req,
-                                       image_path=_image):
+                                       image_path=_image, voice=voice_asked(args)):
         derived.add((uid, q_, C.key_repr(key)))
     return derived, plan, P, unhandled
 
@@ -2928,11 +3114,40 @@ def _derive_jobs(model, hw, jobs, start_method=None):
     return results
 
 
+#: The commands each model is asked with beside its own request, derived at every census: a row they form is kept by the
+#: next derivation. A medium is its size (`_stand_in`), all a key reads of it.
+ASKED = Path(__file__).with_name("census_requests.json")
+
+
+def _stand_in(value: str, logs: Path) -> str:
+    """`image:<w>x<h>` or `sound:<samples>@<rate>` of a request as a file of that size under `logs`; any other value as is."""
+    import math
+    import re
+    import struct
+    import wave
+    if m := re.fullmatch(r"image:(\d+)x(\d+)", value):
+        out = logs / f"_asked_{m[1]}x{m[2]}.png"
+        if not out.exists():
+            from PIL import Image
+            Image.linear_gradient("L").resize((int(m[1]), int(m[2]))).convert("RGB").save(out)
+        return str(out)
+    if m := re.fullmatch(r"sound:(\d+)@(\d+)", value):
+        out, n, rate = logs / f"_asked_{m[1]}at{m[2]}.wav", int(m[1]), int(m[2])
+        if not out.exists():
+            with wave.open(str(out), "wb") as w:        # a tone: silence has no loudness to normalise
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(struct.pack(f"<{n}h", *(int(8000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n))))
+        return str(out)
+    return value
+
+
 def table(a) -> int:
     """THE census table of the profile's memory class, DERIVED (the owner's red line: the census is a
     derivation from graph.json + the profile through the launcher's key functions, never an execution).
     Per model: the census's own requests (its derived request and the family's tiling probe,
-    `certified_census.census_requests` / `_tiling_probe`), the commands of `--requests`, every served Triton mode, every rung of the
+    `certified_census.census_requests` / `_tiling_probe`), the commands of `--requests` (`census_requests.json`), every served Triton mode, every rung of the
     class's ladder (`rungs_for`); its rows replace the model's rows (`census_table.replace_model`), each
     row the census's own form, its `tool` column naming the derivation. A model the derivation cannot
     place completely (any `unhandled` item) writes NOTHING and is said by name with its items: a partial
@@ -2960,8 +3175,8 @@ def table(a) -> int:
     absent = [m for m in models if not (CACHE / m / "manifest.json").exists()]
     if absent:
         raise SystemExit(f"--models: not in the cache {CACHE}: {', '.join(absent)}")
-    asked = json.loads(Path(a.requests).read_text(encoding="utf-8")) if a.requests else {}
-    if unknown := sorted(set(asked) - set(models)):
+    asked = json.loads(Path(a.requests).read_text(encoding="utf-8"))
+    if Path(a.requests) != ASKED and (unknown := sorted(set(asked) - set(models))):
         raise SystemExit(f"--requests {a.requests}: {', '.join(unknown)} not among --models")
     vendor, profile = a.table.split("/", 1)
     path = T.table_path(vendor, profile, cls)
@@ -2988,7 +3203,8 @@ def table(a) -> int:
         probe = CC._tiling_probe(model, reqs[0], Path(a.logs))
         if probe is not None:
             reqs.append(probe)
-        reqs += asked.get(model, [])
+        own = len(reqs)
+        reqs += [[_stand_in(v, Path(a.logs)) for v in req] for req in asked.get(model, [])]
         container = CC._graph_sha(model)
         rows, refused, notes, keyless = [], [], collections.Counter(), 0
         chunk_recs = {}                    # mode -> the session-chunk record (`_session_chunks`)
@@ -3012,11 +3228,11 @@ def table(a) -> int:
                     measured.append(inp)
                     plans[_job_id(mode, ri, req, rung)] = inp["plan"]
                     if kind_ == "plan_refused":
-                        if rung == rungs[-1] and not ri:
-                            unrunnable.append(f"{mode} r{rung}: {payload}")
+                        if rung == rungs[-1] and (not ri or ri >= own):
+                            unrunnable.append(f"{mode} r{rung}{f' request {ri}' if ri else ''}: {payload}")
                         continue
                     if kind_ == "system_exit":
-                        if rung != rungs[-1] or ri:
+                        if rung != rungs[-1] or 0 < ri < own:
                             continue          # refused below the top rung, or the probe: no key there
                         refused.append(f"{mode} r{rung} request {ri}: {payload}")
                         continue
@@ -3088,8 +3304,9 @@ def main(argv=None) -> int:
     t.add_argument("--table", required=True, help="<vendor>/<profile> of THE census table written")
     t.add_argument("--modes", default="triton,triton-sequential")
     t.add_argument("--rungs", default="ladder", help="'ladder' (the class's rungs) or a comma-separated list of MB")
-    t.add_argument("--requests", default=None, metavar="JSON",
-                   help="{model: [[option, value, ...], ...]}: the commands a campaign will play, derived beside the model's own request")
+    t.add_argument("--requests", default=str(ASKED), metavar="JSON",
+                   help="{model: [[option, value, ...], ...]}: the commands a campaign will play, derived beside the model's own "
+                        "request; a medium may be its size, image:<w>x<h> or sound:<samples>@<rate>")
     t.add_argument("--logs", required=True, help="where a tiling probe's resized input lands")
     t.add_argument("--record", default=None,
                    help="the campaign journal (RUN.md) the census writes its progress to (every 10 min at most, each "

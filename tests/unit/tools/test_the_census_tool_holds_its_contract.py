@@ -217,8 +217,10 @@ def test_an_interrupted_census_leaves_a_report_that_says_so(tmp_path, monkeypatc
 # --- the derivation's table ------------------------------------------------------------------
 
 def _table_args(tmp_path, **kw):
+    none = tmp_path / "no_request.json"
+    none.write_text("{}")
     a = dict(hardware=PROFILE, rungs="4096", modes="triton", models="A", table="nvidia/volta",
-             logs=str(tmp_path / "logs"), only_moved=False, requests=None, holds=None, record=None)   # every table option, as argparse gives it
+             logs=str(tmp_path / "logs"), only_moved=False, requests=str(none), holds=None, record=None)   # every table option, as argparse gives it
     a.update(kw)
     return SimpleNamespace(**a)
 
@@ -252,3 +254,32 @@ def test_a_derivation_that_formed_no_key_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(D, "derive_keys", lambda *a, **k: (set(), {"components": []}, None, collections.Counter()))
     assert D.table(_table_args(tmp_path)) == 1
     assert table.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["plan_refused", "system_exit"])
+def test_an_asked_command_that_yields_no_key_is_said_and_the_probe_stays_silent(tmp_path, monkeypatch, capsys, kind):
+    """The tiling probe is the census's own trial of a size, a command of `--requests` is one a campaign will play: read
+    as a trial, its refusal would leave the campaign to find the missing keys."""
+    import collections
+    import derived_census as D
+    monkeypatch.setattr(D, "CACHE", _cache(tmp_path, "A"))
+    monkeypatch.setattr(T, "table_path", lambda *a, **k: tmp_path / "16g.jsonl")
+    monkeypatch.setattr(CC, "_family", lambda m: "image")
+    monkeypatch.setattr(CC, "census_requests", lambda *a, **k: [["--prompt", "own"]])
+    monkeypatch.setattr(CC, "_tiling_probe", lambda *a, **k: ["--prompt", "probe"])
+    monkeypatch.setattr(CC, "_graph_sha", lambda m: "c0ffee")
+    asked = tmp_path / "asked.json"
+    asked.write_text(json.dumps({"A": [["--prompt", "asked"]]}))
+
+    def derive(model, hw, mode, rung, req):
+        if req[-1] == "own":
+            return {("op", "matmul", "(64, 64, 64, 'fp16')")}, {"components": []}, None, collections.Counter()
+        raise (D.PlanRefused if kind == "plan_refused" else SystemExit)(f"no plan for the {req[-1]} one")
+    monkeypatch.setattr(D, "derive_keys", derive)
+    monkeypatch.setattr(D, "_derive_jobs", lambda model, hw, jobs, **k: [D._derive_job((model, hw, mode, rung, req))
+                                                                         for mode, _ri, req, rung in jobs])
+    code = D.table(_table_args(tmp_path, requests=str(asked)))
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert "request 2: no plan for the asked one" in said and "the probe one" not in said
+    assert (code != 0) == (kind == "system_exit")
