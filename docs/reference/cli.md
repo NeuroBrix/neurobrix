@@ -112,6 +112,9 @@ neurobrix run [options]
 | `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
 | `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
 | `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
+| `--motion-score` `MOTION_SCORE` | - | Motion score for video models declaring motion_score (integer, or high/low when zero is declared) |
+| `--lora-path` `LORA_PATH` | - | User LoRA safetensors path (repeatable; use component=path on dual-denoiser models) |
+| `--lora-scale` `LORA_SCALE` | - | User LoRA merge scale (required unless container declares a default) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
@@ -705,6 +708,9 @@ neurobrix calibrate [options]
 | `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
 | `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
 | `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
+| `--motion-score` `MOTION_SCORE` | - | Motion score for video models declaring motion_score (integer, or high/low when zero is declared) |
+| `--lora-path` `LORA_PATH` | - | User LoRA safetensors path (repeatable; use component=path on dual-denoiser models) |
+| `--lora-scale` `LORA_SCALE` | - | User LoRA merge scale (required unless container declares a default) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
@@ -935,6 +941,9 @@ neurobrix drift [options]
 | `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
 | `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
 | `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
+| `--motion-score` `MOTION_SCORE` | - | Motion score for video models declaring motion_score (integer, or high/low when zero is declared) |
+| `--lora-path` `LORA_PATH` | - | User LoRA safetensors path (repeatable; use component=path on dual-denoiser models) |
+| `--lora-scale` `LORA_SCALE` | - | User LoRA merge scale (required unless container declares a default) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |

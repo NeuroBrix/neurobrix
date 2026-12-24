@@ -472,7 +472,7 @@ class InferenceEngine:
                         "scheduler": "global.scheduler", "flow_shift": "global.flow_shift",
                         "guidance_type": "global.guidance_type", "apg_mode": "global.apg_mode",
                         "stg_scale": "global.stg_scale", "stg_layers": "global.stg_layers",
-                        "step_spacing": "global.step_spacing",
+                        "step_spacing": "global.step_spacing", "motion_score": "global.motion_score", "lora_path": "global.lora_path", "lora_scale": "global.lora_scale",
                         "style": "global.style", "cfg_normalization": "global.cfg_normalization",
                         "cfg_truncation": "global.cfg_truncation", "guidance_interval": "global.guidance_interval",
                         "interval_guidance": "global.guidance_interval", "reference_image": "global.reference_image",

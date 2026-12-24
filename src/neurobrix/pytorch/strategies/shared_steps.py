@@ -31,6 +31,9 @@ def _load_sharded_weights(self, component_name: str) -> None:
         executor.load_weights(nbx_path, component_name, shard_map)
     else:
         executor.load_weights(nbx_path, component_name)
+    cb = getattr(executor, "user_lora_on_load", None)
+    if cb is not None:
+        cb()
 
 
 def unload_sharded_weights(self, component_name: str) -> None:
@@ -242,6 +245,11 @@ class LazySequentialSteps:
         elif isinstance(alloc, tuple):
             return alloc[0]
         return 'cpu'
+
+    def weights_replaced(self, component_name: str) -> None:
+        brick = getattr(self, "_zero3_brick", None)
+        if brick is not None:
+            brick.weights_replaced(component_name)
 
     def uninstall_for_executor(self, component_name: str,
                                executor=None) -> None:
