@@ -136,6 +136,8 @@ def _required_manifest(manifest):
 
 def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     from neurobrix.cli.json_out import emit
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.config.notices import notices_of
     from neurobrix.core.flow.audio_utils import voice_listing
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache
     container = nbx_cls.load(str(nbx_path))
@@ -158,6 +160,7 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     emit("inspect", {
         "path": str(nbx_path), "model": model_name,
         "nbx_container_version": container_ver, "family": family,
+        "license": read_fact(manifest, "license", where="manifest.json", kind=str), "third_party_notices": notices_of(manifest),
         "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(root)),
         "voices": voice_listing(root, defaults),
         "capabilities": caps,
@@ -205,6 +208,9 @@ def cmd_inspect(args):
     print(f"Model: {model_name}")
     print(f"NBX Container Version: {container_ver}")
     print(f"Family: {family}")
+    from neurobrix.core.config.notices import lines_of
+    for line in lines_of(manifest, whole=args.licenses):
+        print(line)
 
     components = container.list_components()
     print(f"\nComponents ({len(components)}):")

@@ -261,8 +261,8 @@ def extract_result(
             answer = text_answer(outputs, executor)
             if answer["text"]:
                 return answer
-        # Media modes: raw passthrough - save_output handles them.
-        return {"outputs": outputs}
+        # Media modes: save_output writes the file; the words of a reply given aloud go beside it.
+        return {"outputs": outputs, **(text_answer(outputs, executor) if outputs.get("global.transcription") else {})}
 
     if fmt == "txt":
         out = text_answer(outputs, executor)

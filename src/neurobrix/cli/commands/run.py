@@ -219,7 +219,15 @@ def _finish_file(args, outputs: dict, family: str, executor, pkg, mode, orig_hw,
         saved = _save_cold_images(args, outputs, executor, pkg, family, mode, orig_hw, save_output,
                                   resolve_output_path(args.output, args.model, family, mode), inputs)
     _finish_speech(args, spoken, saved)
+    _finish_reply_aloud(mode, outputs.get("global.transcription"))
     return 0
+
+
+def _finish_reply_aloud(mode: Optional[str], words: Optional[str]) -> None:
+    """The words of a reply given aloud, printed after its file."""
+    from neurobrix.core.flow.base import requests_speech
+    if words and requests_speech(mode):
+        print(words)
 
 
 def _finish_speech(args, spoken: Optional[dict], saved: Optional[str]) -> None:
@@ -549,6 +557,7 @@ def _try_warm_path(args) -> bool:
         if saved_path:
             print(f"SAVED: {saved_path}")
             _finish_speech(args, result.get("spoken"), saved_path)
+            _finish_reply_aloud(mode, result.get("text"))
         else:
             log.info(f"Generation complete in {total_s}s")
 

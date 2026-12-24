@@ -1016,6 +1016,11 @@ class ServingDaemon:
                     orig_hw=result.pop("_upscale_orig_hw", None))
                 result.pop("outputs", None)
                 result["output_path"] = saved
+            elif output_path and fmt == "mode_dependent" and "text" in result:
+                # a model of several modes that answered in text: its file, as the cold run writes it
+                from neurobrix.core.runtime.output_dispatch import save_text
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                result["output_path"] = save_text({"global.transcription": result["text"]}, output_path, None)
             elif output_path and fmt == "json":
                 # an embedding answer is already plain data: written as the cold run writes it (save_embeddings' file)
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)

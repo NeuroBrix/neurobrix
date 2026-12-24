@@ -23,7 +23,7 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
     comp_a = nbx_a / "components" / "model"
     comp_a.mkdir(parents=True)
     (nbx_a / "manifest.json").write_text(
-        json.dumps({"model_name": "TinyLlama", "nbx_container_version": "0.2", "family": "llm"}),
+        json.dumps({"model_name": "TinyLlama", "nbx_container_version": "0.2", "family": "llm", "license": "mit"}),
         encoding="utf-8",
     )
     (nbx_a / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive"}}), encoding="utf-8")
@@ -41,7 +41,7 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
     nbx_b = tmp_path / "OtherModel"
     (nbx_b / "components" / "model").mkdir(parents=True)
     (nbx_b / "manifest.json").write_text(
-        json.dumps({"model_name": "OtherModel", "nbx_container_version": "0.2", "family": "llm"}),
+        json.dumps({"model_name": "OtherModel", "nbx_container_version": "0.2", "family": "llm", "license": "mit"}),
         encoding="utf-8",
     )
     c_b = quant_cache_root("pytorch") / "OtherModel_model_bbbb2222"
@@ -90,7 +90,7 @@ def test_inspect_quant_disk_cache_via_nbx_archive_file(tmp_path, monkeypatch, ca
         zf.writestr("manifest.json", json.dumps({
             "model_name": "TinyLlama",
             "nbx_container_version": "0.2",
-            "family": "llm",
+            "family": "llm", "license": "mit",
             "components": {"model": {"category": "llm"}},
         }))
         zf.writestr("topology.json", json.dumps({"flow": {"type": "autoregressive"}}))

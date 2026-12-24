@@ -190,8 +190,10 @@ def test_a_causal_decoder_of_codes_is_planned_at_the_power_of_two_it_is_filled_t
 def test_a_voice_is_found_whatever_its_letters_case_and_keeps_its_own_name():
     names, speech = [f"voices.{name}.xvector" for name in VOICES], {"speaker_constants": "voices", "default_speaker": None}
     assert speaker_key(speech, {"global.speaker": "bOB"}, names) == ("voices.Bob", "Bob")
-    with pytest.raises(RuntimeError, match="unknown speaker 'Carl'"):
+    from neurobrix.core.runtime.request_options import RefusedInput
+    with pytest.raises(RefusedInput, match="unknown speaker 'Carl'") as refused:
         speaker_key(speech, {"global.speaker": "Carl"}, names)
+    assert refused.value.flag == "--speaker"
 
 
 @pytest.mark.parametrize("rows,causal,known,at", [(9, True, None, 32), (33, True, 64, 64), (33, True, 63, 33), (9, False, 4, 9)])

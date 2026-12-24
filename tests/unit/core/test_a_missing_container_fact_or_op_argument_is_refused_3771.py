@@ -110,7 +110,7 @@ def test_cmd_inspect_refuses_missing_manifest_keys_in_text_and_json(tmp_path, mi
 
     expected_exc = (ContractRefusal, RuntimeError) if missing_key in ("model_name", "nbx_container_version") else ContractRefusal
     with pytest.raises(expected_exc, match=missing_key):
-        cmd_inspect(SimpleNamespace(nbx_path=str(cdir), json=as_json, topology=False, weights=False))
+        cmd_inspect(SimpleNamespace(nbx_path=str(cdir), json=as_json, topology=False, weights=False, licenses=False))
 
 
 def test_calibrate_identity_of_refuses_missing_model_name_and_family(tmp_path, monkeypatch):

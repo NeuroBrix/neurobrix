@@ -35,7 +35,8 @@ DETAIL: Dict[str, Detail] = {
     "max_sampled_frames": Detail((VIDEO,), "max_frames", int, "The most frames read of a video, however long"),
     "stack_frames": Detail((VIDEO,), "stack_frames", int, "How many frames a second of a video are read, those after the first on one sheet"),
     "video_sound": Detail((VIDEO,), "video_sound", bool, "The videos are heard with their own sound"),
-    "frame_sampling": Detail((VIDEO,), "frame_sampling", str, "Which frames of a video are read, by one of the names the model states"),
+    "frame_sampling": Detail((VIDEO,), "frame_sampling", str, "Which frames of a video are read, by one of the names the model states; with none, the way its creator's "
+                             "own examples ask for, which may differ from what the creator's function does when it is told nothing"),
 }
 #: the ways of taking frames whose creators also take their number; the others are bounded, or thinned by rate, alone
 COUNTED = ("fps_linspace", "fps_arange", "fps_floor_linspace", "fps_interval_middle", "fps_interval_edges",

@@ -895,6 +895,7 @@ def create_parser(show_dev: bool = False):
                                 help='Path to a .nbx file, or an installed model name')
     inspect_parser.add_argument('--topology', action='store_true', help='Show topology details')
     inspect_parser.add_argument('--weights', action='store_true', help='Show weight statistics')
+    inspect_parser.add_argument('--licenses', action='store_true', help='Show in full the licenses of the works of other authors the model holds')
     inspect_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
     # ========================================

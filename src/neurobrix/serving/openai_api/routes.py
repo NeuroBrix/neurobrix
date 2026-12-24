@@ -34,6 +34,7 @@ from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.core.runtime.reply_marks import reply_marks
 from neurobrix.core.runtime.request_options import RefusedInput
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
+from neurobrix.serving.openai_api.spoken_reply import SpokenReply, asks_a_sound, audio_part, read_audio, why_not_spoken, words_of
 from neurobrix.serving.worker import Work, request_prefix_key
 
 _log = logging.getLogger(__name__)
@@ -42,9 +43,11 @@ from neurobrix.serving.openai_api.turn import TurnReader, marks_of_a_request, op
 # -- what each endpoint reads -------------------------------------------------------------------------------
 #: Parameters read by each endpoint. A key outside its set is refused by name; a key of `_NEUTRAL` is accepted
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
+_SAID_ALOUD = ("audio", "reference_audio", "task", "language")       # what a chat request says of the voice of its reply
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", *DETAIL, "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", *DETAIL, "user",
+              "modalities", *_SAID_ALOUD}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
@@ -495,7 +498,7 @@ def _template_messages(messages, template: str, family: str, content_of=_text_al
         if not isinstance(m, dict) or m.get("role") not in ("system", "developer", "user", "assistant", "tool"):
             raise errors.ApiError(400, f"messages[{i}] needs a role among system, developer, user, assistant, tool", param="messages")
         role = "system" if m["role"] == "developer" else m["role"]
-        msg: Dict[str, Any] = {"role": role, "content": content_of(m.get("content"), str(i))}
+        msg: Dict[str, Any] = {"role": role, "content": content_of(words_of(m, str(i)), str(i))}
         if m.get("tool_calls"):
             calls = []
             for c in m["tool_calls"]:
@@ -698,6 +701,28 @@ def _marks_of(served, tokenizer, params) -> Tuple[Any, bool]:
         raise errors.ApiError(400, str(exc), param="messages", code=exc.api_code) from exc
 
 
+def _asked_aloud(served, model: str, body, params: Dict[str, Any], spool: Path) -> Optional[SpokenReply]:
+    """The reply asked aloud (None: in text alone), `params` given what the request says of its voice and the mode that
+    speaks."""
+    from neurobrix.serving.openai_api.media_params import spool_data_url
+    audio = read_audio(body)
+    if audio.get("voice") is not None:
+        params["speaker"] = _voice_asked(audio["voice"], spool)
+    for key in ("task", "language"):
+        if body.get(key) is not None:
+            params[key] = str(body[key])
+    if body.get("reference_audio") is not None:
+        params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio",
+                                                       default_ext=".wav", name="voice"))
+    if not asks_a_sound(body):
+        return None
+    why = why_not_spoken(served.supported, served.package.topology)
+    if why:
+        raise errors.not_served("/v1/chat/completions with audio", model, served.family, why)
+    params.update(served.mode_arg("audio"))
+    return SpokenReply(spool / "reply.wav", audio.get("format") or "wav")
+
+
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
     mode = served.converses_in
     if mode is None or served.refusal(mode):
@@ -713,7 +738,10 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
         for name, value in (("tools", tools), ("enable_thinking", enable_thinking), ("chat_template_kwargs", ctk or None)):
             if value is not None:
                 params[name] = value
+        spoken = _asked_aloud(served, model, body, params, spool)
         _what_the_model_reads(door, params)
+        if spoken is not None:
+            params["output_path"] = str(spoken.path)
         marks, opens = _marks_of(served, tokenizer, params)
         grammar = _constrained(body, tokenizer, choice == "required" or named is not None, tools, parser, named,
                                marks.reasoning if opens else None)
@@ -725,7 +753,7 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
     work = lambda **call: door.daemon._call_engine("generate", {**params, **call})   # noqa: E731
     again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens, work)
     reader = _turn_reader(tokenizer, parser, marks, opens, hold_unparsed=again is not None) if tokenizer is not None else None
-    return spool, reader, work, tools, again
+    return spool, reader, work, tools, again, spoken
 
 
 def _tools(body) -> Optional[list]:
@@ -779,8 +807,12 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
     ctk, notes = _template_kwargs_and_notes(body, template, defaults=getattr(engine, "defaults", None))
+    spoken = None
     if "agent" in served.supported:
+        if asks_a_sound(body):
+            raise errors.not_served("/v1/chat/completions with audio", model, served.family, why_not_spoken(served.supported, None))
         notes += [f"`{name}` is not read by this model, which sees nothing: ignored" for name in detail]
+        notes += [f"`{name}` is not read by this model, which answers in text: ignored" for name in _SAID_ALOUD if name in body]
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
@@ -811,19 +843,19 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
-        handler.note, (spool, reader, work, tools, again) = "; ".join(notes) or None, _prepare_non_agent_chat(
+        handler.note, (spool, reader, work, tools, again, spoken) = "; ".join(notes) or None, _prepare_non_agent_chat(
             door, served, model, body, {**decode, **detail}, tools, tokenizer, template, ctk)
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
     try:
         if stream:
-            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again, prefix_key=request_prefix_key(method, body))
+            return _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage, stops, again, prefix_key=request_prefix_key(method, body), spoken=spoken)
         op, result, turn, stopper = _run_nonstream(door, handler, method, reader, work, stops, again, prefix_key=request_prefix_key(method, body))
+        return _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model, spoken)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
-    return _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model)
 
 
 def _agent_work(door, engine, messages, tools, ctk, extra, decode) -> Work:
@@ -879,7 +911,7 @@ def _read_turn(reader, result, stop_deliver):
     return reader.turn
 
 
-def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
+def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model, spoken=None):
     from neurobrix.serving.openai_api.stop_buffer import apply_stop_to_content
     ids = result.get("token_ids")
     if turn is not None:
@@ -892,6 +924,8 @@ def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
         message["reasoning_content"] = reasoning_text
     if calls:
         message["tool_calls"] = [_call_record(op.op_id, i, c, tools) for i, c in enumerate(calls)]
+    if spoken is not None:
+        message["audio"] = audio_part(op.op_id, created, spoken.sound(), content)
     out = {"id": f"chatcmpl-{op.op_id}", "object": "chat.completion", "created": created, "model": model,
            "choices": [{"index": 0, "message": message,
                         "finish_reason": "stop" if hit_stop else _finish(result, calls, turn.malformed if turn else ())}]}
@@ -947,8 +981,9 @@ def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
 
 
 def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage,
-                 stops: Optional[List[str]] = None, again=None, *, prefix_key=None) -> None:
-    """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None."""
+                 stops: Optional[List[str]] = None, again=None, *, prefix_key=None, spoken=None) -> None:
+    """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None.
+    `spoken`: the reply is given aloud too, its sound whole after its text."""
     from neurobrix.serving.openai_api.stop_buffer import StopBuffer
     stopper = StopBuffer(stops or [])
     sse = handler.start_sse()
@@ -978,6 +1013,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
                 state["reader"] = reader
                 op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a),
                                   on_op=lambda o: state.__setitem__("op", o), prefix_key=prefix_key)
+        sound = None if spoken is None else spoken.sound()
     except errors.ApiError as e:
         if not sse.started:
             raise
@@ -994,7 +1030,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
             tail = stopper.flush()
             if tail:
                 sse.send(chunk({"content": tail}))
-        calls = reader.turn.calls
+        calls, text = reader.turn.calls, reader.turn.content
     else:
         text = result.get("text", "")
         if stopper.active and text:
@@ -1002,6 +1038,8 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if text:
             sse.send(chunk({"content": text}))
         calls = []
+    if sound is not None:
+        sse.send(chunk({"audio": audio_part(op.op_id, created, sound, stopper.truncate(text)[0])}))
     final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, reader.turn.malformed if reader else ()))
     if result.get("compaction"):            # the history was compacted before the ceiling: announced on the last chunk
         final["compaction"] = result["compaction"]

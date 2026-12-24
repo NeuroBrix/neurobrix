@@ -698,6 +698,10 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("task") == READ_ALOUD in voice_tasks(model.defaults) and not given.get("prompt"):
         raise MissingInput("--prompt", f"{model.name}: --task {READ_ALOUD} says one text as it is written: pass it with --prompt, "
                                        f"and no image, sound or conversation.")
+    if given.get("task") and model.flow.get("type") == "encoder_decoder":
+        tasks = stt_capabilities(model.family, model.cache_path, model.defaults, None)["tasks"]
+        if given["task"] not in tasks:
+            raise RefusedInput("--task", f"{model.name} has no task {given['task']!r}: it does {', '.join(tasks)}.")
     if wrong := refused_task(model.defaults, given):
         raise (RefusedInput if given.get(wrong[0]) else MissingInput)(FLAGS[wrong[0]], f"{model.name}: {wrong[1]}")
     if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
