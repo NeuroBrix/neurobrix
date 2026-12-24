@@ -980,7 +980,7 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                demand_mb = self._observed_demand_mb(comp_name, exc)
+                demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -994,12 +994,28 @@ class RuntimeExecutor:
                 # first and the call runs again: room the plan counted, never a re-plan or a refusal for it
                 continue
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
-            self._replan_after_oom(comp_name, failure, demand_mb)
+            self._replan_after_oom(comp_name, failure, demand_mb, tried_mb=tried_mb, cap_mb=cap_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def _observed_oom_figures_mb(self, comp_name: str, exc: BaseException) -> tuple:
+        """(demand_mb, tried_mb, cap_mb) at a device out-of-memory, or (None, None, None)."""
+        from neurobrix.pytorch.core.device_utils import oom_figures, oom_total_capacity_bytes, tensor_bytes_on
+        figures = oom_figures(exc, getattr(self.executors.get(comp_name), "device", None))
+        if figures is None:
+            return None, None, None
+        device, live, requested = figures
+        others = [e for c, e in self.executors.items() if c != comp_name]
+        beside = [t for e in others if getattr(e, "_weights_loaded", False)
+                  for t in (getattr(e, "_weights", None) or {}).values()]
+        beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
+        demand_mb = max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
+        cap_b = oom_total_capacity_bytes(exc)
+        cap_mb = (cap_b / (1024 * 1024)) if cap_b is not None else None
+        return demand_mb, max(0, requested) / (1024 * 1024), cap_mb
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the device and the ask
@@ -1047,7 +1063,10 @@ class RuntimeExecutor:
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
+        in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         self._oom_strategies.add(self.plan.strategy)
+        if in_cfg_split:
+            self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
         observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
 
@@ -1059,7 +1078,7 @@ class RuntimeExecutor:
                          if below else "with it")
                 raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
             moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
-            return plan, moved, not any(c in moved for c in left)
+            return plan, moved, comp_name not in moved
 
         below = dict(declined=tuple(sorted(self._oom_strategies)))
         new_plan, changed, same = asked(**(below if again else {}))
@@ -1147,19 +1166,32 @@ class RuntimeExecutor:
         self._take_plan(new_plan, changed, persistent(new_plan))
         return changed
 
-    def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
+    def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None,
+                          tried_mb: Optional[float] = None, cap_mb: Optional[float] = None) -> None:
         """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache
         released, Prism asked again; its plan applied where it changes a component left, else (or on Prism's refusal)
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
+        in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
-            if is_streamed and obs_act_mb > 0.0:
-                prev = self._oom_observed.get(comp_name)
+            prev = self._oom_observed.get(comp_name)
+            prev_cfg = bool(prev.get("cfg_split", False)) if isinstance(prev, dict) else False
+            prev_tried = float(prev.get("tried_mb", 0.0) or 0.0) if isinstance(prev, dict) else 0.0
+            best_tried = max(float(tried_mb or 0.0), prev_tried)
+            exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
+            if (is_streamed or in_cfg_split or prev_cfg or exceeds_card) and obs_act_mb > 0.0:
                 prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
-                self._oom_observed[comp_name] = {"activation_mb": max(obs_act_mb, prev_act)}
+                entry = {"activation_mb": max(obs_act_mb, prev_act)}
+                if not is_streamed:
+                    prev_dm = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
+                    entry["demand_mb"] = max(demand_mb, prev_dm)
+                if in_cfg_split or prev_cfg:
+                    entry["cfg_split"] = True
+                if best_tried > 0.0:
+                    entry["tried_mb"] = best_tried
+                self._oom_observed[comp_name] = entry
             else:
-                prev = self._oom_observed.get(comp_name)
                 prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
                 self._oom_observed[comp_name] = max(demand_mb, prev_val)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:

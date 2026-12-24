@@ -334,6 +334,25 @@ def cpu_fp32_wrapper(func):
     return wrapper
 
 
+def _cast_preserving_broadcast(a: torch.Tensor, to_fp32: bool) -> torch.Tensor:
+    """Upcast to fp32 (when `to_fp32`) and make contiguous WITHOUT materialising zero-stride
+    broadcast axes: an expanded [B, H, N, N] mask over [B, 1, 1, N] is cast on its collapsed
+    base and re-expanded as a view, keeping exact shape and values at O(B*N) memory."""
+    if a.dim() > 0 and any(st == 0 and sz > 1 for sz, st in zip(a.shape, a.stride())):
+        full_shape = a.shape
+        idx = tuple(slice(0, 1) if st == 0 and sz > 1 else slice(None)
+                    for sz, st in zip(full_shape, a.stride()))
+        base = a[idx]
+        if to_fp32:
+            base = base.float().contiguous()
+        elif not base.is_contiguous():
+            base = base.contiguous()
+        return base.expand(full_shape)
+    if to_fp32:
+        return a.float().contiguous()
+    return a.contiguous() if not a.is_contiguous() else a
+
+
 def _dtype_name(dt) -> Optional[str]:
     """A torch dtype (or None) as the plain name the rule reads."""
     return None if dt is None else str(dt).replace("torch.", "")
@@ -890,10 +909,8 @@ class DtypeEngine:
         """
         def complex_out_func(*args, **kwargs):
             new_args = tuple(
-                a.float().contiguous() if isinstance(a, torch.Tensor)
-                and a.dtype in (torch.float16, torch.bfloat16)
-                else (a.contiguous() if isinstance(a, torch.Tensor)
-                      and not a.is_contiguous() else a)
+                _cast_preserving_broadcast(a, a.dtype in (torch.float16, torch.bfloat16))
+                if isinstance(a, torch.Tensor) else a
                 for a in args
             )
             return func(*new_args, **kwargs)
@@ -941,9 +958,8 @@ class DtypeEngine:
 
         def fp32_func(*args, **kwargs):
             new_args = tuple(
-                a.float().contiguous() if isinstance(a, torch.Tensor) and a.is_floating_point()
-                    and a.dtype != torch.float32
-                else (a.contiguous() if isinstance(a, torch.Tensor) and not a.is_contiguous() else a)
+                _cast_preserving_broadcast(a, a.is_floating_point() and a.dtype != torch.float32)
+                if isinstance(a, torch.Tensor) else a
                 for a in args
             )
             return func(*new_args, **kwargs)

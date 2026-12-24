@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.core.memory.observed_demand import declared_activation, priced_at_observed, tiled_peak_at_observed
+from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
 from neurobrix.pytorch.prism.sequence_graph_reserve import CapturedStepPrice, captured_reserve, held_mb, plan_fields, solve_keeping_captures
 from neurobrix.pytorch.mapped_pages import can_drop_pages
@@ -6741,7 +6741,7 @@ class PrismSolver:
         rung (`_host_declined`), or it ran out of device memory in this run (`solve_smart(declined=)`)."""
         if strategy in self._host_declined:
             return "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"
-        return "it ran out of device memory in this run" if strategy in getattr(self, "_oom_declined", ()) else None
+        return "it ran out of device memory in this run" if oom_strategy_declined(strategy, getattr(self, "_oom_declined", ()), getattr(self, "_cfg_split", None)) else None
 
     def _plan_class(self, candidates) -> int:
         """The residency class of the candidate the cascade would choose (the highest score among those it does not
@@ -6808,28 +6808,21 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
-        # the split changes the request of its loop's components alone: the others keep the demand observed for them
-        memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items() if n not in loop}, self._compute_memory(
-            container, neural_components, split_ic, profile=profile, component_dtypes=component_dtypes))
+        memory = priced_at_observed(observed_for_guidance_split(getattr(self, "_oom_observed", None), loop, passes, max((self._usable_mb(d) for d in devices), default=0.0)), self._compute_memory(container, neural_components, split_ic, profile=profile, component_dtypes=component_dtypes))
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
         # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)
         self._declared_streams(container, memory, profile)
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         split_devices = self._prepare_devices(profile)
-        split = self._evaluate_all_strategies(
-            strategies, ranked, memory, split_devices, shard_sizes, profile, container)
-        if self._plan_class(split) > batch_class:
-            self._cfg_split = sorted(loop)
-            self._cfg_split_reason = (
-                f"at the guidance batch the plan {self._CLASS_WORDS[batch_class]}, one branch per "
-                f"pass {self._CLASS_WORDS[self._plan_class(split)]}")
-            logging.getLogger(__name__).debug(
-                "Prism: one pass per guidance branch holds %s %s; its %d guidance branches run one "
-                "pass each", ", ".join(self._cfg_split),
-                ("resident on the accelerator" if self._plan_class(split) == 2
-                 else "on the accelerator"), int(passes))
+        self._cfg_split = sorted(loop)
+        split = self._evaluate_all_strategies(strategies, ranked, memory, split_devices, shard_sizes, profile, container)
+        split_class = self._plan_class(split)
+        if split_class > batch_class:
+            self._cfg_split_reason = f"at the guidance batch the plan {self._CLASS_WORDS[batch_class]}, one branch per pass {self._CLASS_WORDS[split_class]}"
+            logging.getLogger(__name__).debug("Prism: one pass per guidance branch holds %s %s; its %d guidance branches run one pass each", ", ".join(self._cfg_split), ("resident on the accelerator" if split_class == 2 else "on the accelerator"), int(passes))
             return split, memory, split_ic, split_devices
+        self._cfg_split = []
         self.__dict__.update(saved)
         for k in absent:
             self.__dict__.pop(k, None)
@@ -7652,9 +7645,12 @@ class PrismSolver:
     ) -> Optional[Tuple[Dict, List[DeviceState]]]:
         """The layer-streaming rung, its segments cut against the usable part of the first device's rung
         (`_usable_mb`, `_try_layer_streaming_against`)."""
-        return self._try_layer_streaming_against(
-            sorted_comps, comp_mem, devices, shard_sizes, profile, container,
-            self._usable_mb(devices[0]) if devices else 0.0)
+        usable = self._usable_mb(devices[0]) if devices else 0.0
+        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), usable)
+        if why:
+            self._layer_streaming_declined = why
+            return None
+        return self._try_layer_streaming_against(sorted_comps, comp_mem, devices, shard_sizes, profile, container, usable)
 
     def _try_layer_streaming_against(
         self, sorted_comps, comp_mem, devices, shard_sizes, profile, container, usable_mb: float

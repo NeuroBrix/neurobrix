@@ -173,3 +173,40 @@ def tiled_peak_at_observed(observed: Optional[Mapping[str, Any]], name: str, mem
     tiling the runtime ran is the detector's, so a demand observed there holds whatever the tiled price says."""
     seen = observed_activation_bytes(observed, name, memory.weight_bytes, memory.overhead_bytes)
     return (seen, "its observed out-of-memory") if seen > peak_bytes else (peak_bytes, at)
+
+
+def observed_for_guidance_split(observed: Optional[Mapping[str, Any]], loop, passes: int,
+                                max_usable_mb: float) -> Dict[str, Any]:
+    """Observed demands kept when Prism evaluates a 1-branch-per-pass guidance split:
+    always keep components outside `loop`, and keep a loop component's observation when it
+    was already taken under `cfg_split` or when its single-op allocation alone still exceeds
+    `max_usable_mb` after splitting across `passes`."""
+    out: Dict[str, Any] = {}
+    for name, mb in (observed or {}).items():
+        if name not in loop:
+            out[name] = mb
+        elif isinstance(mb, Mapping) and (
+            mb.get("cfg_split")
+            or (max_usable_mb > 0.0 and float(mb.get("tried_mb", 0.0) or 0.0) / max(1, int(passes)) > max_usable_mb)
+        ):
+            out[name] = mb
+    return out
+
+
+def oom_strategy_declined(strategy: str, declined, cfg_split) -> bool:
+    """True when `strategy` already ran out of device memory in this run for the current
+    guidance-split state (`cfg_split` non-empty checks `f'{strategy}:cfg_split'`)."""
+    return (f"{strategy}:cfg_split" in declined) if cfg_split else (strategy in declined)
+
+
+def single_op_exceeds_budget(observed: Optional[Mapping[str, Any]], usable_mb: float) -> Optional[str]:
+    """Return a refusal reason if any component recorded a single-op OOM allocation (`tried_mb`)
+    exceeding `usable_mb` (streaming weights from disk or RAM cannot shrink a single op's ask)."""
+    if usable_mb <= 0.0:
+        return None
+    for name, entry in (observed or {}).items():
+        if isinstance(entry, Mapping):
+            tried = float(entry.get("tried_mb", 0.0) or 0.0)
+            if tried > usable_mb:
+                return f"{name} asked for {tried:,.0f} MB in a single allocation, over {usable_mb:,.0f} MB usable on the device"
+    return None
