@@ -87,7 +87,8 @@ def test_a_request_is_armed_before_its_flow_runs(branch):
         strategy=object(), speculative=None, _binned_request=None, _prepare_defaults=lambda _i: {"seed": 5},
         _init_variable_resolver=nothing, _set_runtime_resolution_on_executors=nothing, _init_helpers=nothing,
         _detect_flow_type=lambda: "toy", _flow_context=nothing, _end_of_request=nothing,
-        _create_flow_handler=lambda *_a: SimpleNamespace(execute=execute))
+        _create_flow_handler=lambda *_a: SimpleNamespace(execute=execute),
+        _arm_user_lora=lambda *_a: None, _disarm_user_lora=lambda: None)
     me._arm_random_stream = MethodType(executor_class._arm_random_stream, me)
     units = executor_class._request_units(me, None, {}, None, None, *([{}] if branch == "triton" else []))
     with pytest.raises(StopIteration):

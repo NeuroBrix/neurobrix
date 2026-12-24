@@ -305,7 +305,7 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
         ("scheduler", "global.scheduler"), ("flow_shift", "global.flow_shift"),
         ("guidance_type", "global.guidance_type"), ("apg_mode", "global.apg_mode"),
         ("stg_scale", "global.stg_scale"), ("stg_layers", "global.stg_layers"),
-        ("step_spacing", "global.step_spacing"),
+        ("step_spacing", "global.step_spacing"), ("motion_score", "global.motion_score"), ("lora_path", "global.lora_path"), ("lora_scale", "global.lora_scale"),
         ("style", "global.style"), ("cfg_normalization", "global.cfg_normalization"),
         ("cfg_truncation", "global.cfg_truncation"), ("guidance_interval", "global.guidance_interval"),
     ):
@@ -323,6 +323,14 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
         if val is not None:
             kwargs[key] = [str(Path(one).resolve()) for one in val] if isinstance(val, list) else str(Path(val).resolve())
+    _lp = getattr(args, "lora_path", None)
+    if _lp is not None:
+        def _abs_lora(entry: str) -> str:
+            if "=" in entry:
+                c, fp = entry.split("=", 1)
+                return f"{c.strip()}={Path(fp.strip()).resolve()}"
+            return str(Path(entry).resolve())
+        kwargs["lora_path"] = [_abs_lora(one) for one in _lp] if isinstance(_lp, list) else _abs_lora(_lp)
     for attr, key in (*((name, name) for name in dict.fromkeys((*SPOKEN, *SPEECH, *ASKED))), ('speaker', 'speaker'), ('no_voice', 'no_voice'),
                       ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
@@ -344,7 +352,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('scheduler', 'scheduler'), ('flow_shift', 'flow_shift'),
                       ('guidance_type', 'guidance_type'), ('apg_mode', 'apg_mode'),
                       ('stg_scale', 'stg_scale'), ('stg_layers', 'stg_layers'),
-                      ('step_spacing', 'step_spacing'),
+                      ('step_spacing', 'step_spacing'), ('motion_score', 'motion_score'), ('lora_scale', 'lora_scale'),
                       ('style', 'style'), ('cfg_normalization', 'cfg_normalization'),
                       ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval')):
         val = getattr(args, attr, None)

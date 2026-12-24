@@ -17,6 +17,7 @@ from pathlib import Path
 import json
 import logging
 import re
+import unicodedata
 
 _log = logging.getLogger(__name__)
 
@@ -249,6 +250,9 @@ class SPTokenizer:
         return self._sp.decode(ids)
 
 
+_CLIP_LITERALS = ("<|startoftext|>", "<|endoftext|>", "'s", "'t", "'re", "'ve", "'m", "'ll", "'d")
+
+
 class BPETokenizer:
     """
     BPE Tokenizer - ZERO HUGGINGFACE TRANSFORMERS.
@@ -296,6 +300,10 @@ class BPETokenizer:
         # Build byte encoder for handling bytes
         self._byte_encoder = self._bytes_to_unicode()
         self._byte_decoder = {v: k for k, v in self._byte_encoder.items()}
+        self._cache: Dict[str, str] = {}
+        for tok in (facts.bos_token, facts.eos_token):
+            if tok:
+                self._cache[tok] = tok
 
     def _bytes_to_unicode(self) -> Dict[int, str]:
         """
@@ -329,12 +337,18 @@ class BPETokenizer:
         return pairs
 
     def _bpe(self, token: str) -> str:
-        """Apply BPE to a single token."""
-        word = tuple(token)
+        """Apply CLIP BPE merges to a byte-encoded word, attaching `</w>` to its last symbol."""
+        if token in self._cache:
+            return self._cache[token]
+        if not token:
+            return ""
+        word = tuple(token[:-1]) + (token[-1] + "</w>",)
         pairs = self._get_pairs(word)
 
         if not pairs:
-            return token
+            result = token + "</w>"
+            self._cache[token] = result
+            return result
 
         while True:
             bigram = min(
@@ -367,7 +381,9 @@ class BPETokenizer:
                 break
             pairs = self._get_pairs(word)
 
-        return " ".join(word)
+        result = " ".join(word)
+        self._cache[token] = result
+        return result
 
     @property
     def facts(self) -> TokenizerFacts:
@@ -445,37 +461,64 @@ class BPETokenizer:
         mask = np.asarray([result["attention_mask"]], dtype=np.int64)
         return {"input_ids": ids, "attention_mask": mask}
 
-    def _tokenize_word(self, word: str) -> List[str]:
+    @staticmethod
+    def _clip_split(text: str) -> List[str]:
+        r"""Exact left-to-right greedy scanner matching OpenAI CLIP's pre-tokenization regex:
+        `<|startoftext|>|<|endoftext|>|'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+` (case-insensitive).
         """
-        Split a word into subwords using CLIP-style tokenization.
-
-        CLIP splits on punctuation as word boundaries. E.g.:
-        "hyper-realistic" -> ["hyper", "-", "realistic"]
-        """
-        # CLIP regex pattern: split on punctuation and contractions
-        # Matches: contractions ('s, 't, etc), letters, numbers, or non-space non-alphanumeric
-        # Simple pattern: split around punctuation, keeping punctuation as separate tokens
-        pattern = r"(['\-\.,!?:;\(\)\[\]\{\}\"'`])"
-        parts = re.split(pattern, word)
-        # Filter out empty strings
-        return [p for p in parts if p]
+        out: List[str] = []
+        n = len(text)
+        i = 0
+        while i < n:
+            ch = text[i]
+            if ch.isspace():
+                i += 1
+                continue
+            matched = False
+            if ch in "<'":
+                for lit in _CLIP_LITERALS:
+                    end = i + len(lit)
+                    if end <= n and text[i:end].lower() == lit:
+                        out.append(text[i:end])
+                        i = end
+                        matched = True
+                        break
+            if matched:
+                continue
+            cat = unicodedata.category(ch)[0]
+            if cat == "L":
+                j = i + 1
+                while j < n and unicodedata.category(text[j])[0] == "L":
+                    j += 1
+                out.append(text[i:j])
+                i = j
+            elif cat == "N":
+                out.append(ch)
+                i += 1
+            else:
+                j = i + 1
+                while j < n:
+                    cj = text[j]
+                    if cj.isspace() or unicodedata.category(cj)[0] in ("L", "N"):
+                        break
+                    j += 1
+                out.append(text[i:j])
+                i = j
+        return out
 
     def _content_ids(self, text: str) -> List[int]:
-        """The ids of `text` with no special token (CLIP-style BPE: whitespace words, punctuation splits, `</w>`)."""
+        """The ids of `text` with no special token (CLIP-style NFC + whitespace clean, pre-split, UTF-8 byte BPE)."""
+        cleaned = " ".join(unicodedata.normalize("NFC", text).split())
         if self._do_lower_case:
-            text = text.lower()
+            cleaned = cleaned.lower()
         tokens: List[int] = []
-        for word in text.strip().split():
-            for subword in self._tokenize_word(word):
-                subword_with_suffix = subword + "</w>"
-                if subword_with_suffix in self._vocab:
-                    tokens.append(self._vocab[subword_with_suffix])
-                    continue
-                for bpe_token in self._bpe(subword_with_suffix).split(" "):
-                    if bpe_token in self._vocab:
-                        tokens.append(self._vocab[bpe_token])
-                    else:
-                        tokens.append(self._facts.require("unk_token_id"))
+        for piece in self._clip_split(cleaned):
+            encoded = "".join(self._byte_encoder[b] for b in piece.encode("utf-8"))
+            for bpe_token in self._bpe(encoded).split(" "):
+                if bpe_token in self._vocab:
+                    tokens.append(self._vocab[bpe_token])
+                else:
+                    tokens.append(self._facts.require("unk_token_id"))
         return tokens
 
     def encode(
@@ -519,20 +562,15 @@ class BPETokenizer:
             if id_ in self._id_to_token:
                 tokens.append(self._id_to_token[id_])
 
-        # Join and decode from byte representation
-        text = "".join(tokens)
-        text = text.replace("</w>", " ")
-
-        # Decode bytes back to text
-        try:
-            decoded_bytes = bytearray(
-                [self._byte_decoder.get(c, ord(c)) for c in text]
-            )
-            text = decoded_bytes.decode("utf-8", errors="replace")
-        except Exception:
-            pass
-
-        return text.strip()
+        # Decode byte-level tokens back to UTF-8, turning `</w>` word boundaries into spaces
+        buf = bytearray()
+        for c in "".join(tokens):
+            b = self._byte_decoder.get(c)
+            if b is not None:
+                buf.append(b)
+            else:
+                buf.extend(c.encode("utf-8"))
+        return buf.decode("utf-8", errors="replace").replace("</w>", " ").strip()
 
 
 class _ChatTemplated:

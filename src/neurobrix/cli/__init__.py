@@ -353,6 +353,12 @@ def _add_image_gen_args(p):
                    help='Comma-separated transformer layer indices for skipped-attention guidance')
     p.add_argument('--step-spacing', default=None, dest='step_spacing',
                    help='Step spacing schedule (scheduler, linear_quadratic)')
+    p.add_argument('--motion-score', default=None, dest='motion_score',
+                   help='Motion score for video models declaring motion_score (integer, or high/low when zero is declared)')
+    p.add_argument('--lora-path', default=None, dest='lora_path', action=_OneOrSeveral,
+                   help='User LoRA safetensors path (repeatable; use component=path on dual-denoiser models)')
+    p.add_argument('--lora-scale', type=float, default=None, dest='lora_scale',
+                   help='User LoRA merge scale (required unless container declares a default)')
     p.add_argument('--flow-shift', type=float, default=None, dest='flow_shift',
                    help='Flow shift override for flow-sigma schedulers')
     p.add_argument('--style', default=None, dest='style',
