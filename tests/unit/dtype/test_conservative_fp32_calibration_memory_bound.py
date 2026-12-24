@@ -362,7 +362,7 @@ def test_split_guidance_batch_uses_cfg_split_before_cpu_and_keeps_cfg_split_obse
     # Case 2: observation already taken under cfg_split=True with 180 GiB activations -> kept, so GPU rejected!
     seen_obs_act.clear()
     s2 = _mk_solver({"lazy_sequential", "lazy_sequential:cfg_split"},
-                    {"transformer": {"activation_mb": 180000.0, "cfg_split": True}})
+                    {"transformer": {"split_activation_mb": 180000.0}})
     res2 = s2._split_guidance_batch(cpu_cands, None, [], ic, None, {}, [], devs, {})
     assert res2 is None
     assert seen_obs_act == [pytest.approx(180000.0)]
@@ -373,7 +373,7 @@ def test_split_guidance_batch_uses_cfg_split_before_cpu_and_keeps_cfg_split_obse
                     {"transformer": {"activation_mb": 360000.0, "tried_mb": 360000.0}})
     res3 = s3._split_guidance_batch(cpu_cands, None, [], ic, None, {}, [], devs, {})
     assert res3 is None
-    assert seen_obs_act == [pytest.approx(360000.0)]
+    assert seen_obs_act == [pytest.approx(180000.0)]
 
 
 def test_device_attention_collapses_expanded_mask_before_sdpa(monkeypatch):
@@ -443,7 +443,7 @@ def test_single_op_exceeds_budget_divides_batched_tried_mb_under_cfg_split():
     assert single_op_exceeds_budget(batched_obs, 15845.0) is not None
     assert single_op_exceeds_budget(batched_obs, 15845.0, cfg_split=("transformer",), passes=2) is None
 
-    split_obs = {"transformer": {"tried_mb": 20000.0, "cfg_split": True}}
+    split_obs = {"transformer": {"split_tried_mb": 20000.0}}
     assert single_op_exceeds_budget(split_obs, 15845.0, cfg_split=("transformer",), passes=2) is not None
 
 
@@ -544,8 +544,8 @@ def test_two_ooms_batched_then_split_keeps_branch_demand_and_stays_on_gpu(branch
     # OOM #2: single branch at branch_demand -> must record branch_demand (NOT 21 060 MB!) and stay on GPU!
     ex._last_oom_extra = ("transformer", 3000.0, 16151.0)
     ex._replan_after_oom("transformer", "OOM", branch_demand)
-    assert ex._oom_observed["transformer"]["demand_mb"] == pytest.approx(branch_demand)
-    assert ex._oom_observed["transformer"]["cfg_split"] is True
+    assert ex._oom_observed["transformer"]["split_demand_mb"] == pytest.approx(branch_demand)
+    assert ex._oom_observed["transformer"]["demand_mb"] == pytest.approx(21060.0)
     assert ex.plan.strategy != "cpu_execution"
     assert all(a.device == "cuda:0" for a in ex.plan.components.values())
 
@@ -749,7 +749,7 @@ def test_persisted_batched_record_never_overrides_cfg_split_branch_demand(branch
         record_growth=lambda: 0.0,
         solve=lambda **kw: solver.solve_smart(cont, prof, ic, mode=mode, **kw),
         consented=lambda: True,
-        record_observed=lambda c, mb: od.record_persisted("m", eng, arch, c, mb),
+        record_observed=lambda c, mb, split=False: od.record_persisted("m", eng, arch, c, mb, split=split),
     )
     ex.plan = solver.solve_smart(cont, prof, ic, mode=mode)
 
@@ -764,3 +764,78 @@ def test_persisted_batched_record_never_overrides_cfg_split_branch_demand(branch
     ex._replan_after_oom("transformer", "OOM", branch_demand)
     assert ex.plan.strategy != "cpu_execution"
     assert all(a.device == "cuda:0" for a in ex.plan.components.values())
+
+
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("case", ["batch_only", "split_only", "both"])
+def test_next_run_from_persisted_v2_record_keeps_origins_separate_and_ignores_v1(branch, case, monkeypatch, tmp_path):
+    """Joint arbitration requirement (4): a fresh process starting ONLY from
+    `observed_demand.json` (v2) with (a) batched floor only, (b) split floor only, or
+    (c) both present must price batched vs split passes from their own origins, and
+    v1 records without origin must be ignored."""
+    import dataclasses
+    import importlib
+    import json
+    from neurobrix.core.memory import observed_demand as od
+    import neurobrix.core.runtime.precision_contract as pc
+    import tests.unit.prism.test_a_consented_busy_card_ends_on_the_cpu_never_refused as T
+
+    MB = 1 << 20
+    act_batch = {"pytorch": 9000.0, "triton": 5000.0}[branch]
+
+    class _Flow:
+        def __init__(self, split=()):
+            self.cfg_split_components = frozenset(split)
+
+        def split_guidance(self, loop):
+            return _Flow(loop)
+
+        def __getattr__(self, k):
+            if k.startswith("__"):
+                raise AttributeError(k)
+            return lambda *a, **kw: None
+
+    rec_path = tmp_path / "observed_demand.json"
+    monkeypatch.setattr(od, "path", lambda model, engine: rec_path)
+    monkeypatch.setattr(pc, "registry_model_name", lambda p: "m")
+
+    solver, cont, prof, ic, mode, mod = T._solver(branch, monkeypatch, free_mb=T.DECLARED_MB)
+    (tmp_path / "m.nbx").write_bytes(b"")
+    cont.cache_path = str(tmp_path / "m.nbx")
+    eng = importlib.import_module(f"neurobrix.{branch}.prism.host_footprint").engine_of(mode)
+    arch = str(prof.devices[0].architecture)
+
+    # First verify legacy v1 files without origin are ignored!
+    rec_path.write_text(json.dumps({arch: {"transformer": {"activation_mb": 18000.0, "method": "oom-component-activation-floor-v1"}}}), encoding="utf-8")
+    assert od.load_persisted("m", eng, arch) == {}
+    rec_path.unlink()
+
+    if case in ("batch_only", "both"):
+        od.record_persisted("m", eng, arch, "transformer", 18000.0, split=False)
+    if case in ("split_only", "both"):
+        od.record_persisted("m", eng, arch, "transformer", 9000.0, split=True)
+
+    def _mem(c, n, ic_, *a, **kw):
+        sp = bool(getattr(getattr(ic_, "flow", None), "cfg_split_components", None))
+        acts = {"text_encoder": 166.0, "transformer": act_batch / (2 if sp else 1), "vae": 2048.0}
+        return {
+            k: mod.ComponentMemory(
+                component_name=k,
+                weight_bytes=int(T.COMPONENTS[k][0] * MB),
+                activation_bytes=int(acts[k] * MB),
+                overhead_bytes=0,
+            )
+            for k in T.COMPONENTS
+        }
+
+    monkeypatch.setattr(solver, "_compute_memory", _mem)
+    monkeypatch.setattr(solver, "_guidance_loop", lambda *a, **kw: ["transformer"])
+    ic = dataclasses.replace(ic, batch_size=2, guidance_passes=2, flow=_Flow())
+
+    plan = solver.solve_smart(cont, prof, ic, mode=mode)
+    assert plan.strategy != "cpu_execution"
+    assert all(a.device == "cuda:0" for a in plan.components.values())
+    if case in ("batch_only", "both"):
+        # Batched 18 000 MB > 15 845 MB forces cfg_split, where split 9 000 MB (or estimate) fits on GPU!
+        assert "transformer" in plan.cfg_split_components

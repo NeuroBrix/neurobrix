@@ -1211,30 +1211,17 @@ class RuntimeExecutor:
         tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
+            from neurobrix.core.memory.observed_demand import record_runtime_observed
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
-            prev = self._oom_observed.get(comp_name)
-            prev_cfg = bool(prev.get("cfg_split", False)) if isinstance(prev, dict) else False
-            same_split = (prev is not None) and (prev_cfg == in_cfg_split)
-            prev_tried = (float(prev.get("tried_mb", 0.0) or 0.0) if isinstance(prev, dict) else 0.0) if same_split else 0.0
-            best_tried = max(float(tried_mb or 0.0), prev_tried)
-            exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
-            if (is_streamed or in_cfg_split or exceeds_card) and obs_act_mb > 0.0:
-                prev_act = (float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0) if same_split else 0.0
-                act_floor = max(obs_act_mb, prev_act, best_tried if exceeds_card else 0.0)
-                entry = {"activation_mb": act_floor}
-                if not is_streamed:
-                    prev_dm = (float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)) if same_split else 0.0
-                    entry["demand_mb"] = max(demand_mb, prev_dm)
-                if in_cfg_split:
-                    entry["cfg_split"] = True
-                if best_tried > 0.0:
-                    entry["tried_mb"] = best_tried
-                self._oom_observed[comp_name] = entry
-            else:
-                prev_val = (float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)) if same_split else 0.0
-                self._oom_observed[comp_name] = max(demand_mb, prev_val)
+            record_runtime_observed(
+                self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
+                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                self.replan.record_observed(comp_name, obs_act_mb)
+                import inspect as _ins
+                if "split" in _ins.signature(self.replan.record_observed).parameters:
+                    self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
+                elif not in_cfg_split:
+                    self.replan.record_observed(comp_name, obs_act_mb)
         _triton_replay.retire_component_size_cache(comp_name)
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
