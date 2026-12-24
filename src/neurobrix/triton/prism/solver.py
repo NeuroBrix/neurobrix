@@ -1073,8 +1073,8 @@ class PrismSolver:
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
             remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
         try:
-            remaining, stage = served_stage_reserve(self, container, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d, _bounded) - _per_card_kv[0][d.device_string], remaining)
-            kv_plan = plan_beside_the_stage(self, container, remaining, stage, profile, kv_cards)
+            remaining, stage = served_stage_reserve(getattr(self, "_serve_mode", False), lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d, _bounded) - _per_card_kv[0][d.device_string], remaining)
+            kv_plan = plan_beside_the_stage(lambda room: self._compute_kv_cache_plan(container, room, profile=profile, kv_devices=kv_cards), remaining, stage)
         except RuntimeError as exc:
             # The whole-precision cache does not fit this rung: the state engine's policies are scored
             # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;

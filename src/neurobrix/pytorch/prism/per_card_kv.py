@@ -202,23 +202,24 @@ def kv_stage_reserve(remaining: int, cards, kv_share: Optional[Dict[str, float]]
     return max(after, 0), by_card
 
 
-def served_stage_reserve(solver, container, strat_name: str, cards, per_card_kv, room_of,
-                         remaining: int) -> Tuple[int, Dict[str, int]]:
+def served_stage_reserve(serve_mode: bool, kv_declared, kv_dtype_of, strat_name: str, cards, per_card_kv,
+                         room_of, remaining: int) -> Tuple[int, Dict[str, int]]:
     """(the room the decode cache is sized from, the KV host tier's staging buffer on each card it lives on): the
     buffer its copies go through (the branch's `kv_stage_bytes`), reserved before the cache is sized in ONE point
     (`kv_stage_reserve`, one card as several). Only for a served plan (`_serve_mode`) and while
     `serving.kv_host_tier_mb` is not 0: `neurobrix run` never pays it. The tier is decided after the plan
-    (`kv_tier_for`); one that then holds back leaves the buffer reserved, and the plan line says it."""
-    if not getattr(solver, "_serve_mode", False) or strat_name in ("cpu_execution", "cpu_streaming") or not cards:
+    (`kv_tier_for`); one that then holds back leaves the buffer reserved, and the plan line says it. `kv_declared()`
+    gives the solver's declared decode cache (`_kv_declared`), `kv_dtype_of(declared)` its width (`_kv_dtype`)."""
+    if not serve_mode or strat_name in ("cpu_execution", "cpu_streaming") or not cards:
         return remaining, {}
-    declared = solver._kv_declared(container)
+    declared = kv_declared()
     if declared is None or int(remaining) <= 0:
         return remaining, {}
     from neurobrix.core.state.kv_tier import host_tier_cap_mb
     if host_tier_cap_mb() == 0:
         return remaining, {}
     from neurobrix.pytorch.kv_pages import kv_stage_bytes
-    entry, kv_dtype = declared[1], solver._kv_dtype(declared)
+    entry, kv_dtype = declared[1], kv_dtype_of(declared)
     return kv_stage_reserve(remaining, cards, None if per_card_kv is None else per_card_kv[1], room_of,
                             int(entry["layers"]), lambda d: kv_page_bytes(entry, kv_dtype, d, remaining), kv_stage_bytes)
 
@@ -243,14 +244,15 @@ def kv_page_bytes(entry, kv_dtype: str, dev, cache_bytes: int) -> Tuple[int, int
     return page * heads * int(entry["k_dim"]) * width, page * heads * int(entry["v_dim"]) * width
 
 
-def plan_beside_the_stage(solver, container, remaining: int, stage: Dict[str, int], profile, kv_cards):
+def plan_beside_the_stage(plan_kv, remaining: int, stage: Dict[str, int]):
     """The decode cache in the room the staging buffer leaves (`served_stage_reserve`), the buffer recorded on it
     (`KVCachePlan.stage_reserve`). The served floor is never lowered for the buffer: where the buffer alone keeps the
-    floor out, the refusal names it and how to give it back."""
+    floor out, the refusal names it and how to give it back. `plan_kv(room)` sizes the cache in `room` (the solver's
+    `_compute_kv_cache_plan`)."""
     try:
-        kv_plan = solver._compute_kv_cache_plan(container, remaining, profile=profile, kv_devices=kv_cards)
+        kv_plan = plan_kv(remaining)
     except RuntimeError as exc:
-        if not stage or not _floor_fits(solver, container, remaining + sum(stage.values()), profile, kv_cards):
+        if not stage or not _floor_fits(plan_kv, remaining + sum(stage.values())):
             raise
         raise RuntimeError(
             f"{exc} The KV host tier's staging buffer takes the rest: "
@@ -261,10 +263,10 @@ def plan_beside_the_stage(solver, container, remaining: int, stage: Dict[str, in
     return kv_plan
 
 
-def _floor_fits(solver, container, room: int, profile, kv_cards) -> bool:
+def _floor_fits(plan_kv, room: int) -> bool:
     """Whether the decode cache's floor fits `room` (`_compute_kv_cache_plan` refuses by name below it)."""
     try:
-        solver._compute_kv_cache_plan(container, room, profile=profile, kv_devices=kv_cards)
+        plan_kv(room)
     except RuntimeError:
         return False
     return True

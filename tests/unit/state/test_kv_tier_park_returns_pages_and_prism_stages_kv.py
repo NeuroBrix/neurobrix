@@ -103,6 +103,11 @@ def _solver(branch, monkeypatch, serve=True, page=1 << 20):
     return S, P, s
 
 
+def _reserve(P, s, *rest):
+    """`served_stage_reserve` as the solver calls it (its serve mode, declared cache and width)."""
+    return P.served_stage_reserve(s._serve_mode, lambda: s._kv_declared(None), s._kv_dtype, *rest)
+
+
 def _card(name):
     return SimpleNamespace(device_string=name, spec=None)
 
@@ -116,21 +121,21 @@ def test_a_served_plan_reserves_the_buffer_and_a_run_never(branch, monkeypatch):
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: None)
     S, P, s = _solver(branch, monkeypatch)
     room = 10 << 30
-    left, stage = P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room)
+    left, stage = _reserve(P, s, "single_gpu", [_card("cuda:0")], None, None, room)
     pages = room // (8 * (2 << 20))
     assert stage == {"cuda:0": _stage_fn(branch)(8, 1 << 20, 1 << 20, pages)} == {"cuda:0": 128 << 20}
     assert left == room - (128 << 20)
     # a small room: the buffer is the pages it holds, never more
-    left, stage = P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, 3 * (16 << 20) + 5)
+    left, stage = _reserve(P, s, "single_gpu", [_card("cuda:0")], None, None, 3 * (16 << 20) + 5)
     assert stage == {"cuda:0": 3 * (16 << 20)} and left == 5
     # `neurobrix run`, a host strategy, or the tier turned off: nothing is reserved
     _S, _P, run = _solver(branch, monkeypatch, serve=False)
-    assert P.served_stage_reserve(run, None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
-    assert P.served_stage_reserve(s, None, "cpu_execution", [_card("cuda:0")], None, None, room) == (room, {})
+    assert _reserve(P, run, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
+    assert _reserve(P, s, "cpu_execution", [_card("cuda:0")], None, None, room) == (room, {})
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: 0)
-    assert P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
+    assert _reserve(P, s, "single_gpu", [_card("cuda:0")], None, None, room) == (room, {})
     monkeypatch.setattr(KT, "host_tier_cap_mb", lambda: 512)
-    assert P.served_stage_reserve(s, None, "single_gpu", [_card("cuda:0")], None, None, room)[1] == {"cuda:0": 128 << 20}
+    assert _reserve(P, s, "single_gpu", [_card("cuda:0")], None, None, room)[1] == {"cuda:0": 128 << 20}
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -141,7 +146,7 @@ def test_each_card_reserves_for_its_own_layers(branch, monkeypatch):
     share = {"cuda:0": 0.75, "cuda:1": 0.25}                                           # 6 and 2 of the 8 layers
     rooms = {"cuda:0": 6 << 30, "cuda:1": 2 << 30}
     room = 8 << 30
-    left, stage = P.served_stage_reserve(s, None, "pipeline_parallel", [c0, c1], ({}, share),
+    left, stage = _reserve(P, s, "pipeline_parallel", [c0, c1], ({}, share),
                                       lambda d: rooms[d.device_string], room)
     page0, page1 = 6 * (16 << 20), 2 * (16 << 20)
     assert stage == {"cuda:0": (128 << 20) // page0 * page0, "cuda:1": (128 << 20) // page1 * page1}
@@ -177,14 +182,13 @@ def test_the_floor_is_never_lowered_and_the_refusal_names_the_buffer(branch, mon
             raise RuntimeError(f"ZERO FALLBACK: KV cache budget too small: {room} left")
         return S.KVCachePlan(max_cache_len=room, num_layers=8, num_kv_heads=2, k_head_dim=64, v_head_dim=64,
                              dtype="float16", memory_bytes=room, per_token_bytes=1)
-    s._compute_kv_cache_plan = size
     stage = {"cuda:0": 100}
     with pytest.raises(RuntimeError, match=r"staging buffer takes the rest: 0 MB on cuda:0 .*kv_host_tier_mb: 0"):
-        P.plan_beside_the_stage(s, None, floor - 10, stage, None, None)
+        P.plan_beside_the_stage(lambda room: size(None, room), floor - 10, stage)
     with pytest.raises(RuntimeError) as exc:                    # short even without the buffer: the cache's own words
-        P.plan_beside_the_stage(s, None, floor - 200, stage, None, None)
+        P.plan_beside_the_stage(lambda room: size(None, room), floor - 200, stage)
     assert "staging buffer" not in str(exc.value)
-    plan = P.plan_beside_the_stage(s, None, floor, stage, None, None)
+    plan = P.plan_beside_the_stage(lambda room: size(None, room), floor, stage)
     assert plan.stage_reserve == stage
     assert P.kv_plan_record(plan)["stage_reserve"] == stage
     assert any(line.startswith("kv stage        0 MB on cuda:0 reserved") for line in P.kv_plan_lines(plan))
