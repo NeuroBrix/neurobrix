@@ -280,8 +280,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         _phase_mark("flow.tokenized", None, _mem_note)
         if gen_info.get("type") == "autoregressive_text":        # an image is as long as its grid
             state_the_open_bound(self.ctx, len(prompt_ids))
-        _img_budget = image_token_count(self.ctx.pkg.defaults) if gen_info.get("type") == "autoregressive_image" else None
-        session = self._create_session(decode_budget=_img_budget)
+        session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
@@ -828,7 +827,9 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         # (R30 - the compiled generator honors global.max_tokens):
         # a CLI --max-tokens larger than defaults must size the
         # cache too, not just the loop.
-        _mt = decode_budget if decode_budget is not None else max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
+        _mt = (decode_budget if decode_budget is not None
+               else image_token_count(self.ctx.pkg.defaults) if ((self.ctx.pkg.topology.get("flow") or {}).get("generation") or {}).get("type") == "autoregressive_image"
+               else max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults))
         _decode_budget = decode_bound(int(_mt))
         kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
                                       _window, _decode_budget)

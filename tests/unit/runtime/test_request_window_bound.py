@@ -408,34 +408,30 @@ def test_classic_llm_missing_max_tokens_still_refused(tmp_path):
 
 
 def test_triton_autoregressive_image_passes_image_token_count_as_decode_budget(monkeypatch):
-    """Triton autoregressive_image passes image_token_count(defaults) as decode_budget (no root max_tokens)."""
-    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    """Triton autoregressive_image sizes its KV cache from image_token_count(defaults) without root max_tokens."""
+    from neurobrix.triton.flow import autoregressive as triton_ar
 
-    handler = object.__new__(TritonAutoregressiveHandler)
+    handler = object.__new__(triton_ar.TritonAutoregressiveHandler)
     defaults = _janus_defaults(window=1024)
     topo = _janus_topology()
     handler.ctx = SimpleNamespace(
-        primary_device="cuda:0",
         pkg=SimpleNamespace(defaults=defaults, topology=topo),
         variable_resolver=SimpleNamespace(resolved={}),
-        modules={"tokenizer": None},
-        constraint=None,
-        plan=None,
+        plan=SimpleNamespace(kv_cache_plan=None),
+        scope=None,
     )
     seen = {}
 
     class _Stop(Exception):
         pass
 
-    handler._tokenize = lambda gen_info, device_idx: SimpleNamespace(shape=(1, 11))
-    handler._read_ids_to_list = lambda ids: list(range(11))
-
-    def _capture_session(*, decode_budget=None):
+    def _capture_kv_params(kv_plan, window, decode_budget):
+        seen["window"] = window
         seen["decode_budget"] = decode_budget
         raise _Stop()
 
-    handler._create_session = _capture_session
-    monkeypatch.setattr("neurobrix.triton.flow.autoregressive._nbx_device.count", lambda: 0)
+    monkeypatch.setattr(triton_ar, "session_kv_params", _capture_kv_params)
     with pytest.raises(_Stop):
-        next(handler.execute_steps())
+        handler._get_or_create_kv_cache(SimpleNamespace(), defaults["lm_config"], "none", None)
     assert seen["decode_budget"] == 576
+    assert seen["window"] == 1024

@@ -53,7 +53,9 @@ def test_the_bound_of_a_run_is_the_rows_its_plan_counted_and_the_tokens_drawn_af
     size = kv_cache_size(KV, TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30, floor_max_tokens=bound)
     assert size["max_cache_len"] >= CONTEXT + ASKED, f"{size['max_cache_len']} positions for {CONTEXT} + {ASKED}"
     asks_none = SimpleNamespace(max_tokens=None)
-    assert run.request_decode_bound(asks_none, {"max_tokens": PACKAGE_MAX}, flow, "text", CONTEXT) == CONTEXT + PACKAGE_MAX
+    pkg_defaults = ({"max_tokens": PACKAGE_MAX, "conversation": {"max_tokens": PACKAGE_MAX}}
+                    if kind == "audio_llm" else {"max_tokens": PACKAGE_MAX})
+    assert run.request_decode_bound(asks_none, pkg_defaults, flow, "text", CONTEXT) == CONTEXT + PACKAGE_MAX
     assert run.request_decode_bound(asks_none, {}, flow, "text", CONTEXT) is None, "nothing bounds what it draws"
     assert run.request_decode_bound(SimpleNamespace(max_tokens=ASKED), {}, flow, "text", None) == ASKED, "its turns come later"
 

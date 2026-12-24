@@ -728,6 +728,8 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
         return read + image_token_count(defaults)
     if asked:
         return read + int(asked)
+    if not defaults:
+        return None
     from neurobrix.core.runtime.lm_facts import defaults_of_the_request
     req_asked = {
         "global.mode": mode,
@@ -991,7 +993,7 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
     rows = flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
-    if rows is not None and defaults is not None:
+    if rows is not None and defaults:
         from neurobrix.core.runtime.lm_facts import defaults_of_the_request
         from neurobrix.core.runtime.prompt_length import refuse_past_window
         req_asked = {
