@@ -955,6 +955,13 @@ _KEYED_KINDS = frozenset({
     "custom::residual_rms_norm_fused", "custom::gated_delta_rule"})
 
 
+def _row_lse_launches(LK, rows, keys):
+    """The keyed launches of the log-sum-exp a math attention returns per row (`return_lse`): the row's largest score,
+    then the sum of the exponentials below it, both over float32 scores [rows, keys]."""
+    from nbxtensor import DType
+    return [launch for kind in ("amax", "sum") for launch in LK.row_reduce_launches(kind, rows, keys, DType.float32)]
+
+
 def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
                  sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes, unhandled,
                  tile_factor=None, decode_kv=None, loaded_dt=None, graph_d=None):
@@ -999,6 +1006,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             qd, kd, vd = dt(ins[0]), dt(ins[1]), dt(ins[2])
             mask_n = _mask_numel(o, shape)
             q_round = None
+            spilled = None        # the cache's KV head count where part of the chunk's keys lie in host memory
             if decode_kv is not None and "uids" in decode_kv and uid not in decode_kv["uids"]:
                 decode_kv = None      # a cross-attention: K/V the encoder's, never the cache
             bias_dt = None
@@ -1012,6 +1020,10 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 kd = vd = qd
                 mask_n = Tq * Tk
                 bias_dt = DType.float32
+                # Over positions spilled to host memory (`memory.chunk_attention`) the same call runs on the card's
+                # pages and on each host block - whole pages too, their KV heads unexpanded - and asks each part's
+                # rows for their log-sum-exp, by which the parts merge.
+                spilled = decode_kv.get("spilled")
             elif decode_kv is not None and decode_kv.get("prefill"):
                 # A prefill through the KV interceptor (`intercept`, `_is_prefill`): the graph's
                 # mask is dropped for `is_causal` - the SDPA sees no mask at any length - and Q, K
@@ -1065,15 +1077,23 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 launches = (LK.unit_flash_launches(Tq, Tk, D, qd, kd, vd, _bias_dt)
                             or LK.flash_launches(Tq, Tk, D, qd, kd, vd, _bias_dt))
             elif route == "chunked":
-                launches = LK.chunked_math_attention_launches(B, H, Hk, Tq, Tk, D, Dv, qd, kd, vd,
-                                                             has_native_bf16, rows, contract_half=contract.safe)
-            elif Tq == 1 and LK.decode_vec_takes(D, Dv, mask_n, Tk):
+                launches = [launch for heads in sorted({Hk, int(spilled or Hk)}) for launch in
+                            LK.chunked_math_attention_launches(B, H, heads, Tq, Tk, D, Dv, qd, kd, vd,
+                                                               has_native_bf16, rows, contract_half=contract.safe)]
+                if spilled:
+                    launches += [launch for n in sorted({min(rows, Tq), Tq % rows} - {0})
+                                 for launch in _row_lse_launches(LK, B * H * n, Tk)]
+            elif Tq == 1 and not spilled and LK.decode_vec_takes(D, Dv, mask_n, Tk):
                 launches = LK.decode_vec_launches(H, Hk, Tk, D, Dv, q_vec, kd, vd,
                                                   bias_dt or (dt(ins[3]) if mask_n is not None and len(ins) > 3
                                                               else None),
                                                   q_round=_qr)
             else:
-                launches = LK.math_attention_launches(B, H, Hk, Tq, Tk, D, Dv, qd, kd, vd, has_native_bf16, contract_half=contract.safe)
+                launches = [launch for heads in sorted({Hk, int(spilled or Hk)}) for launch in
+                            LK.math_attention_launches(B, H, heads, Tq, Tk, D, Dv, qd, kd, vd, has_native_bf16,
+                                                       contract_half=contract.safe)]
+                if spilled:
+                    launches += _row_lse_launches(LK, B * H * Tq, Tk)
         elif kind in ("aten::native_layer_norm", "aten::layer_norm"):
             # `wrappers.native_layer_norm` (`layer_norm_wrapper` calls it): the normalized extent is the product of
             # `normalized_shape`, every other element a row; weight and bias by their argument positions (an absent
@@ -2423,12 +2443,26 @@ def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled
     return frozenset(launches)
 
 
-def _continued_at(model, mode, lm, cdtype, feed, n, keys_len, has_native_bf16, sdpa, unhandled):
+def _continued_at(model, mode, lm, cdtype, feed, n, keys_len, has_native_bf16, sdpa, unhandled, spilled=None):
     """The launches of a session chunk of `n` rows attending over `keys_len` cached keys gathered as whole pages
-    (`_op_launches`, decode_kv `continued`): the attention calls only, at the chunk's own input shapes."""
+    (`_op_launches`, decode_kv `continued`): the attention calls only, at the chunk's own input shapes. `spilled`: the
+    cache's KV head count, for one part of a chunk that runs over positions spilled to host memory."""
     launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
-                                decode_kv={"prefill": True, "continued": int(keys_len)})
+                                decode_kv={"prefill": True, "continued": int(keys_len), "spilled": spilled})
     return frozenset(launches)
+
+
+def _spilled_rows(chunk, page, pages, windows):
+    """{rows: the most whole pages of keys a part of it reads} of the chunks a planned `chunk` becomes over positions
+    spilled to host memory, for every bound a card can put on its pages (1 .. `pages`), as `triton/session.py` cuts
+    them: `price.spilled_chunk_rows`, then what the bound leaves beside the part of a page already written."""
+    from neurobrix.core.state import price as P
+    reads = {}
+    for held in range(1, pages + 1):
+        rows = P.spilled_chunk_rows(chunk, page, held * page, windows)
+        for n in range(min(rows, (held - 1) * page + 1), rows + 1):
+            reads[n] = held
+    return reads
 
 
 def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf16, sdpa, unhandled):
@@ -2439,6 +2473,8 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
     keys past a turn's cached prefix are gathered as whole pages, Tk = pages x page, one page up to the session's reach.
     - The plan's chunk C (`KVCachePlan.prefill_chunk`): every chunk has C rows - its graph derived at C as a chunk
       runs it (`_chunk_at`), its attention keyed at every whole-page Tk from C (an empty cache) to the reach.
+      A served card bounded to fewer pages than the reach spills the older ones to host memory and cuts the chunk
+      (`_spilled_rows`): the cut rows' graph, and their attention over every whole-page part, are keyed too.
     - No chunk planned: every candidate's chunk at every whole-page Tk - the keys whose certification lets Prism
       choose C (a turn running its own rows in one chunk crosses every length with every Tk: not derived, said below).
     - The record, for every candidate (`price.prefill_chunk_candidates`): the graph's keys at its rows (attention
@@ -2505,6 +2541,30 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
         keys |= graph_at(c)
         for launches in over_pages(c, c // page).values():
             keys |= set(launches)
+    if C:
+        from neurobrix.core.runtime.kv_mask_facts import CAUSAL, layer_masks
+        lm_config = defaults.get("lm_config")
+        masks = {CAUSAL} if lm_config is None else set(layer_masks(
+            lm_config, len(lm_config.get("layer_types") or ()) or 1, "runtime/defaults.json 'lm_config'"))
+        reads = _spilled_rows(int(C), page, pages, [mask.window for mask in masks])
+        parts = {}
+
+        def part_at(n, j):
+            if (n, j) not in parts:
+                # a chunk cut before any whole page was written runs the plain attention at the same rows
+                parts[(n, j)] = frozenset(cont_at(n, j)) | _continued_at(
+                    model, mode, lm, cdtype, feed, n, j * page, has_native_bf16, sdpa, unhandled,
+                    int(kv["num_kv_heads"]))
+            return parts[(n, j)]
+
+        def spilled_at(n):
+            _census.bisect_extent(1, reads[n], lambda j: frozenset((q_, k) for _u, q_, k in part_at(n, j)))
+            found = graph_at(n).union(*(got for (rows, _j), got in parts.items() if rows == n))
+            keys.update(found)
+            return frozenset((q_, k) for _u, q_, k in found)
+        rows = sorted(reads)
+        for lo, hi in zip([a for a in rows if a - 1 not in reads], [a for a in rows if a + 1 not in reads]):
+            _census.bisect_extent(lo, hi, spilled_at)
     what = (f"C={C}" if C else f"no chunk planned, the candidates {cands_rows}") + \
         f": {pages} page(s) of key length"
     # the record Prism prices the candidates from
