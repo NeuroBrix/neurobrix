@@ -151,7 +151,7 @@ def test_the_length_is_found_bounded_and_read(synthetic):
     synthetic(graph())
     ((one,),) = D.born_lengths(MODEL, COMP, "float32", "triton")
     assert (one.sid, one.uid) == ("s9", "aten.repeat_interleave::0")
-    assert one.greatest({"s1": 94}) == 94 * 50                 # 50 frames a phoneme, at the request's phonemes
+    assert one.greatest({"s1": 94}, {"s9": 7}) == 94 * 50                 # 50 frames a phoneme, at the request's phonemes
     assert {"aten.bmm::0", "aten.convolution::0", "aten.upsample_nearest1d::0", "aten.convolution::1"} <= one.ops
     assert "aten.sigmoid::0" not in one.ops
 
@@ -203,6 +203,24 @@ def test_a_length_with_no_greatest_is_refused_by_name(synthetic):
     u = collections.Counter()
     assert _derive(94, u) == []
     assert any("the length s9 that aten.repeat_interleave::0 makes has no greatest one" in w for w in D.unplaced(u)), u
+
+
+def test_a_length_the_request_bounds_is_keyed_up_to_that_bound(synthetic, tl_dot_gemms):
+    """Kokoro's container leaves its frames unbounded: the greatest is the request's, as the plan's
+    (`FlowBindings.born_lengths`), and the keys are those of a container that declares it."""
+    declared, u = graph(), collections.Counter()
+    declared["symbolic_context"]["symbols"]["s9"]["constraints"]["max"] = 200
+    synthetic(declared)
+    want = _derive(23, u)
+    unbounded = graph()
+    unbounded["symbolic_context"]["symbols"]["s9"]["constraints"]["max"] = None
+    synthetic(unbounded)
+    got = D.derive_component(MODEL, COMP, "float32", "triton", {"s1": 23}, False, 0, 1, 1, u, bounded={"s9": 200})
+    assert got == want and got and not D.unplaced(u), u
+    length = D.BornLength("s9", "op", None, ())
+    assert length.greatest({}, {"s9": 201}) == 201, "the bound itself is a length the request can give"
+    with pytest.raises(D.LengthNotDeclared):
+        length.greatest({}, {})
 
 
 def _written_as_the_build_s_number():
