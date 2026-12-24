@@ -283,6 +283,9 @@ def test_part2_3842_remaining_five_mutants(tmp_path):
     # Mutant 3: run: image --max-context not passed
     class _FakeFlow:
         flow = {"vlm": {"vision_component": "vision"}}
+        topology = {"flow": flow}
+        voice = {}
+        messages = None
         sound_path = None
         def prompt_rows(self, asked):
             return 15

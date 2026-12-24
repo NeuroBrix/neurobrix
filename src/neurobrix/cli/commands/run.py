@@ -726,7 +726,20 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     if _generates(flow) == 'autoregressive_image' and not answers_in_words({"flow": runs}, mode):
         from neurobrix.core.flow.autoregressive import image_token_count
         return read + image_token_count(defaults)
-    most = asked or defaults.get('max_tokens')
+    if asked:
+        return read + int(asked)
+    if not defaults:
+        return None
+    from neurobrix.core.runtime.lm_facts import defaults_of_the_request
+    req_asked = {
+        "global.mode": mode,
+        "global.prompt": getattr(args, "prompt", None),
+        "global.system": getattr(args, "system", None),
+        "global.audio_path": getattr(args, "audio", None),
+        "global.messages": getattr(args, "messages", None),
+    }
+    req_defaults = defaults_of_the_request(defaults or {}, {"flow": runs}, req_asked)
+    most = req_defaults.get('max_tokens')
     return most and read + int(most)
 
 
@@ -980,11 +993,33 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
     rows = flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
-    if rows is not None and defaults is not None:
+    if rows is not None and defaults:
+        from neurobrix.core.runtime.lm_facts import defaults_of_the_request
         from neurobrix.core.runtime.prompt_length import refuse_past_window
-        refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
-                           max_context=getattr(args, "max_context", None),
-                           rope_factor=getattr(args, "rope_factor", None))
+        req_asked = {
+            **flow.voice,
+            **{name: given for name, given in asked.items() if given is not None},
+            "global.audio_path": getattr(args, "audio", None),
+        }
+        if flow.messages is not None:
+            req_asked["global.messages"] = flow.messages
+        elif getattr(args, "messages", None) is not None:
+            req_asked["global.messages"] = getattr(args, "messages")
+        if "global.mode" not in req_asked and getattr(args, "mode", None) is not None:
+            req_asked["global.mode"] = getattr(args, "mode")
+        topology = flow.topology
+        gen = ((topology.get("flow") or {}).get("generation") or {}).get("type")
+        if gen == "autoregressive_image" and not answers_in_words(topology, req_asked.get("global.mode")):
+            from neurobrix.core.flow.autoregressive import image_token_count
+            refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
+                               max_context=getattr(args, "max_context", None),
+                               rope_factor=getattr(args, "rope_factor", None),
+                               fixed_decode_tokens=image_token_count(defaults))
+        else:
+            req_defaults = defaults_of_the_request(defaults, topology, req_asked)
+            refuse_past_window(rows, req_defaults, getattr(args, "max_tokens", None),
+                               max_context=getattr(args, "max_context", None),
+                               rope_factor=getattr(args, "rope_factor", None))
     return rows
 
 
@@ -1040,8 +1075,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     from neurobrix.core.runtime.speech_model import ASKED
     seq_len = longest_segment(_topology, cache_path)
-    _voice = {f"global.{name}": getattr(args, name, None)
-              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}
+    _mode = resolve_mode(family, args)
+    _voice = {"global.mode": _mode, **{f"global.{n}": getattr(args, n, None) for n in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
@@ -1053,7 +1088,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
                           sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
-                          voice={"global.mode": resolve_mode(family, args), **_voice})
+                          voice=_voice)
              if _topo_path.exists() else None)
 
     if seq_len is None:
@@ -1065,26 +1100,17 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
     input_config = InputConfig(
-        batch_size=batch_size,
-        height=height,
-        width=width,
-        seq_len=seq_len,
-        max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
+        batch_size=batch_size, height=height, width=width, seq_len=seq_len,
+        max_tokens=request_decode_bound(args, cached_defaults, _flow, _mode, seq_len),
         rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None), lora_path=getattr(args, "lora_path", None),
-        decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
+        decode_tokens=_request_decode_tokens(args, _flow, _mode),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
-        flow=_flow, speculative=getattr(args, "speculative", None),
-        scoring=scoring_request(args),
-        guidance_passes=guidance_passes,
-        mode=resolve_mode(family, args),
-        inputs=_inputs_carried(args),
-        vae_scale=vae_scale,
-        num_frames=num_frames,
-        told_frames=told_frames,
-        temporal_compression=temporal_compression,
+        flow=_flow, speculative=getattr(args, "speculative", None), scoring=scoring_request(args),
+        guidance_passes=guidance_passes, mode=_mode, inputs=_inputs_carried(args),
+        vae_scale=vae_scale, num_frames=num_frames, told_frames=told_frames, temporal_compression=temporal_compression,
         resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
 

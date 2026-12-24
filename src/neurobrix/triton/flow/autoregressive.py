@@ -827,7 +827,9 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         # (R30 - the compiled generator honors global.max_tokens):
         # a CLI --max-tokens larger than defaults must size the
         # cache too, not just the loop.
-        _mt = decode_budget if decode_budget is not None else max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
+        _mt = (decode_budget if decode_budget is not None
+               else image_token_count(self.ctx.pkg.defaults) if ((self.ctx.pkg.topology.get("flow") or {}).get("generation") or {}).get("type") == "autoregressive_image"
+               else max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults))
         _decode_budget = decode_bound(int(_mt))
         kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
                                       _window, _decode_budget)

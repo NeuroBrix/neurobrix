@@ -48,4 +48,6 @@ def test_the_solver_floors_a_run_at_the_cli_request_and_a_serve_at_the_package()
 def test_the_plan_of_a_run_hands_its_counted_rows_to_the_bound():
     import inspect
     from neurobrix.cli.commands import run
-    assert "max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len)" in inspect.getsource(run.request_input_config)
+    src = inspect.getsource(run.request_input_config)
+    assert "_mode = resolve_mode(family, args)" in src
+    assert "max_tokens=request_decode_bound(args, cached_defaults, _flow, _mode, seq_len)" in src
