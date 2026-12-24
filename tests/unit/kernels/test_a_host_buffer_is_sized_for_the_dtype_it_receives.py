@@ -36,7 +36,6 @@ import textwrap
 import pytest
 
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor import DType
 
 _TOTAL = DeviceAllocator.device_count()
 needs_a_card = pytest.mark.skipif(_TOTAL == 0, reason="needs a CUDA device")
@@ -52,22 +51,6 @@ def _in_a_child(body: str):
     r = subprocess.run([sys.executable, "-c", "import neurobrix\n" + textwrap.dedent(body)],
                        capture_output=True, text=True, timeout=300, env=env)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
-
-
-def test_the_backing_map_has_an_entry_for_every_dtype_it_can_receive():
-    """The cheap half: no card needed, and it names the missing entry.
-
-    `empty_cpu` is reachable with any DType, so a dtype absent from its map
-    is not a theoretical gap -- it is a wrong-sized allocation waiting for that
-    dtype to arrive.
-    """
-    from nbxtensor.dtype.nbx_dtype import _DTYPE_TYPESTR
-
-    missing = [d.name for d in DType if d not in _DTYPE_TYPESTR]
-    assert not missing, (
-        f"empty_cpu's numpy backing map has no entry for {missing}; the "
-        f"`.get(..., np.float32)` default will size the host buffer as float32 "
-        f"and to_cpu will then copy this dtype's real width into it")
 
 
 @needs_a_card

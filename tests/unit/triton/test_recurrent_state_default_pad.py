@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 import nbxtensor
-import nbxtensor._impl.ops.shape_wrappers as _shape_wrappers
 
 from neurobrix.core.runtime.graph.recurrent_state import CausalConvSpec, RecurrentGraphSpec
 from neurobrix.triton.recurrent_state import TritonHybridRecurrentState, _default_constant_pad
@@ -81,11 +80,12 @@ def test_default_pad_passes_constant_mode_through_real_nbxtensor_pad(monkeypatch
         def clone(self):
             return self
 
-    def _stub_constant_pad_nd(x, pad_list, value=0.0):
+    def _stub_pad(x, pad_list, mode="constant", value=0.0):
+        assert mode == "constant", f"expected constant mode, got {mode!r}"
         calls.append((list(pad_list), float(value)))
         return x
 
-    monkeypatch.setattr(_shape_wrappers, "constant_pad_nd_wrapper", _stub_constant_pad_nd)
+    monkeypatch.setattr(nbxtensor, "pad", _stub_pad)
 
     spec = _conv_spec(k_size=4)
     state = TritonHybridRecurrentState(

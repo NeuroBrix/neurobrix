@@ -780,11 +780,37 @@ def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
     return "torch" in roots and "nbxtensor" not in roots
 
 
-def _drift_pairs(repo: Path) -> Set[Tuple[str, str]]:
+def _library_door_targets(mod: str, library: Path, cache: Dict[str, Set[str]]) -> Set[str]:
+    """The `nbxtensor.*` implementation modules a public library door `mod` re-exports or delegates to."""
+    if mod in cache:
+        return cache[mod]
+    parts = mod.split(".")[1:]
+    if not parts:
+        cache[mod] = set()
+        return cache[mod]
+    rel = Path(*parts)
+    src = library / f"{rel}.py"
+    if not src.is_file():
+        src = library / rel / "__init__.py"
+    found: Set[str] = set()
+    t = _parse(src) if src.is_file() else None
+    if t is not None:
+        for n in ast.walk(t):
+            if isinstance(n, ast.Import):
+                found |= {a.name for a in n.names if a.name.startswith("nbxtensor.")}
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level and n.module.startswith("nbxtensor."):
+                found.add(n.module)
+    cache[mod] = found
+    return found
+
+
+def _drift_pairs(repo: Path, library: Optional[Path] = None) -> Set[Tuple[str, str]]:
     """{(neurobrix module, nbxtensor module)} that one test file under `repo/tests` imports together: the drift tests
-    an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`)."""
+    an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`, and a public library door
+    expanded to the library modules it re-exports)."""
     pairs: Set[Tuple[str, str]] = set()
     root = repo / "tests"
+    door_cache: Dict[str, Set[str]] = {}
     for p in (_py_files(root) if root.is_dir() else []):
         t = _parse(p)
         if t is None:
@@ -795,7 +821,11 @@ def _drift_pairs(repo: Path) -> Set[Tuple[str, str]]:
                 mods |= {a.name for a in n.names}
             elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
                 mods |= {n.module} | {f"{n.module}.{a.name}" for a in n.names}
-        pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in mods if l.startswith("nbxtensor.")}
+        lib_mods = {l for l in mods if l.startswith("nbxtensor.")}
+        if library is not None:
+            for l in list(lib_mods):
+                lib_mods |= _library_door_targets(l, library, door_cache)
+        pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in lib_mods}
     return pairs
 
 
@@ -1006,7 +1036,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                           and not (m == name and twins.twin_pair(p, q))]
                 # R34 TWIN: the PyTorch branch's own copy of a library rule, held equal by a drift test
                 if others and p.is_relative_to(ENGINE / "pytorch"):
-                    drift = _drift_pairs(repo) if drift is None else drift
+                    drift = _drift_pairs(repo, library) if drift is None else drift
                     if _r34_twin(p, eng_trees[p], others, ENGINE, LIBRARY, repo, drift):
                         continue
                 if others:
@@ -1052,7 +1082,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
-                        drift = _drift_pairs(repo) if drift is None else drift
+                        drift = _drift_pairs(repo, library) if drift is None else drift
                         paired = [l for e, l in drift if e == mod and node.name in lib_classes.get(l, ())]
                         if paired and _r34_twin_modules(p, t, paired, engine_dir, library, repo, drift):
                             continue
@@ -1090,7 +1120,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                         and _recomputes_the_fact(node, rel, qn, lib, facts[lib], fact_bodies[lib][1]):
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
-                        drift = _drift_pairs(repo) if drift is None else drift
+                        drift = _drift_pairs(repo, library) if drift is None else drift
                         if _r34_twin_modules(p, t, (facts[lib],), engine_dir, library, repo, drift):
                             continue
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
