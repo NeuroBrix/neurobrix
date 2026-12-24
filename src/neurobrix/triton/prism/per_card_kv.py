@@ -120,32 +120,31 @@ def per_card_kv_accounting(
 
 
 def clamp_remaining_by_card_kv(
-    remaining: int, kv_growth_reserve: int, kv_only, bounded, per_card_kv,
-    kv_capacity_fn, kv_growth_fn,
+    remaining: int, kv_only, bounded, per_card_kv, kv_capacity_fn,
 ) -> int:
     """Clamp total remaining KV room by the tightest per-card block-sharded KV headroom."""
     if per_card_kv is None:
         return remaining
     held_by_card, kv_share = per_card_kv
     caps = [
-        int(max(kv_capacity_fn(d, bounded) - held_by_card[d.device_string] - kv_growth_fn([d], bounded), 0)
+        int(max(kv_capacity_fn(d, bounded) - held_by_card[d.device_string], 0)
             / kv_share[d.device_string])
         for d in kv_only if kv_share.get(d.device_string, 0.0) > 0
     ]
-    return min(remaining, min(caps) + kv_growth_reserve) if caps else remaining
+    return min(remaining, min(caps)) if caps else remaining
 
 
 def finalize_rung_kv_room(
-    per_card_fn, kv_capacity_fn, kv_growth_fn,
+    per_card_fn, kv_capacity_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
-    kv_already_counted, container, remaining: int, kv_growth_reserve: int, bounded,
+    kv_already_counted, container, remaining: int, bounded,
 ):
     """Compute optional per-card KV accounting and clamp remaining KV room for `_solve_at_rung`."""
     per_card_kv = (
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
-    remaining = clamp_remaining_by_card_kv(remaining, kv_growth_reserve, kv_only, bounded, per_card_kv, kv_capacity_fn, kv_growth_fn)
+    remaining = clamp_remaining_by_card_kv(remaining, kv_only, bounded, per_card_kv, kv_capacity_fn)
     return per_card_kv, remaining
 
 

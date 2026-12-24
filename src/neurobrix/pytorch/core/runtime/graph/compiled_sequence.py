@@ -380,6 +380,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         narrow_op_uids=None,
         hardware=None, vendor_profile=None,     # the device: (vendor, architecture), and its chip's vendor profile
         attention_budget=None,
+        captured_phases=None,
     ):
         """
         Initialize CompiledSequence.
@@ -402,6 +403,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self.dag = dag
         self._expert_store = None
         self._expert_cards = None
+        self.captured_phases = captured_phases      # the runs the plan keeps captured (`SequenceGraph`); None: unstated
         # Architectural integer constants (profile.json config) - protected
         # from every value-matched rewrite of a shape list (see the guards).
         self._config_constants: set = set(config_constants or ())

@@ -217,6 +217,7 @@ def compile_execution_sequence(self) -> None:
         hardware=self._dtype_engine.hardware,
         vendor_profile=self.vendor_profile,
         attention_budget=self._attention_scores_budget_bytes,
+        captured_phases=self._captured_phases,
     )
     self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")
 

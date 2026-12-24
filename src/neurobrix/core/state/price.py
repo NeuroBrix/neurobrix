@@ -111,14 +111,12 @@ def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin:
 
 def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, prompt_margin: int, serve: bool,
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
-                  growth_reserve_bytes: int = 0, max_context: Optional[int] = None,
+                  max_context: Optional[int] = None,
                   prompt_rows: int = 0) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
     request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin) or the
     effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
     minimum."""
-    if int(growth_reserve_bytes) < 0:
-        raise ValueError(f"kv_cache_size: growth_reserve_bytes {growth_reserve_bytes}")
     cap = validate_max_context(max_context)
     raw_window = int(entry.get("window") or 0)
     if serve and not raw_window and cap is None:
@@ -130,8 +128,7 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
         upper = max(upper, kv_min_tokens(floor_max_tokens, prompt_margin, False))
     upper = min(upper, window) if window else upper
-    above = max(int(remaining_bytes) - int(growth_reserve_bytes), 0)
-    grown = above // int(token_bytes) if token_bytes > 0 else 0
+    grown = max(int(remaining_bytes), 0) // int(token_bytes) if token_bytes > 0 else 0
     # the floor is the request's when it names fewer tokens than the package (a run's --max-tokens)
     floor = min(kv_min_tokens(floor_max_tokens if floor_max_tokens else max_tokens, prompt_margin, serve, prompt_rows), upper)
     if grown < floor:
@@ -141,7 +138,7 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         )
         raise RuntimeError(
             f"ZERO FALLBACK: KV cache budget too small: {floor} positions need {floor * token_bytes / 1e6:.0f} MB of cache, "
-            f"{remaining_bytes / 1e6:.0f} MB left, {above / 1e6:.0f} of them above the reserve of {growth_reserve_bytes / 1e6:.0f} MB.{hint}")
+            f"{remaining_bytes / 1e6:.0f} MB left.{hint}")
     length = min(grown, upper)
     initial = min(int(max_tokens) + int(prompt_margin), length) if (serve and max_tokens) else 0
     return {"max_cache_len": length, "initial_cache_len": initial, "memory_bytes": length * int(token_bytes)}

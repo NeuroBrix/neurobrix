@@ -307,7 +307,9 @@ class SequenceGraph:
     def __init__(self, seq, phase: str, backend_of: Callable = device_graph_backend):
         self._seq = seq
         self._phase, self._kept, self._run_name = phase, KEPT[phase], RUN_NAME[phase]
-        self._backend, self._off = None, _switched_off()
+        kept = getattr(seq, "captured_phases", None)       # what the plan priced and keeps; None: it states nothing
+        self._backend, self._off = None, _switched_off() or (
+            "" if kept is None or phase in kept else "the plan holds the model whole on its card without this capture")
         if not self._off:
             self._backend, self._off = backend_of(seq.device)
         self._said: set = set()

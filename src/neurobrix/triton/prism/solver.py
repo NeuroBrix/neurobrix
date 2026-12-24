@@ -896,6 +896,16 @@ class PrismSolver:
         vendor = getattr(self, "_vendor_plan_reserve_mb", None)
         return int(vendor) if vendor else int(self.oom_reserve_mb)
 
+    def _stated_margin(self, strategy: str, spec) -> Tuple[Optional[int], str]:
+        """(MB, words) of the band the plan of `strategy` keeps back on the device `spec` describes, the one its checks
+        applied: `_margin_mb` for a tiled plan, the share of the card that stands for an unmeasured growth for any other
+        (`_part_of_rung_mb`), none where that growth is measured and already off the budget."""
+        if strategy == "op_level_tiling":
+            band = self._margin_mb(spec.memory_mb)
+            return band, f"{band} MB, the allocator's reserve"
+        band = int(spec.memory_mb - self._part_of_rung_mb(spec.memory_mb, spec))
+        return (band, f"{band} MB, held for the runtime's growth during a run, not measured on this device") if band else (None, "")
+
     @staticmethod
     def _alloc_devices(alloc) -> set:
         """The device strings an allocation occupies: its device (a `zero3:` prefix stripped: the compute card),
@@ -926,9 +936,28 @@ class PrismSolver:
             return component_memory
         out = dict(component_memory)
         m = copy.copy(out[lm])
-        m.activation_bytes = max(int(m.activation_bytes) - int(kv_bytes), 0)
+        m.activation_bytes, m.kv_bytes = max(int(m.activation_bytes) - int(kv_bytes), 0), 0
         out[lm] = m
         return out
+
+    def _whole_held_bytes(self, strat_name: str, component_memory: Dict, kv_bytes: int, container, dev) -> int:
+        """What a plan that holds its components whole on `dev` keeps there beside the decode cache, in the shape its
+        strategy was accepted in (`_try_single_gpu`, `_try_single_gpu_lifecycle`): every component's weights
+        together and the dearest activation, as the allocator holds it (`_live_activation_mb`); under the lifecycle
+        the persistent components so, and the dearest transient one beside them. The decoder's cache estimate comes
+        out of its own figures first (`_kv_stripped`). A run was priced at its dearest component alone, and
+        Qwen2.5-Coder-14B's head, 1 485 MB loaded beside its decoder, was hidden by the fixed reserve."""
+        mem = self._kv_stripped(component_memory, kv_bytes)
+
+        def activation(m) -> int:
+            return int(self._live_activation_mb(m, dev) * 1024 * 1024)
+
+        def loaded(m) -> int:
+            return int(m.weight_bytes + m.overhead_bytes)
+        transient = self._classify_lifecycle(container)[1] if strat_name == "single_gpu_lifecycle" else ()
+        kept = [m for n, m in mem.items() if n not in transient]
+        return (sum(loaded(m) for m in kept) + max((activation(m) for m in kept), default=0)
+                + max((loaded(m) + activation(m) for n, m in mem.items() if n in transient), default=0))
 
     def _kv_devices(self, strat_allocs: Dict, profile=None) -> Optional[set]:
         """The memory pools the decode cache lives in: the decoder's own cards (the cache sits beside the layers that
@@ -1120,17 +1149,6 @@ class PrismSolver:
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
             return int(self._whole_usable_mb(dev) * 1024 * 1024)
         return int(self._effective_capacity_mb(dev) * 1024 * 1024)
-
-    def _kv_growth_reserve_bytes(self, cards, bounded: set) -> int:
-        """The allocator's reserve (`_margin_mb`) the decode cache may not take on `cards`, its floor included
-        (`price.kv_cache_size`): summed over the cards whose capacity is the raw rung - the compiled engine on a card no
-        residency is granted on after the cache. 0 where `_kv_capacity_bytes` already holds the band back: the usable
-        part (`bounded`), and on the Triton engine the whole-usable part (its runtime growth measured, `_rung_part_mb`).
-        Run or served, the cache that took the band left the first prefill no room: a 7B decoder held lazy on a 16 GB
-        card, plan + cache = the 15 845 MB budget, out of memory on a 260 MiB matmul; its floor granted inside the band,
-        out of memory from 4 358 positions (2026-11-15)."""
-        raw = [] if engine_of(getattr(self, "_mode", "compiled")) == "triton" else [d for d in cards if d.device_string not in bounded]
-        return sum(int(self._margin_mb(self._effective_capacity_mb(d)) * 1024 * 1024) for d in raw)
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
         """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
@@ -2706,7 +2724,7 @@ class PrismSolver:
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
         for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
             score, strat_name, strat_allocs, strat_devices = best
-            _kv_only, cand_kv_plan, cand_kv_left, kv_growth_reserve, _bounded = None, None, None, 0, plan_bounded_cards(strat_name, strat_allocs, strat_devices, profile, self._unified_store_mb)
+            _kv_only, cand_kv_plan, cand_kv_left, _bounded = None, None, None, plan_bounded_cards(strat_name, strat_allocs, strat_devices, profile, self._unified_store_mb)
 
             # what this rung's host side overshot, or what ran out of device memory in this run (`solve_smart(declined=)`)
             if (_declined := self._declined_why(strat_name)) is not None:
@@ -2742,17 +2760,6 @@ class PrismSolver:
                         # No CPU stats - accept unconditionally (runtime
                         # will fail clean if RAM truly insufficient).
                         total_capacity = 2**62
-                elif strat_name in ("single_gpu", "single_gpu_lifecycle"):
-                    # Single GPU: the largest device's RUNG (`_effective_capacity_mb`, what the
-                    # strategy was accepted against), less the driver/library overhead reserve
-                    # (PRISM_DEFAULTS["oom_reserve_mb"], 3 GiB measured over a 13 GiB live set).
-                    # The reserve is applied HERE ONLY: the acceptance gates no longer subtract it
-                    # (this comment claimed they did), and in serve mode the cache takes every byte
-                    # of `remaining`, so this is where an unreserved budget would bite. It read the
-                    # raw `capacity_mb`, which on a shared pool is above the rung.
-                    total_capacity = int(
-                        max(0.0, max(self._effective_capacity_mb(d) for d in strat_devices)
-                            - self.oom_reserve_mb) * 1024 * 1024)
                 elif strat_name == "layer_streaming":
                     # The figure its segments were cut against: the usable part of the TARGET's
                     # rung (`_usable_mb`), not the sum of every device's raw capacity. Judged
@@ -2810,9 +2817,7 @@ class PrismSolver:
                     # ... and on the Triton engine a card whose components are held WHOLE keeps the drain's floor
                     # (`_kv_capacity_bytes`): never a cache granted on the hot loop's queue (2026-11-12)
                     total_capacity = min(total_capacity, sum(self._kv_capacity_bytes(d, _bounded) for d in _cards))
-                    # ... and the cache, its floor included, only above the allocator's reserve where the capacity is the raw
-                    # rung (`_kv_growth_reserve_bytes`): a floor inside it refuses this strategy (`kv_cache_size`)
-                    _kv_only, kv_growth_reserve = _cards, self._kv_growth_reserve_bytes(_cards, _bounded)
+                    _kv_only = _cards
 
                 if strat_name == "zero3":
                     # Weights leave the device only where the host is a
@@ -2835,38 +2840,8 @@ class PrismSolver:
                     else:
                         total_allocated = sum(m.activation_bytes + m.overhead_bytes
                                               for m in component_memory.values())
-                elif strat_name == "single_gpu_lifecycle":
-                    # the decoder's KV estimate comes out of ITS figures before any MAX (`_kv_stripped`)
-                    _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
-                    persistent, transient = self._classify_lifecycle(container)
-                    # Persistent: all weights resident + peak activation
-                    persistent_weights = sum(
-                        m.weight_bytes for name, m in _mem.items()
-                        if name in persistent
-                    )
-                    persistent_max_act = max(
-                        (m.activation_bytes for name, m in _mem.items() if name in persistent),
-                        default=0
-                    )
-                    # Transient: max one at a time (weight + activation)
-                    max_transient = max(
-                        (m.total_bytes for name, m in _mem.items() if name in transient),
-                        default=0
-                    )
-                    total_allocated = persistent_weights + persistent_max_act + max_transient
-                elif strat_name == "single_gpu":
-                    # Hot/cold budget must match _try_single_gpu's decision; the decoder's KV estimate comes
-                    # out of ITS figures before any MAX (`_kv_stripped`)
-                    _mem = self._kv_stripped(component_memory, kv_already_counted)   # a local copy: the loop's figures stay whole
-                    serve_mode = getattr(self, '_serve_mode', False)
-                    if serve_mode:
-                        # Hot: all weights resident + peak activations
-                        total_weights = sum(m.weight_bytes for m in _mem.values())
-                        max_act = max((m.activation_bytes for m in _mem.values()), default=0)
-                        total_allocated = total_weights + max_act
-                    else:
-                        # Cold: peak of one component at a time
-                        total_allocated = max(m.total_bytes for m in _mem.values())
+                elif strat_name in ("single_gpu", "single_gpu_lifecycle"):
+                    total_allocated = self._whole_held_bytes(strat_name, component_memory, kv_already_counted, container, _cards[0])
                 else:
                     # Allocation-aware GPU residency: a component mapped to
                     # zero3:* keeps its weights on CPU pinned memory - only
@@ -2910,10 +2885,10 @@ class PrismSolver:
                                                                     component_memory, strat_devices, profile,
                                                                     total_allocated)
                 remaining = max(total_capacity - total_allocated, 0)
-                _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, self._kv_growth_reserve_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, kv_growth_reserve, _bounded)
+                _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, _bounded)
                 try:
                     kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
-                        kv_devices=self._kv_devices(strat_allocs, profile), growth_reserve_bytes=kv_growth_reserve)
+                        kv_devices=self._kv_devices(strat_allocs, profile))
                 except RuntimeError as exc:
                     # The whole-precision cache does not fit this rung: the state engine's policies are scored
                     # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;
@@ -3127,11 +3102,7 @@ class PrismSolver:
         # `_op_tiling_declined` was written three times and read nowhere.
         plan.op_tiling_declined = getattr(self, "_op_tiling_declined", None)
         if profile.devices:
-            plan.margin_mb = self._margin_mb(max(d.memory_mb for d in profile.devices))
-            plan.margin_reason = (f"{plan.margin_mb} MB, the allocator's reserve"
-                                  + (" (the vendor file's measured plan_reserve_mb)"
-                                     if getattr(self, "_vendor_plan_reserve_mb", None) else
-                                     " (PRISM_DEFAULTS oom_reserve_mb)"))
+            plan.margin_mb, plan.margin_reason = self._stated_margin(plan.strategy, max(profile.devices, key=lambda d: d.memory_mb))
         # THE EXECUTION DOOR (the owner, 2026-10-25 15:16): the plan was sized by each pool's declared fact; what is
         # free NOW decides only whether it runs. A pool holding less than the plan places on it refuses by name - what
         # holds the memory is said - and the plan is never traded for a slower one.
@@ -4923,7 +4894,7 @@ class PrismSolver:
         return reserved
 
     def _compute_kv_cache_plan(
-        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None, growth_reserve_bytes: int = 0,
+        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None,
     ) -> Optional[KVCachePlan]:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
@@ -4938,10 +4909,10 @@ class PrismSolver:
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         prompt_margin = prompt_margin_of(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
-        room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
+        room = {"remaining_bytes": remaining_vram_bytes}
         cap = self._max_context()
         size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
-        # what a serving session would hold in the same room - the same reserve kept: a reach past what a served cache
+        # what a serving session would hold in the same room: a reach past what a served cache
         # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
         # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:
         # None, stated by the record, never a guess.
