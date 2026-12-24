@@ -9,11 +9,11 @@ import torch
 
 from neurobrix.core.runtime.resolution.guidance_conditioning_spec import (
     build_img_ids_array,
+    guidance_latent_packing,
     resolve_guidance_embedding_spec,
     text_position_ids,
     txt_ids_carry_a_sequence_axis,
 )
-from neurobrix.core.runtime.resolution.packed_latent_spec import latent_packing_spec
 
 __all__ = [
     "prepare_guidance_conditioning",
@@ -39,16 +39,9 @@ def synthesize_position_ids(
 
 def size_text_position_ids(ctx: Any) -> None:
     """After the pre-loop: global.txt_ids sized on the text states the guidance-embedding denoiser reads."""
-    arr = text_position_ids(ctx.pkg.topology, _packing(ctx), ctx.variable_resolver)
+    arr = text_position_ids(ctx.pkg.topology, guidance_latent_packing(ctx.pkg), ctx.variable_resolver)
     if arr is not None:
         ctx.variable_resolver.set("global.txt_ids", torch.from_numpy(arr))
-
-
-def _packing(ctx: Any) -> Optional[Dict[str, Any]]:
-    spec = resolve_guidance_embedding_spec(ctx.pkg.topology)
-    if spec is None:
-        return None
-    return latent_packing_spec(ctx.pkg.cache_path, [spec[0]], ctx.pkg.manifest.get("model_name"))
 
 
 def prepare_guidance_conditioning(ctx: Any, guidance_scale: float) -> bool:
@@ -67,6 +60,6 @@ def prepare_guidance_conditioning(ctx: Any, guidance_scale: float) -> bool:
         "global.guidance",
         torch.tensor([float(guidance_scale)], dtype=torch.float32),
     )
-    packing = latent_packing_spec(ctx.pkg.cache_path, [comp_name], ctx.pkg.manifest.get("model_name"))
+    packing = guidance_latent_packing(ctx.pkg)
     synthesize_position_ids(ctx, comp_inputs, comp_shapes, packing=packing)
     return True

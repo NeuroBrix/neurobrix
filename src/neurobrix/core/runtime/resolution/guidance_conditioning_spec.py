@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from neurobrix.core.cfg_steps import guidance_embedding_component
-from neurobrix.core.runtime.resolution.packed_latent_spec import POS_ID_LAYOUTS
+from neurobrix.core.runtime.resolution.packed_latent_spec import POS_ID_LAYOUTS, latent_packing_spec
 
 # The denoiser input that carries the text states the text position ids pair with, token for token
 # (diffusers `FluxTransformer2DModel.forward(encoder_hidden_states, txt_ids, ...)`).
@@ -35,6 +35,14 @@ def resolve_guidance_embedding_spec(topology: Dict[str, Any]) -> Optional[Tuple[
     comp_inputs = comp_data.get("interface", {}).get("inputs", []) or []
     comp_shapes = comp_data.get("shapes", {}) or {}
     return comp_name, comp_inputs, comp_shapes
+
+
+def guidance_latent_packing(pkg: Any) -> Optional[Dict[str, Any]]:
+    """The `config.latent_packing` of the package's guidance-embedding denoiser, None when it declares none."""
+    spec = resolve_guidance_embedding_spec(pkg.topology)
+    if spec is None:
+        return None
+    return latent_packing_spec(pkg.cache_path, [spec[0]], pkg.manifest.get("model_name"))
 
 
 def build_txt_ids_array(shape: Any, packing: Optional[Dict[str, Any]]) -> np.ndarray:
