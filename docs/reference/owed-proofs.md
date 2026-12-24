@@ -4919,3 +4919,16 @@ owner's order, 2026-11-06 10:22). Owed at first light, per vendor, in this order
 4. **Both**: the device files' tiles, thresholds and screens (CDNA3's rows copied, `validation_status: analytical`)
    certified on the card; Intel's free-memory answer (`ze_device_usablemem_size_ext_properties_t`) read against the
    card's allocations; AMD's hidden kernel arguments (code object v5) counted out of a real Triton code object.
+
+## 2026-12-24 - owed on Volta: 298 batched products of two speech models, held for the products' ladder (#3985)
+
+`chatterbox` (238 keys) and `s1-mini` (60 keys) ask for `baddbmm` keys on nvidia/volta that no certified setting answers.
+Their list follows the length of the speech being generated: the rows step by 8, and the second and third extents are
+exact below 64, so a sequence that grows by one token asks for one more key. They wait for the products' ladder (#3985):
+its loss is measured first, then only the keys its classes keep are certified. Until then the runtime sweeps such a key
+at its first launch and keeps the result in the user's local replay cache.
+
+The 26 other batched products are certified as they stand, because their sizes are a closed list: 8 of `whisper-large`
+and `whisper-large-v3-turbo` (rows 8 to 64, 1536, 64), and 18 of the two Sana models (32 against 960, 1024, 3840, 4096,
+15360, 16384, 61440, 65536 and 262144 image positions, both ways), the positions of the sizes their containers declare:
+1024x1024 and 960x1024, 4096x4096 and 3840x4096.
