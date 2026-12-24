@@ -19,6 +19,12 @@ def device_peak(sampled_peak) -> Optional[int]:
             if torch.cuda.is_available() else (sampled_peak.stop() if sampled_peak is not None else None))
 
 
+def device_indices(hw_profile) -> list:
+    """The profile's cards torch can address, by torch's index."""
+    count = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    return [int(d.index) for d in hw_profile.devices if int(d.index) < count]
+
+
 def device_oom_test(hw_profile) -> Callable[[Any], bool]:
     """Whether an error is a device out-of-memory: torch's OutOfMemoryError, or the untyped message the vendor file of
     one of the profile's accelerators declares (Apple: MPS raises it untyped)."""

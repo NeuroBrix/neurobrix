@@ -89,7 +89,8 @@ TRITON_ONLY = {
                          "deferred_drain_floor_of", "planned_drain_cliff_bytes", "planned_drain_floor_bytes"},
     # a card's room beside its KV share and the drain cliffs a pipeline's cards leave: what the Triton plan gives each
     # card's deferred-free queue (`memory_budget.planned_drain_cliff_bytes`), which the PyTorch engine never queues
-    "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb"},
+    # (`plan_bounded_cards`: the cards whose residency is granted after the cache, net of that queue at its cliff)
+    "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb", "plan_bounded_cards"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},

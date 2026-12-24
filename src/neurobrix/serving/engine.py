@@ -1001,12 +1001,23 @@ class InferenceEngine:
                    consented=self._slow_consented,
                    consent=lambda plan: self._gate_slow(plan, self._hw_profile))
         try:
-            return (yield from self._executor.execute_steps(inputs, **kwargs))
+            outputs = yield from self._executor.execute_steps(inputs, **kwargs)
+            self._record_growth()
+            return outputs
         finally:
             if sampler is not None:
                 sampler.stop()
             if self._executor.plan is not self._plan:
                 self._adopt_plan(self._executor.plan)
+
+    def _record_growth(self) -> None:
+        """The runtime's growth once the first request a plan served is over, recorded for Prism as `run` records its
+        own: a daemon's is larger (a 7B's 236 MB served, 156 MB over a run), and it was read after an out-of-memory only."""
+        if self._growth is None or getattr(self, "_growth_read_under", None) is self._executor.plan:
+            return
+        from neurobrix.cli.commands.run import record_process_growth
+        self._growth_read_under = self._executor.plan
+        record_process_growth(self._growth, self._container.cache_path, self._hw_profile)
 
     def _resolve_warm_serving(self, plan, topo_path: Optional[Path] = None) -> bool:
         """Warm serving - the executor persistent, the flow releasing nothing between its phases - only where the plan

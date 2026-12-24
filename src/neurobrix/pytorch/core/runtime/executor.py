@@ -62,16 +62,20 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 KV_MEMO, KV_TAKEN = "_kv_wrapper_memo", "_kv_wrapper_taken"
 
 
+def _kv_caches(executor) -> list:
+    """The KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`): its decoder's, a served
+    autoregressive session's (`_kv_served_wrapper`, held past the run that opened it) and the ones it keeps between
+    requests (`KV_MEMO`); none where it opened no cache."""
+    wrappers = [getattr(executor, owner, None) for owner in ("_decoder_kv_wrapper", "_kv_served_wrapper")]
+    wrappers += (getattr(executor, KV_MEMO, None) or {}).values()
+    return [w.cache for w in wrappers if getattr(w, "cache", None) is not None]
+
+
 def _kv_tensors(executor) -> list:
-    """The tensors of the KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`: its pages'
-    pools, with their scales and zero points where the cache is quantized): its decoder's, a served autoregressive
-    session's (`_kv_served_wrapper`, held past the run that opened it) and the ones it keeps between requests
-    (`KV_MEMO`); none where it opened no cache. A storage both hold is counted once by the reader
-    (`device_utils.tensor_bytes_on`)."""
-    caches = [getattr(getattr(executor, owner, None), "cache", None)
-              for owner in ("_decoder_kv_wrapper", "_kv_served_wrapper")]
-    caches += [getattr(w, "cache", None) for w in (getattr(executor, KV_MEMO, None) or {}).values()]
-    return [t for cache in caches for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
+    """The tensors of those caches: their pages' pools, with their scales and zero points where the cache is
+    quantized. A storage two of them hold is counted once by the reader (`device_utils.tensor_bytes_on`)."""
+    return [t for cache in _kv_caches(executor)
+            for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
             for t in (getattr(cache, name, None) or {}).values()]
 
 
@@ -1820,7 +1824,9 @@ class RuntimeExecutor:
         return getattr(self, "_yarn_plan", None)
 
     def set_yarn_plan(self, plan) -> bool:
-        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded."""
+        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded. The one it
+        replaces leaves the card first, its weights and its KV caches (positions of the other table): a warm daemon's
+        executor declines a plain unload, and the rebuilt one then loaded a second copy of the weights beside it."""
         prev = getattr(self, "_yarn_plan", None)
         prev_f = None if prev is None else prev.factor
         new_f = None if plan is None else plan.factor
@@ -1829,8 +1835,14 @@ class RuntimeExecutor:
         self._yarn_plan = plan
         comp = (plan or prev).component
         if comp in getattr(self, "executors", {}):
-            self._unload_component_weights(comp)
+            was_warm = self._release_for_a_new_plan()
+            for cache in _kv_caches(self.executors[comp]):
+                cache.holder = None             # no session's positions: its next turn prefills whole
+                if hasattr(cache, "release"):
+                    cache.release()
+            self.hold_components(was_warm)
             self.executors[comp] = self._build_executor(comp)
+            _release_device_memory(self._get_primary_device())      # what only the replaced executor held
             logger.info(f"[LongContext] Rebuilt '{comp}' for YaRN rope_factor={new_f} (was {prev_f})")
         return True
 

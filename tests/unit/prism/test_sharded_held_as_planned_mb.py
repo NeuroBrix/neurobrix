@@ -55,10 +55,13 @@ def _dev(name: str, capacity_mb: float = 32192.0, used_mb: float = 0.0):
     return _FakeDev()
 
 
+@pytest.mark.parametrize("keyed_by", ["tensor", "file"])
 @pytest.mark.parametrize("branch", BRANCHES)
-def test_sharded_component_held_as_planned_charges_per_card_share(branch: str):
+def test_sharded_component_held_as_planned_charges_per_card_share(branch: str, keyed_by: str):
     key_sizes = {"blocks.0.w": int(15635 * MB), "blocks.1.w": int(15636 * MB)}
+    files = {"part-0.safetensors": int(15635 * MB), "part-1.safetensors": int(15636 * MB)}
     s, mod = _solver(branch, key_sizes)
+    container = SimpleNamespace(get_shard_sizes=lambda: {"transformer": files})
     alloc = mod.ComponentAllocation(
         name="transformer",
         devices=["cuda:0", "cuda:1"],
@@ -67,7 +70,7 @@ def test_sharded_component_held_as_planned_charges_per_card_share(branch: str):
         architecture="volta",
         vendor="nvidia",
         strategy="pipeline_parallel",
-        shard_map={"blocks.0.w": "cuda:0", "blocks.1.w": "cuda:1"},
+        shard_map=dict(zip(key_sizes if keyed_by == "tensor" else files, ("cuda:0", "cuda:1"))),
     )
     mem = mod.ComponentMemory(
         component_name="transformer",
@@ -76,8 +79,8 @@ def test_sharded_component_held_as_planned_charges_per_card_share(branch: str):
         overhead_bytes=0,
     )
     d0, d1 = _dev("cuda:0"), _dev("cuda:1")
-    held0 = s._held_as_planned_mb(object(), "transformer", mem, d0, alloc)
-    held1 = s._held_as_planned_mb(object(), "transformer", mem, d1, alloc)
+    held0 = s._held_as_planned_mb(container, "transformer", mem, d0, alloc)
+    held1 = s._held_as_planned_mb(container, "transformer", mem, d1, alloc)
     assert held0 == pytest.approx(15635.0 + 2496.0, rel=1e-4)
     assert held1 == pytest.approx(15636.0 + 2496.0, rel=1e-4)
     assert held0 <= 32192.0 and held1 <= 32192.0

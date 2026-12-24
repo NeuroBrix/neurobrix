@@ -297,7 +297,9 @@ class GraphExecutor:
         self._deferred_drain_cliff_bytes: Optional[int] = None
         # Prism's attention scores budget for this component (`ComponentAllocation.attention_scores_budget_bytes`),
         # handed to the compiled engines; None where the plan states none.
-        self._attention_scores_budget_bytes: Optional[int] = None
+        # The runs Prism keeps captured for this component (`ComponentAllocation.captured_phases`), handed to the
+        # compiled sequence; None where the plan states none.
+        self._attention_scores_budget_bytes = self.captured_phases = None
         self._compiled_seq = self._weight_map_held = None  # compiled sequence and its held weight map
         self._compiled_exec_count = 0  # Track executions for verbose control
 

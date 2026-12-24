@@ -361,7 +361,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_sequence_graph', '_prefill_sequence_graph',  # the SequenceGraph of the decode steps and of the prefill
+        'captured_phases', '_sequence_graph', '_prefill_sequence_graph',  # the runs the plan keeps captured; the SequenceGraph of the decode steps and of the prefill
                               # runs (sequence_graph.py), each made at its phase's first run (`sequence_graph_of`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
