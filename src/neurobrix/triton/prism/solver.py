@@ -4945,6 +4945,8 @@ class PrismSolver:
         from neurobrix.core.config.loader import get_vendor_config
         if kv.session_reach is None:
             return None, "no serving session is planned (no session reach): one chunk per request"
+        if (seqs := self._kv_sequences(container)) != 1:
+            return None, f"one chunk per request: chunked prefill serves one sequence (plan holds {seqs})"
         # the phrase `served_prefill` reads a chunk chosen without certified times by: its constant, never restated
         from neurobrix.triton.prism.served_prefill import UNTIMED
         untimed = self._mode not in TRITON_ENGINES

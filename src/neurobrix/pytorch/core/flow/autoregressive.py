@@ -1099,12 +1099,12 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         generator.set_generation_params(device=torch.device(device))
         generator.set_prompt_ids(prompt_ids)
         _dev_sync()
-        # Served requests (session or stateless) and `run --turns` sessions prefill in the plan's chunks
-        # (`KVCachePlan.prefill_chunk`); a one-shot `run` prefills in one pass at its own rows.
+        # Served single-sequence requests (session or stateless) and `run --turns` sessions prefill in the plan's
+        # chunks (`KVCachePlan.prefill_chunk`); a one-shot `run` or multi-sequence request prefills in one pass.
         kv_plan = getattr(self.ctx.plan, "kv_cache_plan", None)
         chunk = (
             getattr(kv_plan, "prefill_chunk", None)
-            if (kv_session is not None or getattr(kv_plan, "served", False)) else None
+            if (kv_session is not None or (getattr(kv_plan, "served", False) and batch_size == 1)) else None
         )
         cleaned = False
         try:

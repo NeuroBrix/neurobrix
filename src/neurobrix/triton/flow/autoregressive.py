@@ -284,22 +284,16 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
-        generator = strategy.create_generator(
-            self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
+        generator = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
-
         generator.set_generation_params(device_idx=device_idx)
         generator.set_prompt_ids(prompt_ids)
         self._refuse_oversized_reservation(len(prompt_ids))
-
-        # Served requests (session or stateless) and `run --turns` sessions prefill in the plan's chunks
-        # (`KVCachePlan.prefill_chunk`); a one-shot `run` prefills in one pass at its own rows.
+        # Served single-sequence requests (session or stateless) and `run --turns` sessions prefill in the plan's
+        # chunks (`KVCachePlan.prefill_chunk`); a one-shot `run` or multi-sequence request prefills in one pass.
         kv_plan = getattr(self.ctx.plan, "kv_cache_plan", None)
-        chunk = (
-            getattr(kv_plan, "prefill_chunk", None)
-            if (kv_session is not None or getattr(kv_plan, "served", False)) else None
-        )
+        chunk = getattr(kv_plan, "prefill_chunk", None) if (kv_session is not None or (getattr(kv_plan, "served", False) and batch_size == 1)) else None
         cleaned = False
         try:
             start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
@@ -310,12 +304,12 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
                 if scored is not None:
                     cleaned = True
                     return scored
+            self._primary_kv_cache = self._private_kv = None
             out = self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
             cleaned = True
             return out
         finally:
-            self._primary_kv_cache = None
-            self._private_kv = None
+            self._primary_kv_cache = self._private_kv = None
             if not cleaned:
                 if not getattr(self.ctx, "persistent_mode", True):
                     self._unload_component_weights(lm_component(self.ctx.pkg.topology))

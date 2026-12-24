@@ -92,6 +92,7 @@ def test_triton_run_turns_keeps_certified_prefill_chunk(monkeypatch):
     solver = PrismSolver.__new__(PrismSolver)
     solver._mode = "triton"
     solver._serve_requested = False
+    solver._kv_sequences = lambda _c: 1
 
     kv = _dummy_kv_plan(TrKVCachePlan, served=False, prefill_chunk=None)
     from neurobrix.core.config import loader as _cfg_loader
@@ -440,3 +441,104 @@ def test_codec_sound_3d_window_slice_both_branches(monkeypatch):
     tr_out = tr_h._codec_sound(codec, {})
     assert tuple(tr_out.shape) == (1, 1, hi - lo)
     assert np.array_equal(tr_out.numpy(), arr[:, :, lo:hi])
+
+
+def _real_solver_plan(branch: str, tmp_path, serve: bool, monkeypatch, *, topo=None, defaults=None):
+    from tests.unit.prism.test_the_plan_prices_every_cache_its_decoder_opens import (
+        _Container,
+        JANUS_TOPO,
+        JANUS_KV,
+    )
+    from neurobrix.core.config import loader as _cfg_loader
+
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.prism import solver as M
+    else:
+        from neurobrix.triton.prism import solver as M
+        monkeypatch.setattr(M.PC, "chunk_record", lambda *a: {"candidates": []})
+        monkeypatch.setattr(M.PC, "certified_times", lambda *a: None)
+        monkeypatch.setattr(M.PC, "choose", lambda r, c, n, t: (c[-1], "certified"))
+
+    monkeypatch.setattr(
+        _cfg_loader,
+        "get_vendor_config",
+        lambda _v, _a: {"memory": {"state_page_granule_bytes": 65536, "async_release": False}},
+    )
+    monkeypatch.setattr(M.PC, "card_tables", lambda _s: ("nvidia", "volta", 32))
+    s = M.PrismSolver()
+    s._mode = "compiled" if branch == "pytorch" else "triton"
+    s._serve_requested = serve
+    s._serve_mode = serve
+    s._component_dtypes = {"language_model": "float16", "gen_head": "float16"}
+    t_spec = topo if topo is not None else JANUS_TOPO
+    d_spec = defaults if defaults is not None else {"guidance_scale": 5.0, "max_tokens": 576}
+    c = _Container(tmp_path, {**t_spec, "state": {"language_model": [JANUS_KV]}}, d_spec)
+    c.cache_path = tmp_path
+    return s._compute_kv_cache_plan(
+        c, 16 * 2**30, SimpleNamespace(devices=[SimpleNamespace(index=0, has_unified_memory=False)]), ["cuda:0"]
+    )
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("serve", [False, True])
+def test_real_solver_states_served_flag(branch, serve, tmp_path, monkeypatch):
+    """Both real PrismSolvers propagate `_serve_requested` onto `KVCachePlan.served`."""
+    plan = _real_solver_plan(branch, tmp_path, serve, monkeypatch)
+    assert plan is not None
+    assert plan.served is serve
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_real_solver_disables_prefill_chunk_for_multi_sequence_plan(branch, tmp_path, monkeypatch):
+    """A multi-sequence plan (e.g. guided autoregressive_image with CFG batch 2) gets no prefill_chunk
+    in either PrismSolver, with an explicit reason."""
+    plan = _real_solver_plan(branch, tmp_path, True, monkeypatch)
+    assert plan is not None
+    assert plan.served is True
+    assert plan.prefill_chunk is None
+    assert "one sequence" in plan.prefill_chunk_reason
+    assert "2" in plan.prefill_chunk_reason
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("served", [False, True])
+def test_guided_image_served_request_uses_one_pass(branch, served):
+    """A guided autoregressive_image request (batch_size=2) prefills in one pass even on a served plan."""
+    seen = []
+
+    def _real_session():
+        kw = SimpleNamespace(
+            cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0, clear=lambda: None, truncate=lambda n: None),
+            reset_for_new_sequence=lambda: None,
+            reset=lambda: None,
+            end_request=lambda: None,
+            get_cache_len=lambda: 4,
+        )
+        ex = SimpleNamespace(device="cpu", _persistent=True, cleanup=lambda: None, enable_hidden_states_capture=lambda: None)
+        if branch == "pytorch":
+            pytest.importorskip("torch")
+            from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
+            s = GraphLMSession(ex, kw, 8, ["input_ids"], False)
+        else:
+            from neurobrix.triton.session import TritonLMSession
+            s = TritonLMSession(ex, kw, 8, ["input_ids"], False)
+        s._prefill_one_pass = lambda ids, b, embeds=None: seen.append(("one_pass", b)) or "hidden"
+        s.fail_in_decode = None
+        return s
+
+    h = _build_handler(
+        branch, served=served, prefill_chunk=256, kv_session=None, persistent_mode=True, session_factory=_real_session
+    )
+    h.ctx.pkg.topology["flow"]["generation"]["type"] = "autoregressive_image"
+    arr = np.array([[1, 2, 3, 4], [1, 0, 0, 4]], dtype=np.int64)
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        h._tokenize = lambda g, d: torch.tensor(arr)
+    else:
+        import nbxtensor as nt
+        h._tokenize = lambda g, d: nt.Tensor.from_numpy(arr, device="cpu")
+    h._finalize_execute = lambda *x, **k: {"status": "ok"}
+    drain(h.execute_steps())
+    assert seen == [("one_pass", 2)]
+
