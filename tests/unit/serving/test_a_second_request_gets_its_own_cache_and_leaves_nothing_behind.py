@@ -29,7 +29,7 @@ def _units():
 
 
 def _executor_with_state(counter):
-    return SimpleNamespace(executors={"lm": SimpleNamespace(release_invariant_state=lambda: counter.append(1))},
+    return SimpleNamespace(executors={"lm": SimpleNamespace(release_invariant_state=lambda: counter.append(1))}, _disarm_user_lora=lambda: None,
                            _container_identity=lambda: "a-container")      # the Triton request's end hands its stimulus back
 
 

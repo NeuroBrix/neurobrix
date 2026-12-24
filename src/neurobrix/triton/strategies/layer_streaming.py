@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import os
+from neurobrix.core.module.weights.user_lora import run_segment_with_user_lora
 
 from typing import Mapping, Any, Callable, Dict, List, Optional, Set
 
@@ -643,7 +644,7 @@ class LayerStreamingStrategy(TritonStrategy):
                 self._load_piece(component_name, i, seg_exec, nbx_path)
             _reset_segment_peak(seg_exec)
             try:
-                out = seg_exec.run(feed, *args, **kwargs) or {}
+                out = run_segment_with_user_lora(base, seg_exec, feed, *args, **kwargs)
                 capture.update(seg_exec.tensors_of_last_run(kept & produced))
                 _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                            f"{_segment_memory_line(seg_exec)}")

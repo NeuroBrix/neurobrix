@@ -421,6 +421,7 @@ class RuntimeExecutor:
         handler = self._create_flow_handler(flow_type, ctx)
         completed = None
         try:
+            self._arm_user_lora(inputs, merged_defaults)
             if not hasattr(handler, "execute_steps"):
                 result = handler.execute()              # a flow without units: the whole request is one
             else:
@@ -431,11 +432,78 @@ class RuntimeExecutor:
         finally:
             self._end_of_request(scope, completed)
 
+    def _arm_user_lora(self, inputs: Dict[str, Any], defaults: Dict[str, Any]) -> None:
+        from neurobrix.core.module.weights.user_lora import parse_lora_request, resolve_lora_deltas
+        self._active_user_lora, self._lora_restores = None, []
+        targets = parse_lora_request(self.pkg.topology, defaults, inputs)
+        if not targets:
+            return
+        self._active_user_lora = {c: resolve_lora_deltas(self.pkg.cache_path, c, files) for c, files in targets.items()}
+        try:
+            for comp_name in self._active_user_lora:
+                ex = (self.executors or {}).get(comp_name)
+                if ex is not None:
+                    ex.user_lora_on_load = lambda _c=comp_name, _e=ex: self._apply_user_lora_to_component(_c, _e)
+                    self._apply_user_lora_to_component(comp_name, ex)
+        except Exception:
+            self._disarm_user_lora()
+            raise
+
+    def _apply_user_lora_to_component(self, comp_name: str, executor) -> None:
+        deltas = (getattr(self, "_active_user_lora", None) or {}).get(comp_name)
+        if not deltas:
+            return
+        import torch
+        from neurobrix.core.module.weights.user_lora import apply_lora_to_weights_dict, invalidate_executor_weight_bindings
+        to_f32 = lambda t: t.detach().float().cpu().numpy()
+        from_f32 = lambda arr, orig: torch.from_numpy(arr).to(device=orig.device, dtype=orig.dtype)
+        executor.user_lora_apply = lambda w: apply_lora_to_weights_dict(
+            w, deltas, to_f32_np=to_f32, from_f32_np=from_f32, allow_missing_for_streaming=True,
+        )
+        if not getattr(executor, "_weights_loaded", False):
+            return
+        weights = getattr(executor, "_weights", None)
+        if not isinstance(weights, dict) or not weights:
+            return
+        applied_list = getattr(self, "_lora_restores", None)
+        if applied_list is None:
+            applied_list = self._lora_restores = []
+        for _c, prev_ex, prev_w_id, patched_ids, _r in applied_list:
+            if prev_ex is executor and prev_w_id == id(weights) and all(id(weights.get(k)) == pid for k, pid in patched_ids.items()):
+                return
+        restores = apply_lora_to_weights_dict(
+            weights, deltas, to_f32_np=to_f32, from_f32_np=from_f32,
+            allow_missing_for_streaming=bool(getattr(executor, "_is_streaming_weights", False)),
+        )
+        if restores:
+            invalidate_executor_weight_bindings(executor, getattr(self, "strategy", None), comp_name)
+        patched_ids = {k: id(weights[k]) for k in restores}
+        applied_list.append((comp_name, executor, id(weights), patched_ids, restores))
+
+    def _disarm_user_lora(self) -> None:
+        from neurobrix.core.module.weights.user_lora import invalidate_executor_weight_bindings
+        strat = getattr(self, "strategy", None)
+        for comp_name, ex, _w_id, _pids, restores in reversed(list(getattr(self, "_lora_restores", None) or ())):
+            w = getattr(ex, "_weights", None)
+            if getattr(ex, "_weights_loaded", False) and isinstance(w, dict) and id(w) == _w_id:
+                for k, orig in restores.items():
+                    w[k] = orig
+                if restores:
+                    invalidate_executor_weight_bindings(ex, strat, comp_name)
+        for _ex in (self.executors or {}).values():
+            if getattr(_ex, "user_lora_apply", None) is not None:
+                _ex.user_lora_apply = None
+        self._lora_restores = []
+        for _ex in (getattr(self, "executors", None) or {}).values():
+            _ex.__dict__.pop("user_lora_on_load", None)
+        self._active_user_lora = None
+
     def _end_of_request(self, scope: Any, completed: Optional[Dict[str, Any]] = None) -> None:
         """What ends with a request, in whatever way it ends. `completed`: the inputs of a request that ran to its
         end, None for one that failed."""
         # The invariant state each repeated component kept for this request (state engine step 4) ends with it,
         # when no other request is alive to use it (the last one out drops it).
+        self._disarm_user_lora()
         alone = scope.alone()
         for _ex in (self.executors or {}).values() if alone else ():
             _rel = getattr(_ex, "release_invariant_state", None)
@@ -1046,6 +1114,9 @@ class RuntimeExecutor:
         self.hold_components(persistent)
         for c in changed:
             self.executors[c] = self._build_executor(c)
+            if (getattr(self, "_active_user_lora", None) or {}).get(c):
+                _ne = self.executors[c]
+                _ne.user_lora_on_load = lambda _c=c, _e=_ne: self._apply_user_lora_to_component(_c, _e)
             self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor
         self._init_strategy()
         if self._input_synthesizer is None:    # before the first request: _init_helpers will read self.plan
@@ -1548,6 +1619,7 @@ class RuntimeExecutor:
         with load_span():
             self._load_component_weights_now(comp_name, executor)
             bind_ties_across(self.pkg.topology, comp_name, self.executors, self._ensure_weights_loaded)
+            self._apply_user_lora_to_component(comp_name, executor)
 
     def _load_component_weights_now(self, comp_name: str, executor) -> None:
         """The body of `_ensure_weights_loaded` once it is known the weights are absent."""
@@ -1652,6 +1724,8 @@ class RuntimeExecutor:
                 if _uninstall is not None:
                     _uninstall(comp_name, executor)
             executor.unload_weights()
+            if getattr(self, "_lora_restores", None):
+                self._lora_restores = [e for e in self._lora_restores if e[0] != comp_name]
             executor._weights_loaded = False
             # The per-op device classification derives from WEIGHT
             # placement and is cached one-shot ("static after
