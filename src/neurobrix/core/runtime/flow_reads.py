@@ -100,6 +100,29 @@ def components_read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> 
                      + ([] if head is None else [head]))
 
 
+def read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> Optional[FrozenSet[str]]:
+    """`components_read_by_the_flow`, or None when the topology declares no flow: every component then keeps the
+    whole-executor rule, its non-block weights loaded beside the graph's. The plan (`PrismSolver._compute_memory`) and
+    the load (`reads_beside_the_graph`) read this one answer."""
+    if not topology.get("flow"):
+        return None
+    return components_read_by_the_flow(topology, stored)
+
+
+def reads_beside_the_graph(cache_path: Any, component: str) -> bool:
+    """Whether a flow reads `component`'s non-block weights by name outside its graph (`read_by_the_flow` of the
+    container at `cache_path`), so its executor loads them: True without a topology or a flow. CogVideoX-2b's
+    `vae_encoder_tail`, whose graph reads no weight, loaded the 822 MB of the VAE index it shares before."""
+    path = Path(str(cache_path)) / "topology.json"
+    if not path.is_file():
+        return True
+    topology = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(topology, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} must be a JSON object.")
+    read = read_by_the_flow(topology, index_of(cache_path))
+    return read is None or component in read
+
+
 def disk_role(topology: Mapping[str, Any], stored: Stored, component: str, weight: str,
               shape: Sequence[int]) -> Optional[str]:
     """How this weight can be read from disk piece by piece instead of held: "embed" for a declared table (only the

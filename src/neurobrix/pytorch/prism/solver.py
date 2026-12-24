@@ -20,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, FrozenSet, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -77,6 +77,7 @@ from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled, op_argument
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
+from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, read_by_the_flow
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
@@ -131,11 +132,9 @@ def _consumed_weights(comp, flow_reads: bool = True):
             t = tensors.get(tid)
             if t is None or not t.get("is_parameter"):
                 continue
-            name = t.get("weight_name")
-            if not name:
-                if sizes:
-                    return None              # the index names its weights, this parameter is not named: no join
-                name = tid
+            if not t.get("weight_name") and sizes:
+                return None                  # the index names its weights, this parameter is not named: no join
+            name = t.get("weight_name") or tid
             if name in seen:
                 continue
             seen.add(name)
@@ -3530,14 +3529,13 @@ class PrismSolver:
         self._expert_topology, self._executed_graphs, self._lora_target_keys = {}, {}, _plan_lora_targets(container, self._flow_topology(container), input_config)
         # A component the request never loads (`_unloaded_by_request`) runs no activation: its walk would bind symbols
         # the request does not state (a VLM's vision tower on a text request: no height) and price nothing that runs.
-        unloaded = self._unloaded_by_request(container)
-        # the components a flow reads non-block weights of by name, the executor's own rule (None: no flow declared)
-        read_by_the_flow = self._read_by_the_flow(container)
+        # ... and the components a flow reads non-block weights of by name, the executor's own answer (`flow_reads.
+        # read_by_the_flow`, None: no flow declared, every component keeps them)
+        unloaded, read = self._unloaded_by_request(container), read_by_the_flow(self._flow_topology(container), index_of(getattr(container, "cache_path", None)))
         for comp in components:
-            # the dtype this component computes in, and what its stored weights weigh at it
-            comp_dtype_str = component_dtypes[comp.name]
-            # its non-block weights are loaded beside the graph's only when a flow reads them (`_consumed_weights`)
-            flow_reads = read_by_the_flow is None or comp.name in read_by_the_flow
+            # the dtype this component computes in, and whether its non-block weights are loaded beside the graph's
+            # (only when a flow reads them, `_consumed_weights`)
+            comp_dtype_str, flow_reads = component_dtypes[comp.name], read is None or comp.name in read
             dtype_mult = held_weight_factor(comp.weights_index, comp_dtype_str, comp.name)
             # the same stored -> executed factor sizes this component's streamed pieces (`_try_layer_streaming_against`)
             self.__dict__.setdefault("_weight_dtype_mult", {})[comp.name] = dtype_mult
@@ -7912,7 +7910,6 @@ class PrismSolver:
             # components_read_by_the_flow`: its table, tied weight, head or stage weights) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
-            from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
             from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _held = components_read_by_the_flow(self._flow_topology(container), lambda name: sizes_by_comp.get(name) or {})
             _read = [name for name in streamed if name in _held]
@@ -8286,17 +8283,6 @@ class PrismSolver:
         from neurobrix.core.runtime.speech_model import topology_as_asked
         flow = getattr(getattr(self, "_input_config", None), "flow", None)
         return topology_as_asked(getattr(container, "cache_path", None), getattr(flow, "asked", None))
-
-    def _read_by_the_flow(self, container) -> Optional[FrozenSet[str]]:
-        """The components a flow reads weights of by name outside their graph (`flow_reads.components_read_by_the_flow`,
-        the reader the executor loads by), or None when the container declares no flow: every component then keeps the
-        whole-executor rule, its non-block weights loaded beside the graph's."""
-        topology = self._flow_topology(container)
-        if not topology.get("flow"):
-            return None
-        from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
-        sizes = self._weight_sizes_by_component(container)
-        return components_read_by_the_flow(topology, lambda name: sizes.get(name) or {})
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.

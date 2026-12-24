@@ -1506,7 +1506,7 @@ class GraphExecutor:
         it is pure cost. (A non-block one can: the flow handler reads the
         token embedding, the head and the norms by name, outside the graph;
         `consumed_in_loader_space` keeps those whatever this set says, for a
-        component the flow reads - `_flow_reads_component`.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
+        component the flow reads - `flow_reads.reads_beside_the_graph`.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
         5371 parameters have no consumer, **11781 MB of 30638**, 38% of the
         component. They are MoE experts the build never routed to; the graph
         holds a `mm` per expert it did route to, and none for the rest.
@@ -1642,29 +1642,14 @@ class GraphExecutor:
         src = self._component_from if self._component_from is not None else self
         params = src._graph_param_names()
         ties = self._tied_weights()
-        flow_reads = self._flow_reads_component(nbx_path, component)
+        # a flow's by-name reads (the token table, a head, a stage's weights) keep the component's non-block keys only
+        # where the container says the flow reads them (`flow_reads.reads_beside_the_graph`, Prism's own answer); a
+        # piece never (`_flow_reads_weights`: its base holds them)
+        from neurobrix.core.runtime.flow_reads import reads_beside_the_graph
+        flow_reads = self._flow_reads_weights and reads_beside_the_graph(nbx_path, component)
         self._pending_weight_binding = self.binding_of_the_loaded(
             consumed, keys, params, encodes, flow_reads, ties)
         return self.consumed_in_loader_space(consumed, keys, params, encodes, flow_reads, ties)
-
-    def _flow_reads_component(self, nbx_path, component) -> bool:
-        """Whether a flow reads this component's non-block weights by name outside the graph, so its load keeps them
-        (`consumed_in_loader_space`): never for a piece (`_flow_reads_weights` False, its base holds them); for a
-        container whose topology declares a flow, only a component `flow_reads.components_read_by_the_flow` names -
-        Prism's `_consumed_weights` prices the same set. A container without a topology or a flow keeps the
-        whole-executor rule. Before, every component loaded its non-block keys: CogVideoX-2b's `vae_encoder_tail`,
-        whose graph reads no weight, loaded the 822 MB of the VAE index it shares."""
-        if not self._flow_reads_weights:
-            return False
-        path = os.path.join(str(nbx_path), "topology.json")
-        if not os.path.isfile(path):
-            return True
-        with open(path, encoding="utf-8") as f:
-            topology = json.load(f)
-        if not isinstance(topology, dict) or not topology.get("flow"):
-            return True
-        from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of
-        return component in components_read_by_the_flow(topology, index_of(nbx_path))
 
     def load_flow_read_weights(self, nbx_path, component, keys=None) -> int:
         """Load the component's NON-BLOCK weights onto this executor, and nothing else.

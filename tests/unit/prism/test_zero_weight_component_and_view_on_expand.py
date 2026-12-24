@@ -32,6 +32,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from neurobrix.core.runtime.flow_reads import index_of, read_by_the_flow
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 
 MB = 1024 * 1024
@@ -164,7 +165,7 @@ def test_the_plan_prices_a_tail_that_reads_no_weight_at_none(branch, tmp_path):
     tail = _vae_component("vae_encoder_tail")
     root = _container_dir(tmp_path, DIFFUSION, [tail])
     solver, mem = _planned(branch, tail, root)
-    assert solver._read_by_the_flow(_toy_container(tail, root)) == frozenset()
+    assert read_by_the_flow(DIFFUSION, index_of(root)) == frozenset()
     assert mem.weight_bytes == 0, "the tail reads no weight and no flow reads it"
     if branch == "triton":
         assert mem.arena_bytes == 0
@@ -176,11 +177,11 @@ def test_the_plan_keeps_the_non_block_weights_where_the_flow_reads_them_or_no_fl
     lm = _vae_component("lm")
     read = _container_dir(tmp_path / "read", DECODER, [lm])
     solver, mem = _planned(branch, lm, read)
-    assert solver._read_by_the_flow(_toy_container(lm, read)) == frozenset({"lm"})
+    assert read_by_the_flow(DECODER, index_of(read)) == frozenset({"lm"})
     assert mem.weight_bytes == sum(VAE.values())
     # no topology: the whole-executor rule
     solver, mem = _planned(branch, lm, None)
-    assert solver._read_by_the_flow(_toy_container(lm, None)) is None
+    assert read_by_the_flow({"components": {"lm": {}}}, index_of(read)) is None
     assert mem.weight_bytes == sum(VAE.values())
 
 
