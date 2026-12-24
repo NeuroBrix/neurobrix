@@ -6,7 +6,7 @@ and pageable numpy buffers otherwise), and mid-decode host spill (`HostSpill`, `
 """
 from __future__ import annotations
 
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import logging
 
@@ -369,14 +369,17 @@ class L3PageStore:
         self._files: dict = {}
 
     @staticmethod
-    def _key(prefix_ids: Sequence[int]) -> str:
+    def _key(prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
         import hashlib
-        return hashlib.sha256((",".join(str(int(x)) for x in prefix_ids)).encode("utf-8")).hexdigest()
+        import json
+        regime_tag = json.dumps(rope_regime, separators=(",", ":"))
+        tokens_tag = ",".join(str(int(x)) for x in prefix_ids)
+        return hashlib.sha256(f"{regime_tag}|{tokens_tag}".encode("utf-8")).hexdigest()
 
-    def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray) -> None:
+    def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray, rope_regime: Any = ("native",)) -> None:
         import os
         from neurobrix.pytorch.mapped_pages import evict_path_pages
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         path = os.path.join(self.root_dir, f"{key}.kvpage")
         tmp = f"{path}.{os.getpid()}.tmp"
         raw = np.ascontiguousarray(page_bytes, dtype=np.uint8).tobytes()
@@ -386,17 +389,18 @@ class L3PageStore:
         evict_path_pages(path)
         self._files[key] = path
 
-    def has(self, prefix_ids: Sequence[int]) -> bool:
+    def has(self, prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> bool:
         import os
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         path = self._files.get(key)
         return bool(path and os.path.isfile(path))
 
-    def get(self, prefix_ids: Sequence[int], expected_bytes: int) -> Optional[np.ndarray]:
+    def get(self, prefix_ids: Sequence[int], expected_bytes: int,
+            rope_regime: Any = ("native",)) -> Optional[np.ndarray]:
         import mmap
         import os
         from neurobrix.pytorch.mapped_pages import evict_path_pages
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         path = self._files.get(key)
         if not path or not os.path.isfile(path):
             return None
