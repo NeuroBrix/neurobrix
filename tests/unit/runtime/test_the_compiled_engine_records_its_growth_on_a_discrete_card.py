@@ -60,7 +60,7 @@ def test_a_daemon_records_once_per_plan(monkeypatch):
     seen = []
     monkeypatch.setattr(run, "record_process_growth", lambda growth, path, hw: seen.append(growth))
     e = InferenceEngine.__new__(InferenceEngine)
-    e._growth, e._container, e._hw_profile, e._executor = "baseline", NS(_cache_path="M"), None, NS(plan=object())
+    e._growth, e._container, e._hw_profile, e._executor = "baseline", NS(cache_path="M"), None, NS(plan=object())
     e._record_growth(), e._record_growth()
     assert seen == ["baseline"]
     e._executor.plan = object()
