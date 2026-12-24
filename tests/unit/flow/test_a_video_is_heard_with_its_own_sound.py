@@ -113,6 +113,12 @@ def test_two_square_pictures_stand_one_above_the_other():
     assert heard.on_one_sheet([Image.new("RGB", (40, 40))] * 2, {**FACTS, "line_width": 0}).size == (40, 80)
 
 
+@pytest.mark.parametrize("sizes,sheet", [(((5, 8), (5, 8)), (5, 20)), (((5, 1), (3, 8)), (14, 8)), (((4, 1), (4, 4)), (4, 12))])
+def test_two_pictures_as_near_a_square_either_way_stand_as_their_shapes_say(sizes, sheet):
+    """In a cell of 5 by 8 the two ways are at the same distance from a square: beside each other when they are wide."""
+    assert heard.on_one_sheet([Image.new("RGB", size) for size in sizes], {**FACTS, "line_width": 4}).size == sheet
+
+
 def test_each_picture_keeps_its_shape_in_the_middle_of_its_cell_and_a_line_parts_two_cells():
     red, blue = Image.new("RGB", (20, 40), (200, 0, 0)), Image.new("RGB", (20, 20), (0, 0, 200))
     sheet = np.asarray(heard.on_one_sheet([red, blue], {**FACTS, "line_color": (1, 2, 3), "background": (250, 251, 252)}))
