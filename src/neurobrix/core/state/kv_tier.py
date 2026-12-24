@@ -20,17 +20,47 @@ _log = logging.getLogger(__name__)
 
 from neurobrix import branch_door as _branch_door
 
+NATIVE_ROPE_REGIME: tuple = ("native",)
+
+
+def rope_regime_key(plan: Optional[Any]) -> tuple:
+    """Canonical immutable RoPE regime key for KV host tier indexing (L2 and L3).
+
+    `None` maps to the native RoPE table; any active `YarnPlan` maps to a canonical tuple
+    of all fields that define its RoPE table and attention scaling.
+    """
+    if plan is None:
+        return NATIVE_ROPE_REGIME
+    return (
+        "yarn",
+        str(plan.component),
+        float(plan.factor),
+        int(plan.window),
+        float(plan.scale),
+        str(plan.inv_freq),
+        tuple(str(op) for op in plan.scale_ops),
+        int(plan.original_max_position_embeddings),
+        float(plan.beta_fast),
+        float(plan.beta_slow),
+        float(plan.rope_theta),
+        None if plan.attention_factor is None else float(plan.attention_factor),
+    )
+
 
 class KVTier:
     def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int, *, backend: Any,
-                 l3_store: Optional[Any] = None):
+                 l3_store: Optional[Any] = None, rope_plan: Optional[Any] = None):
         self.budget_bytes = int(budget_mb * 2 ** 20)
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
         self.backend = backend
         self.l3_store = l3_store
-        self.index: Optional[Any] = None
+        self._rope_regime: tuple = rope_regime_key(rope_plan)
+        self._indexes: dict = {}
+        self._page_tokens: int = 0
+        self._lru_clock: int = 0
+        self._page_stamp: dict = {}
         self.pool: Optional[Any] = None
         self.host = None
         self.parked_pages = 0
@@ -55,6 +85,36 @@ class KVTier:
             out.extend(blk)
         return tuple(out)
 
+    @property
+    def rope_regime(self) -> tuple:
+        """Active canonical RoPE regime key."""
+        return self._rope_regime
+
+    def set_rope_regime(self, plan: Optional[Any]) -> tuple:
+        """Select the active RoPE regime (`None` = native, else canonical `YarnPlan` key) without dropping parked pages."""
+        self._rope_regime = rope_regime_key(plan)
+        return self._rope_regime
+
+    @property
+    def index(self) -> Optional[Any]:
+        """The active RoPE regime's `PrefixIndex`, or None before the host tier is initialized."""
+        if self.host is None:
+            return None
+        return self._index_for(self._rope_regime)
+
+    def _index_for(self, regime: tuple):
+        idx = self._indexes.get(regime)
+        if idx is None:
+            idx = self.backend.PrefixIndex(self._page_tokens)
+            self._indexes[regime] = idx
+        return idx
+
+    def _touch(self, nodes: Sequence) -> None:
+        for nd in nodes:
+            if nd.where == "host":
+                self._lru_clock += 1
+                self._page_stamp[nd.page] = self._lru_clock
+
     def _ready(self, cache) -> bool:
         """The host pages' shape from the cache's own layout at first use, NOTHING allocated: the budget is a ceiling and
         the memory grows by slices as parks need it (`_host_page`). False when the budget holds no page."""
@@ -65,21 +125,33 @@ class KVTier:
         pages = backend.host_tier_pages(self.budget_bytes, layers, kb, vb)
         if pages == 0:
             return False
-        slice_pages = max(1, -(-self.slice_positions // cache.page_tokens))
-        self.index, self.pool = backend.PrefixIndex(cache.page_tokens), backend.HostPagePool(0)
+        self._page_tokens = int(cache.page_tokens)
+        slice_pages = max(1, -(-self.slice_positions // self._page_tokens))
+        self.pool = backend.HostPagePool(0)
         self.host = backend.HostPages(slice_pages, pages, layers, kb, vb, self.pinned)
+        self._indexes[self._rope_regime] = backend.PrefixIndex(self._page_tokens)
         return True
 
     def _evict_victim(self, keep: Sequence) -> None:
-        for leaf in self.index.host_victims(self.pool.capacity):
-            if leaf in keep:
-                continue
-            if self.l3_store is not None:
-                self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page))
-                self.l3_spilled_pages += 1
-                _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
-            self.pool.give(self.index.drop(leaf))
-            break
+        best = None
+        for regime, idx in self._indexes.items():
+            for leaf in idx.host_victims(self.pool.capacity):
+                if leaf in keep:
+                    continue
+                stamp = self._page_stamp.get(leaf.page, leaf.stamp)
+                if best is None or stamp < best[0]:
+                    best = (stamp, regime, idx, leaf)
+                break
+        if best is None:
+            return
+        _, regime, idx, leaf = best
+        if self.l3_store is not None:
+            self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page), rope_regime=regime)
+            self.l3_spilled_pages += 1
+            _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
+        hp = idx.drop(leaf)
+        self._page_stamp.pop(hp, None)
+        self.pool.give(hp)
 
     def _host_page(self, keep: Sequence) -> Optional[int]:
         """A free host page: a new slice while under the ceiling, else the least recently used parked leaf not in `keep`
@@ -111,7 +183,9 @@ class KVTier:
         whole = min(len(ids), cache.tier_length()) // tpp
         if whole == 0 or not self._ready(cache):
             return 0
-        known = self.index.match(list(ids[:whole * tpp]))
+        idx = self._index_for(self._rope_regime)
+        known = idx.match(list(ids[:whole * tpp]))
+        self._touch(known)
         pages = self.backend.sequence_pages(cache.tables, cache.batch)
         todo: List[tuple] = []
         for i in range(len(known), whole):
@@ -122,9 +196,11 @@ class KVTier:
         if not todo:
             return 0
         cache.tier_offload([pages[i] for i, _ in todo], self.host, [hp for _, hp in todo])
-        chain = self.index.insert(list(ids[:(todo[-1][0] + 1) * tpp]), pages[:todo[-1][0] + 1])
+        chain = idx.insert(list(ids[:(todo[-1][0] + 1) * tpp]), pages[:todo[-1][0] + 1])
         for i, hp in todo:
-            self.index.offloaded(chain[i], hp)
+            idx.offloaded(chain[i], hp)
+            self._lru_clock += 1
+            self._page_stamp[hp] = self._lru_clock
         self.parked_pages += len(todo)
         return len(todo)
 
@@ -168,26 +244,31 @@ class KVTier:
         return end - common
 
     def _match_and_restore(self, cache, prompt_ids: Sequence[int], common: int) -> int:
-        if self.index is None:
+        if self.host is None:
             return 0
         tpp = cache.page_tokens
         max_whole = (len(prompt_ids) - 1) // tpp
-        chain = self.index.match(list(prompt_ids[:max_whole * tpp]))   # its last position prefills
+        regime = self._rope_regime
+        idx = self._index_for(regime)
+        chain = idx.match(list(prompt_ids[:max_whole * tpp]))   # its last position prefills
+        self._touch(chain)
         if self.l3_store is not None and self._ready(cache):
             for p_idx in range(len(chain), max_whole):
                 prefix_tuple = tuple(int(t) for t in prompt_ids[:(p_idx + 1) * tpp])
-                if not self.l3_store.has(prefix_tuple):
+                if not self.l3_store.has(prefix_tuple, rope_regime=regime):
                     break
                 hp = self._host_page(chain)
                 if hp is None:
                     break
-                raw = self.l3_store.get(prefix_tuple, self.host.page_bytes)
+                raw = self.l3_store.get(prefix_tuple, self.host.page_bytes, rope_regime=regime)
                 if raw is None:
                     self.pool.give(hp)
                     break
                 self.host.page_view(hp)[:] = raw
-                new_chain = self.index.insert(list(prefix_tuple), [0] * (p_idx + 1))
-                self.index.offloaded(new_chain[-1], hp)
+                new_chain = idx.insert(list(prefix_tuple), [0] * (p_idx + 1))
+                idx.offloaded(new_chain[-1], hp)
+                self._lru_clock += 1
+                self._page_stamp[hp] = self._lru_clock
                 chain = new_chain
                 self.l3_restored_pages += 1
                 _log.info(f"[KVTier] L3 restore: l3_restored={self.l3_restored_pages}")

@@ -1875,10 +1875,12 @@ class RuntimeExecutor:
         replaces leaves the card first, its weights and its KV caches (positions of the other table): a warm daemon's
         executor declines a plain unload, and the rebuilt one then loaded a second copy of the weights beside it."""
         prev = getattr(self, "_yarn_plan", None)
+        if self.kv_tier is not None:
+            self.kv_tier.set_rope_regime(plan)
+        if prev == plan:
+            return False
         prev_f = None if prev is None else prev.factor
         new_f = None if plan is None else plan.factor
-        if prev_f == new_f:
-            return False
         self._yarn_plan = plan
         comp = (plan or prev).component
         if comp in getattr(self, "executors", {}):
