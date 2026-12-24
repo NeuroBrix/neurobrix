@@ -284,51 +284,58 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
-        generator = strategy.create_generator(
-            self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
+        generator = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
-
         generator.set_generation_params(device_idx=device_idx)
         generator.set_prompt_ids(prompt_ids)
         self._refuse_oversized_reservation(len(prompt_ids))
-
-        # Prefill: a serving session's cache already holds the positions its ids match (core/state/kv_session.py);
-        # only the rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
+        # Served single-sequence requests (session or stateless) and `run --turns` sessions prefill in the plan's
+        # chunks (`KVCachePlan.prefill_chunk`); a one-shot `run` or multi-sequence request prefills in one pass.
         kv_plan = getattr(self.ctx.plan, "kv_cache_plan", None)
-        # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
-        # prefills in one pass
-        chunk = getattr(kv_plan, "prefill_chunk", None) if kv_session is not None else None
-        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
-        with _reset_triton_recurrent_on_error(session):
-            # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
-            hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
-            _phase_mark("flow.prefill.done", _dev_sync, _mem_note)
-            self._park_prefix_after_prefill(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
+        chunk = getattr(kv_plan, "prefill_chunk", None) if (kv_session is not None or (getattr(kv_plan, "served", False) and batch_size == 1)) else None
+        cleaned = False
+        try:
+            start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
+            with _reset_triton_recurrent_on_error(session):
+                scored = yield from self._request_steps(
+                    gen_info, session, strategy, generator, input_ids, batch_size, prompt_ids, kv_session, start, chunk,
+                    _dev_sync, _mem_note)
+                if scored is not None:
+                    cleaned = True
+                    return scored
+            self._primary_kv_cache = self._private_kv = None
+            out = self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+            cleaned = True
+            return out
+        finally:
+            self._primary_kv_cache = self._private_kv = None
+            if not cleaned:
+                if not getattr(self.ctx, "persistent_mode", True):
+                    self._unload_component_weights(lm_component(self.ctx.pkg.topology))
+                session.cleanup(keep_cache=False)
+            self._active_session = None
 
-            # Teacher-forced scoring mode (quant-ppl-scoring, tier row
-            # clause 2): --set global.score_mode=1 turns the request into
-            # ONE prefill + head over ALL positions + per-token NLL vs the
-            # shifted prompt ids - no decode loop, no sampling. The output
-            # text is a JSON record the ppl harness aggregates. R30 mirror:
-            # core/flow/autoregressive.py.
-            if self.ctx.variable_resolver.resolved.get("global.score_mode"):
-                if kv_session is not None:
-                    raise RuntimeError("ZERO FALLBACK: a scoring request (global.score_mode) is not a session turn")
-                self._execute_score(strategy, hidden, input_ids)
-                session.cleanup()
-                return {"status": "success",
-                        "global.transcription": self.ctx.variable_resolver.resolved["global.transcription"],
-                        "output_tokens": []}
-
-            # Decode loop (core/runtime/steps: the token-by-token generator, run whole by a request that owns the device)
-            steps = self._decode_steps(session, strategy, generator, hidden, batch_size, prompt_ids)
-            del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
-            yield from self._speaking(steps, generator)
-
-        self._primary_kv_cache = None
-        self._private_kv = None
-        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+    def _request_steps(self, gen_info, session, strategy, generator, input_ids, batch_size, prompt_ids, kv_session,
+                       start, chunk, dev_sync, mem_note):
+        """Prefill and decode (or teacher-forced scoring) as one generator, mirroring PyTorch._request_steps."""
+        from neurobrix.core.runtime.phase_trace import mark as _phase_mark
+        # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
+        hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
+        _phase_mark("flow.prefill.done", dev_sync, mem_note)
+        self._park_prefix_after_prefill(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
+        if self.ctx.variable_resolver.resolved.get("global.score_mode"):
+            if kv_session is not None:
+                raise RuntimeError("ZERO FALLBACK: a scoring request (global.score_mode) is not a session turn")
+            self._execute_score(strategy, hidden, input_ids)
+            session.cleanup()
+            return {"status": "success",
+                    "global.transcription": self.ctx.variable_resolver.resolved["global.transcription"],
+                    "output_tokens": []}
+        steps = self._decode_steps(session, strategy, generator, hidden, batch_size, prompt_ids)
+        del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
+        yield from self._speaking(steps, generator)
+        return None
 
     def _finalize_execute(self, gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start):
         """The request's end: free the language model's memory for a post-loop component, hand the tokens to the strategy,
@@ -439,7 +446,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         for name, codes in window.items():
             rv[name] = rv[f"{codec.component}.{name}"] = Tensor.from_numpy(np.array([codes], dtype=np.int64))
         self._execute_component(codec.component, "forward", None)
-        return rv[f"{codec.component}.output_0"][..., lo:hi].clone()         # a view would keep the whole window alive
+        return rv[f"{codec.component}.output_0"].narrow(-1, lo, hi - lo).clone()  # a view would keep the whole window alive
 
     _host_sound = staticmethod(float32_host)
 

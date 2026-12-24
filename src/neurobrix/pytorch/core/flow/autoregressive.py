@@ -1099,20 +1099,30 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         generator.set_generation_params(device=torch.device(device))
         generator.set_prompt_ids(prompt_ids)
         _dev_sync()
-        # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the
-        # rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
-        # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
-        # prefills in one pass
+        # Served single-sequence requests (session or stateless) and `run --turns` sessions prefill in the plan's
+        # chunks (`KVCachePlan.prefill_chunk`); a one-shot `run` or multi-sequence request prefills in one pass.
+        kv_plan = getattr(self.ctx.plan, "kv_cache_plan", None)
         chunk = (
-            getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
-            if kv_session is not None else None
+            getattr(kv_plan, "prefill_chunk", None)
+            if (kv_session is not None or (getattr(kv_plan, "served", False) and batch_size == 1)) else None
         )
-        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_type)
-        with reset_recurrent_on_error(session):
-            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
-        _dev_sync()
-        # ── OUTPUT + CLEANUP ───────────────────────────────
-        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+        cleaned = False
+        try:
+            start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_type)
+            with reset_recurrent_on_error(session):
+                yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
+            _dev_sync()
+            # ── OUTPUT + CLEANUP ───────────────────────────────
+            out = self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+            cleaned = True
+            return out
+        finally:
+            if not cleaned:
+                if not getattr(self.ctx, "persistent_mode", True):
+                    self._unload_component_weights(lm_component(self.ctx.pkg.topology))
+                session.cleanup(keep_cache=False)
+                self._unload_non_lm_weights(gen_info)
+            self._active_session = None
 
     def _resolved_with_the_prefilled_ids(self, input_ids: torch.Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as

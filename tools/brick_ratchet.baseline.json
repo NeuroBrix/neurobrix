@@ -431,7 +431,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
-    69,
+    67,
     2
    ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
@@ -735,7 +735,7 @@
     3
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
-    69,
+    67,
     2
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
