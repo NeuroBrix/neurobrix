@@ -335,18 +335,23 @@ def cpu_fp32_wrapper(func):
 
 
 def _cast_preserving_broadcast(a: torch.Tensor, to_fp32: bool) -> torch.Tensor:
-    """Upcast to fp32 (when `to_fp32`) and make contiguous WITHOUT materialising zero-stride
-    broadcast axes: an expanded [B, H, N, N] mask over [B, 1, 1, N] is cast on its collapsed
-    base and re-expanded as a view, keeping exact shape and values at O(B*N) memory."""
+    """Upcast to fp32 (when `to_fp32`) and normalise layout WITHOUT materialising zero-stride
+    broadcast axes or destroying aligned strides (e.g. constant_pad_nd -> slice -> expand on
+    attention biases where stride(-2) > shape[-1] for 16-byte CUTLASS alignment)."""
     if a.dim() > 0 and any(st == 0 and sz > 1 for sz, st in zip(a.shape, a.stride())):
+        if not to_fp32 and a.stride(-1) == 1:
+            return a
         full_shape = a.shape
         idx = tuple(slice(0, 1) if st == 0 and sz > 1 else slice(None)
                     for sz, st in zip(full_shape, a.stride()))
         base = a[idx]
-        if to_fp32:
-            base = base.float().contiguous()
-        elif not base.is_contiguous():
-            base = base.contiguous()
+        if base.stride(-1) == 1 and base.dim() >= 2 and any(s > base.shape[-1] for s in base.stride()[:-1]):
+            # Preserve aligned row/batch stride (e.g. 44784 > 44775) instead of compacting with .contiguous().
+            out = torch.empty_strided(base.shape, base.stride(), dtype=torch.float32 if to_fp32 else base.dtype,
+                                      device=base.device)
+            out.copy_(base)
+            return out.expand(full_shape)
+        base = base.float().contiguous() if to_fp32 else (base.contiguous() if not base.is_contiguous() else base)
         return base.expand(full_shape)
     if to_fp32:
         return a.float().contiguous()

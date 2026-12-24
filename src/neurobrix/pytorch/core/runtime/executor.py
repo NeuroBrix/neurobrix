@@ -994,7 +994,8 @@ class RuntimeExecutor:
                 # first and the call runs again: room the plan counted, never a re-plan or a refusal for it
                 continue
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
-            self._replan_after_oom(comp_name, failure, demand_mb, tried_mb=tried_mb, cap_mb=cap_mb)
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
+            self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
@@ -1166,12 +1167,13 @@ class RuntimeExecutor:
         self._take_plan(new_plan, changed, persistent(new_plan))
         return changed
 
-    def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None,
-                          tried_mb: Optional[float] = None, cap_mb: Optional[float] = None) -> None:
+    def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
         """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache
         released, Prism asked again; its plan applied where it changes a component left, else (or on Prism's refusal)
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
+        extra = self.__dict__.pop("_last_oom_extra", None)
+        tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)

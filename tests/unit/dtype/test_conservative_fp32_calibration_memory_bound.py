@@ -400,3 +400,25 @@ def test_single_op_exceeds_budget_declines_layer_streaming():
 
     assert single_op_exceeds_budget({"transformer": {"tried_mb": 367176.0}}, 32000.0) is not None
     assert single_op_exceeds_budget({"transformer": {"tried_mb": 560.0}}, 15800.0) is None
+
+
+def test_cast_preserving_broadcast_keeps_aligned_stride_for_fp32_and_fp16():
+    """Regression for constant_pad_nd([2,1,1,15] -> 16) -> slice(:15) -> expand([2,4,15,15]):
+    `_cast_preserving_broadcast` must keep stride[0] == 16 (multiple of 8) in both fp32
+    and fp16 -> fp32 without materialising [2, 4, 15, 15]."""
+    from neurobrix.pytorch.core.dtype.engine import _cast_preserving_broadcast
+
+    for src_dt, to_fp32 in ((torch.float32, False), (torch.float16, True)):
+        raw = torch.zeros((2, 1, 1, 15), dtype=src_dt)
+        raw[1, 0, 0, 3] = -5.0
+        padded = torch.nn.functional.pad(raw, (0, 1))  # [2, 1, 1, 16]
+        sliced = padded[..., :15]                       # [2, 1, 1, 15], stride (16, 16, 16, 1)
+        expanded = sliced.expand(2, 4, 15, 15)          # stride (16, 0, 0, 1)
+
+        out = _cast_preserving_broadcast(expanded, to_fp32)
+        assert out.dtype == torch.float32
+        assert tuple(out.shape) == (2, 4, 15, 15)
+        assert out.stride()[0] == 16 and out.stride()[0] % 8 == 0
+        assert out.stride()[1] == 0 and out.stride()[2] == 0
+        assert out.untyped_storage().nbytes() <= 2 * 16 * 4
+        assert out[1, 3, 10, 3].item() == pytest.approx(-5.0)

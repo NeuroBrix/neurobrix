@@ -1017,7 +1017,7 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                demand_mb = self._observed_demand_mb(comp_name, exc)
+                demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1027,12 +1027,26 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def _observed_oom_figures_mb(self, comp_name: str, exc: BaseException) -> tuple:
+        """(demand_mb, tried_mb, cap_mb) at a device out-of-memory, or (None, None, None)."""
+        from neurobrix.core.runtime.replan import first_in_chain
+        oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
+                             and getattr(e, "requested", None) is not None)
+        if oom is None:
+            return None, None, None
+        demand_mb = self._observed_demand_mb(comp_name, exc)
+        tried_mb = max(0, int(oom.requested)) / (1024 * 1024)
+        cap = getattr(oom, "capacity", None) or getattr(oom, "total", None)
+        cap_mb = (int(cap) / (1024 * 1024)) if cap else None
+        return demand_mb, tried_mb, cap_mb
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the card and the ask
@@ -1192,12 +1206,17 @@ class RuntimeExecutor:
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
         from neurobrix.triton import replay as _triton_replay
+        extra = self.__dict__.pop("_last_oom_extra", None)
+        tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
             prev = self._oom_observed.get(comp_name)
             prev_cfg = bool(prev.get("cfg_split", False)) if isinstance(prev, dict) else False
-            if (is_streamed or in_cfg_split or prev_cfg) and obs_act_mb > 0.0:
+            prev_tried = float(prev.get("tried_mb", 0.0) or 0.0) if isinstance(prev, dict) else 0.0
+            best_tried = max(float(tried_mb or 0.0), prev_tried)
+            exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
+            if (is_streamed or in_cfg_split or prev_cfg or exceeds_card) and obs_act_mb > 0.0:
                 prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
                 entry = {"activation_mb": max(obs_act_mb, prev_act)}
                 if not is_streamed:
@@ -1205,6 +1224,8 @@ class RuntimeExecutor:
                     entry["demand_mb"] = max(demand_mb, prev_dm)
                 if in_cfg_split or prev_cfg:
                     entry["cfg_split"] = True
+                if best_tried > 0.0:
+                    entry["tried_mb"] = best_tried
                 self._oom_observed[comp_name] = entry
             else:
                 prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
