@@ -1,4 +1,4 @@
-# The models of the certified census (src/neurobrix/config/census/nvidia/volta/{16g,32g}.jsonl, the same 53 on both
+# The models of the certified census (src/neurobrix/config/census/nvidia/volta/{16g,32g}.jsonl, the same 55 on both
 # classes), for tools/make_the_proof_table.py.
 #
 # One model per line: its cache entry, then, optionally, its request flags in shell syntax. A model alone runs the
@@ -49,8 +49,10 @@ Z-Image-Turbo
 canary-qwen-2.5b
 chatterbox
 deepseek-moe-16b-chat
+gemma-4-E4B-it
 granite-3.1-1b-a400m-instruct
 granite-speech-3.3-8b
+medgemma-2-E4B-it
 mochi-1-preview
 orpheus-3b-0.1-ft
 parakeet-tdt-1.1b
