@@ -168,7 +168,7 @@ def test_the_places_are_read_in_pieces_in_rows_and_in_segments(tmp_path):
     held = Container(tmp_path, "qwen3_omni")
     held.ctx.pkg.defaults["lm_config"]["position_id_per_seconds"] = 13
     turn = held.turn(held.seen("video", *FILM), sounds=[3])
-    assert turn.pieces() == [("text", 0, 2), ("video", 0, 8), ("text", 10, 12), ("audio", 0, 3), ("text", 15, 20)]
+    assert turn.pieces() == [("text", 0, 2), ("sight", 0, 8), ("text", 10, 12), ("audio", 0, 3), ("text", 15, 20)]
     assert turn.spans("video", "image") == ((2, 10),) and turn.spans("audio") == ((12, 15),) and turn.spans("image") == ()
     assert turn.segments() == [("text", 2, None), ("visual", 8, (2, 2, 2, 26.0)), ("text", 2, None),
                                    ("text", 3, None), ("text", 5, None)]
@@ -216,7 +216,7 @@ def test_the_tokens_around_an_image_are_the_template_s_when_it_writes_both(templ
 def test_a_run_at_an_end_of_the_prompt_or_beside_another_leaves_no_empty_text():
     turn = brick.PlacedPrompt([9, 9, 8, 7, 9], (brick.PlacedRun("image", 0, 2, 0, None), brick.PlacedRun("audio", 2, 3, 0, None),
                                                 brick.PlacedRun("image", 4, 5, 2, None)))
-    assert turn.pieces() == [("image", 0, 2), ("audio", 0, 1), ("text", 3, 4), ("image", 2, 3)]
+    assert turn.pieces() == [("sight", 0, 2), ("audio", 0, 1), ("text", 3, 4), ("sight", 2, 3)]
 
 
 @pytest.mark.parametrize("key", ["boi_token", "eoi_token"])
@@ -328,7 +328,7 @@ def test_a_variable_the_container_does_not_name_is_refused(missing, tmp_path):
 
 def test_a_request_this_flow_cannot_place_is_refused(tmp_path):
     held = Container(tmp_path, "glm")
-    with pytest.raises(RuntimeError, match="requires a text prompt"):
+    with pytest.raises(RuntimeError, match="asks something in words or shows something: pass --prompt, --input-image"):
         _asked(tmp_path, prompt="")
     with pytest.raises(RuntimeError, match="not ndarray"):
         _asked(tmp_path, prompt="say", pixel_values=np.zeros((1, 3, 4, 4)))
@@ -336,8 +336,6 @@ def test_a_request_this_flow_cannot_place_is_refused(tmp_path):
         _asked(tmp_path, prompt="say", pixel_values=4)
     with pytest.raises(RuntimeError, match="not list"):
         _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), np.zeros((1, 3, 4, 4))])
-    with pytest.raises(RuntimeError, match="one visual modality per request"):
-        _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), held.seen("video", *FRAMES)])
     two = [{"role": "user", "content": [{"type": "image", "path": "a"}, {"type": "image", "path": "b"}]}]
     with pytest.raises(RuntimeError, match=r"shows 2 image\(s\) or video\(s\) and 'global.pixel_values' carries 1"):
         _asked(tmp_path, messages=two, pixel_values=held.seen("image", SQUARE))
@@ -443,6 +441,11 @@ def test_the_json_of_the_tools_is_written_again_for_a_creator_that_does_so(rewri
     given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
     assert given[0][0] == ([*SAID, call('{"b": "é"}'), answer('{"a": 1}'), call("{}"), answer("{}"), call('{"c": 2}'), answer("22 degrees"),
                             {"role": "assistant", "content": '{"a":1}'}] if rewrites else turns)
+    said = lambda *parts: answer([{"type": "text", "text": text} for text in parts])   # noqa: E731
+    shown = answer([{"type": "image"}, {"type": "text", "text": '{"a":1}'}])
+    turns = [*SAID, call(""), said('{"x": ', "1}"), said("", "22", "degrees"), said(""), shown]
+    given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
+    assert given[0][0] == ([*SAID, call("{}"), answer('{"x": 1}'), answer("22\n\ndegrees"), answer("{}"), shown] if rewrites else turns)
 
 
 @pytest.mark.parametrize("counts", [(2,), (2, 1, 1), ()])

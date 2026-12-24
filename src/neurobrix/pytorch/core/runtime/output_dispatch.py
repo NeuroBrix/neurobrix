@@ -16,7 +16,7 @@ wrong-modality file (e.g. .png from STT).
 from typing import Any, Dict, Optional
 from pathlib import Path
 from neurobrix.core.config import get_output_processing
-from neurobrix.core.runtime.output_dispatch import container_upscale_factor, upscale_crop, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.output_dispatch import container_upscale_factor, upscale_crop, dump_decoded_frames, text_answer, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
 
 
 def save_audio(
@@ -248,26 +248,21 @@ def extract_result(
     fmt = get_output_format(family)
     if fmt == "mode_dependent":
         if mode == "text":
-            text = extract_text(outputs, executor)
-            tokens = extract_token_count(outputs)
-            return {"text": text or "", "tokens": tokens}
+            return text_answer(outputs, executor)
         if mode is None:
             # No explicit mode (bench/legacy warm clients - the
             # multimodal family declares default: null by design): if
             # the run produced a text surface it WAS a text-mode run;
             # extract it. Media-mode runs have no text surface, so
             # this stays a strict no-op for them.
-            text = extract_text(outputs, executor)
-            if text:
-                return {"text": text,
-                        "tokens": extract_token_count(outputs)}
+            answer = text_answer(outputs, executor)
+            if answer["text"]:
+                return answer
         # Media modes: raw passthrough - save_output handles them.
         return {"outputs": outputs}
 
     if fmt == "txt":
-        text = extract_text(outputs, executor)
-        tokens = extract_token_count(outputs)
-        out = {"text": text or "", "tokens": tokens}
+        out = text_answer(outputs, executor)
         if "global.segments" in outputs:
             out["segments"] = outputs["global.segments"]
         if "global.words" in outputs:

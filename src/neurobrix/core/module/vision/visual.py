@@ -4,13 +4,13 @@ tools the creators themselves resize with: PIL, OpenCV, and torchvision's bicubi
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
 from neurobrix import branch_door
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.module.vision.video_frames import group_seconds, grouped, read_frames, sampled_frames, video_facts_of
+from neurobrix.core.module.vision.video_frames import group_seconds, grouped, quarter_turns, read_frames, sampled_frames, video_facts_of
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.visual_facts import (
     OPENCV_CUBIC, TORCHVISION_V1, TORCHVISION_V2, clip_view_facts, visual_facts, with_request_fps,
@@ -50,17 +50,24 @@ class Visual(NamedTuple):
         return sum(sum(group.runs) for group in self.groups)
 
 
-def read_visual(cache_path, sense: str, path: str, fps: Optional[float] = None) -> Visual:
+def read_visuals(cache_path, shown: Sequence[Tuple[str, str]], fps: Optional[float] = None) -> Tuple[Visual, ...]:
+    """The images and videos a conversation shows, each (its sense, its path), in order."""
+    beside = any(sense == "video" for sense, _ in shown)
+    return tuple(read_visual(cache_path, sense, path, None if sense == "image" else fps, beside) for sense, path in shown)
+
+
+def read_visual(cache_path, sense: str, path: str, fps: Optional[float] = None, beside_a_video: bool = False) -> Visual:
     """The image or the video at `path`, prepared as this container's creator prepares it. `fps`: the rate the request
     asks a video's frames at (None: the creator's)."""
-    facts = with_request_fps(visual_facts(cache_path, sense), fps)
+    facts = with_request_fps(visual_facts(cache_path, sense, beside_a_video), fps)
     if sense == "image":
         frames, seconds = [read_photo(path, facts["exif_transpose"], facts.get("background_color"))], [None]
     else:
         from PIL import Image
         video = video_facts_of(path)
         taken = sampled_frames(video, facts)
-        frames = [Image.fromarray(frame) for frame in read_frames(path, taken)]
+        turns = quarter_turns(path) if facts["exif_transpose"] else 0
+        frames = [Image.fromarray(np.ascontiguousarray(np.rot90(frame, turns))) for frame in read_frames(path, taken, turned=False)]
         seconds = group_seconds(taken, video, facts)
     return _PREPARED[facts["type"]](sense, frames, seconds, facts)
 

@@ -358,7 +358,7 @@ def test_du_3871_placed_prompt_logs_note_when_prompt_template_ignores_template_a
         ),
     )
     with caplog.at_level(logging.INFO, logger=placed_prompt.__name__):
-        text, _ = placed_prompt._rendered(ctx, {"only_hears": False}, [{"role": "user", "content": "hello"}])
+        text, _ = placed_prompt.written_conversation(ctx, {}, [{"role": "user", "content": "hello"}])
     assert "hello" in text and any("--template-arg" in r.message and "prompt_template" in r.message for r in caplog.records)
 
 

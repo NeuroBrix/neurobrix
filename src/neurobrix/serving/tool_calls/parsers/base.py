@@ -9,7 +9,7 @@ is data-driven from that template text (see parsers.__init__).
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,26 @@ class ParseResult:
     prose: str = ""
     calls: List[ToolCall] = field(default_factory=list)
     malformed: List[str] = field(default_factory=list)
+
+
+def read_blocks(text: str, block: "re.Pattern[str]", call: Callable[[str], Optional[ToolCall]], marks: Sequence[str]) -> ParseResult:
+    """`text` less its `block`s, each read by `call` (None: malformed). A block cut before its end, or one of the `marks` that
+    sat in no block, is malformed too, and then no call is taken: the loop asks again for the whole turn."""
+    result = ParseResult()
+
+    def taken(match: "re.Match[str]") -> str:
+        one = call(match.group(1))
+        (result.calls.append(one) if one is not None else result.malformed.append(match.group(0)))
+        return ""
+    prose = block.sub(taken, text)
+    hits = [i for i in (prose.find(mark) for mark in marks) if i >= 0]
+    if hits:
+        result.malformed.append(prose[min(hits):].strip())
+        prose = prose[:min(hits)]
+    result.prose = prose.strip()
+    if result.malformed:
+        result.calls = []
+    return result
 
 
 class UnansweredToolResult(ValueError):

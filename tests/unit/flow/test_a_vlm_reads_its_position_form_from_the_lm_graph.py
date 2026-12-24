@@ -18,9 +18,10 @@ def test_a_graph_declaring_neither_form_is_refused_by_name(tensors):
         VLMSteps._lm_position_rank(tensors)
 
 
-def test_the_command_line_asks_a_vlm_request_for_its_prompt_alone():
+def test_the_command_line_asks_a_vlm_request_for_a_text_or_something_to_look_at():
     from argparse import Namespace
     from neurobrix.core.runtime.output_dispatch import validate_required_inputs
     validate_required_inputs("vlm", Namespace(prompt="Write a function.", input_image=None))
-    with pytest.raises(RuntimeError, match="requires --prompt"):
-        validate_required_inputs("vlm", Namespace(prompt=None, input_image="cat.png"))
+    validate_required_inputs("vlm", Namespace(prompt=None, input_image="cat.png"))
+    with pytest.raises(RuntimeError, match="requires --prompt or --input-image or --input-video or --audio or --messages"):
+        validate_required_inputs("vlm", Namespace(prompt=None, input_image=None))

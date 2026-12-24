@@ -13,7 +13,7 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.module.vision.photo import photo_size, read_photo
-from neurobrix.core.module.vision.visual import clip_view_np, read_visual
+from neurobrix.core.module.vision.visual import clip_view_np, read_visual, read_visuals
 from neurobrix.core.flow.picture_start import picture_start
 from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES, PLACES, clip_conditioning, told_clip
 from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
@@ -217,8 +217,7 @@ def conversation_visuals(topology: dict, cache_path: Path, messages, fps: Option
     shown = media_of(messages or (), *SEEN)
     if not shown:
         return {}
-    return {_visual_variable(_reads_images(topology)): tuple(
-        read_visual(cache_path, part["type"], part["path"], None if part["type"] == "image" else fps) for part in shown)}
+    return {_visual_variable(_reads_images(topology)): read_visuals(cache_path, [(part["type"], part["path"]) for part in shown], fps)}
 
 
 def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: Path, path: str, place: int, height: int,

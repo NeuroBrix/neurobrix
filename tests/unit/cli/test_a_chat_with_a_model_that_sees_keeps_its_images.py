@@ -11,7 +11,7 @@ from neurobrix.cli.commands import chat as C
 
 class Daemon:
     def __init__(self, family="vlm"):
-        self.family, self.asked, self.refuses, self.closed = family, [], None, False
+        self.family, self.asked, self.refuses, self.closed, self.answers = family, [], None, False, []
 
     def connect(self):
         pass
@@ -23,7 +23,7 @@ class Daemon:
         if self.refuses:
             raise RuntimeError(self.refuses)
         self.asked.append((prompt, asked))
-        return {"text": f"answer {len(self.asked)}"}
+        return self.answers.pop(0) if self.answers else {"text": f"answer {len(self.asked)}"}
 
     def chat(self, text, **asked):
         self.asked.append((text, asked))
@@ -79,6 +79,15 @@ def test_a_file_goes_with_the_next_message_and_stays_where_it_was_said(talk, tmp
         {"max_tokens": 5, "messages": [first, {"role": "assistant", "content": "answer 1"}, {"role": "user", "content": "and then?"}]},
         {"max_tokens": 5, "messages": [{"role": "user", "content": "hello"}]}]
     assert "4 messages, 2 images, videos or sounds among them" in shown and "No active conversation" in shown
+
+
+def test_a_reasoning_is_kept_apart_from_the_answer_it_led_to(talk):
+    daemon = Daemon()
+    daemon.answers = [{"text": "<think>so</think>yes", "content": "yes", "reasoning_content": "so"}, {"text": "no", "content": "no", "reasoning_content": ""}]
+    shown = talk(daemon, "a?", "b?", "c?")
+    assert "Assistant: <think>so</think>yes" in shown
+    assert [turn for turn in daemon.asked[-1][1]["messages"] if turn["role"] == "assistant"] == [
+        {"role": "assistant", "content": "yes", "reasoning_content": "so"}, {"role": "assistant", "content": "no"}]
 
 
 def test_a_turn_the_daemon_refuses_is_not_kept_and_its_files_wait(talk, tmp_path):

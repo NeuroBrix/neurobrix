@@ -278,11 +278,10 @@ class FlowBindings:
         once, their pixels kept as their shape alone; none for a model that answers about no image."""
         if self._visuals is None:
             import numpy as np
-            from neurobrix.core.module.vision.visual import read_visual
+            from neurobrix.core.module.vision.visual import read_visuals
             read = ()
             if self.flow.get("vlm") and self.cache_path is not None:
-                read = (read_visual(self.cache_path, sense, path, None if sense == "image" else self.fps)
-                        for sense, path in self.seen)
+                read = read_visuals(self.cache_path, self.seen, self.fps)
             self._visuals = tuple(one._replace(passes=tuple(
                 run._replace(pixels=np.broadcast_to(np.float32(0), run.pixels.shape)) for run in one.passes)) for one in read)
         return self._visuals

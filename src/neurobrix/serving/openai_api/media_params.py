@@ -39,8 +39,10 @@ def served_capabilities(door) -> Dict[str, Any]:
     )
 
 
-def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext: str) -> Path:
-    """Decode a `data:<kind>/...;base64,...` URL (or `{data, format}` dict for audio) into `spool`."""
+def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext: str,
+                   name: Optional[str] = None) -> Path:
+    """Decode a `data:<kind>/...;base64,...` URL (or `{data, format}` dict for audio) into `spool`, as the file
+    `name` (None: the parameter's own)."""
     if kind == "audio" and isinstance(url, dict):
         payload, fmt = url.get("data"), url.get("format")
         if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
@@ -49,7 +51,7 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
             raw = base64.b64decode(payload, validate=True)
         except (binascii.Error, ValueError):
             raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
-        path = spool / f"{param}.{fmt}"
+        path = spool / f"{name or param}.{fmt}"
         path.write_bytes(raw)
         return path
     if not isinstance(url, str) or not url.startswith("data:"):
@@ -75,7 +77,7 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
         raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):
         raise errors.ApiError(400, f"`{param}` is not valid base64", param=param)
-    path = spool / f"{param}{suffix}"
+    path = spool / f"{name or param}{suffix}"
     path.write_bytes(raw)
     return path
 

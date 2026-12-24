@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from neurobrix.core.flow.placed_prompt import SIGHT
 from neurobrix.core.runtime import heard_sounds
 from tests.unit.flow._component_dtypes import SIDES, Side
 from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said import _hears
@@ -98,3 +99,31 @@ def test_the_rows_planned_are_those_of_the_turns(side, tmp_path, monkeypatch):
     turns = [{"role": "user", "content": [{"type": "audio", "path": "a"}, {"type": "audio", "path": "b"}]}]
     assert bindings.FlowBindings({"flow": {"type": "audio_llm"}}, tmp_path, "m", messages=turns).prompt_rows({}) == 9
     assert told[0][-2:] == (["a", "b"], turns)
+
+
+@SIDES
+@pytest.mark.parametrize("given", [("text",), ("text", SIGHT), ("text", "audio"), ("text", SIGHT, "audio")])
+def test_a_question_said_again_to_the_voice_holds_the_vectors_of_what_it_showed_and_sounded(given, side, monkeypatch):
+    side = Side(side, monkeypatch)
+    if side.name == "pytorch":
+        from neurobrix.pytorch.core.flow.vlm import VLMEngine as engine
+        dtype = side.torch.float32
+    else:
+        from nbxtensor import DType
+        from neurobrix.triton.flow.vlm import TritonVLMEngine as engine
+        dtype = DType.float32
+        monkeypatch.setattr("neurobrix.triton.flow.vlm.needs_move", lambda tensor, device: False)
+    rows = {SIGHT: np.full((2, 3), 7.0, np.float32), "audio": np.full((1, 3), 9.0, np.float32)}
+    said = np.full((1, 1, 3), 5.0, np.float32)
+    turn = SimpleNamespace(ids=[5], pieces=lambda: [(sense, 0, 1 if sense == "text" else len(rows[sense])) for sense in given])
+    seen, heard = (side.tensor(rows[sense]) if sense in given else None for sense in (SIGHT, "audio"))
+    posed = engine._posed(engine.__new__(engine), turn, lambda ids, **asked: side.tensor(said), seen, heard,
+                          "cpu" if side.name == "pytorch" else SimpleNamespace(device=SimpleNamespace(index=0)), dtype)
+    assert _host(posed)[0, :, 0].tolist() == [n for sense in given for n in
+                                                                    {"text": [5.0], SIGHT: [7.0, 7.0], "audio": [9.0]}[sense]]
+
+
+def test_the_answer_of_a_run_that_made_no_text_is_an_empty_text():
+    from neurobrix.core.runtime.output_dispatch import text_answer
+    assert text_answer({}, None) == {"text": "", "tokens": 0}
+    assert text_answer({"global.transcription": "said"}, None) == {"text": "said", "tokens": 0}

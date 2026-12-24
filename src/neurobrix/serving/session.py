@@ -310,19 +310,14 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
         raise
     content, rc = result.get("text", ""), result.get("reasoning_content")
     if rc is None and result.get("token_ids") is not None:
-        from neurobrix.core.module.tokenizer.chat_template import tokenizer_chat_template_text
-        from neurobrix.serving.openai_api.turn import TurnReader, select_reasoning
-        tpl = tokenizer_chat_template_text(session.tokenizer) or ""
-        if (markers := select_reasoning(tpl)) is not None:
+        from neurobrix.core.runtime.reply_marks import reply_marks
+        from neurobrix.serving.openai_api.turn import opens_in_reasoning, read_reply
+        if (marks := reply_marks(session.tokenizer)) is not None:
             prompt_text = session.tokenizer.apply_chat_template(
                 session.messages, tokenize=False, add_generation_prompt=True, **session.chat_template_kwargs)
-            reader = TurnReader(session.tokenizer, reasoning=markers,
-                                opens_in_reasoning=prompt_text.rstrip().endswith(markers[0]))
-            deltas = [d for tid in result["token_ids"] for d in reader.push(int(tid))] + reader.finish()
-            r_parts = [d.text for d in deltas if d.channel == "reasoning"]
-            c_parts = [d.text for d in deltas if d.channel == "content"]
-            if r_parts:
-                content, rc = "".join(c_parts), "".join(r_parts)
+            turn = read_reply(session.tokenizer, result["token_ids"], marks, opens_in_reasoning(prompt_text, marks))
+            if turn.reasoning:
+                content, rc = turn.content, turn.reasoning
     session.add_assistant_message(content, reasoning_content=rc)
     result = dict(result)
     result["max_tokens"] = bound

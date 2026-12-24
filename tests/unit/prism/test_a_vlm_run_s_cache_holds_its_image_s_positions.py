@@ -114,7 +114,7 @@ def test_a_video_is_read_at_the_rate_the_request_asks(branch, tmp_path, monkeypa
     from neurobrix.core.module.vision import visual
     asked = []
 
-    def read(cache_path, sense, path, fps=None):
+    def read(cache_path, sense, path, fps=None, beside_a_video=False):
         asked.append((sense, path, fps))
         return visual.Visual(sense, (), (), {})
     monkeypatch.setattr(visual, "read_visual", read)
@@ -138,7 +138,7 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     from neurobrix.core.module.vision import visual
     from neurobrix.core.runtime import prompt_length
     asked = []
-    monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
+    monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None, beside_a_video=False: asked.append((sense, path, fps))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
     monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows",
@@ -165,7 +165,7 @@ def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkey
     assert (heard.seq_len, heard.max_tokens) == (33, 33 + ASKED)
 
 
-def test_a_run_reads_its_video_at_its_rate_and_takes_no_image_beside_it(monkeypatch, tmp_path):
+def test_a_run_reads_its_video_at_its_rate(monkeypatch, tmp_path):
     from neurobrix.core.module.vision import input_processor
     monkeypatch.setattr(input_processor, "prepare_video_inputs", lambda topology, name, path, cache, fps=None: {
         "global.image": (topology, name, path, cache, fps)})
@@ -174,5 +174,3 @@ def test_a_run_reads_its_video_at_its_rate_and_takes_no_image_beside_it(monkeypa
     assert inputs == {}
     run._attach_input_video(SimpleNamespace(input_video="clip.mp4", fps=3.0), pkg, inputs, tmp_path)
     assert inputs == {"global.image": ({"flow": {}}, "m", "clip.mp4", tmp_path, 3.0)}
-    with pytest.raises(RuntimeError, match="--input-image or --input-video, not both"):
-        run._attach_input_video(SimpleNamespace(input_video="clip.mp4", input_image="cat.png"), pkg, {}, tmp_path)

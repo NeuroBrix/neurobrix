@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from neurobrix.core.runtime.reply_boundary import without_reply_gap
+from neurobrix.core.runtime.reply_marks import ReplyText
 
 _INCOMPLETE = "�"
 
@@ -36,8 +36,7 @@ class TextDeltaDecoder:
     def __init__(self, tokenizer: Any, gap: str = "") -> None:
         if not hasattr(tokenizer, "decode"):
             raise TypeError("TextDeltaDecoder needs a tokenizer with `decode`")
-        self._tokenizer = tokenizer
-        self._gap = gap          # the template's reply gap (core/runtime/reply_boundary): the reply's own copy is dropped
+        self._text = ReplyText(tokenizer, gap)
         self._ids: List[int] = []
         self._emitted = ""
 
@@ -48,11 +47,10 @@ class TextDeltaDecoder:
 
     def push(self, token_id: int) -> Dict[str, Any]:
         self._ids.append(int(token_id))
-        full = self._tokenizer.decode(self._ids, skip_special_tokens=True)
+        full = self._text.of(self._ids)
         if full.endswith(_INCOMPLETE):
             # A multi-byte character is still open: nothing stable to add yet.
             return {"text": "", "rewind": 0}
-        full = without_reply_gap(full, self._gap)
         common = 0
         for a, b in zip(self._emitted, full):
             if a != b:
@@ -62,53 +60,3 @@ class TextDeltaDecoder:
         delta = full[common:]
         self._emitted = full
         return {"text": delta, "rewind": rewind}
-
-
-class MarkerDecoder:
-    """Decodes token ids with the special tokens skipped, EXCEPT the ones whose text is a dialect marker.
-
-    A tool-call dialect may open its block with a special token (`<|tool_call|>` is one in its tokenizer):
-    the display decode (`skip_special_tokens=True`) drops it, and the call then reads as prose. This decode keeps
-    exactly the special tokens whose own text is one of `keep`, and skips every other special token as the
-    display decode does. Which ids are special is read from the tokenizer itself, id by id (a special token
-    decodes to nothing when skipped and to its text when not), never from a list.
-    """
-
-    def __init__(self, tokenizer: Any, keep, gap: str = "") -> None:
-        if not hasattr(tokenizer, "decode"):
-            raise TypeError("MarkerDecoder needs a tokenizer with `decode`")
-        self._tokenizer = tokenizer
-        self._gap = gap          # the template's reply gap (core/runtime/reply_boundary), dropped once from the reply's start
-        self._keep = frozenset(k for k in keep if k)
-        self._kept: Dict[int, Any] = {}
-
-    def _kept_text(self, token_id: int):
-        if token_id not in self._kept:
-            text = None
-            if self._keep and self._tokenizer.decode([token_id], skip_special_tokens=True) == "":
-                surface = self._tokenizer.decode([token_id], skip_special_tokens=False)
-                if surface in self._keep:
-                    text = surface
-            self._kept[token_id] = text
-        return self._kept[token_id]
-
-    def decode(self, ids: List[int]) -> str:
-        return without_reply_gap(self._decode(ids), self._gap)
-
-    def _decode(self, ids: List[int]) -> str:
-        if not self._keep:
-            return self._tokenizer.decode(list(ids), skip_special_tokens=True)
-        out: List[str] = []
-        run: List[int] = []
-        for token_id in ids:
-            kept = self._kept_text(int(token_id))
-            if kept is None:
-                run.append(int(token_id))
-                continue
-            if run:
-                out.append(self._tokenizer.decode(run, skip_special_tokens=True))
-                run = []
-            out.append(kept)
-        if run:
-            out.append(self._tokenizer.decode(run, skip_special_tokens=True))
-        return "".join(out)

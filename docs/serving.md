@@ -442,7 +442,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `context_length` (the positions a served session holds, for display; `null` before the model is loaded); `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded); `tool_choice_withheld`: each value its tool format allows that the server does not hold, with why (today only the grammar engine `nbxgrammar` missing; `{}` when nothing is withheld, `null` before it is loaded) |
 | `GET /v1/capabilities` | every model | the loaded model's container-driven description: `model`, `family`, `specialties` (the list of strings its manifest declares, `[]` when it declares none; a value that is not a list of strings is `[]` with one line in the daemon's log naming the model) and `capabilities` (its modes, inputs, controls and defaults) |
 | `POST /v1/chat/completions` | a family declaring the `agent` mode (`llm`) | your messages through the model's chat template (the daemon keeps no history for them); `tools` too |
-| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | the whole conversation: every message, its texts, its `image_url` (a `data:` URL) and `input_audio` parts in the order you wrote them; `tools` for a model that hears, when its chat template declares a call format. What the model's own template refuses (a system text beside a sound, for one) is a 400 in its words |
+| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | the whole conversation: every message, its texts, its `image_url` and `video_url` (or `input_video`; `data:` URLs) and `input_audio` parts in the order you wrote them, a tool's result that holds an image included; `fps` is the rate a video's frames are read at; `tools` when its chat template declares a call format. What the model's own template refuses (a system text beside a sound, for one) is a 400 in its words |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
 | `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; `reference_audio` (a data URL) is a voice to imitate, with `reference_text`, the words it says, for a model that reads the two together; the body is WAV. A voice that reads phonemes (Kokoro) also takes the keys below |
@@ -500,7 +500,7 @@ they pull the video and is the model's own value when left out.
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),
 `parallel_tool_calls: false` (with a forced call only; refused by name otherwise), `response_format` `json_schema`,
-`user`, and the engine's `top_k` and `repetition_penalty`. A forced call and a `json_schema` answer are enforced by the
+`reasoning_effort`, `user`, and the engine's `top_k` and `repetition_penalty`. A forced call and a `json_schema` answer are enforced by the
 grammar engine, the `nbxgrammar` package `pip install neurobrix` installs (501 `constrained_decoding_not_installed` on a
 platform it has no wheel for). A parameter the engine does
 not honour is refused by name (400, `param` names it) - `stop`, `logprobs`, `n` > 1, `frequency_penalty` /
@@ -518,16 +518,20 @@ template's markers: `<tool_call>{"name", "arguments"}</tool_call>` (JSON), `<too
 (XML; each value is read with its JSON-schema type from your `tools`), `<tool_call>NAME<arg_key>…</arg_key><arg_value>…
 </arg_value></tool_call>` (key and value pairs, GLM's form; each value read with its type, as in XML),
 `[TOOL_CALLS]NAME[ARGS]{…}` (Mistral's form, one per call), `[TOOL_CALLS][{"name", "arguments"}, ...]` (Mistral's older
-form, a list), and a marker token followed by a JSON list
-(`<|tool_call|>[...]`). A template that declares none refuses `tools` by name. In the two forms that write a tool's
+form, a list), a marker token followed by a JSON list
+(`<|tool_call|>[...]`), and `<|tool_call>call:NAME{key:value}<tool_call|>` (Gemma's form, a string between two `<|"|>`).
+A template that declares none refuses `tools` by name. In the two forms that write a tool's
 name bare before a marker token, a forced call (`tool_choice: "required"` or a named function) refuses, by name, two
 tools whose names begin the same way (`read` and `read_file`): they cannot be told apart before the marker. Calls come back as
 `message.tool_calls` with `finish_reason: "tool_calls"`. Under `tool_choice: "auto"`, a turn that made no call and wrote a
 block that opened like a call but does not parse is asked once more with the call shaped by the grammar engine (as
 `required`), so the unreadable block is never the answer, streamed or not; elsewhere (a second such block, or the
 grammar engine absent and the request refused by name as for `required`) nothing is retried and a block that does not
-parse is kept in `content`, never dropped. When the template declares thinking markers (`<think>` … `</think>`), the reasoning is in
-`reasoning_content` and `content` holds the answer only. Send the history back as OpenAI messages (an assistant's
+parse is kept in `content`, never dropped. A turn `max_tokens` cut inside a call is not asked again: what was received is
+the answer, with `finish_reason: "length"`. When the model writes marks around its reasoning (`<think>` … `</think>`,
+`<|channel>thought` … `<channel|>`, or those its container names), the reasoning is in
+`reasoning_content` and `content` holds the answer only. `reasoning_effort` and any key of `chat_template_kwargs` go to a
+chat template that reads them. Send the history back as OpenAI messages (an assistant's
 `tool_calls`, then `role: "tool"` messages): the template receives the arguments as objects, as it expects.
 
 ### Streaming

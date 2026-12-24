@@ -11,7 +11,7 @@ from nbxtensor import Tensor
 from nbxtensor.memory import release_flow_memory
 
 from neurobrix.core.config.container_contract import read_fact, read_member
-from neurobrix.core.flow.placed_prompt import ORDER_WHERE, kept_output, kept_places, sole_input, sound_inputs
+from neurobrix.core.flow.placed_prompt import ORDER_WHERE, SIGHT, kept_output, kept_places, sole_input, sound_inputs
 from neurobrix.core.flow.sound_passes import SoundReader
 from neurobrix.core.module.vision.visual import Visual, graph_inputs, named_inputs
 
@@ -66,7 +66,7 @@ def visual_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual], leve
     vectors, places = joined(main, 1), sum(visual.count for visual in visuals)
     if int(vectors.shape[1]) != places:
         raise RuntimeError(f"ZERO FALLBACK: '{projection or tower}' made {int(vectors.shape[1])} vectors for the "
-                           f"{places} places this request's {visuals[0].sense} takes in the prompt.")
+                           f"{places} places of what this request sees in the prompt.")
     for k in range(1, levels + 1):
         if any(run[k] is None for run in made):
             raise RuntimeError(f"ZERO FALLBACK: the language model's graph asks for {levels} levels of the image, and "
@@ -139,9 +139,9 @@ def _only_kept(vectors: Tensor, mask: Optional[Tensor], component: str, kept: in
 
 def placed_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual],
                    sounds: Sequence[str]) -> Tuple[Dict[str, Tensor], List[int]]:
-    """({sense: its vectors, end to end} for the images or the videos and the sounds of the request, no entry for a sense
+    """({`SIGHT` or "audio": the vectors, end to end} of the images and videos, and of the sounds of the request, no entry for what
     it lacks; how many each sound made)."""
-    out = {visuals[0].sense: visual_vectors(flow, vlm, visuals).main} if visuals else {}
+    out = {SIGHT: visual_vectors(flow, vlm, visuals).main} if visuals else {}
     heard = _kept_sound_vectors(flow, vlm, sounds) if sounds else []
     if heard:
         out["audio"] = joined(heard, 1)
