@@ -33,8 +33,8 @@ def _deltas_good():
     d0 = np.array([[0.5, 0.0], [1.0, 0.0]], dtype=np.float32)
     d1 = np.array([[0.25, 0.0], [0.5, 0.0]], dtype=np.float32)
     return [
-        LoraDelta(target_key="layer0.weight", delta_f32=d0, fused_slice=None),
-        LoraDelta(target_key="layer1.weight", delta_f32=d1, fused_slice=None),
+        LoraDelta(target_key="layer0.weight", delta_f32=d0),
+        LoraDelta(target_key="layer1.weight", delta_f32=d1),
     ]
 
 
@@ -42,8 +42,8 @@ def _deltas_bad_second_weight():
     d0 = np.array([[0.5, 0.0], [1.0, 0.0]], dtype=np.float32)
     bad_d1 = np.ones((2, 99), dtype=np.float32)
     return [
-        LoraDelta(target_key="layer0.weight", delta_f32=d0, fused_slice=None),
-        LoraDelta(target_key="layer1.weight", delta_f32=bad_d1, fused_slice=None),
+        LoraDelta(target_key="layer0.weight", delta_f32=d0),
+        LoraDelta(target_key="layer1.weight", delta_f32=bad_d1),
     ]
 
 
