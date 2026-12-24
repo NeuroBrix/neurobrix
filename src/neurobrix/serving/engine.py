@@ -855,6 +855,7 @@ class InferenceEngine:
     def _check_generate_context(self, prompt: str, asked: Dict[str, Any], inputs: Dict[str, Any]) -> None:
         """Refuse a `generate` request whose full prompt (text, system, expanded image/video/audio positions, voice)
         exceeds the model's context window (`lm_config.max_position_embeddings`), before planning or execution."""
+        from neurobrix.core.runtime.lm_facts import answers_in_words, defaults_of_the_request
         from neurobrix.core.runtime.prompt_length import model_context_window, refuse_past_window, run_prompt_tokens
         defaults = getattr(self._pkg, "defaults", None) or {}
         if model_context_window(defaults, self.max_context) is None:
@@ -866,8 +867,10 @@ class InferenceEngine:
                 "ZERO FALLBACK: cannot verify the model context window (lm_config.max_position_embeddings) "
                 "without the container cache_path and topology."
             )
+        gen_type = ((topology.get("flow") or {}).get("generation") or {}).get("type")
+        is_image_creation = gen_type == "autoregressive_image" and not answers_in_words(topology, inputs.get("global.mode"))
         seq_len: Optional[int] = None
-        if self._converses():
+        if self._converses() and not is_image_creation:
             from neurobrix.serving import request_plan
             flow = request_plan.flow_of(asked, topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"))
             seq_len = flow.prompt_rows(inputs)
@@ -875,6 +878,8 @@ class InferenceEngine:
         elif prompt:
             voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice", *ASKED)
                      if asked.get(name) is not None}
+            if "global.mode" in inputs:
+                voice["global.mode"] = inputs["global.mode"]
             tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
             seq_len = run_prompt_tokens(
                 cache_path, prompt, defaults, inputs.get("global.max_tokens"),
@@ -887,6 +892,10 @@ class InferenceEngine:
         if seq_len is None:
             return
         _eff_rf = asked.get("rope_factor") if asked.get("rope_factor") is not None else getattr(self, "_rope_factor", None)
+        if is_image_creation:
+            self._check_image_creation_context(seq_len, defaults, asked, _eff_rf)
+            return
+        req_defaults = defaults_of_the_request(defaults, topology, inputs)
         if self.holds_decode_session():
             from neurobrix.core.runtime.prompt_length import decode_bound
             _max_win = self._window(rope_factor=_eff_rf)
@@ -898,13 +907,32 @@ class InferenceEngine:
             inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, eff_reach, source)
         else:
             _, active_window = self._ensure_yarn_for(seq_len, asked.get("max_tokens"), asked.get("rope_factor"))
-            _eff_rf = asked.get("rope_factor") if asked.get("rope_factor") is not None else getattr(self, "_rope_factor", None)
-            refuse_past_window(seq_len, defaults, asked.get("max_tokens"), max_context=self.max_context,
+            refuse_past_window(seq_len, req_defaults, asked.get("max_tokens"), max_context=self.max_context,
                                rope_factor=_eff_rf)
             from neurobrix.core.runtime.long_context import clamp_turn_max_tokens
-            clamped = clamp_turn_max_tokens(defaults, seq_len, asked.get("max_tokens"), active_window)
+            clamped = clamp_turn_max_tokens(req_defaults, seq_len, asked.get("max_tokens"), active_window)
             if clamped is not None:
                 inputs["global.max_tokens"] = clamped
+
+    def _check_image_creation_context(self, seq_len: int, defaults: Dict[str, Any], asked: Dict[str, Any],
+                                      eff_rf: Optional[float]) -> None:
+        """Verify `seq_len + image_token_count(defaults)` against window/session reach without injecting `global.max_tokens`."""
+        from neurobrix.core.flow.autoregressive import image_token_count
+        from neurobrix.core.runtime.prompt_length import refuse_past_reach, refuse_past_window
+        img_tokens = image_token_count(defaults)
+        if self.holds_decode_session():
+            _max_win = self._window(rope_factor=eff_rf)
+            if _max_win:
+                refuse_past_reach("this prompt needs", seq_len, img_tokens, "the model", _max_win,
+                                  "its context window; shorten the prompt")
+            reach, source = self._reach_for(asked.get("rope_factor"))
+            _, active_window = self._ensure_yarn_for(seq_len, img_tokens, asked.get("rope_factor"))
+            eff_reach = min(reach, active_window) if active_window is not None else reach
+            refuse_past_reach("this prompt needs", seq_len, img_tokens, "the session", eff_reach, source)
+        else:
+            self._ensure_yarn_for(seq_len, img_tokens, asked.get("rope_factor"))
+            refuse_past_window(seq_len, defaults, asked.get("max_tokens"), max_context=self.max_context,
+                               rope_factor=eff_rf, fixed_decode_tokens=img_tokens)
 
     def holds_decode_session(self) -> bool:
         """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""
@@ -981,10 +1009,18 @@ class InferenceEngine:
             messages, tokenize=True, add_generation_prompt=True, **tpl_kwargs))]
 
     def _max_tokens(self, decode: Dict[str, Any]) -> Optional[int]:
-        """The decode bound the request declares, else the container's, else None: the session's reach left after
-        the prompt bounds it (prompt_length.decode_bound, where the prompt's length is known)."""
+        """The decode bound the request declares, else the container's (for the request's mode/kind via
+        `defaults_of_the_request`), else None: the session's reach left after the prompt bounds it
+        (`prompt_length.decode_bound`, where the prompt's length is known)."""
         asked = decode.get("global.max_tokens")
-        return int(asked) if asked is not None else (self._pkg.defaults or {}).get("max_tokens")
+        if asked is not None:
+            return int(asked)
+        defaults = getattr(self._pkg, "defaults", None) or {}
+        topology = getattr(self._pkg, "topology", None) or {}
+        if topology.get("flow"):
+            from neurobrix.core.runtime.lm_facts import defaults_of_the_request
+            defaults = defaults_of_the_request(defaults, topology, decode)
+        return defaults.get("max_tokens")
 
     def _decode_bound(self, decode: Dict[str, Any], rendered: int, reach: int, source: str) -> int:
         from neurobrix.core.runtime.prompt_length import decode_bound

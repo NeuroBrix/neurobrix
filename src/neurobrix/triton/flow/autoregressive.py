@@ -280,7 +280,8 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         _phase_mark("flow.tokenized", None, _mem_note)
         if gen_info.get("type") == "autoregressive_text":        # an image is as long as its grid
             state_the_open_bound(self.ctx, len(prompt_ids))
-        session = self._create_session()
+        _img_budget = image_token_count(self.ctx.pkg.defaults) if gen_info.get("type") == "autoregressive_image" else None
+        session = self._create_session(decode_budget=_img_budget)
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)

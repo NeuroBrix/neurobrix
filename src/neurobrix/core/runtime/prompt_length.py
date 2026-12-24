@@ -47,10 +47,11 @@ def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, re
 
 
 def refuse_past_window(seq_len: int, defaults: Optional[Mapping[str, Any]], asked_max_tokens: Optional[int] = None, *,
-                       max_context: Optional[int] = None, rope_factor: Optional[float] = None) -> None:
-    """Refuse by name (`ContextLengthExceeded`) when `seq_len` (plus the decode bound when fixed, or leaving no room
-    when the container declares `max_tokens: null`) exceeds the model's context window (`model_context_window`, or its
-    YaRN long-context window under Amendment 61)."""
+                       max_context: Optional[int] = None, rope_factor: Optional[float] = None,
+                       fixed_decode_tokens: Optional[int] = None) -> None:
+    """Refuse by name (`ContextLengthExceeded`) when `seq_len` (plus `fixed_decode_tokens` when given, or the decode
+    bound when fixed, or leaving no room when the container declares `max_tokens: null`) exceeds the model's context
+    window (`model_context_window`, or its YaRN long-context window under Amendment 61)."""
     window = model_context_window(defaults, max_context=max_context)
     if window is None:
         return
@@ -58,6 +59,15 @@ def refuse_past_window(seq_len: int, defaults: Optional[Mapping[str, Any]], aske
     from neurobrix.core.runtime_values import max_tokens_of
     source = "its context window; shorten the prompt or lower --max-tokens"
     lc = parse_long_context(defaults)
+    if fixed_decode_tokens is not None:
+        bound = int(fixed_decode_tokens)
+        if lc is not None and lc["method"] == "yarn":
+            plan = choose_yarn(defaults, seq_len, bound, rope_factor=rope_factor, max_context=max_context)
+            eff_window = plan.window if plan is not None else window
+        else:
+            eff_window = window
+        refuse_past_reach("this prompt needs", seq_len, bound, "the model", eff_window, source)
+        return
     if lc is not None and lc["method"] == "yarn":
         plan = choose_yarn(defaults, seq_len, asked_max_tokens, rope_factor=rope_factor, max_context=max_context)
         eff_window = plan.window if plan is not None else window
@@ -279,6 +289,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
     flow = topology["flow"].get("type")
+    gen = str(((topology.get("flow") or {}).get("generation") or {}).get("type") or "")
     seq_len: Optional[int] = None
     if flow == "next_token_diffusion":
         from neurobrix.core.flow.speaker_voices import spoken_script
@@ -292,12 +303,20 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
         from neurobrix.core.flow.tts_llm import prompt_length
         seq_len = prompt_length(topology, defaults, root, {"global.prompt": prompt, **(voice or {})})
     else:
-        gen = str(generation_type(root) or "")
         if not gen.startswith("autoregressive"):
             return None
         from neurobrix.core.flow.audio_utils import words_to_say
         seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice), defaults, enable_thinking, system,
                                 chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls, chat_template_kwargs=chat_template_kwargs)
     if check_window:
-        refuse_past_window(seq_len, defaults, asked, max_context=max_context, rope_factor=rope_factor)
+        from neurobrix.core.runtime.lm_facts import answers_in_words, defaults_of_the_request
+        if gen == "autoregressive_image" and not answers_in_words(topology, (voice or {}).get("global.mode")):
+            from neurobrix.core.flow.autoregressive import image_token_count
+            refuse_past_window(seq_len, defaults, asked, max_context=max_context, rope_factor=rope_factor,
+                               fixed_decode_tokens=image_token_count(defaults))
+        else:
+            req_defaults = defaults_of_the_request(
+                defaults, topology, {"global.prompt": prompt, "global.system": system, **(voice or {})}
+            )
+            refuse_past_window(seq_len, req_defaults, asked, max_context=max_context, rope_factor=rope_factor)
     return seq_len
