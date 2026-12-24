@@ -159,16 +159,19 @@ def _rules(branch):
 
 
 def _reader(branch, shapes, *views):
-    """What an op copies of the values `views` (kind, source, view, its arguments) lay out, two bytes an element. Its result
-    is as large as its first operand."""
+    """What an op copies of the values `views` (kind, source, view, its arguments) lay out, two bytes an element; `to`: the
+    shape of its result, its first operand's when not said."""
     storage = ViewStorage(_rules(branch))
     for i, (kind, source, view, arguments) in enumerate(views):
         storage.laid(f"v{i}", {"op_type": f"aten::{kind}", "input_tensor_ids": [source],
                                "attributes": {"args": [None, *arguments]}}, view, shapes.get)
-    return lambda kind, *tids, args=(): storage.layouts.copied(
-        {"op_type": f"aten::{kind}", "input_tensor_ids": list(tids), "output_tensor_ids": [tids[0]],
-         "attributes": {"args": [None] * len(tids) + list(args)}},
-        shapes.get, lambda t: 2 * math.prod(shapes[t]))
+
+    def read(kind, *tids, args=(), to=None):
+        sizes = {**shapes, "made": to or shapes[tids[0]]}
+        op = {"op_type": f"aten::{kind}", "input_tensor_ids": list(tids), "output_tensor_ids": ["made"],
+              "attributes": {"args": [None] * len(tids) + list(args)}}
+        return storage.layouts.copied(op, sizes.get, lambda t: 2 * math.prod(sizes[t]))
+    return read
 
 
 def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
@@ -177,7 +180,7 @@ def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
     storage = ViewStorage(_rules("triton"), logs=(log, None))
     cut = {"op_type": "aten::split", "input_tensor_ids": ["h"], "attributes": {"args": [None, None, 0]}}
     for part in "pq":
-        storage.made("cut", cut, part, live)
+        storage.made("cut", cut, part, live, None)
     assert [storage.freed(t, live[t]) for t in "hpq"] == [0, 4, -4]
     assert log == [("alloc", ("held", "h"), 4), ("free", ("held", "h"), 0)]
 
@@ -191,15 +194,23 @@ def test_a_view_of_a_part_cut_across_the_rows_is_copied_as_the_part_is():
     assert read("mul", "s", "p") == 0 and read("sub", "s") == 16                 # by strides in pairs, not beside a number
 
 
-def test_a_view_of_a_stretched_view_copies_nothing_beside_itself_and_the_softmax_after_it_does():
+def test_a_view_of_a_stretched_view_is_a_view_in_both_engines_and_the_softmax_after_it_copies():
     shapes = {"a": [1, 4], "e": [8, 4], "v": [2, 4, 4], "same": [1, 4]}
     views = (("expand", "a", "e", ()), ("view", "e", "v", ()), ("expand", "a", "same", ()))
     for branch in BRANCHES:
         read = _reader(branch, shapes, *views)
-        assert (read("view", "e"), read("gelu", "a"), read("gelu", "same"), read("clone", "e")) == (0, 0, 0, 0)
-        assert read("softmax", "e", args=(-1,)) == 64
-        assert read("softmax", "v", args=(-1,)) == 64                    # the view keeps the strides of what it shows
+        assert (read("view", "e", to=[2, 4, 4]), read("gelu", "a"), read("gelu", "same"), read("clone", "e")) == (0, 0, 0, 0)
+        assert [read("softmax", t, args=(-1,)) for t in "ev"] == [64, 64]
     assert _reader("triton", shapes, *views)("gelu", "e") == 64
+
+
+def test_a_view_that_no_strides_can_say_is_a_copy_of_its_own_in_triton():
+    """The rows of a stretched value run together, or a turned one laid flat: copied once, and row-major after."""
+    shapes = {"a": [1, 4], "e": [8, 4], "flat": [32], "h": [4, 8], "t": [8, 4], "line": [32]}
+    read = _reader("triton", shapes, ("expand", "a", "e", ()), ("view", "e", "flat", ()), ("transpose", "h", "t", (0, 1)),
+                   ("view", "t", "line", ()))
+    assert [read("view", t, to=[32]) for t in "eth"] == [64, 64, 0]
+    assert [read("softmax", t, args=(-1,)) for t in ("flat", "line")] == [0, 0]
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -246,7 +257,7 @@ def test_a_function_along_an_inner_axis_turns_its_operand_and_a_turned_one_is_re
 def test_what_the_engine_converts_first_is_read_row_major_at_its_new_width():
     storage, shapes = ViewStorage(_rules("triton")), {"h": [2, 4, 8], "t": [2, 8, 4]}
     storage.laid("v", {"op_type": "aten::transpose", "input_tensor_ids": ["h"], "attributes": {"args": [None, 1, 2]}}, "t", shapes.get)
-    read = lambda axis, cast: storage.layouts.copied({"op_type": "aten::sum", "input_tensor_ids": ["t"], "attributes": {"args": [None, axis]}},   # noqa: E731
+    read = lambda axis, cast: storage.layouts.copied({"op_type": "aten::sum", "input_tensor_ids": ["t"], "output_tensor_ids": ["t"], "attributes": {"args": [None, axis]}},   # noqa: E731
                                              shapes.get, lambda t: 128, cast)
     assert (read(2, {}), read(2, {"t": 256}), read(1, {}), read(1, {"t": 256})) == (128, 0, 0, 256)
 
@@ -263,13 +274,28 @@ def test_the_view_of_a_weight_or_of_an_input_is_copied_as_any_other(branch):
         assert _peak(branch, graph) - _peak(branch, without) == 4
 
 
+def _viewed_part(to):
+    """The left half of 8 MB seen in the shape `to` once the 8 MB have no other reader."""
+    return _graph(DOUBLED, ("slice", ["h"], [2, 0, 1024], {"p": COLUMNS}), ("view", ["p"], [to], {"v": to}),
+                  ("neg", ["input::x"], [], {"b": ROWS}), ("neg", ["v"], [], {"z": to}))
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_view_of_a_part_holds_the_whole_storage(branch):
+    """Its columns taken two by two: strides say it, nothing is copied and the 8 MB live as long as the view."""
+    graph = _viewed_part([1, 2048, 512, 2])
+    cutter = _walks(branch)[1].LayerPartitioner(graph)
+    assert ([b / MB for b in cutter.live_activation_curve()[:4]], cutter.op_peak_curve()[2] / MB) == ([8, 8, 8, 8], 8)
+    assert _peak(branch, graph) == max(cutter.op_peak_curve()) / MB
+
+
 def test_a_view_triton_copied_holds_nothing_of_what_it_showed():
-    """The 8 MB die with their last reader; the 4 MB the view copied are its own. PyTorch's view keeps the 8 MB."""
-    square = [1, 1024, 1024, 2]
-    graph = _graph(DOUBLED, ("slice", ["h"], [2, 0, 1024], {"p": COLUMNS}), ("view", ["p"], [square], {"v": square}),
-                   ("neg", ["input::x"], [], {"b": ROWS}), ("neg", ["v"], [], {"z": square}))
-    after = {branch: _walks(branch)[1].LayerPartitioner(graph).live_activation_curve()[2] / MB for branch in BRANCHES}
-    assert after == {"triton": 4, "pytorch": 8}
+    """Its rows taken two by two: no strides say it. The 4 MB of the copy lie beside the 8 MB while it is made; the 8 MB
+    die then with their last reader."""
+    graph = _viewed_part([1, 1024, 1024, 2])
+    cutter = _walks("triton")[1].LayerPartitioner(graph)
+    assert ([b / MB for b in cutter.live_activation_curve()[:4]], cutter.op_peak_curve()[2] / MB) == ([8, 8, 4, 4], 12)
+    assert _peak("triton", graph) == max(cutter.op_peak_curve()) / MB
 
 
 def test_a_state_of_a_stream_lies_row_major():
@@ -278,7 +304,7 @@ def test_a_state_of_a_stream_lies_row_major():
     cut = {"op_type": "aten::slice", "input_tensor_ids": ["h"], "attributes": {"args": [None, 1, 0, 4]}}
     storage.laid("stream.state_out::0", cut, "s", shapes.get)
     storage.laid("a_slice", cut, "p", shapes.get)
-    assert [storage.layouts.copied({"op_type": "aten::neg", "input_tensor_ids": [t]}, shapes.get, lambda _: 16) for t in "sp"] == [0, 16]
+    assert [storage.layouts.copied({"op_type": "aten::neg", "input_tensor_ids": [t], "output_tensor_ids": [t]}, shapes.get, lambda _: 16) for t in "sp"] == [0, 16]
 
 
 def test_a_transposed_convolution_copies_the_planes_a_convolution_walks():
@@ -313,7 +339,7 @@ def test_a_product_of_a_few_rows_copies_the_matrix_it_does_not_read_along_the_ax
         read = _reader(branch, shapes, ("t", "stored", "turned", ()))
         whole = 2 * 40 * 48 if branch == "triton" else 0
         assert [read("mm", rows, w) for rows in ("few", "many") for w in ("w", "turned")] == [whole, 0, 0, 0]
-        assert read("linear", "batch", "stored") == whole                # one copy, read by every matrix of the batch
+        assert read("linear", "batch", "stored") == whole                # one matrix over the batch, copied once
 
 
 def test_an_operand_that_lies_row_major_is_not_copied_beside_one_that_does_not():

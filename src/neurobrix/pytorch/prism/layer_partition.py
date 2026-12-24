@@ -434,7 +434,7 @@ class LayerPartitioner:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
                     storage.laid(op_uid, op, tid, self._shape)
-                    storage.made(op_uid, op, tid, alive)
+                    storage.made(op_uid, op, tid, alive, self._shape)
             beside[op_uid] = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
                 op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]))
             during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + beside[op_uid])
