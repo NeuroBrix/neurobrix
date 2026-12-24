@@ -2,11 +2,14 @@
 
 Pure Python + NumPy (zero Torch, zero nbxtensor): maps external safetensors LoRA pairs (Linear and
 Conv1d/Conv2d/Conv3d) onto container NeuroTax keys via `components/<component>/neurotax_map.json`,
-supporting resident, quantized, TP-sharded, and streaming weights, with exact restoration at end of request.
+supporting PEFT/diffusers (including `__metadata__["lora_adapter_metadata"]` alpha/patterns/rslora),
+legacy diffusers (`.processor.` / `to_*_lora`), and Kohya underscore formats, with exact restoration.
 """
 from __future__ import annotations
 
 import json
+import math
+import re
 import struct
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
@@ -16,13 +19,26 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal
 
 _LORA_PREFIXES = ("base_model.model.", "diffusion_model.", "transformer.", "unet.")
+_KOHYA_PREFIXES = ("lora_unet_", "lora_transformer_", "lora_te_", "lora_te1_", "lora_te2_")
+_LEGACY_PROJ_ALIASES = (
+    (".to_q", ".q_proj"),
+    (".to_k", ".k_proj"),
+    (".to_v", ".v_proj"),
+    (".to_out", ".out_proj"),
+)
+_KOHYA_PROJ_ALIASES = (
+    ("_to_q", "_q_proj"),
+    ("_to_k", "_k_proj"),
+    ("_to_v", "_v_proj"),
+    ("_to_out", "_out_proj"),
+)
 _A_SUFFIXES = (
     ".lora_A.default.weight", ".lora_A.weight", ".lora.down.weight", ".lora_down.weight",
-    ".lora_linear_layer.down.weight",
+    ".lora_linear_layer.down.weight", "_lora.down.weight",
 )
 _B_SUFFIXES = (
     ".lora_B.default.weight", ".lora_B.weight", ".lora.up.weight", ".lora_up.weight",
-    ".lora_linear_layer.up.weight",
+    ".lora_linear_layer.up.weight", "_lora.up.weight",
 )
 _ST_DTYPES = {
     "F32": np.float32, "F16": np.float16, "F64": np.float64,
@@ -33,6 +49,14 @@ _ST_DTYPES = {
 class LoraDelta(NamedTuple):
     target_key: str
     delta_f32: np.ndarray
+
+
+class LoraPair(NamedTuple):
+    base: str
+    a_arr: np.ndarray
+    b_arr: np.ndarray
+    alpha: float
+    use_rslora: bool = False
 
 
 def read_safetensors_header(path: Path) -> Dict[str, Any]:
@@ -53,8 +77,8 @@ def read_safetensors_header(path: Path) -> Dict[str, Any]:
     return header
 
 
-def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
-    """Load a `.safetensors` file as NumPy float32/native arrays without importing Torch."""
+def load_safetensors_with_metadata_np(path: Path) -> Tuple[Dict[str, np.ndarray], Dict[str, Any]]:
+    """Load a `.safetensors` file as NumPy arrays plus its `__metadata__` dict without importing Torch."""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"ZERO FALLBACK: LoRA file not found: {p}")
@@ -66,6 +90,8 @@ def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
         raise ValueError(f"ZERO FALLBACK: corrupt safetensors header in {p}")
     header = json.loads(data[8:8 + hdr_len].decode("utf-8"))
     body = data[8 + hdr_len:]
+    raw_meta = header.get("__metadata__")
+    metadata = dict(raw_meta) if isinstance(raw_meta, Mapping) else {}
     out: Dict[str, np.ndarray] = {}
     for k, meta in header.items():
         if k == "__metadata__":
@@ -80,7 +106,31 @@ def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
             out[k] = np.frombuffer(chunk, dtype=_ST_DTYPES[dt_code]).reshape(shape).copy()
         else:
             raise ValueError(f"ZERO FALLBACK: unsupported safetensors dtype {dt_code!r} for {k!r} in {p}")
-    return out
+    return out, metadata
+
+
+def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
+    """Load a `.safetensors` file as NumPy float32/native arrays without importing Torch."""
+    tensors, _ = load_safetensors_with_metadata_np(path)
+    return tensors
+
+
+def _parse_lora_adapter_metadata(raw_metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Extract the parsed JSON dict from safetensors `__metadata__["lora_adapter_metadata"]` if present."""
+    if not raw_metadata or "lora_adapter_metadata" not in raw_metadata:
+        return {}
+    raw = raw_metadata["lora_adapter_metadata"]
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if not isinstance(raw, str):
+        raise ValueError(f"ZERO FALLBACK: lora_adapter_metadata must be a JSON string or dict, got {type(raw).__name__}.")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"ZERO FALLBACK: corrupt lora_adapter_metadata JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("ZERO FALLBACK: lora_adapter_metadata JSON must decode to an object.")
+    return parsed
 
 
 def _strip_lora_prefix(name: str) -> str:
@@ -95,31 +145,106 @@ def _strip_lora_prefix(name: str) -> str:
     return cur
 
 
-def extract_lora_pairs(tensors: Mapping[str, np.ndarray]) -> List[Tuple[str, np.ndarray, np.ndarray, float]]:
-    """Pair `(lora_A/down, lora_B/up)` tensors and optional `alpha` (defaults to rank per peft/diffusers LoRALayer)."""
+def _parse_lora_tensor_key(key: str) -> Optional[Tuple[str, str]]:
+    """Classify a LoRA safetensors key into `('A'|'B'|'alpha', base)`, normalizing legacy `.processor.`."""
+    norm = key.replace(".processor.", ".")
+    for suf in _A_SUFFIXES:
+        if norm.endswith(suf):
+            return "A", norm[:-len(suf)]
+    for suf in _B_SUFFIXES:
+        if norm.endswith(suf):
+            return "B", norm[:-len(suf)]
+    if norm.endswith(".alpha"):
+        return "alpha", norm[:-len(".alpha")]
+    return None
+
+
+def _match_pattern_key(pattern_keys: Sequence[str], key_to_match: str) -> str:
+    """Match a module name against PEFT `alpha_pattern` / `rank_pattern` keys (supports `^` exact anchor)."""
+    for key in pattern_keys:
+        if key.startswith("^"):
+            if re.match(rf"^{key[1:]}$", key_to_match):
+                return key
+        elif re.match(rf"(.*\.)?({key})$", key_to_match):
+            return key
+    return key_to_match
+
+
+def _select_adapter_meta_section(
+    adapter_meta: Mapping[str, Any],
+    base: str,
+) -> Tuple[Mapping[str, Any], str]:
+    """Return `(section_dict, unprefixed_module_name)` for prefixed (`unet.lora_alpha`) or unprefixed metadata."""
+    if not adapter_meta:
+        return {}, _strip_lora_prefix(base)
+    if "." in base:
+        prefix, rest = base.split(".", 1)
+        pref_dot = f"{prefix}."
+        prefixed = {k[len(pref_dot):]: v for k, v in adapter_meta.items() if k.startswith(pref_dot)}
+        if prefixed:
+            return prefixed, _strip_lora_prefix(rest)
+    return adapter_meta, _strip_lora_prefix(base)
+
+
+def _resolve_pair_alpha_and_rslora(
+    base: str,
+    rank: int,
+    alphas: Mapping[str, float],
+    adapter_meta: Optional[Mapping[str, Any]],
+) -> Tuple[float, bool]:
+    """Resolve per-layer `(alpha, use_rslora)` from `.alpha` tensors or `lora_adapter_metadata` (peft/diffusers)."""
+    section, mod_name = _select_adapter_meta_section(adapter_meta or {}, base)
+    use_rslora = bool(section.get("use_rslora", False)) if section else False
+    if section:
+        rank_pattern = section.get("rank_pattern")
+        if isinstance(rank_pattern, Mapping) and rank_pattern:
+            r_keys = list(rank_pattern.keys())
+            r_match = _match_pattern_key(r_keys, mod_name)
+            if r_match not in rank_pattern and mod_name != base:
+                r_match = _match_pattern_key(r_keys, base)
+            if r_match in rank_pattern and int(rank_pattern[r_match]) != rank:
+                raise ValueError(
+                    f"ZERO FALLBACK: LoRA rank_pattern mismatch for {base!r}: "
+                    f"metadata says {rank_pattern[r_match]}, tensor has rank {rank}."
+                )
+    if base in alphas:
+        return float(alphas[base]), use_rslora
+    if section:
+        alpha_pattern = section.get("alpha_pattern")
+        if isinstance(alpha_pattern, Mapping) and alpha_pattern:
+            a_keys = list(alpha_pattern.keys())
+            a_match = _match_pattern_key(a_keys, mod_name)
+            if a_match not in alpha_pattern and mod_name != base:
+                a_match = _match_pattern_key(a_keys, base)
+            if a_match in alpha_pattern:
+                return float(alpha_pattern[a_match]), use_rslora
+        if "lora_alpha" in section and section["lora_alpha"] is not None:
+            return float(section["lora_alpha"]), use_rslora
+    return float(rank), use_rslora
+
+
+def extract_lora_pairs_detailed(
+    tensors: Mapping[str, np.ndarray],
+    *,
+    adapter_metadata: Optional[Mapping[str, Any]] = None,
+) -> List[LoraPair]:
+    """Pair `(lora_A/down, lora_B/up)` tensors with resolved `alpha` and `use_rslora` (peft/diffusers parity)."""
     downs: Dict[str, np.ndarray] = {}
     ups: Dict[str, np.ndarray] = {}
     alphas: Dict[str, float] = {}
     for key, arr in tensors.items():
-        matched = False
-        for suf in _A_SUFFIXES:
-            if key.endswith(suf):
-                downs[key[:-len(suf)]] = arr
-                matched = True
-                break
-        if matched:
+        parsed = _parse_lora_tensor_key(key)
+        if parsed is None:
             continue
-        for suf in _B_SUFFIXES:
-            if key.endswith(suf):
-                ups[key[:-len(suf)]] = arr
-                matched = True
-                break
-        if matched:
-            continue
-        if key.endswith(".alpha"):
-            alphas[key[:-len(".alpha")]] = float(np.asarray(arr).reshape(-1)[0])
+        kind, base = parsed
+        if kind == "A":
+            downs[base] = arr
+        elif kind == "B":
+            ups[base] = arr
+        elif kind == "alpha":
+            alphas[base] = float(np.asarray(arr).reshape(-1)[0])
     bases = sorted(set(downs) | set(ups))
-    pairs: List[Tuple[str, np.ndarray, np.ndarray, float]] = []
+    pairs: List[LoraPair] = []
     for base in bases:
         if base not in downs or base not in ups:
             raise ValueError(f"ZERO FALLBACK: incomplete LoRA pair for {base!r} (missing A/down or B/up).")
@@ -137,11 +262,23 @@ def extract_lora_pairs(tensors: Mapping[str, np.ndarray]) -> List[Tuple[str, np.
         rank = int(a_arr.shape[0])
         if rank <= 0:
             raise ValueError(f"ZERO FALLBACK: invalid LoRA rank {rank} for {base!r}.")
-        alpha = alphas.get(base, float(rank))
-        pairs.append((base, a_arr, b_arr, float(alpha)))
+        alpha, use_rslora = _resolve_pair_alpha_and_rslora(base, rank, alphas, adapter_metadata)
+        pairs.append(LoraPair(base=base, a_arr=a_arr, b_arr=b_arr, alpha=alpha, use_rslora=use_rslora))
     if not pairs:
         raise ValueError("ZERO FALLBACK: no LoRA weight pairs found in safetensors file.")
     return pairs
+
+
+def extract_lora_pairs(
+    tensors: Mapping[str, np.ndarray],
+    *,
+    adapter_metadata: Optional[Mapping[str, Any]] = None,
+) -> List[Tuple[str, np.ndarray, np.ndarray, float]]:
+    """Pair `(lora_A/down, lora_B/up)` tensors and `alpha` (defaults to rank per peft/diffusers LoRALayer)."""
+    return [
+        (p.base, p.a_arr, p.b_arr, p.alpha)
+        for p in extract_lora_pairs_detailed(tensors, adapter_metadata=adapter_metadata)
+    ]
 
 
 def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:
@@ -154,6 +291,68 @@ def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:
         raise ContractRefusal(f"ZERO FALLBACK: {mp} must be a JSON object.")
     mappings = raw.get("mappings") if isinstance(raw.get("mappings"), Mapping) else raw
     return {orig: dst for orig, dst in mappings.items() if isinstance(dst, str)}
+
+
+def _build_underscore_index(forward: Mapping[str, str]) -> Dict[str, Optional[str]]:
+    """Build `{dot_to_underscore_stem: neurotax_key}` for universal Kohya key resolution; None marks collision."""
+    idx: Dict[str, Optional[str]] = {}
+    for orig, dst in forward.items():
+        stem = orig[:-7] if orig.endswith(".weight") else orig
+        u = stem.replace(".", "_")
+        if u in idx and idx[u] != dst:
+            idx[u] = None
+        else:
+            idx[u] = dst
+    return idx
+
+
+def _resolve_base_to_neurotax(
+    base: str,
+    forward: Mapping[str, str],
+    underscore_index: Mapping[str, Optional[str]],
+    path: Path,
+    component: str,
+) -> str:
+    """Map a parsed LoRA base name (PEFT, diffusers, legacy diffusers, or Kohya) to a NeuroTax weight key."""
+    stripped = _strip_lora_prefix(base)
+    candidates: List[str] = [f"{base}.weight", f"{stripped}.weight", base, stripped]
+    if stripped.endswith(".to_out") or stripped == "to_out":
+        candidates.extend((f"{stripped}.0.weight", f"{base}.0.weight"))
+    for src_suf, dst_suf in _LEGACY_PROJ_ALIASES:
+        if stripped.endswith(src_suf):
+            candidates.append(f"{stripped[:-len(src_suf)]}{dst_suf}.weight")
+    for cand in candidates:
+        if cand in forward:
+            return forward[cand]
+
+    u_base: Optional[str] = None
+    for kpref in _KOHYA_PREFIXES:
+        if base.startswith(kpref):
+            u_base = base[len(kpref):]
+            break
+    if u_base is None and "." not in base:
+        u_base = base
+    if u_base is not None:
+        u_candidates: List[str] = [u_base]
+        if u_base.endswith("_to_out") or u_base == "to_out":
+            u_candidates.append(f"{u_base}_0")
+        for src_suf, dst_suf in _KOHYA_PROJ_ALIASES:
+            if u_base.endswith(src_suf):
+                u_candidates.append(f"{u_base[:-len(src_suf)]}{dst_suf}")
+        for uc in u_candidates:
+            if uc in underscore_index:
+                dst = underscore_index[uc]
+                if dst is None:
+                    raise ValueError(
+                        f"ZERO FALLBACK: ambiguous Kohya LoRA key {base!r} (from {path}) matches multiple tensors "
+                        f"in components/{component}/neurotax_map.json."
+                    )
+                return dst
+
+    raise ValueError(
+        f"ZERO FALLBACK: LoRA key {base!r} (from {path}) does not match any tensor in "
+        f"components/{component}/neurotax_map.json."
+    )
 
 
 def parse_lora_target_files(
@@ -221,19 +420,15 @@ def extract_lora_base_names(header: Mapping[str, Any]) -> List[str]:
     for key, meta in header.items():
         if key == "__metadata__" or not isinstance(meta, Mapping):
             continue
-        shape = tuple(int(d) for d in (meta.get("shape") or ()))
-        matched = False
-        for suf in _A_SUFFIXES:
-            if key.endswith(suf):
-                downs[key[:-len(suf)]] = shape
-                matched = True
-                break
-        if matched:
+        parsed = _parse_lora_tensor_key(key)
+        if parsed is None:
             continue
-        for suf in _B_SUFFIXES:
-            if key.endswith(suf):
-                ups[key[:-len(suf)]] = shape
-                break
+        kind, base = parsed
+        shape = tuple(int(d) for d in (meta.get("shape") or ()))
+        if kind == "A":
+            downs[base] = shape
+        elif kind == "B":
+            ups[base] = shape
     bases = sorted(set(downs) | set(ups))
     for base in bases:
         if base not in downs or base not in ups:
@@ -262,23 +457,12 @@ def resolve_lora_target_keys(
 ) -> Set[str]:
     """Resolve the deduplicated set of NeuroTax weight keys touched by `lora_paths` (header-only I/O)."""
     forward = _load_neurotax_map(cache_path, component)
+    underscore_index = _build_underscore_index(forward)
     keys: Set[str] = set()
     for path in lora_paths:
         header = read_safetensors_header(path)
         for base in extract_lora_base_names(header):
-            stripped = _strip_lora_prefix(base)
-            candidates = (f"{base}.weight", f"{stripped}.weight", base, stripped)
-            found = False
-            for cand in candidates:
-                if cand in forward:
-                    keys.add(forward[cand])
-                    found = True
-                    break
-            if not found:
-                raise ValueError(
-                    f"ZERO FALLBACK: LoRA key {base!r} (from {path}) does not match any tensor in "
-                    f"components/{component}/neurotax_map.json."
-                )
+            keys.add(_resolve_base_to_neurotax(base, forward, underscore_index, path, component))
     return keys
 
 
@@ -371,10 +555,13 @@ def compute_lora_delta_np(
     b_arr: np.ndarray,
     alpha: float,
     lora_scale: float,
+    *,
+    use_rslora: bool = False,
 ) -> np.ndarray:
     """Compute exact `float32` LoRA weight delta matching peft/diffusers for Linear (2D) and Conv1d/2d/3d (3D/4D/5D)."""
     rank = float(a_arr.shape[0])
-    scale = np.float32((float(alpha) / rank) * float(lora_scale))
+    denom = math.sqrt(rank) if use_rslora else rank
+    scale = np.float32((float(alpha) / denom) * float(lora_scale))
     b_2d = b_arr.reshape(b_arr.shape[0], b_arr.shape[1])
     a_2d = a_arr.reshape(a_arr.shape[0], -1)
     out_shape = (b_arr.shape[0],) + a_arr.shape[1:]
@@ -388,25 +575,18 @@ def resolve_lora_deltas(
 ) -> List[LoraDelta]:
     """Load LoRA files for `component` and compute exact `float32` deltas for Linear and Conv1d/2d/3d weights."""
     forward = _load_neurotax_map(cache_path, component)
+    underscore_index = _build_underscore_index(forward)
     deltas: List[LoraDelta] = []
     for path, lora_scale in lora_files:
-        tensors = load_safetensors_np(path)
-        pairs = extract_lora_pairs(tensors)
-        for base, a_arr, b_arr, alpha in pairs:
-            delta = compute_lora_delta_np(a_arr, b_arr, alpha, lora_scale)
-            stripped = _strip_lora_prefix(base)
-            candidates = (f"{base}.weight", f"{stripped}.weight", base, stripped)
-            found = False
-            for cand in candidates:
-                if cand in forward:
-                    deltas.append(LoraDelta(forward[cand], delta))
-                    found = True
-                    break
-            if not found:
-                raise ValueError(
-                    f"ZERO FALLBACK: LoRA key {base!r} (from {path}) does not match any tensor in "
-                    f"components/{component}/neurotax_map.json."
-                )
+        tensors, raw_meta = load_safetensors_with_metadata_np(path)
+        adapter_meta = _parse_lora_adapter_metadata(raw_meta)
+        pairs = extract_lora_pairs_detailed(tensors, adapter_metadata=adapter_meta)
+        for pair in pairs:
+            delta = compute_lora_delta_np(
+                pair.a_arr, pair.b_arr, pair.alpha, lora_scale, use_rslora=pair.use_rslora
+            )
+            dst = _resolve_base_to_neurotax(pair.base, forward, underscore_index, path, component)
+            deltas.append(LoraDelta(dst, delta))
     return deltas
 
 

@@ -20,6 +20,8 @@ from neurobrix.core.module.weights.user_lora import (
     compute_lora_delta_np,
     extract_lora_pairs,
     resolve_lora_deltas,
+    resolve_lora_target_keys,
+    scale_sizes_for_lora,
 )
 
 try:
@@ -575,6 +577,8 @@ class TestPrismUserLoraBackupAccounting:
     @pytest.mark.parametrize("branch", ["pytorch", "triton"])
     def test_prism_compute_memory_adds_exact_lora_backup_bytes_both_branches(self, tmp_path, branch):
         """Both PyTorch and Triton PrismSolver count lora_backup_bytes in weight_bytes and total_bytes."""
+        if branch == "pytorch" and not _HAS_TORCH:
+            pytest.skip("pytorch branch requires torch")
         from neurobrix.nbx.container import NBXContainer
 
         cdir, lora_conv, lora_both, conv_bytes, lin_bytes, _norm_bytes = _make_prism_lora_container(tmp_path)
@@ -612,6 +616,27 @@ class TestPrismUserLoraBackupAccounting:
         assert mem_both.lora_backup_bytes == conv_bytes + lin_bytes
         assert mem_both.weight_bytes == mem_none.weight_bytes + conv_bytes + lin_bytes
         assert mem_both.total_bytes >= mem_none.total_bytes + conv_bytes + lin_bytes
+
+        # Verify held_peak_bytes includes lora_backup_bytes (kills held_peak_bytes mutant in both branches)
+        if branch == "triton":
+            assert mem_none.held_peak_bytes is not None
+            assert mem_conv.held_peak_bytes == mem_none.held_peak_bytes + conv_bytes
+            assert mem_both.held_peak_bytes == mem_none.held_peak_bytes + conv_bytes + lin_bytes
+        else:
+            from neurobrix.pytorch.prism.profiler import ActivationProfiler
+            orig_fn = ActivationProfiler.estimate_peak_memory
+            def _profile_with_held(self_prof, *args, **kwargs):
+                res = orig_fn(self_prof, *args, **kwargs)
+                res.held_peak_bytes = 4 * 1024 * 1024
+                return res
+            ActivationProfiler.estimate_peak_memory = _profile_with_held
+            try:
+                m_hp_none = solver._compute_memory(container, comps, ic_none, profile=profile, component_dtypes=dtypes)["unet"]
+                m_hp_conv = solver._compute_memory(container, comps, ic_conv, profile=profile, component_dtypes=dtypes)["unet"]
+            finally:
+                ActivationProfiler.estimate_peak_memory = orig_fn
+            assert m_hp_none.held_peak_bytes is not None
+            assert m_hp_conv.held_peak_bytes == m_hp_none.held_peak_bytes + conv_bytes
 
         # Verify fp16 execution scales backup bytes by dtype_mult=0.5 (F32 stored -> fp16 held)
         dtypes_fp16 = {"unet": "float16"}
@@ -657,7 +682,8 @@ class TestPrismUserLoraBackupAccounting:
     @pytest.mark.parametrize("branch", ["pytorch", "triton"])
     def test_plan_weight_bytes_at_least_measured_live_peak_with_lora(self, tmp_path, branch):
         """Card criterion: Prism planned weight bytes >= measured live tensor bytes (originals + fused) during LoRA run."""
-        import torch
+        if branch == "pytorch" and not _HAS_TORCH:
+            pytest.skip("pytorch branch requires torch")
         from neurobrix.core.module.weights.user_lora import apply_lora_to_weights_dict, resolve_lora_deltas
         from neurobrix.nbx.container import NBXContainer
 
@@ -747,6 +773,8 @@ class TestPrismUserLoraBackupAccounting:
     def test_prism_solve_changes_placement_when_lora_backup_exceeds_gpu_budget(self, tmp_path, branch, monkeypatch):
         """Full PrismSolver.solve(): a GPU that fits the base model on single_gpu must not place it on single_gpu
         when LoRA backup weights push total demand over the card's usable memory."""
+        if branch == "pytorch" and not _HAS_TORCH:
+            pytest.skip("pytorch branch requires torch")
         import copy
         from neurobrix.nbx.container import NBXContainer
 
@@ -789,29 +817,323 @@ class TestPrismUserLoraBackupAccounting:
         )
         assert plan_spacious_lora.total_memory_mb > plan_spacious_none.total_memory_mb
 
-        # Tight GPU budget: fits without LoRA (~16 MiB weights), but NOT with +8 MiB LoRA backup.
-        # Compute the card's exact non-usable reserve (context + runtime growth + safety margin) from the spacious solve.
+        # Tight GPU budget: fits without LoRA, but NOT with +8 MiB LoRA backup.
+        # Derive the exact card budget from _effective_capacity_mb so the card sits strictly between base and base+backup.
+        from neurobrix.core.config.container_contract import ContractRefusal
+
         base_mb = plan_spacious_none.component_memory["unet"].total_mb
         backup_mb = conv_bytes / (1024 * 1024)
         probe_solver = PrismSolver()
         probe_solver._mode = mode
         probe_solver._container_for_cuts = container
         probe_devs = probe_solver._prepare_devices(profile)
-        usable_spacious = probe_solver._usable_mb(probe_devs[0])
-        non_usable_mb = float(profile.devices[0].memory_mb) - usable_spacious
+        eff_spacious = probe_solver._effective_capacity_mb(probe_devs[0])
+        context_reserve_mb = float(profile.devices[0].memory_mb) - eff_spacious
+        target_eff = base_mb + backup_mb * 0.4
+        tight_mb = int(context_reserve_mb + target_eff)
         tight_profile = copy.deepcopy(profile)
-        tight_mb = int(non_usable_mb + base_mb + backup_mb * 0.4)
+        tight_profile.devices[0].memory_mb = tight_mb
+        active_mem[0] = float(tight_mb)
+        eff_tight = probe_solver._effective_capacity_mb(probe_solver._prepare_devices(tight_profile)[0])
+        tight_mb += int(round(target_eff - eff_tight))
         tight_profile.devices[0].memory_mb = tight_mb
         active_mem[0] = float(tight_mb)
 
         plan_tight_none = PrismSolver().solve(container, tight_profile, ic_none, mode=mode)
         assert plan_tight_none.strategy == "single_gpu"
 
+        refused = False
+        plan_tight_lora = None
         try:
             plan_tight_lora = PrismSolver().solve(container, tight_profile, ic_lora, mode=mode)
+        except (RuntimeError, ValueError, ContractRefusal):
+            refused = True
+        if not refused:
+            assert plan_tight_lora is not None
             assert plan_tight_lora.strategy != "single_gpu", (
-                f"LoRA backup ({backup_mb:.1f} MiB) exceeded tight card but Prism still chose single_gpu"
+                f"LoRA backup ({backup_mb:.1f} MiB) exceeded tight card ({tight_mb} MiB) "
+                f"but Prism still chose single_gpu"
             )
-        except Exception:
-            # Refusal when no fallback fits is also valid (proves single_gpu was refused)
-            pass
+
+
+# =============================================================================
+# 4. Mutant killer for scale_sizes_for_lora + Diffusers metadata / Kohya / Legacy
+# =============================================================================
+
+
+def test_scale_sizes_for_lora_doubles_targeted_keys_and_scales_only():
+    """scale_sizes_for_lora must double LoRA-targeted keys (and their _scale) while keeping others single."""
+    sizes_by_comp = {
+        "unet": {
+            "w_conv": 1000,
+            "w_lin": 2000,
+            "w_lin_scale": 64,
+            "w_norm": 500,
+        },
+        "vae": {"w_vae": 4000},
+    }
+    scaled = scale_sizes_for_lora(
+        sizes_by_comp,
+        wmult={"unet": 0.5},
+        lora_keys_by_comp={"unet": {"w_conv", "w_lin"}},
+    )
+    assert scaled["unet"]["w_conv"] == 1000       # int(1000 * 0.5) * 2
+    assert scaled["unet"]["w_lin"] == 2000        # int(2000 * 0.5) * 2
+    assert scaled["unet"]["w_lin_scale"] == 64    # int(64 * 0.5) * 2
+    assert scaled["unet"]["w_norm"] == 250        # int(500 * 0.5) * 1
+    assert scaled["vae"]["w_vae"] == 4000         # untouched component
+
+    scaled_no_mult = scale_sizes_for_lora(
+        sizes_by_comp,
+        wmult={},
+        lora_keys_by_comp={"unet": {"w_conv"}},
+    )
+    assert scaled_no_mult["unet"]["w_conv"] == 2000
+    assert scaled_no_mult["unet"]["w_lin"] == 2000
+
+
+class TestDiffusersMetadataKohyaAndLegacyParity:
+    """Parity against real diffusers UNet2DConditionModel: save_lora_adapter metadata (alpha != rank,
+    alpha_pattern, rank_pattern, use_rslora, prefixed metadata), Kohya format, and legacy diffusers format."""
+
+    @staticmethod
+    def _tiny_unet():
+        diffusers = pytest.importorskip("diffusers")
+        torch_mod = pytest.importorskip("torch")
+        torch_mod.manual_seed(7)
+        return diffusers.UNet2DConditionModel(
+            sample_size=8,
+            in_channels=4,
+            out_channels=4,
+            layers_per_block=1,
+            block_out_channels=(16, 32),
+            down_block_types=("DownBlock2D", "CrossAttnDownBlock2D"),
+            up_block_types=("CrossAttnUpBlock2D", "UpBlock2D"),
+            cross_attention_dim=16,
+            norm_num_groups=4,
+            attention_head_dim=8,
+        ).eval()
+
+    @pytest.mark.parametrize(
+        "r,lora_alpha,use_rslora,alpha_pattern,rank_pattern",
+        [
+            (4, 4, False, {}, {}),
+            (4, 8, False, {}, {}),
+            (8, 2, False, {}, {}),
+            (4, 8, True, {}, {}),
+            (4, 8, False, {"conv1": 16, "^conv_in": 2}, {"conv1": 2}),
+        ],
+    )
+    def test_diffusers_save_lora_adapter_metadata_exact_parity_vs_fuse_lora(
+        self, tmp_path, r, lora_alpha, use_rslora, alpha_pattern, rank_pattern
+    ):
+        """LoRA saved by diffusers save_lora_adapter (alpha in __metadata__['lora_adapter_metadata']) must match fuse_lora."""
+        peft_mod = pytest.importorskip("peft")
+        torch_mod = pytest.importorskip("torch")
+
+        unet = self._tiny_unet()
+        base_sd = {k: v.detach().clone().float().numpy() for k, v in unet.state_dict().items()}
+        cfg = peft_mod.LoraConfig(
+            r=r,
+            lora_alpha=lora_alpha,
+            use_rslora=use_rslora,
+            alpha_pattern=alpha_pattern,
+            rank_pattern=rank_pattern,
+            target_modules=["conv_in", "conv1", "conv2", "to_q", "to_k", "to_v", "to_out.0"],
+        )
+        unet.add_adapter(cfg, adapter_name="default")
+        torch_mod.manual_seed(123)
+        for name, param in unet.named_parameters():
+            if "lora_B" in name or "lora_A" in name:
+                with torch_mod.no_grad():
+                    param.copy_(torch_mod.randn_like(param) * 0.2)
+
+        lora_dir = tmp_path / f"lora_r{r}_a{lora_alpha}_rs{int(use_rslora)}"
+        unet.save_lora_adapter(str(lora_dir))
+        lora_file = lora_dir / "pytorch_lora_weights.safetensors"
+        assert lora_file.is_file()
+
+        lora_scale = 0.75
+        unet.fuse_lora(lora_scale=lora_scale)
+        unet.unload_lora()
+        ref_sd = {k: v.detach().clone().float().numpy() for k, v in unet.state_dict().items()}
+
+        cdir = tmp_path / f"c_r{r}_a{lora_alpha}_rs{int(use_rslora)}"
+        (cdir / "components" / "unet").mkdir(parents=True)
+        forward = {k: f"nbx.{k}" for k in base_sd if k.endswith(".weight")}
+        (cdir / "components" / "unet" / "neurotax_map.json").write_text(json.dumps(forward), encoding="utf-8")
+
+        deltas = resolve_lora_deltas(cdir, "unet", [(lora_file, lora_scale)])
+        assert len(deltas) > 0
+        assert any(d.delta_f32.ndim == 4 for d in deltas)
+        assert any(d.delta_f32.ndim == 2 for d in deltas)
+
+        nbx_weights = {f"nbx.{k}": v.copy() for k, v in base_sd.items() if k.endswith(".weight")}
+        restores = apply_lora_to_weights_dict(
+            nbx_weights, deltas, to_f32_np=lambda a: a.astype(np.float32), from_f32_np=lambda a, _o: a
+        )
+        max_err = 0.0
+        max_effect = 0.0
+        for k, nbx_k in forward.items():
+            err = float(np.max(np.abs(nbx_weights[nbx_k] - ref_sd[k])))
+            eff = float(np.max(np.abs(ref_sd[k] - base_sd[k])))
+            max_err = max(max_err, err)
+            max_effect = max(max_effect, eff)
+        assert max_effect > 0.05, "LoRA must have non-trivial effect"
+        assert max_err < 1e-5, f"Mismatch vs diffusers fuse_lora: max_err={max_err} (effect={max_effect})"
+        nbx_weights.update(restores)
+        for k, nbx_k in forward.items():
+            np.testing.assert_array_equal(nbx_weights[nbx_k], base_sd[k])
+
+    def test_prefixed_lora_adapter_metadata_unet_and_transformer(self, tmp_path):
+        """Prefixed metadata as written by diffusers save_lora_weights (unet.lora_alpha, unet.alpha_pattern, unet.use_rslora)."""
+        rng = np.random.default_rng(5)
+        A = rng.standard_normal((4, 8, 3, 3)).astype(np.float32) * 0.2
+        B = rng.standard_normal((16, 4, 1, 1)).astype(np.float32) * 0.2
+        lora_path = tmp_path / "prefixed_meta.safetensors"
+        meta_json = json.dumps({
+            "unet.r": 4,
+            "unet.lora_alpha": 12,
+            "unet.use_rslora": True,
+            "unet.alpha_pattern": {"conv1": 16},
+            "unet.rank_pattern": {},
+        })
+        tensors = {
+            "unet.down_blocks.0.resnets.0.conv1.lora_A.weight": A,
+            "unet.down_blocks.0.resnets.0.conv1.lora_B.weight": B,
+            "unet.down_blocks.0.resnets.0.conv2.lora_A.weight": A,
+            "unet.down_blocks.0.resnets.0.conv2.lora_B.weight": B,
+        }
+        hdr = {"__metadata__": {"lora_adapter_metadata": meta_json}}
+        body = bytearray()
+        for k, arr in tensors.items():
+            raw = np.ascontiguousarray(arr, dtype=np.float32).tobytes()
+            hdr[k] = {"dtype": "F32", "shape": list(arr.shape), "data_offsets": [len(body), len(body) + len(raw)]}
+            body.extend(raw)
+        hb = json.dumps(hdr).encode("utf-8")
+        lora_path.write_bytes(struct.pack("<Q", len(hb)) + hb + bytes(body))
+
+        cdir = tmp_path / "c_pref"
+        (cdir / "components" / "unet").mkdir(parents=True)
+        forward = {
+            "down_blocks.0.resnets.0.conv1.weight": "nbx.conv1",
+            "down_blocks.0.resnets.0.conv2.weight": "nbx.conv2",
+        }
+        (cdir / "components" / "unet" / "neurotax_map.json").write_text(json.dumps(forward), encoding="utf-8")
+
+        deltas = {d.target_key: d.delta_f32 for d in resolve_lora_deltas(cdir, "unet", [(lora_path, 0.5)])}
+        expected_conv1 = compute_lora_delta_np(A, B, alpha=16.0, lora_scale=0.5, use_rslora=True)
+        expected_conv2 = compute_lora_delta_np(A, B, alpha=12.0, lora_scale=0.5, use_rslora=True)
+        np.testing.assert_allclose(deltas["nbx.conv1"], expected_conv1, atol=1e-6)
+        np.testing.assert_allclose(deltas["nbx.conv2"], expected_conv2, atol=1e-6)
+
+    def test_kohya_format_conv_and_linear_parity_and_prism_header(self, tmp_path):
+        """Kohya format (lora_unet_down_blocks_0_resnets_0_conv1.lora_down.weight + .alpha, to_q, to_out_0)
+        must match diffusers conversion + fuse_lora and resolve cleanly in Prism header-only pricing."""
+        diffusers_conv = pytest.importorskip("diffusers.loaders.lora_conversion_utils")
+        torch_mod = pytest.importorskip("torch")
+
+        unet = self._tiny_unet()
+        base_sd = {k: v.detach().clone().float().numpy() for k, v in unet.state_dict().items()}
+        rng = np.random.default_rng(42)
+
+        conv_key = "down_blocks.0.resnets.0.conv1"
+        to_q_key = "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q"
+        to_out_key = "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0"
+        c_out, c_in, kh, kw = base_sd[f"{conv_key}.weight"].shape
+        q_out, q_in = base_sd[f"{to_q_key}.weight"].shape
+        o_out, o_in = base_sd[f"{to_out_key}.weight"].shape
+
+        r = 4
+        kohya_np = {
+            "lora_unet_down_blocks_0_resnets_0_conv1.lora_down.weight": rng.standard_normal((r, c_in, kh, kw)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_0_resnets_0_conv1.lora_up.weight": rng.standard_normal((c_out, r, 1, 1)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_0_resnets_0_conv1.alpha": np.array(8.0, dtype=np.float32),
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_q.lora_down.weight": rng.standard_normal((r, q_in)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_q.lora_up.weight": rng.standard_normal((q_out, r)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_q.alpha": np.array(6.0, dtype=np.float32),
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_out_0.lora_down.weight": rng.standard_normal((r, o_in)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_out_0.lora_up.weight": rng.standard_normal((o_out, r)).astype(np.float32) * 0.2,
+            "lora_unet_down_blocks_1_attentions_0_transformer_blocks_0_attn1_to_out_0.alpha": np.array(2.0, dtype=np.float32),
+        }
+        lora_path = tmp_path / "kohya.safetensors"
+        _write_safetensors(lora_path, kohya_np)
+
+        from diffusers.utils.state_dict_utils import convert_unet_state_dict_to_peft
+        diffusers_sd, network_alphas = diffusers_conv._convert_non_diffusers_lora_to_diffusers(
+            {k: torch_mod.from_numpy(v.copy()) for k, v in kohya_np.items()}
+        )
+        network_alphas = convert_unet_state_dict_to_peft(
+            {k.replace(".down.weight.alpha", ".down.alpha"): v for k, v in network_alphas.items()}
+        )
+        network_alphas = {k.replace(".lora_A.alpha", ".alpha"): v for k, v in network_alphas.items()}
+        unet.load_lora_adapter(diffusers_sd, network_alphas=network_alphas, prefix="unet")
+        unet.fuse_lora(lora_scale=0.5)
+        unet.unload_lora()
+        ref_sd = {k: v.detach().clone().float().numpy() for k, v in unet.state_dict().items()}
+
+        cdir = tmp_path / "c_kohya"
+        (cdir / "components" / "unet").mkdir(parents=True)
+        forward = {k: f"nbx.{k}" for k in base_sd if k.endswith(".weight")}
+        (cdir / "components" / "unet" / "neurotax_map.json").write_text(json.dumps(forward), encoding="utf-8")
+
+        target_keys = resolve_lora_target_keys(cdir, "unet", [lora_path])
+        assert target_keys == {f"nbx.{conv_key}.weight", f"nbx.{to_q_key}.weight", f"nbx.{to_out_key}.weight"}
+
+        deltas = resolve_lora_deltas(cdir, "unet", [(lora_path, 0.5)])
+        nbx_weights = {f"nbx.{k}": v.copy() for k, v in base_sd.items() if k.endswith(".weight")}
+        apply_lora_to_weights_dict(
+            nbx_weights, deltas, to_f32_np=lambda a: a.astype(np.float32), from_f32_np=lambda a, _o: a
+        )
+        for k in (f"{conv_key}.weight", f"{to_q_key}.weight", f"{to_out_key}.weight"):
+            np.testing.assert_allclose(nbx_weights[f"nbx.{k}"], ref_sd[k], atol=1e-5)
+
+        cdir_amb = tmp_path / "c_amb"
+        (cdir_amb / "components" / "unet").mkdir(parents=True)
+        (cdir_amb / "components" / "unet" / "neurotax_map.json").write_text(
+            json.dumps({"a.b_c.weight": "nbx.1", "a_b.c.weight": "nbx.2"}), encoding="utf-8"
+        )
+        amb_lora = tmp_path / "amb.safetensors"
+        _write_safetensors(amb_lora, {
+            "lora_unet_a_b_c.lora_down.weight": np.ones((2, 4), dtype=np.float32),
+            "lora_unet_a_b_c.lora_up.weight": np.ones((4, 2), dtype=np.float32),
+        })
+        with pytest.raises(ValueError, match="ambiguous Kohya LoRA key"):
+            resolve_lora_target_keys(cdir_amb, "unet", [amb_lora])
+
+    def test_legacy_diffusers_processor_lora_format_parity_and_prism(self, tmp_path):
+        """Legacy diffusers format (attn1.processor.to_q_lora.down.weight, to_out_lora.down.weight) matches diffusers."""
+        torch_mod = pytest.importorskip("torch")
+        sd_utils = pytest.importorskip("diffusers.utils.state_dict_utils")
+
+        rng = np.random.default_rng(19)
+        Aq = rng.standard_normal((4, 16)).astype(np.float32) * 0.2
+        Bq = rng.standard_normal((16, 4)).astype(np.float32) * 0.2
+        Ao = rng.standard_normal((4, 16)).astype(np.float32) * 0.2
+        Bo = rng.standard_normal((16, 4)).astype(np.float32) * 0.2
+
+        legacy_np = {
+            "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.processor.to_q_lora.down.weight": Aq,
+            "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.processor.to_q_lora.up.weight": Bq,
+            "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.processor.to_out_lora.down.weight": Ao,
+            "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.processor.to_out_lora.up.weight": Bo,
+        }
+        peft_sd = sd_utils.convert_unet_state_dict_to_peft({k: torch_mod.from_numpy(v) for k, v in legacy_np.items()})
+        assert "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q.lora_A.weight" in peft_sd
+        assert "unet.down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0.lora_A.weight" in peft_sd
+
+        lora_path = tmp_path / "legacy_diffusers.safetensors"
+        _write_safetensors(lora_path, legacy_np)
+
+        cdir = tmp_path / "c_legacy"
+        (cdir / "components" / "unet").mkdir(parents=True)
+        forward = {
+            "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_q.weight": "nbx.attn1.to_q",
+            "down_blocks.1.attentions.0.transformer_blocks.0.attn1.to_out.0.weight": "nbx.attn1.to_out.0",
+        }
+        (cdir / "components" / "unet" / "neurotax_map.json").write_text(json.dumps(forward), encoding="utf-8")
+
+        assert resolve_lora_target_keys(cdir, "unet", [lora_path]) == {"nbx.attn1.to_q", "nbx.attn1.to_out.0"}
+        deltas = {d.target_key: d.delta_f32 for d in resolve_lora_deltas(cdir, "unet", [(lora_path, 0.5)])}
+        np.testing.assert_allclose(deltas["nbx.attn1.to_q"], compute_lora_delta_np(Aq, Bq, 4.0, 0.5), atol=1e-6)
+        np.testing.assert_allclose(deltas["nbx.attn1.to_out.0"], compute_lora_delta_np(Ao, Bo, 4.0, 0.5), atol=1e-6)
