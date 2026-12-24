@@ -4822,6 +4822,56 @@ The files: `nbx/campaigns/2026_09_28_w_ladder/` (the sweeps, the repeat, the RUN
 
 **For the Mac:** the ladder is profile data; an Apple profile measures its own before adopting it.
 
+## 2026-12-24 - the height and width classes of 2-D convolutions stay exact: 16 and 32 classes an octave, measured
+
+The question after the one-row ladder above: whether the certified keys of `conv2d` and `depthwise_conv2d` can class the
+height and the width of a 2-D input instead of naming them exactly. Measured on one V100 16 GB, synthetic tensors,
+directory off, private replay cache, every candidate setting of the tuner timed at every size of a list; one axis varies
+in a list, and a list is swept twice, the second time in reverse order. A ladder of n classes an octave is exact up to n;
+the largest size of a class chooses its setting. Loss = the time of a size under its class's setting over the size's own
+best time, on the mean of the two passes. The floor is the same loss with exact keys, the setting chosen in one pass and
+timed in the other.
+
+| list | sizes | kernel, channels, filter, dtype | 16 an octave, max | 32 an octave, max | floor, max |
+|---|---|---|---|---|---|
+| width 16-128 | 64 | conv2d 512 to 512, 3x3, fp32 | **91.83 %** (47 under 48) | 0.00 % | 0.00 % |
+| height 16-128 | 64 | conv2d 512 to 512, 3x3, fp32 | 0.00 % | 0.00 % | 1.23 % |
+| height 32-256 | 74 | conv2d 64 to 256, 3x3, fp32 | 0.00 % | 0.00 % | 1.32 % |
+| width 32-256 | 74 | conv2d 64 to 256, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| height 64-512 | 79 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| width 64-512 | 79 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| audio length 128-2048, 64 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.75 % | 0.23 % | 0.62 % |
+| audio length 128-2048, 80 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.43 % | 0.30 % | 0.70 % |
+| audio length 128-2048, 128 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.58 % | 0.25 % | 0.60 % |
+| width 64-160 | 24 | conv2d 128 to 128, 3x3, fp16, matrix unit off | 1.48 % | 0.50 % | 1.37 % |
+| width 64-160 | 24 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| width 8-128 | 72 | depthwise 8192, 3x3, fp32 | **22.28 %** (94 under 96) | 0.00 % | 2.43 % |
+| height 8-128 | 72 | depthwise 8192, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| height 8-128 | 72 | depthwise 1536, 5x5, fp16 | **22.56 %** (33 under 34) | **20.44 %** (65 under 66) | 0.00 % |
+| width 8-128 | 72 | depthwise 1536, 5x5, fp16 | 0.00 % | 0.00 % | 0.00 % |
+| audio length 64-1024, 32 wide | 105 | depthwise 256, 3x3 stride 2, fp16 | **26.59 %** (257 under 272) | 0.06 % | 0.71 % |
+| audio length 64-1024, 64 wide | 105 | depthwise 256, 3x3 stride 2, fp16 | **8.47 %** (129 under 136) | 3.14 % | 3.19 % |
+| audio length 64-1024, 40 wide | 105 | depthwise 256, 3x3 stride 2, fp32 | 0.19 % | 2.18 % | 1.47 % |
+
+**Sixteen classes an octave do not hold**: the bold losses are over 3 % in both passes, on the width of `conv2d` as on both
+axes of the depthwise kernel. **Thirty-two hold on every `conv2d` list above, not on the depthwise height**: 1536 channels
+lose 20.44 % at 65, and five sizes of that list are over 3 % in both passes. Eighteen lists of 33 have their two passes.
+The other fifteen decide nothing here: `conv2d` from 180 and from 256 channels, to 3 channels, in 96 groups and on a batch
+of 22; depthwise 1536 in fp32, 8192 in fp16, and the 20-wide audio list, swept once on 57 of its 105 sizes (no loss).
+
+What 32 classes would save, over the convolution keys of the shipped census at that date:
+
+| ladder | 16 GB: keys before, after, new to prove | 32 GB: keys before, after, new to prove |
+|---|---|---|
+| `conv2d` height and width at 32 | 952, 948, 162 | 1149, 1135, 267 |
+| the same and the depthwise width at 32 | 952, 948, 163 | 1149, 1135, 268 |
+| `conv2d` height at 16, width at 32 | 952, 946, 225 | 1149, 1133, 342 |
+
+**Decided: height and width stay exact in both keys.** The one ladder that loses nothing removes 4 keys of 952 and 14 of
+1149 and asks for 162 and 267 new proofs. The catalogue's sizes are already far apart: a class rarely holds two of them.
+What it does not say: the saving over resolutions the census does not hold, where a class of 32 an octave gathers at most
+two sizes from 65 to 128 and four from 129 to 256.
+
 ## 2026-09-28 - owed to the rack by the Mac, delivered: granite-speech's segment cost on unified memory is a host copy the loader keeps (Mac, 19:58 CEST)
 
 The rack asked (peer 19:34 CEST) for the MPS allocator's and the process's memory at each segment
