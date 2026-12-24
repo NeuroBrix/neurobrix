@@ -160,8 +160,8 @@ def record_runtime_observed(observed: Dict[str, Any], comp_name: str, *,
     d_key = "split_demand_mb" if in_cfg_split else "demand_mb"
     best_tried = max(float(tried_mb or 0.0), pe.get(t_key, 0.0))
     exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
-    has_split = in_cfg_split or any(k.startswith("split_") for k in pe)
-    if (is_streamed or has_split or exceeds_card) and (obs_act_mb > 0.0 or best_tried > 0.0):
+    has_structured = is_streamed or in_cfg_split or exceeds_card or any(k != "demand_mb" for k in pe)
+    if has_structured and (obs_act_mb > 0.0 or best_tried > 0.0 or any(k != "demand_mb" for k in pe)):
         entry = dict(pe)
         act_floor = max(obs_act_mb, pe.get(a_key, 0.0), best_tried if exceeds_card else 0.0)
         if act_floor > 0.0:

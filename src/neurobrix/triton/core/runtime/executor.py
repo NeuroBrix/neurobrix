@@ -1217,11 +1217,7 @@ class RuntimeExecutor:
                 self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
                 is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                import inspect as _ins
-                if "split" in _ins.signature(self.replan.record_observed).parameters:
-                    self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
-                elif not in_cfg_split:
-                    self.replan.record_observed(comp_name, obs_act_mb)
+                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
         _triton_replay.retire_component_size_cache(comp_name)
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)

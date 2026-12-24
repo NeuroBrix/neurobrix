@@ -814,7 +814,14 @@ def test_next_run_from_persisted_v2_record_keeps_origins_separate_and_ignores_v1
     if case in ("batch_only", "both"):
         od.record_persisted("m", eng, arch, "transformer", 18000.0, split=False)
     if case in ("split_only", "both"):
-        od.record_persisted("m", eng, arch, "transformer", 9000.0, split=True)
+        od.record_persisted("m", eng, arch, "transformer", 12440.0, split=True)
+    loaded = od.load_persisted("m", eng, arch)
+    if case == "batch_only":
+        assert loaded == {"transformer": 18000.0}
+    elif case == "split_only":
+        assert loaded == {"transformer": {"split_activation_mb": 12440.0}}
+    else:
+        assert loaded == {"transformer": {"activation_mb": 18000.0, "split_activation_mb": 12440.0}}
 
     def _mem(c, n, ic_, *a, **kw):
         sp = bool(getattr(getattr(ic_, "flow", None), "cfg_split_components", None))
@@ -834,8 +841,30 @@ def test_next_run_from_persisted_v2_record_keeps_origins_separate_and_ignores_v1
     ic = dataclasses.replace(ic, batch_size=2, guidance_passes=2, flow=_Flow())
 
     plan = solver.solve_smart(cont, prof, ic, mode=mode)
-    assert plan.strategy != "cpu_execution"
     assert all(a.device == "cuda:0" for a in plan.components.values())
-    if case in ("batch_only", "both"):
-        # Batched 18 000 MB > 15 845 MB forces cfg_split, where split 9 000 MB (or estimate) fits on GPU!
+    if case == "both":
+        assert plan.strategy == "lazy_sequential"
         assert "transformer" in plan.cfg_split_components
+    elif case == "batch_only":
+        assert plan.strategy != "cpu_execution"
+        assert "transformer" in plan.cfg_split_components
+    else:
+        assert plan.strategy == "lazy_sequential"
+        assert "transformer" not in plan.cfg_split_components
+
+
+def test_record_runtime_observed_preserves_prior_activation_and_tried_on_non_streamed_oom():
+    """A non-streamed batched OOM after a prior structured batched entry carrying
+    `activation_mb` and `tried_mb` must keep those fields instead of downgrading
+    the entry to a plain float."""
+    from neurobrix.core.memory.observed_demand import record_runtime_observed
+
+    obs = {"transformer": {"activation_mb": 12000.0, "tried_mb": 4000.0}}
+    record_runtime_observed(
+        obs, "transformer", obs_act_mb=10000.0, demand_mb=15000.0,
+        is_streamed=False, in_cfg_split=False, tried_mb=2000.0, cap_mb=16151.0,
+    )
+    assert isinstance(obs["transformer"], dict)
+    assert obs["transformer"]["activation_mb"] == pytest.approx(12000.0)
+    assert obs["transformer"]["tried_mb"] == pytest.approx(4000.0)
+    assert obs["transformer"]["demand_mb"] == pytest.approx(15000.0)

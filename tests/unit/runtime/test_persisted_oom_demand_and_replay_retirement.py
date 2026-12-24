@@ -106,7 +106,7 @@ def test_replan_after_oom_persists_zero3_activation_floor_and_retires_replay_cac
         is_device_oom=lambda e: True,
         record_growth=lambda: 372.0,
         solve=lambda **k: None,
-        record_observed=lambda comp, act_mb: recorded.append((comp, act_mb)) or act_mb,
+        record_observed=lambda comp, act_mb, split=False: recorded.append((comp, act_mb)) or act_mb,
     )
 
     with pytest.raises(RuntimeError, match="the next run plans with the record"):
