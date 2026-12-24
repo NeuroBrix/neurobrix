@@ -1,0 +1,163 @@
+{
+  "container_gets": {
+    "src/neurobrix/cli/commands/run.py::_apply_cold_yarn::'max_tokens'": {
+      "brick": "#17 Les portes",
+      "count": 1,
+      "reason": "pkg.defaults.get('max_tokens') on container dict outside read_fact"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._init_masked_start::'mask'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "ms_cfg.get('mask') on component_config dict outside read_fact (tracked on #3937)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._init_masked_start::'masked_start'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "cfg.get('masked_start') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._init_masked_start::'reference'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "ms_cfg.get('reference') on component_config dict outside read_fact (tracked on #3937)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._prepare_step_guidance::'cfg_active_above'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "cfg.get('cfg_active_above') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._prepare_step_guidance::'guidance_embedding_switch'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "cfg.get('guidance_embedding_switch') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._prepare_step_guidance::'self_attention_skip'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "cfg.get('self_attention_skip') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._run_consistency_if_selected::'consistency_decode'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "cfg.get('consistency_decode') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/flow/placed_prompt.py::sole_input::'tensors'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "read_member(.../graph.json).get('tensors') on container dict outside read_fact"
+    },
+    "src/neurobrix/core/flow/step_cache.py::StepCache.setup::'step_cache'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "ctx.pkg.defaults.get('step_cache') on container dict outside read_fact"
+    },
+    "src/neurobrix/core/runtime/output_dispatch.py::say_frames_delivered::'num_frames'": {
+      "brick": "#14 Entrees/sorties",
+      "count": 1,
+      "reason": "pkg.defaults.get('num_frames') on container dict outside read_fact"
+    },
+    "src/neurobrix/core/runtime/precision_contract.py::registry_model_name::'model_name'": {
+      "brick": "#11 Precision",
+      "count": 1,
+      "reason": "read_manifest(cache_path).get('model_name') on container dict outside read_fact"
+    },
+    "src/neurobrix/core/runtime/request_options.py::_has_masked_start::'masked_start'": {
+      "brick": "#12 Contrat & resolution",
+      "count": 1,
+      "reason": "cfg.get('masked_start') on component_config dict outside read_fact (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/pytorch/core/flow/audio_utils.py::preprocess_text_input::'tts_prompt_template'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "ctx.pkg.defaults.get('tts_prompt_template') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/autoregressive.py::AutoregressiveHandler._create_strategy::'codebook_size'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('codebook_size') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/autoregressive.py::AutoregressiveHandler._create_strategy::'lm_vocab_size'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_vocab_size') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/speech.py::SpeechLeg._build_talker_context::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "self.ctx.pkg.defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "self.ctx.pkg.defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/serving/engine.py::InferenceEngine.batchable::'temperature'": {
+      "brick": "#17 Les portes",
+      "count": 1,
+      "reason": "self._pkg.defaults.get('temperature') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/core/flow/audio_utils.py::preprocess_text_input::'tts_prompt_template'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "ctx.pkg.defaults.get('tts_prompt_template') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_strategy::'codebook_size'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('codebook_size') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_strategy::'lm_vocab_size'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_vocab_size') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/speech.py::SpeechLeg.run::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "self.ctx.pkg.defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "defaults.get('lm_config') on container dict outside read_fact"
+    },
+    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute::'lm_config'": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "self.ctx.pkg.defaults.get('lm_config') on container dict outside read_fact"
+    }
+  },
+  "internal_imports": {
+    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice::neurobrix.triton.flow.image_gen._require": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "_require not in neurobrix.triton.flow.image_gen (tracked on #3937 point 7)"
+    }
+  },
+  "swallowed_contract_refusal": {
+    "src/neurobrix/core/flow/iterative_steps.py::IterativeSteps._init_masked_start::(ContractRefusal, FileNotFoundError, KeyError)": {
+      "brick": "#13 Les flux",
+      "count": 1,
+      "reason": "except (ContractRefusal, FileNotFoundError, KeyError) swallows ContractRefusal around masked_start (tracked on #3937 point 8)"
+    },
+    "src/neurobrix/core/runtime/request_options.py::_has_masked_start::(ContractRefusal, FileNotFoundError, KeyError)": {
+      "brick": "#12 Contrat & resolution",
+      "count": 1,
+      "reason": "except (ContractRefusal, FileNotFoundError, KeyError) swallows ContractRefusal around masked_start (tracked on #3937 point 8)"
+    }
+  }
+}
