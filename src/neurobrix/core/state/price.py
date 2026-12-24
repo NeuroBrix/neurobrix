@@ -65,11 +65,17 @@ def prompt_margin_of(container: Any, defaults: Mapping[str, Any]) -> int:
     return max(margin, before_a_window(defaults))
 
 
-def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool, prompt_rows: int = 0) -> int:
+UNNAMED_ANSWER_TOKENS = 4096
+"""The answer a streamed decoder keeps cache room for before it holds pieces between runs, when neither the request nor the
+container names a length: the length the command's own help offers for `--max-context`. A preference, never a refusal
+(`prism/per_card_kv.cut_beside_the_cache`): a request that names its length is reserved exactly that."""
+
+
+def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool, prompt_rows: int = 0, answer: int = 1) -> int:
     """The fewest cached positions a plan is accepted with: one turn (max_tokens + margin), two when serving;
-    64 when the container declares no max_tokens, and never fewer than the `prompt_rows` a run reads and one token more."""
+    64 when the container declares no max_tokens, and never fewer than the `prompt_rows` a run reads and `answer` tokens more."""
     if not max_tokens:
-        return max(64, int(prompt_rows) + 1)
+        return max(64, int(prompt_rows) + int(answer))
     return int(max_tokens) * (2 if serve else 1) + int(prompt_margin)
 
 

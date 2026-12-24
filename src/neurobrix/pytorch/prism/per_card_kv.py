@@ -4,6 +4,21 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 
+def cut_beside_the_cache(cut, room_bytes: int, wanted_bytes: int):
+    """The cut (`cut(room) -> Partition`, `LayerPartitioner.hybrid`) of a decoder that holds pieces between runs, with
+    `wanted_bytes` of `room_bytes` left to its KV cache; half, then a quarter of them where no cut fits beside them all;
+    none at last, a cut that must then hold a piece. None: the plain cut stays. Pieces held to the last byte left an
+    answer of unnamed length 50 positions on a 16 GB card, where the plain cut left thousands."""
+    wanted = max(0, int(wanted_bytes))
+    for left in (wanted, wanted // 2, wanted // 4):
+        if 0 < left < room_bytes:
+            part = cut(room_bytes - left)
+            if part.fits and len(part.segments) > 1 and not (part.chunks or part.swapped):
+                return part
+    part = cut(room_bytes)
+    return part if part.fits and part.resident else None
+
+
 def fgp_per_card_weights_bytes(
     parse_blocks_fn, container, comp_name: str, mem, shard_map: Dict[str, str],
 ) -> Tuple[Dict[str, int], Dict[str, int]]:

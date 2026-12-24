@@ -37,10 +37,10 @@ from neurobrix.pytorch.prism.host_ram_ledger import (
     settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
     apply_zero3_residency, zero3_device_room, streaming_window_mb,
 )
+from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.pytorch.prism.per_card_kv import (
-    compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, make_pages_policy_decision,
-    per_card_kv_accounting,
+    compute_kv_floor_bytes, cut_beside_the_cache, extract_max_context, fgp_per_card_weights_bytes,
+    finalize_rung_kv_room, make_pages_policy_decision, per_card_kv_accounting,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -4282,7 +4282,7 @@ class PrismSolver:
         tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, self._max_context(), self._request_prompt_rows())
         return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
-    def _kv_min_tokens(self, container) -> int:
+    def _kv_min_tokens(self, container, answer: int = 1) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
         serving, the prompt a run reads without max_tokens (64 at least), bounded by --max-context when set. One authority: `_try_layer_streaming`
         reserves at least this beside its segments, or the plan it cuts is refused."""
@@ -4290,7 +4290,7 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         prompt_margin = prompt_margin_of(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
-        tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving, self._request_prompt_rows())
+        tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving, self._request_prompt_rows(), answer)
         declared = self._kv_declared(container)
         window = int((declared[1] or {}).get("window") or 0) if declared is not None else 0
         eff = effective_kv_window(window, self._max_context())
@@ -4313,10 +4313,10 @@ class PrismSolver:
         serving = getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False)
         return 0 if serving else int(getattr(getattr(self, "_input_config", None), "seq_len", None) or 0)
 
-    def _kv_min_bytes(self, container) -> int:
+    def _kv_min_bytes(self, container, answer: int = 1) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
         declared = self._kv_declared(container)
-        return 0 if declared is None else self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_dtype(declared))
+        return 0 if declared is None else self._kv_min_tokens(container, answer) * self._kv_token_bytes(container, self._kv_dtype(declared))
 
     def _state_policy_for(self, container, room_bytes: int, discrete: bool = False,
                           host_bytes: int = 0):
@@ -8042,8 +8042,8 @@ class PrismSolver:
                 if comp_name in _reentered:
                     # Re-entered every token or step: the pieces the rung holds beside the window stay loaded and
                     # only the rest is reloaded per run (S5, 2026-10-27) - a cut that holds none is the plain one.
-                    _held = _cutter.hybrid(segment_budget)
-                    if _held.fits and _held.resident:
+                    _held = cut_beside_the_cache(_cutter.hybrid, segment_budget, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) - kv_in_window)
+                    if _held is not None:
                         part = _held
                 partitions[comp_name] = part
                 fingerprints[comp_name] = graph_fingerprint(graph)
