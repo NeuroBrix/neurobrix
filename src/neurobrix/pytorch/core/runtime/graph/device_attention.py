@@ -34,7 +34,24 @@ def _memory(hardware):
     return _MEMORY[key]
 
 
+def _collapse_broadcast_mask(attn_mask):
+    """Collapse zero-stride broadcast axes of `attn_mask` to extent 1 (a zero-copy view).
+    `F.scaled_dot_product_attention` broadcasts extent-1 axes natively; passing an expanded
+    [B, H, Sq, Sk] view lets PyTorch's `pad_bias` allocate [B, H, Sq, aligned(Sk)] (358.57 GiB
+    on mochi-1-preview in fp32) whenever Sk is unaligned."""
+    if attn_mask is None or not isinstance(attn_mask, torch.Tensor) or attn_mask.dim() == 0:
+        return attn_mask
+    strides = attn_mask.stride()
+    shape = attn_mask.shape
+    if not any(st == 0 and sz > 1 for sz, st in zip(shape, strides)):
+        return attn_mask
+    idx = tuple(slice(0, 1) if st == 0 and sz > 1 else slice(None)
+                for sz, st in zip(shape, strides))
+    return attn_mask[idx]
+
+
 def _plain(q, k, v, attn_mask, dropout_p, is_causal, scale):
+    attn_mask = _collapse_broadcast_mask(attn_mask)
     return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=dropout_p,
                                           is_causal=is_causal, scale=scale)
 
