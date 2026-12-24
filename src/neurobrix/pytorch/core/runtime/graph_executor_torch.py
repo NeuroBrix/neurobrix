@@ -217,9 +217,9 @@ def compile_execution_sequence(self) -> None:
         hardware=self._dtype_engine.hardware,
         vendor_profile=self.vendor_profile,
         attention_budget=self._attention_scores_budget_bytes,
-        captured_phases=self._captured_phases,
     )
     self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")
+    self._compiled_seq.captured_phases = self.captured_phases      # the runs the plan keeps captured (`SequenceGraph`)
 
     # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
     for op_type, interceptor in self._op_interceptors.items():

@@ -604,7 +604,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # Unset, a streamed transformer's pieces reached their attention with no budget and were refused on Apple
         # silicon (Allegro 720x1280, 2026-10-15 16:02).
         seg_exec._attention_scores_budget_bytes = getattr(base, "_attention_scores_budget_bytes", None)
-        seg_exec._captured_phases = getattr(base, "_captured_phases", None)
+        seg_exec.captured_phases = getattr(base, "captured_phases", None)
         # A piece loads what its own ops consume, and BORROWS any key it consumes that its
         # lender holds: the base's non-block weights, resident for the flow's by-name reads
         # (`_ensure_flow_reads`) - one copy; before, every piece reloaded every non-block weight

@@ -19,7 +19,7 @@ def untracked_mb(devices) -> Optional[Dict[int, float]]:
     out = {}
     for d in devices:
         _cards.card_memory(d)                       # the context exists before it is read
-        bus = _cards._pci_bus_id(d)
+        bus = _cards.pci_bus_id(d)
         held = nvidia_nvml.process_held_bytes(bus, os.getpid()) if bus else None
         if not held:                                # 0: the driver does not see this process (another pid namespace)
             return None

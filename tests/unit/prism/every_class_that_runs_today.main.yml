@@ -89,4 +89,5 @@ vendor nvidia/ampere: e83dff86311352f0ef08b3520dc95abe91728cb654acd8128a66bf24aa
 vendor nvidia/blackwell: d9068902d47a7266c0707e1296c81bb0a10a608b2c443056c07edb7f7403d18e
 vendor nvidia/hopper: cb68c98963677fddc445b78596c9c5f4882adfb6cf9769efa73cad776ae6dda9
 vendor nvidia/turing: bd832b005cc0396b9b1b34686f5fb02c08d8f8101855d46d41f2f6299fe20c43
-vendor nvidia/volta: 10b1165accabe3d3ae4c888f9971650efa2701dca1e9960fd93b90e5ff5f003d
+# 2026-12-24: volta gains `compiled_runtime_growth_mb`, the compiled engine's growth measured on a V100
+vendor nvidia/volta: 0486dd099f803deff5582ce5c637c2b7c3ce2312cf04ac0a0298bb2eef3ffed4

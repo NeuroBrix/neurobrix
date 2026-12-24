@@ -361,7 +361,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_sequence_graph', '_prefill_sequence_graph',  # the SequenceGraph of the decode steps and of the prefill
+        'captured_phases', '_sequence_graph', '_prefill_sequence_graph',  # the runs the plan keeps captured; the SequenceGraph of the decode steps and of the prefill
                               # runs (sequence_graph.py), each made at its phase's first run (`sequence_graph_of`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
@@ -380,7 +380,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         narrow_op_uids=None,
         hardware=None, vendor_profile=None,     # the device: (vendor, architecture), and its chip's vendor profile
         attention_budget=None,
-        captured_phases=None,
     ):
         """
         Initialize CompiledSequence.
@@ -403,7 +402,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         self.dag = dag
         self._expert_store = None
         self._expert_cards = None
-        self.captured_phases = captured_phases      # the runs the plan keeps captured (`SequenceGraph`); None: unstated
         # Architectural integer constants (profile.json config) - protected
         # from every value-matched rewrite of a shape list (see the guards).
         self._config_constants: set = set(config_constants or ())

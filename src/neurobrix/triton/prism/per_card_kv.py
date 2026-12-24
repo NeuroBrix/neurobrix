@@ -199,15 +199,26 @@ def make_pages_policy_decision(memory_bytes: int):
     return PolicyDecision("pages", f"pages: the whole cache fits ({memory_bytes / 2**20:,.0f} MB)")
 
 
-def plan_bounded_cards(strat_name: str, strat_allocs, strat_devices, profile, unified_store_mb_fn):
-    """Return the set of device strings bounded by a non-multi-card plan (derived from the plan itself)."""
+def plan_bounded_cards(strat_name: str, strat_allocs, cards, kv_cards, profile, unified_store_mb_fn):
+    """The cards, among the ones the decode cache lives on (`cards`; the target first under layer streaming), whose
+    cache is sized from the USABLE part of the rung (`_kv_capacity_bytes`), read from the plan itself:
+
+    * an expert store on a unified device: it was accepted against that part and its expert cache is granted from it
+      after the decode cache. Sized against the rung, a served cache took the difference out of the store's floor and
+      the grant refused the plan at every rung (DeepSeek-Coder-V2-Lite on Apple silicon's profile);
+    * a component zero3 maps to a discrete card: its residency is granted the same way. Qwen3-Coder-30B-A3B served on
+      two V100-32GB, 25 769 MB of cache against 32 195, left 763 MB of the 29 619 usable, under the store's floor:
+      every block streamed from the host at every token (6.7 s a token, 2026-11-10);
+    * a decoder whose weight files are dealt over several cards (`tp:`): accepted against the usable part of each, its
+      cache beside them on its own cards (`kv_cards`). From the whole rung, 29 016 MB of files + 3 084 MB of cache
+      were planned on a card of 32 195 MB, out of memory in the first prefill (2026-11-11)."""
     if strat_name in ("cpu_execution", "cpu_streaming"):
         return frozenset()
     if strat_name == "layer_streaming":
-        return frozenset(d.device_string for d in strat_devices[:1])
-    store_devs = {
-        (a[0] if isinstance(a, tuple) else a)
-        for n, a in strat_allocs.items()
-        if unified_store_mb_fn(strat_name, n, a[0] if isinstance(a, tuple) else a, profile) is not None
-    }
-    return frozenset(store_devs & {d.device_string for d in strat_devices})
+        return frozenset(d.device_string for d in cards[:1])
+    places = [(n, str(a[0] if isinstance(a, tuple) else a)) for n, a in strat_allocs.items()]
+    bounded = {p for n, p in places if unified_store_mb_fn(strat_name, n, p, profile) is not None}
+    bounded |= {p.split(":", 1)[1] for _, p in places if p.startswith("zero3:")}
+    if any(p.startswith("tp:") for _, p in places):
+        bounded |= set(kv_cards or ())
+    return frozenset(bounded & {d.device_string for d in cards})

@@ -1871,7 +1871,9 @@ class RuntimeExecutor:
         return getattr(self, "_yarn_plan", None)
 
     def set_yarn_plan(self, plan) -> bool:
-        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded."""
+        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded. The one it
+        replaces leaves the card first, its weights and its KV caches (positions of the other table): a warm daemon's
+        executor declines a plain unload, and the rebuilt one then loaded a second copy of the weights beside it."""
         prev = getattr(self, "_yarn_plan", None)
         prev_f = None if prev is None else prev.factor
         new_f = None if plan is None else plan.factor
@@ -1880,8 +1882,19 @@ class RuntimeExecutor:
         self._yarn_plan = plan
         comp = (plan or prev).component
         if comp in getattr(self, "executors", {}):
-            self._unload_component_weights(comp)
+            from neurobrix.triton import replay as _triton_replay
+            was_warm = self._release_for_a_new_plan()
+            for cache in (getattr(self.executors[comp], KV_MEMO, None) or {}).values():
+                session = cache.holder          # it names its cache until its next turn: an unallocated twin instead
+                if session is not None:
+                    session.bind(None, None, cache.clone_empty())
+                    session.forget()
+                cache.holder = None
+            self.release_kept_kv_caches()
+            _triton_replay.retire_component_size_cache(comp)
+            self.hold_components(was_warm)
             self.executors[comp] = self._build_executor(comp)
+            _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
             logger.info(f"[LongContext] Rebuilt '{comp}' for YaRN rope_factor={new_f} (was {prev_f})")
         return True
 

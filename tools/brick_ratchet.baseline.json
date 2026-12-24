@@ -383,8 +383,8 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    504,
-    4
+    411,
+    3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
     174,
@@ -687,8 +687,8 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    525,
-    4
+    429,
+    3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
     174,
@@ -794,7 +794,7 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5130,
+   "src/neurobrix/pytorch/prism/solver.py": 5128,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5652,
    "src/neurobrix/triton/sequence.py": 1848
@@ -865,6 +865,7 @@
    "src/neurobrix/triton/core/runtime/resolution/list_batched_denoiser.py": "src/neurobrix/pytorch/core/runtime/resolution/list_batched_denoiser.py",
    "src/neurobrix/triton/core/runtime/resolution/output_extractor.py": "src/neurobrix/pytorch/core/runtime/resolution/output_extractor.py",
    "src/neurobrix/triton/core/runtime/resolution/variable_resolver.py": "src/neurobrix/pytorch/core/runtime/resolution/variable_resolver.py",
+   "src/neurobrix/triton/core/runtime/runtime_growth.py": "src/neurobrix/pytorch/core/runtime/runtime_growth.py",
    "src/neurobrix/triton/core/runtime/runtime_quant.py": "src/neurobrix/pytorch/core/runtime/runtime_quant.py",
    "src/neurobrix/triton/core/runtime/setup_resolver.py": "src/neurobrix/pytorch/core/runtime/setup_resolver.py",
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",

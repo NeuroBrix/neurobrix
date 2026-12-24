@@ -903,6 +903,9 @@ class PrismSolver:
         if strategy == "op_level_tiling":
             band = self._margin_mb(spec.memory_mb)
             return band, f"{band} MB, the allocator's reserve"
+        if strategy == "weight_sharding" and engine_of(getattr(self, "_mode", "compiled")) != "triton":
+            band = int(spec.memory_mb * (1 - self.whole_component_fraction))
+            return band, f"{band} MB a card, held for the runtime's growth, not measured on a plan dealt over several cards"
         band = int(spec.memory_mb - self._part_of_rung_mb(spec.memory_mb, spec))
         if not band:
             return None, ""
@@ -925,12 +928,6 @@ class PrismSolver:
             elif isinstance(p, dict):
                 devs.update(str(v) for v in p.values() if isinstance(v, str) and not v.startswith("cpu"))
         return devs
-
-    @staticmethod
-    def _dealt_cache_cards(strat_allocs: Dict, kv_cards) -> set:
-        """The cache's cards when a component's weight files are dealt over several cards (a `tp:` allocation), else none."""
-        dealt = any(str(a[0] if isinstance(a, tuple) else a).startswith("tp:") for a in strat_allocs.values())
-        return set(kv_cards or ()) if dealt else set()
 
     def _kv_stripped(self, component_memory: Dict, kv_bytes: int) -> Dict:
         """`component_memory` with the decoder's KV estimate taken out of ITS activation and total bytes (the estimate
@@ -981,6 +978,121 @@ class PrismSolver:
             return room
         self._margin_given_mb[strat_name] = -((self._kv_capacity_bytes(dev, set()) - held - asked) // 2**20)
         return asked
+
+    def _cache_capacity_bytes(self, strat_name: str, strat_devices, cards, bounded, profile, capacity_fn) -> int:
+        """The memory a ranked candidate's decode cache is sized from, before what the plan keeps there comes off it."""
+        if strat_name in ("cpu_execution", "cpu_streaming"):
+            # Host strategies: the cache lives in host RAM beside the weights and activations, never judged against the
+            # GPUs' capacity. Through `_host_budget_mb`: the free reading rounded DOWN onto the commercial ladder,
+            # honouring NBX_PRISM_BUDGET_MB, never a fraction of installed RAM. No CPU stats: accepted unconditionally
+            # (the run fails clean if RAM is truly insufficient).
+            return int(self._host_budget_mb(profile) * 1024 * 1024) if profile.cpu and profile.cpu.ram_mb > 0 else 2**62
+        if strat_name == "layer_streaming":
+            # The figure its segments were cut against: the usable part of the TARGET's rung (`_usable_mb`), not the
+            # sum of every device's raw capacity. Judged against the sum, a streamed LLM's KV cache was sized from
+            # memory the rung does not grant - measured on Apple silicon's profile, serve mode:
+            #   DeepSeek-Coder-V2-Lite  segments+resident 13 598.8 + KV 3 846.4 = 17 445 MB
+            #   Qwen3-Coder-30B-A3B     segments+resident 11 966.3 + KV 8 394.4 = 20 361 MB
+            # against a 16 384 MB rung, 15 073 usable, 17 277 capacity.
+            # Cut against the drain floor (`_try_layer_streaming`'s second step): that figure, the one the window was
+            # held to.
+            usable = self._whole_usable_mb if getattr(self, "_layer_stream_cut_against_floor", False) else self._usable_mb
+            return int(usable(strat_devices[0]) * 1024 * 1024)
+        # Every other GPU strategy: the cards the cache lives on - the decoder's own (`_kv_devices`), not every card the
+        # strategy returned: summed over every card, the decoder's was over-committed (docs/design/state-engine.md
+        # §4.2). Each at the figure its residency is granted from after the cache (`_kv_capacity_bytes`, `plan_bounded_cards`);
+        # a card whose components are held WHOLE keeps the drain's floor on the Triton engine: never a cache granted on
+        # the hot loop's queue (2026-11-12).
+        return sum(capacity_fn(d, bounded) for d in cards)
+
+    def _held_beside_cache_bytes(self, strat_name: str, strat_allocs: Dict, strat_devices, cards, container,
+                                 component_memory: Dict, profile, kv_bytes: int) -> int:
+        """What a ranked candidate keeps beside the decode cache, on the cards the cache lives on, `kv_bytes` (the
+        decoder's cache estimate, already in its activations) taken out."""
+        if strat_name == "zero3":
+            # Weights leave the device only where the host is a DIFFERENT pool. On a unified device "offload to pinned
+            # host memory" moves the bytes to the same memory they already occupy - Metal's malloc_host hands back a
+            # shared buffer and charges it to the same working set - so the weights stay counted. Measured: TinyLlama
+            # at a 1000 MB budget was accepted for zero3 with 262.8 MB counted of 2385.7 MB resident.
+            unified = any(d.spec.has_unified_memory for d in strat_devices)
+            held = sum(m.total_bytes if unified else m.activation_bytes + m.overhead_bytes for m in component_memory.values())
+            # a SUM of every component: the decoder's estimate comes off it exactly
+            return max(held - kv_bytes, 0) if self._lm_component_name is not None else held
+        if strat_name == "layer_streaming":
+            # What the cut itself holds beside the cache: its WINDOW - the whole components live beside the segments
+            # (phase-exact, `_resident_beside_streamed`), the graph constants and flow-read weights, one segment's
+            # peak - less the KV reserve the segments were cut around, which is the cache this check sizes. A sum of
+            # every component of every phase, which no moment of the plan holds, rejected Ming-Lite-Omni-1.5 on Apple
+            # silicon's profile, its vision tower and image denoiser streamed beside its language model to make room,
+            # for a 37 MB cache (2026-10-04).
+            return int(self._layer_stream_window_bytes - self._layer_stream_kv_reserve_bytes)
+        if strat_name in ("single_gpu", "single_gpu_lifecycle"):
+            return self._whole_held_bytes(strat_name, component_memory, kv_bytes, container, cards[0])
+        # Allocation-aware GPU residency: a component mapped to zero3:* keeps its weights on CPU pinned memory - only
+        # its activations (+overhead) occupy GPU. Counting the offloaded weights as resident rejected valid mixed plans
+        # (lazy_sequential mapping a 57GB LM to zero3:cuda:0 was "over capacity" on a 32GB card, and the cascade fell
+        # through to cpu_execution on a GPU node).
+        return self._resident_bytes_for_kv_check(strat_name, strat_allocs, component_memory, profile, kv_bytes,
+                                                 container=container, only_devices=self._kv_devices(strat_allocs, profile))
+
+    def _candidate_cache(self, strat_name: str, strat_allocs: Dict, strat_devices, container, component_memory: Dict,
+                         profile) -> Tuple[Optional["KVCachePlan"], Optional[Dict], Optional[str]]:
+        """(the decode cache one ranked candidate has room for, what its cards keep beside it, None), or
+        (None, None, why it has none)."""
+        # KV cache is already included in LM activation_bytes - subtract to avoid double-counting
+        kv_already_counted = self._estimate_kv_cache_bytes(container)
+        kv_cards = self._kv_devices(strat_allocs, profile)
+        cards = None if strat_name in ("cpu_execution", "cpu_streaming", "layer_streaming") else (
+            [d for d in strat_devices if kv_cards is None or d.device_string in kv_cards] or list(strat_devices))
+        _bounded = plan_bounded_cards(strat_name, strat_allocs, cards or strat_devices, kv_cards, profile, self._unified_store_mb)
+        capacity_fn = self._dealt_capacity_bytes if strat_name == "weight_sharding" else self._kv_capacity_bytes
+        total_capacity = self._cache_capacity_bytes(strat_name, strat_devices, cards, _bounded, profile, capacity_fn)
+        total_allocated = self._held_beside_cache_bytes(strat_name, strat_allocs, strat_devices, cards, container,
+                                                        component_memory, profile, kv_already_counted)
+        # A SERVED cache takes what the model's full residency leaves, never the reverse (decided between
+        # the agents 2026-11-10 04:37; vLLM's order: weights first, the KV blocks from what remains): a
+        # component zero3 maps to a card the cache lives on keeps, before the window is sized, the residency
+        # its grant gives beside the session's floor cache - its weights at the device's cost, within the
+        # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
+        # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
+        if getattr(self, "_serve_mode", False):
+            total_allocated += self._served_residency_bytes(container, strat_allocs,
+                                                            component_memory, strat_devices, profile,
+                                                            total_allocated)
+        remaining = max(total_capacity - total_allocated, 0)
+        _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining, _bounded)
+        if strat_name in ("single_gpu", "single_gpu_lifecycle"):
+            remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
+        try:
+            kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
+                kv_devices=kv_cards)
+        except RuntimeError as exc:
+            # The whole-precision cache does not fit this rung: the state engine's policies are scored
+            # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;
+            # none is declared yet, so the decision is a refusal that names what was considered.
+            try:
+                decision = self._state_policy_for(
+                    container, remaining,
+                    discrete=not any(d.has_unified_memory for d in profile.devices),
+                    host_bytes=(profile.cpu.ram_mb << 20) if profile.cpu else 0)
+            except RuntimeError as pexc:
+                return None, None, f"KV cache does not fit: {exc}; {pexc}"
+            return None, None, f"KV cache does not fit: {exc}; policy {decision.name} has no runtime yet ({decision.reason})"
+        return kv_plan, self._kv_card_room(cards, total_allocated, kv_plan, per_card=_per_card_kv), None
+
+    def _fewer_positions(self, chosen, ranked, kv_plan, container, component_memory: Dict, profile) -> str:
+        """What the plan says when holding the model whole leaves a session fewer positions than the plan it was taken
+        over: the next one in rank that keeps the decoder on an accelerator and has room for a cache. Empty otherwise."""
+        if kv_plan is None or chosen[1] not in ("single_gpu", "single_gpu_lifecycle"):
+            return ""
+        for _score, name, allocs, cards in ranked[next(i for i, c in enumerate(ranked) if c[1] == chosen[1]) + 1:]:
+            if name in ("single_gpu_lifecycle", "cpu_execution", "cpu_streaming") or self._declined_why(name) is not None:
+                continue
+            other = self._candidate_cache(name, allocs, cards, container, component_memory, profile)[0]
+            if other is not None:
+                return (f"; the model is held whole with {kv_plan.max_cache_len} positions, where {name} leaves "
+                        f"{other.max_cache_len}" if other.max_cache_len > kv_plan.max_cache_len else "")
+        return ""
 
     def _kv_devices(self, strat_allocs: Dict, profile=None) -> Optional[set]:
         """The memory pools the decode cache lives in: the decoder's own cards (the cache sits beside the layers that
@@ -1078,11 +1190,13 @@ class PrismSolver:
                 cost = int(self._live_activation_mb(m) * 1024 * 1024 + m.overhead_bytes
                            + store_mb * 1024 * 1024)
             elif isinstance(dev, str) and dev.startswith("tp:") and only_devices is not None and container is not None:
-                # dealt over several cards: what the cache's card holds of it - its files there, at the device's cost
-                files = container.get_shard_sizes().get(name, {})
-                held = sum(b for f, b in files.items() if alloc[1].get(f) in only_devices)
-                cost = int(held * self._cost_multiplier_on(next(iter(only_devices)), name, container, profile)
-                           + m.activation_bytes + m.overhead_bytes)
+                # dealt over several cards: what the cache's card holds of it, at the device's cost. Looked up by weight
+                # FILE in a map keyed by tensor, it was nothing: a routed decoder of 57 GB over two 32 GB cards was
+                # given 24 GB of cache beside the 28 GB its first card holds (2026-12-24).
+                from neurobrix.triton.prism.fgp_sequential import dealt_weight_share
+                card, ks = next(iter(only_devices)), (self._parse_blocks(container, name) or {}).get("key_sizes", {})
+                cost = int(m.weight_bytes * dealt_weight_share(container, name, alloc[1], ks, card)
+                           * self._cost_multiplier_on(card, name, container, profile) + m.activation_bytes + m.overhead_bytes)
             else:
                 cost = int(m.total_bytes)
             # The KV estimate is inside the named LM's activations (`_compute_memory`); the check
@@ -1172,6 +1286,10 @@ class PrismSolver:
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
             return int(self._whole_usable_mb(dev) * 1024 * 1024)
         return int(self._effective_capacity_mb(dev) * 1024 * 1024)
+
+    def _dealt_capacity_bytes(self, dev: "DeviceState", bounded: set) -> int:
+        """`_kv_capacity_bytes` of a decoder whose files are dealt over several cards (`_dealt_usable_mb`)."""
+        return int(self._dealt_usable_mb(dev) * 1024 * 1024)
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
         """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
@@ -1704,10 +1822,19 @@ class PrismSolver:
         """The part of the rung one component may hold, before any drain is set aside: the whole rung under the Triton
         engines, whose budget holds the runtime's measured growth (`_runtime_growth`) and whose activations price their
         attention's scores (`_triton_attention_scratch`); the whole-component fraction (0.92, its provenance never
-        recorded) under the compiled engine, whose growth is not measured yet. On the Triton engine the fraction hid
+        recorded) where that growth is not measured. On the Triton engine the fraction hid
         those two terms: unpriced, Wan2.2-I2V-A14B's pieces ran out of memory by them; hedged, Janus-Pro-7B's language
         model was refused whole and ran 3.4x slower on a V100-16GB (2026-10-28)."""
         return self._part_of_rung_mb(self._effective_capacity_mb(dev), dev.spec)
+
+    def _dealt_usable_mb(self, dev: "DeviceState") -> float:
+        """What a component whose weight files are dealt over several cards (`tp:`) may hold on `dev`, its decode cache
+        included. The compiled runtime's growth is measured on runs held on ONE card; over several it is not, so the
+        whole-component fraction stands there, said in the plan (`_stated_margin`). A dealt decoder and its cache
+        filled to the card ran out of memory in their first prefill, 31.7 GB in use of 32 (2026-11-10)."""
+        # the Triton engine: its envelope already holds the growth, and its drain is set aside (`_usable_mb`)
+        part = 1.0 if engine_of(getattr(self, "_mode", "compiled")) == "triton" else self.whole_component_fraction
+        return min(self._usable_mb(dev), self._effective_capacity_mb(dev) * part)
 
     def _part_of_rung_mb(self, rung_mb: float, spec) -> float:
         """The part of a rung of `rung_mb` one component may hold on the device `spec` describes (`_rung_part_mb`, and a
@@ -2095,9 +2222,9 @@ class PrismSolver:
             return (mem.weight_mb * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                     + float(stream["activation_bytes"]) / (1024 * 1024))
         if alloc.shard_map and len(set(alloc.shard_map.values())) >= 2 and dev.device_string in alloc.shard_map.values():
-            from neurobrix.triton.prism.fgp_sequential import sharded_weight_share
+            from neurobrix.triton.prism.fgp_sequential import dealt_weight_share
             ks = (self._parse_blocks(container, comp_name) or {}).get("key_sizes", {}) if container is not None else {}
-            share = sharded_weight_share(alloc.shard_map, ks, dev.device_string)
+            share = dealt_weight_share(container, comp_name, alloc.shard_map, ks, dev.device_string)
             return mem.weight_mb * share * dev.get_cost_multiplier(self._get_component_dtype(container, comp_name)) + self._live_activation_mb(mem, dev)
         return self._held_component_mb(container, comp_name, mem, dev, alloc)
 
@@ -2747,7 +2874,7 @@ class PrismSolver:
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
         for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
             score, strat_name, strat_allocs, strat_devices = best
-            _kv_only, cand_kv_plan, cand_kv_left, _bounded = None, None, None, plan_bounded_cards(strat_name, strat_allocs, strat_devices, profile, self._unified_store_mb)
+            cand_kv_plan, cand_kv_left = None, None
 
             # what this rung's host side overshot, or what ran out of device memory in this run (`solve_smart(declined=)`)
             if (_declined := self._declined_why(strat_name)) is not None:
@@ -2765,171 +2892,11 @@ class PrismSolver:
                 continue
 
             if self._needs_kv_cache:
-                # KV cache is already included in LM activation_bytes - subtract to avoid double-counting
-                kv_already_counted = self._estimate_kv_cache_bytes(container)
-
-                # Strategy-aware capacity and allocation calculation
-                if strat_name in ("cpu_execution", "cpu_streaming"):
-                    # Host strategies: capacity = host RAM budget. `cpu_streaming` fell to the
-                    # summing branch below and judged a HOST cache against the GPUs' capacity. KV cache lives
-                    # in host RAM alongside weights and activations.
-                    # Through `_host_budget_mb`: the free reading rounded DOWN onto the
-                    # commercial ladder, honouring NBX_PRISM_BUDGET_MB. NOT a fraction of
-                    # installed RAM - that formula is gone, and this comment claimed it for
-                    # long enough that a reader took a measurement off it (Apple silicon, 9675411a).
-                    if profile.cpu and profile.cpu.ram_mb > 0:
-                        total_capacity = int(self._host_budget_mb(profile) * 1024 * 1024)
-                    else:
-                        # No CPU stats - accept unconditionally (runtime
-                        # will fail clean if RAM truly insufficient).
-                        total_capacity = 2**62
-                elif strat_name == "layer_streaming":
-                    # The figure its segments were cut against: the usable part of the TARGET's
-                    # rung (`_usable_mb`), not the sum of every device's raw capacity. Judged
-                    # against the sum, a streamed LLM's KV cache was sized from memory the rung
-                    # does not grant - measured on Apple silicon's profile, serve mode:
-                    #   DeepSeek-Coder-V2-Lite  segments+resident 13 598.8 + KV 3 846.4 = 17 445 MB
-                    #   Qwen3-Coder-30B-A3B     segments+resident 11 966.3 + KV 8 394.4 = 20 361 MB
-                    # against a 16 384 MB rung, 15 073 usable, 17 277 capacity.
-                    # Cut against the drain floor (`_try_layer_streaming`'s second step): that
-                    # figure, the one the window was held to.
-                    total_capacity = int((self._whole_usable_mb(strat_devices[0])
-                                          if getattr(self, "_layer_stream_cut_against_floor", False)
-                                          else self._usable_mb(strat_devices[0])) * 1024 * 1024)
-                else:
-                    # Every other GPU strategy: the RUNGS of the cards the cache lives on - the decoder's
-                    # own (`_kv_devices`), not every card the strategy returned. Summed over every card, a
-                    # multi-card plan sized the cache from memory on cards other than the decoder's, and
-                    # the decoder's card was over-committed (the open defect of main, closed with the state
-                    # engine's price, docs/design/state-engine.md §4.2). Its resident figure below counts
-                    # the same cards only.
-                    _kv_cards = self._kv_devices(strat_allocs, profile)
-                    _cards = [d for d in strat_devices
-                              if _kv_cards is None or d.device_string in _kv_cards] or list(strat_devices)
-                    total_capacity = sum(int(self._effective_capacity_mb(d) * 1024 * 1024)
-                                         for d in _cards)
-                    # An expert store on a unified device (`_place_component` Strategy 2.5) is
-                    # accepted against the USABLE part of its device's rung, and its expert cache is
-                    # granted from that same figure after the cache (`_zero3_resident_budgets`). Sized
-                    # against the rung, a served cache took the difference between the two figures out
-                    # of the store's floor, and the grant refused the plan at every rung of the ladder:
-                    # DeepSeek-Coder-V2-Lite served on Apple silicon's profile descended 16 384 -> 4 096 and
-                    # streamed (usable 14 120 MB - held 13 154 MB with the cache = 965 MB of room).
-                    _store_devs = {(a[0] if isinstance(a, tuple) else a) for n, a in strat_allocs.items()
-                                   if self._unified_store_mb(strat_name, n, a[0] if isinstance(a, tuple) else a,
-                                                             profile) is not None}
-                    if _store_devs:
-                        total_capacity = min(total_capacity, sum(
-                            int(self._usable_mb(d) * 1024 * 1024)
-                            for d in strat_devices if d.device_string in _store_devs))
-                    # The same holds on a DISCRETE card for a component zero3 maps there: its residency (the
-                    # resident blocks, or an expert store's dense part and expert cache) is granted from the USABLE
-                    # part after the cache (`_zero3_resident_budgets`). Sized against the budget, a served cache took
-                    # the difference: Qwen3-Coder-30B-A3B served on two V100-32GB, 25 769 MB of cache against
-                    # 32 195 MB, left 763 MB of the 29 619 usable - under the store's floor, so every block streamed
-                    # from the host at every token (6.7 s a token, 2026-11-10).
-                    _z3_devs = {(a[0] if isinstance(a, tuple) else a).split(":", 1)[1] for a in strat_allocs.values()
-                                if isinstance((a[0] if isinstance(a, tuple) else a), str)
-                                and (a[0] if isinstance(a, tuple) else a).startswith("zero3:")}
-                    # ... and for a decoder whose weight files are dealt over several cards: its files were accepted
-                    # against the USABLE part of each card, and the cache lives beside them on the first (`_kv_devices`).
-                    # Granted from the whole rung, the cache took the margin: Qwen3-Coder-30B-A3B on two V100-32GB,
-                    # PyTorch engine - 29 016 MB of files + 3 084 MB of cache planned on a card of 32 195 MB, out of
-                    # memory at 31.7 GB in its first prefill (2026-11-11).
-                    _bounded = (_store_devs | _z3_devs | self._dealt_cache_cards(strat_allocs, _kv_cards)) & {d.device_string for d in _cards}
-                    # ... and on the Triton engine a card whose components are held WHOLE keeps the drain's floor
-                    # (`_kv_capacity_bytes`): never a cache granted on the hot loop's queue (2026-11-12)
-                    total_capacity = min(total_capacity, sum(self._kv_capacity_bytes(d, _bounded) for d in _cards))
-                    _kv_only = _cards
-
-                if strat_name == "zero3":
-                    # Weights leave the device only where the host is a
-                    # DIFFERENT pool. On a unified device "offload to pinned
-                    # host memory" moves the bytes to the same memory they
-                    # already occupy - Metal's malloc_host hands back a shared
-                    # buffer and charges it to the same working set - so the
-                    # weights stay counted.
-                    #
-                    # This branch short-circuits the per-component loop below,
-                    # which is where the same rule was first written and where
-                    # it was therefore never reached for zero3. Measured:
-                    # TinyLlama at a 1000 MB budget was accepted for zero3
-                    # with 262.8 MB counted of 2385.7 MB resident.
-                    _unified = any(
-                        d.spec.has_unified_memory for d in strat_devices)
-                    if _unified:
-                        total_allocated = sum(m.total_bytes
-                                              for m in component_memory.values())
-                    else:
-                        total_allocated = sum(m.activation_bytes + m.overhead_bytes
-                                              for m in component_memory.values())
-                elif strat_name in ("single_gpu", "single_gpu_lifecycle"):
-                    total_allocated = self._whole_held_bytes(strat_name, component_memory, kv_already_counted, container, _cards[0])
-                else:
-                    # Allocation-aware GPU residency: a component mapped to
-                    # zero3:* keeps its weights on CPU pinned memory - only
-                    # its activations (+overhead) occupy GPU. Counting the
-                    # offloaded weights as resident rejected valid mixed
-                    # plans (lazy_sequential mapping a 57GB LM to
-                    # zero3:cuda:0 was "over capacity" on a 32GB card → the
-                    # KV check failed → the cascade fell through to
-                    # cpu_execution on a GPU node).
-                    total_allocated = self._resident_bytes_for_kv_check(
-                        strat_name, strat_allocs, component_memory, profile, kv_already_counted,
-                        container=container, only_devices=self._kv_devices(strat_allocs, profile))
-
-
-                if strat_name == "zero3":
-                    # a SUM of every component: the decoder's estimate comes off it exactly. single_gpu and
-                    # its lifecycle took it out of the decoder's own figures above, before their MAX: taken
-                    # off the MAX, it came off another component's when that one was the largest (the open
-                    # defect of main, closed with the state engine's price).
-                    if self._lm_component_name is not None:
-                        total_allocated = max(total_allocated - kv_already_counted, 0)
-                elif strat_name == "layer_streaming":
-                    # What the cut itself holds beside the cache: its WINDOW - the whole components
-                    # live beside the segments (phase-exact, `_resident_beside_streamed`), the graph
-                    # constants and flow-read weights, one segment's peak - less the KV reserve the
-                    # segments were cut around, which is the cache this check sizes. The SUM above
-                    # counted every streamed component's segment peak at once and every whole
-                    # component of every phase, which no moment of the plan holds: Ming-Lite-Omni-1.5
-                    # on Apple silicon's profile, its vision tower and image denoiser streamed beside its
-                    # language model to make room, was then rejected for a 37 MB cache (2026-10-04).
-                    total_allocated = int(self._layer_stream_window_bytes
-                                          - self._layer_stream_kv_reserve_bytes)
-                # A SERVED cache takes what the model's full residency leaves, never the reverse (decided between
-                # the agents 2026-11-10 04:37; vLLM's order: weights first, the KV blocks from what remains): a
-                # component zero3 maps to a card the cache lives on keeps, before the window is sized, the residency
-                # its grant gives beside the session's floor cache - its weights at the device's cost, within the
-                # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
-                # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
-                if getattr(self, "_serve_mode", False):
-                    total_allocated += self._served_residency_bytes(container, strat_allocs,
-                                                                    component_memory, strat_devices, profile,
-                                                                    total_allocated)
-                remaining = max(total_capacity - total_allocated, 0)
-                _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, _bounded)
-                if strat_name in ("single_gpu", "single_gpu_lifecycle"):
-                    remaining = self._kv_room_past_the_margin(strat_name, container, _cards[0], remaining, total_allocated)
-                try:
-                    kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
-                        kv_devices=self._kv_devices(strat_allocs, profile))
-                except RuntimeError as exc:
-                    # The whole-precision cache does not fit this rung: the state engine's policies are scored
-                    # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;
-                    # none is declared yet, so the decision is a refusal that names what was considered.
-                    try:
-                        decision = self._state_policy_for(
-                            container, remaining,
-                            discrete=not any(d.has_unified_memory for d in profile.devices),
-                            host_bytes=(profile.cpu.ram_mb << 20) if profile.cpu else 0)
-                    except RuntimeError as pexc:
-                        self._rejected.append((strat_name, float(score), f"KV cache does not fit: {exc}; {pexc}"))
-                        continue
-                    self._rejected.append((strat_name, float(score), f"KV cache does not fit: {exc}; policy {decision.name} has no runtime yet ({decision.reason})"))
+                cand_kv_plan, cand_kv_left, _no_cache = self._candidate_cache(
+                    strat_name, strat_allocs, strat_devices, container, component_memory, profile)
+                if _no_cache is not None:
+                    self._rejected.append((strat_name, float(score), _no_cache))
                     continue
-                cand_kv_plan = kv_plan
-                cand_kv_left = self._kv_card_room(_kv_only, total_allocated, kv_plan, per_card=_per_card_kv)
 
             # THE GRANT and the settled host side, priced before the candidate is taken (`_zero3_resident_budgets`
             # on this candidate's plan with its KV cache, then the host-RAM ledger): a zero3 component's room is
@@ -2948,6 +2915,7 @@ class PrismSolver:
             kv_cache_plan, self._kv_card_left = cand_kv_plan, cand_kv_left
             if kv_cache_plan is not None:
                 self._state_policy = make_pages_policy_decision(kv_cache_plan.memory_bytes)
+            _fewer = self._fewer_positions(best, ranked, kv_cache_plan, container, component_memory, profile)
             allocations, chosen_strategy, chosen_devices, component_memory = strat_allocs, strat_name, strat_devices, cand_mem
             self._selection_reason = self._explain_choice(
                 strat_name, score, ranked, profile)
@@ -2965,6 +2933,7 @@ class PrismSolver:
                 self._selection_reason += ("; estimated " + (f"{_mine:.3g} s" if isinstance(_mine, float)
                                                              else str(_mine)) +
                                            (f", fastest by estimate {_best[1]} {_best[0]:.3g} s" if _best else ""))
+            self._selection_reason += _fewer
             plan.selection_reason = self._selection_reason
             break
 
@@ -5931,7 +5900,7 @@ class PrismSolver:
 
             # The fewest cards whose SPLIT holds: the weight files dealt greedily (largest first, to the least loaded
             # card) and each card's actual bytes, at the device's cost, beside the activations of the ops it runs, judged
-            # against the part one component may hold (`_usable_mb`, the authority every placement reads). It read the
+            # against the part a dealt component may hold there (`_dealt_usable_mb`). It read the
             # raw budget with a 0.1 hedge and booked an even split: Qwen3-Coder-30B-A3B on two V100-32GB planned
             # 28 854 MB a card and its head on the first, and ran out of memory on that card in its first prefill
             # (2026-11-10 03:23, 31.7 GB in use).
@@ -5952,7 +5921,7 @@ class PrismSolver:
                 loads = [0.0] * n
                 from neurobrix.triton.prism.fgp_sequential import assign_weight_sharding_shards
                 shard_map = assign_weight_sharding_shards(container, comp_name, comp_shards, group, loads, cost_mult)
-                if all(loads[i] + act_per_gpu <= self._usable_mb(group[i]) - group[i].used_mb for i in range(n)):
+                if all(loads[i] + act_per_gpu <= self._dealt_usable_mb(group[i]) - group[i].used_mb for i in range(n)):
                     chosen = (group, loads, shard_map)
                     break
             if chosen is None:

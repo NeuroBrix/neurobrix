@@ -1017,7 +1017,7 @@ class InferenceEngine:
             return
         from neurobrix.cli.commands.run import record_process_growth
         self._growth_read_under = self._executor.plan
-        record_process_growth(self._growth, self._container._cache_path, self._hw_profile)
+        record_process_growth(self._growth, self._container.cache_path, self._hw_profile)
 
     def _resolve_warm_serving(self, plan, topo_path: Optional[Path] = None) -> bool:
         """Warm serving - the executor persistent, the flow releasing nothing between its phases - only where the plan

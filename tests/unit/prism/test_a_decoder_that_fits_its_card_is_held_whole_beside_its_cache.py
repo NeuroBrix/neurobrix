@@ -96,8 +96,8 @@ def test_a_whole_plan_holds_every_component_and_the_dearest_activation(cls, mem)
 # --- the 7B on the rack's 16 GB card ------------------------------------------------------------------------------------
 
 def _plan(monkeypatch, mode, asked, card=V100_16GB):
-    """The 7B decoder's run plan on the rack's 16 GB card, idle, through the CLI's own request; the room each cache was
-    sized in, the winner's last."""
+    """The 7B decoder's run plan on the rack's 16 GB card, idle, through the CLI's own request; the room its cache
+    was sized in."""
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     from neurobrix.nbx import NBXContainer
@@ -118,11 +118,12 @@ def _plan(monkeypatch, mode, asked, card=V100_16GB):
     rooms, sized = [], s._compute_kv_cache_plan
 
     def _sized(container, remaining, **kw):
-        rooms.append(remaining)
-        return sized(container, remaining, **kw)
+        rooms.append((remaining, sized(container, remaining, **kw)))
+        return rooms[-1][1]
     monkeypatch.setattr(s, "_compute_kv_cache_plan", _sized)
-    return s, s.solve(c, hw, request_input_config(create_parser().parse_args(argv), man, man.get("family"), c.cache_path),
-                      mode=mode), rooms, c
+    plan = s.solve(c, hw, request_input_config(create_parser().parse_args(argv), man, man.get("family"), c.cache_path),
+                   mode=mode)
+    return s, plan, next(room for room, cache in rooms if cache is plan.kv_cache_plan), c
 
 
 @pytest.mark.parametrize("asked", [120, 4096, 4300])
@@ -130,9 +131,9 @@ def _plan(monkeypatch, mode, asked, card=V100_16GB):
 def test_the_7b_is_held_whole_exactly_where_it_fits_with_its_cache(monkeypatch, mode, asked):
     """Whole where what it holds and the cache of the asked length stay inside the capacity, and only there: the plan
     whose cache filled the budget on 2026-11-15 is one the capacity refuses."""
-    s, plan, rooms, container = _plan(monkeypatch, mode, asked)
+    s, plan, room, container = _plan(monkeypatch, mode, asked)
     cache, mem = plan.kv_cache_plan, plan.component_memory
-    assert cache.max_cache_len >= asked and cache.memory_bytes <= rooms[-1]
+    assert cache.max_cache_len >= asked and cache.memory_bytes <= room
     card = NS(device_string="cuda:0", spec=profile(V100_16GB).devices[0])
     s._effective_capacity_mb = lambda d: RUNG - s._runtime_growth_fact(card.spec)[0]
     usable = (s._usable_mb if mode == "compiled" else s._whole_usable_mb)(card)
@@ -154,6 +155,41 @@ def test_the_7b_is_held_whole_on_a_card_nobody_measured(monkeypatch, mode):
     assert plan.kv_cache_plan.max_cache_len >= 4096 and plan.margin_mb > 0 and "not measured" in plan.margin_reason
 
 
+@pytest.mark.parametrize("cls", [PrismSolver, TritonPrismSolver])
+@pytest.mark.parametrize("growth", [(242.0, "measured"), None])
+def test_a_plan_that_would_fill_the_budget_with_its_cache_is_refused(cls, growth):
+    """The run of 2026-11-15: 13 838 MB held and 2 007 of cache, the 15 845 of the budget to the megabyte, and out of
+    memory on a 260 MB product. Neither a measured growth nor the share that stands for it leaves that room."""
+    s, spec = cls(), NS(memory_mb=RUNG, has_unified_memory=False)
+    dev = NS(device_string="cuda:0", spec=spec)
+    s._runtime_growth_fact = lambda spec: growth
+    s._effective_capacity_mb = lambda d: RUNG - (growth[0] if growth else 0)
+    s._kv_min_bytes = lambda c: 64 * MIB
+    if cls is TritonPrismSolver:
+        s._deferred_drain_floor_mb, s._mode = (lambda d: 0.0), "triton"
+    held = 13838 * MIB
+    capacity = s._kv_capacity_bytes(dev, set()) if cls is TritonPrismSolver else s._kv_capacity_bytes(dev)
+    room = s._kv_room_past_the_margin("single_gpu", None, dev, max(capacity - held, 0), held)
+    assert held + room <= (RUNG - 242) * MIB, "the cache of that day, 2 007 MB, is not granted"
+
+
+@pytest.mark.parametrize("cls", [PrismSolver, TritonPrismSolver])
+@pytest.mark.parametrize("chosen,mine,others,said", [
+    ("single_gpu", 845, {"lazy_sequential": 851}, "845 positions, where lazy_sequential leaves 851"),
+    ("single_gpu", 543, {"lazy_sequential": 474}, ""),                       # more positions: nothing to say
+    ("single_gpu", 845, {"lazy_sequential": None, "zero3": 900}, "where zero3 leaves 900"),   # the first with room
+    ("single_gpu", 845, {"cpu_execution": 9000}, ""),                       # the host is not the plan it replaces
+    ("lazy_sequential", 845, {"zero3": 900}, ""),                            # not held whole
+])
+def test_a_whole_plan_says_when_it_leaves_fewer_positions(cls, chosen, mine, others, said):
+    s = cls()
+    s._declined_why = lambda name: None
+    s._candidate_cache = lambda name, *a: (others[name] and NS(max_cache_len=others[name]), None, None)
+    ranked = [(0.0, n, {}, []) for n in (chosen, *others)]
+    words = s._fewer_positions(ranked[0], ranked, NS(max_cache_len=mine), None, {}, None)
+    assert said in words and bool(words) is bool(said)
+
+
 # --- the captures a plan gives up ------------------------------------------------------------------------------------------
 
 class _Solver:
@@ -164,10 +200,10 @@ class _Solver:
         self.places, self.priced, self.asked, self.stream_plan = places, priced, [], stream_plan or {}
 
     def solve(self):
-        kept = tuple(p for p in self.priced if self._captured_phases is None or p in self._captured_phases)
+        kept = tuple(p for p in self.priced if self.captures.phases is None or p in self.captures.phases)
         self.asked.append(kept)
         if kept:
-            self._captures_priced["model"] = kept
+            self.captures.priced["model"] = kept
         where = self.places[kept]
         if where is None:
             raise RuntimeError(f"No plan with {kept}")

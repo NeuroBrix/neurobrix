@@ -64,7 +64,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurobrix.core.runtime.op_arguments import VIEW_ARGS, view_arguments
@@ -374,16 +374,27 @@ def prefill_reserve(profiler, input_config, is_decode: bool, profile, mode: str,
 
 
 def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
-                     served: bool = False, phases: Optional[Tuple[str, ...]] = None) -> CapturedStepPrice:
+                     served: bool = False, captures: Optional["KeptCaptures"] = None, name: str = "") -> CapturedStepPrice:
     """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and,
     for a served request (`served`), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone
-    (`decode_reserve`, `prefill_reserve`). `phases`: the only ones the plan keeps (`solve_keeping_captures`; None: all)."""
+    (`decode_reserve`, `prefill_reserve`). `captures`: the only ones the plan being solved keeps, and where the ones
+    priced here are noted under the component's `name` (`solve_keeping_captures`; None: all, noted nowhere)."""
     from neurobrix.pytorch.core.runtime.graph.sequence_graph import DECODE, PREFILL, PREFILL_KEYS_KEPT, STEPS_KEPT
     args = (profiler, input_config, is_decode, profile, mode, widths)
+    phases = captures.phases if captures is not None else None
     asked = [(DECODE, STEPS_KEPT, decode_reserve)] + ([(PREFILL, PREFILL_KEYS_KEPT, prefill_reserve)] if served else [])
     kept = [(phase, count, price(*args)) for phase, count, price in asked if phases is None or phase in phases]
-    return replace(kept_together([price for _, count, price in kept for _ in range(count)]),
-                   phases=tuple(phase for phase, _, price in kept if price.note))
+    held = tuple(phase for phase, _, price in kept if price.note)
+    if held and captures is not None:
+        captures.priced[name] = held
+    return replace(kept_together([price for _, count, price in kept for _ in range(count)]), phases=held)
+
+
+@dataclass
+class KeptCaptures:
+    """The captured runs one solve may keep (`phases`; None: every one), and those it priced, by component."""
+    phases: Optional[Tuple[str, ...]] = None
+    priced: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
 
 
 def solve_keeping_captures(solver, solve: Callable[[], Any]) -> Any:
@@ -395,12 +406,12 @@ def solve_keeping_captures(solver, solve: Callable[[], Any]) -> Any:
     any other is planned as first asked."""
     name, phases, first = None, None, None
     while True:
-        solver._captured_phases, solver._captures_priced, refusal = phases, {}, None
+        solver.captures, refusal = KeptCaptures(phases), None
         try:
             plan = solve()
         except RuntimeError as exc:
             plan, refusal = None, exc
-        name, priced = next(iter(solver._captures_priced.items()), (name, ()))
+        name, priced = next(iter(solver.captures.priced.items()), (name, ()))
         if name is not None and plan is not None:
             plan.components[name].captured_phases = priced
         if not priced or _place(plan, name) == "whole":

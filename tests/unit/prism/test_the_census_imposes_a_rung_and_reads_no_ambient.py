@@ -26,6 +26,11 @@ from neurobrix.pytorch.prism.solver import PrismSolver
 from tests.unit.prism._pinned_machine import V100_16GB, profile as pinned_profile
 
 
+# What an imposed 8192 MB rung leaves a plan on this card: the compiled runtime's growth measured on its architecture
+# (242 MB, `compiled_runtime_growth_mb`) is off it, as it is off the card's own figure.
+RUNG_LEFT = 8192 - 242
+
+
 def _solver():
     s = PrismSolver.__new__(PrismSolver)
     return s
@@ -78,7 +83,7 @@ def test_without_the_door_the_unified_budget_is_the_declared_pool_whatever_the_a
 def test_the_door_fixes_the_unified_budget_regardless_of_the_ambient():
     with pytest.MonkeyPatch.context() as mp:
         cap = _budget(mp, available_mb=6000, door=8192)
-    assert cap == 8192, cap                # the rung, not the 6000 MB free
+    assert cap == RUNG_LEFT, cap           # the rung, not the 6000 MB free
 
 
 def test_the_same_rung_yields_the_same_budget_in_any_memory_weather():
@@ -88,4 +93,4 @@ def test_the_same_rung_yields_the_same_budget_in_any_memory_weather():
         starved = _budget(mp, available_mb=3000, door=8192)
         idle = _budget(mp, available_mb=23000, door=8192)
         unmeasured = _budget(mp, available_mb=None, door=8192)
-    assert starved == idle == unmeasured == 8192, (starved, idle, unmeasured)
+    assert starved == idle == unmeasured == RUNG_LEFT, (starved, idle, unmeasured)

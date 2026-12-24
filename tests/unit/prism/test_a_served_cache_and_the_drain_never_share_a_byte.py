@@ -53,17 +53,24 @@ def test_the_cache_the_components_and_the_drain_fit_the_cards_rung(monkeypatch, 
     dev = s._prepare_devices(profile(V100_32GB, loader=triton_loader))[0]
     lm = s._lm_component_name
     kv_est = s._estimate_kv_cache_bytes(c)
-    held = 0
+    # held whole, the components run one after the other: their weights together and the dearest activation, never the sum
+    # of the activations (`_whole_held_bytes`)
+    whole = p.strategy == "single_gpu"
+    held, runs = 0, []
     for name, a in p.components.items():
         if str(a.device) != dev.device_string:
             continue
         m = seen[name]
         if a.strategy in ("expert_store", "zero3"):
             held += m.activation_bytes + m.overhead_bytes + (a.resident_weight_mb + a.expert_cache_mb) * MB
+        elif whole:
+            held += m.total_bytes - m.activation_bytes
+            runs.append(m.activation_bytes - (kv_est if name == lm else 0))
         else:
             held += m.total_bytes
-        if name == lm:
+        if name == lm and not whole:
             held -= kv_est                      # the cache is counted once, as planned, below
+    held += max(runs, default=0)
     cliff = (p.deferred_drain_cliffs or {}).get(dev.device_string, 0)
     total = (held + p.kv_cache_plan.memory_bytes + cliff) / MB
     assert total <= s._rung_part_mb(dev) + 1e-6, (

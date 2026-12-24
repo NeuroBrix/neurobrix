@@ -27,7 +27,7 @@ def test_the_growth_is_the_process_s_memory_less_what_torch_reserved(monkeypatch
     monkeypatch.setattr(torch.version, "cuda", "12.6")
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda d: 700 * MIB)
     monkeypatch.setattr(reader._cards, "card_memory", lambda d: None)
-    monkeypatch.setattr(reader._cards, "_pci_bus_id", lambda d: "0000:3B:00.0")
+    monkeypatch.setattr(reader._cards, "pci_bus_id", lambda d: "0000:3B:00.0")
     monkeypatch.setattr(reader.nvidia_nvml, "process_held_bytes", lambda bus, pid: held)
     assert reader.untracked_mb([0]) == want
 
