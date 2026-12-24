@@ -80,6 +80,9 @@ class TorchRules:
             return apart
         return [i for i in apart if _a_product_copies(*operands[i])] if op["op_type"] in _PRODUCTS else ()
 
+    def writes_in_its_copy(self, op_type: str) -> bool:
+        return False
+
 
 def _a_product_copies(shape: Numbers, strides: Numbers) -> bool:
     """cuda/Blas.cpp, `prepare_batch_matrix_for_cublas`: a matrix is read where it lies when one of its two axes is walked

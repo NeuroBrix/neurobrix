@@ -41,3 +41,6 @@ class LibraryRules:
             axes = None if isinstance(axes, bool) else [int(d) for d in (axes if isinstance(axes, (list, tuple)) else (axes,))]
         return tuning.copied_operands(_SPELT.get(op_type, op_type), [tuning.OperandSpec(*one, _ANY_WIDTH) for one in operands],
                                       turned, axes)
+
+    def writes_in_its_copy(self, op_type: str) -> bool:
+        return bool(tuning.writes_in_its_copy(op_type))

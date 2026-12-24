@@ -319,3 +319,15 @@ def test_an_operand_that_lies_row_major_is_not_copied_beside_one_that_does_not()
     for branch in BRANCHES:
         read = _reader(branch, shapes, ("transpose", "h", "t", (1, 2)))
         assert read("layer_norm", "t", "w") == 128
+
+
+def test_a_norm_that_writes_in_its_copy_holds_one_buffer_and_two_when_its_result_is_wider():
+    """The library's root-mean-square norm of a turned value: 4 MB in, 4 MB out, the copy is the result. PyTorch's makes
+    both. A result twice as wide lies beside the copy."""
+    from neurobrix.triton.prism.runtime_widths import ExecutedWidths
+    graph = _graph(("neg", ["input::x"], [], {"a": ROWS}), ("permute", ["a"], [[0, 2, 1]], {"t": COLUMNS}), ("rms_norm", ["t"], [], {"z": COLUMNS}))
+    graph["ops"]["op2"]["op_type"] = "custom::rms_norm"
+    assert [_peak(branch, graph, handed_inputs=True) for branch in BRANCHES] == [8, 12]
+    widths = ExecutedWidths({t: 2 for t in graph["tensors"]} | {"z": 4})
+    widths.casts = {}
+    assert _peak("triton", graph, widths=widths, handed_inputs=True) == 4 + 4 + 8

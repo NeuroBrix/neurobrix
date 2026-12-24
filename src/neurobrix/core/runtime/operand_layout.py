@@ -37,6 +37,9 @@ class LayoutRules(Protocol):
         """The positions of the operands `op` copies to one row-major run before it reads them, each as many times as it
         is copied."""
 
+    def writes_in_its_copy(self, op_type: str) -> bool:
+        """Whether the op writes its result in the copy it makes of its first operand, when both have one width."""
+
 
 class OperandLayouts:
     """The values of one walk that do not lie row-major, each remembered when the op that makes it runs."""
@@ -71,4 +74,7 @@ class OperandLayouts:
         times: Dict[Any, int] = {}
         for i, n in Counter(self._rules.copied(op, [self._of(t, shape_of, t in cast) for t in reads])).items():
             times[reads[i]] = max(n, times.get(reads[i], 0))
+        if (reads[0] in times and self._rules.writes_in_its_copy(op["op_type"])
+                and bytes_of(op["output_tensor_ids"][0]) == bytes_of(reads[0])):
+            del times[reads[0]]                                 # the copy is the result, counted already
         return sum(n * int(cast[t] if t in cast else bytes_of(t)) for t, n in times.items())
