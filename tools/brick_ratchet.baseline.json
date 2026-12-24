@@ -335,7 +335,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    350,
+    342,
     5
    ],
    "src/neurobrix/pytorch/prism/runtime_widths.py::runtime_dtypes": [
@@ -639,7 +639,7 @@
     3
    ],
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    332,
+    323,
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
@@ -799,13 +799,7 @@
    "src/neurobrix/triton/prism/solver.py": 5652,
    "src/neurobrix/triton/sequence.py": 1848
   },
-  "mute": [
-   "src/neurobrix/core/runtime/loader.py",
-   "src/neurobrix/core/runtime/resolution/input_resolver.py",
-   "src/neurobrix/core/runtime/resolution/variable_resolver.py",
-   "src/neurobrix/pytorch/core/cfg/engine.py",
-   "src/neurobrix/pytorch/core/runtime/graph/sequential_dispatcher.py"
-  ],
+  "mute": [],
   "private": [
    "src/neurobrix/core/module/tokenizer/tekken_bpe.py <- neurobrix.core.module.tokenizer.tiktoken_bpe._sanitize_surrogates",
    "src/neurobrix/pytorch/core/flow/iterative_process.py <- neurobrix.core.flow.iterative_steps._dump_final_latent",
@@ -898,6 +892,7 @@
    "src/neurobrix/triton/prism/memory_budget.py": "src/neurobrix/pytorch/prism/memory_budget.py",
    "src/neurobrix/triton/prism/memory_estimator.py": "src/neurobrix/pytorch/prism/memory_estimator.py",
    "src/neurobrix/triton/prism/op_workspace.py": "src/neurobrix/pytorch/prism/op_workspace.py",
+   "src/neurobrix/triton/prism/operand_rules.py": "src/neurobrix/pytorch/prism/operand_rules.py",
    "src/neurobrix/triton/prism/other_card_models.py": "src/neurobrix/pytorch/prism/other_card_models.py",
    "src/neurobrix/triton/prism/owed_facts.py": "src/neurobrix/pytorch/prism/owed_facts.py",
    "src/neurobrix/triton/prism/per_card_kv.py": "src/neurobrix/pytorch/prism/per_card_kv.py",

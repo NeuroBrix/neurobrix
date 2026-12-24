@@ -621,6 +621,17 @@ def main(argv=None) -> int:
     if baseline is None:
         print(f"{BASELINE} does not exist: run --update once to record today's state", file=sys.stderr)
         return 1
+    advisories: list[str] = []
+    guards_path = Path(__file__).with_name("lesson_guards.py")
+    if guards_path.is_file():
+        if str(guards_path.parent) not in sys.path:
+            sys.path.insert(0, str(guards_path.parent))
+        import lesson_guards
+        guard_refusals, guard_advisories = lesson_guards.run_pregate_guards()
+        refusals.extend(guard_refusals)
+        advisories.extend(guard_advisories)
+    if advisories:
+        print("\n".join(advisories), file=sys.stderr)
     print("\n".join(refusals) if refusals else header(found))
     return 1 if refusals else 0
 

@@ -23,6 +23,7 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
+from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.op_arguments import op_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
@@ -1281,19 +1282,21 @@ class ActivationProfiler:
         _curve_dump: Optional[List] = [] if _curve_dir else None
         _peak_live: List = []
 
-        storage = ViewStorage(alias, (events, events_now))
+        storage = ViewStorage(TorchRules(), alias, (events, events_now))
+
+        def shape_of(tid: str) -> List[int]:
+            return self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
+
+        def bytes_of(tid: str) -> int:
+            if widths is not None:
+                return math.prod(shape_of(tid)) * widths[tid]
+            return self._compute_size(shape_of(tid), self.tensors.get(tid, {}))
+
         # Simulation loop
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
             for tid in deferred_at.get(op_uid, ()):     # a parked input, bound right before its first reader
-                shape = self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[tid]
-                else:
-                    size = self._compute_size(shape, self.tensors.get(tid, {}))
+                size = bytes_of(tid)
                 live_tensors[tid] = size
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", tid, size)
@@ -1318,17 +1321,11 @@ class ActivationProfiler:
             op_is_zero_alloc = (op_uid in zero_set or
                                 op.get("op_type") in ZERO_ALLOC_OP_TYPES)
             for out_tid in output_tids:
+                size = bytes_of(out_tid)
+
+                storage.laid(op_uid, op, out_tid, shape_of)
                 if out_tid in held_tids:
                     continue                # the invariant state's: counted from the first op
-                tensor_meta = self.tensors.get(out_tid, {})
-                shape = self._resolve_shape(tensor_meta, symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[out_tid]
-                else:
-                    size = self._compute_size(shape, tensor_meta)
 
                 # Zero-alloc op: output is a sentinel proxy / stride-0 view
                 # at runtime, not a real allocation. Liveness still tracks
@@ -1338,14 +1335,14 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op_uid, op, out_tid, live_tensors, lambda t: self._resolve_shape(self.tensors[t], symbol_map))
+                storage.made(op_uid, op, out_tid, live_tensors)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
             in_op = (live_before_op[op_uid] if op.get("op_type") in VIEW_OP_TYPES
-                     else current_bytes) + storage.copied_by_torch(op)
+                     else current_bytes) + storage.layouts.copied(op, shape_of, bytes_of)
             # the 3-D convolution's own workspace, on the input it convolves (at the width its cast gives it)
             if (conv3d_workspace is not None and not op_is_zero_alloc and op.get("op_type") == "aten::convolution"
                     and op.get("input_tensor_ids")):

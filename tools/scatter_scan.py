@@ -102,7 +102,7 @@ NOT_SEMANTIC = {
     ("pytorch/prism/host_footprint.py", "pinned_class"): "the size class torch's own caching host allocator rounds a "
         "pinned block to (ATen CachingHostAllocator roundSize), priced by the PyTorch Prism: torch is that branch's "
         "tensor library and the branch never imports nbxtensor (red line R34)",
-    ("pytorch/prism/sequence_graph_reserve.py", "_view_strides"): "the PyTorch Prism predicting, before any tensor "
+    ("pytorch/prism/sequence_graph_reserve.py", "view_strides"): "the PyTorch Prism predicting, before any tensor "
         "exists, the strides torch gives a view so it can price a captured step's pool: torch is that branch's tensor "
         "library and the branch never imports nbxtensor (red line R34)",
     ("pytorch/prism/sequence_graph_reserve.py", "allocator_settings"): "reads which settings string the operator or "

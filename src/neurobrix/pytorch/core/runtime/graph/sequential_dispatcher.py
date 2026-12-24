@@ -1,3 +1,4 @@
+"""PyTorch op-by-op ATen graph dispatcher used as the reference and debugging execution mode."""
 import torch
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 
