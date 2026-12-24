@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 from neurobrix.serving.openai_api import errors
 
@@ -56,11 +56,13 @@ def words_of(message: Dict[str, Any], where: str) -> Any:
     return words
 
 
-def why_not_spoken(modes: List[str], topology: Optional[Dict[str, Any]]) -> Optional[str]:
-    """Why a model of these `modes` gives no reply aloud, None for one that does."""
-    if "audio" in modes and ((topology or {}).get("flow") or {}).get("speech"):
-        return None
-    return "it answers in text alone"
+def is_answered_aloud(served, model: str, body: Dict[str, Any], topology: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the reply is asked aloud too; a model that does not speak is no server of such a request."""
+    if not asks_a_sound(body):
+        return False
+    if "audio" not in served.supported or not ((topology or {}).get("flow") or {}).get("speech"):
+        raise errors.not_served("/v1/chat/completions with audio", model, served.family, "it answers in text alone")
+    return True
 
 
 def read_audio(body: Dict[str, Any]) -> Dict[str, Any]:
@@ -76,3 +78,55 @@ def read_audio(body: Dict[str, Any]) -> Dict[str, Any]:
     if asked.get("format") not in (None, *FORMS):
         raise errors.unsupported("audio.format", f"{' or '.join(FORMS)}: the server writes no compressed sound")
     return asked
+
+
+def each_of(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def _voice_file(url: str, folder: Path) -> str:
+    """The path of a voice given as a data URL, written under the name its own first bytes say it is read by."""
+    from neurobrix.serving.openai_api.media_params import spool_data_url
+    folder.mkdir()
+    path = spool_data_url(url, folder, kind="application", param="voice", default_ext=".bin")
+    pickled = path.read_bytes()[:2] == b"PK"                  # what PyTorch saves is a zip archive
+    return str(path.rename(folder / ("voice.pt" if pickled else "voice.safetensors")))
+
+
+def voice_asked(voice: Any, spool: Path) -> str:
+    """One voice of a request: a name, several between commas, a file as a data URL, or `{"mix": [names and files]}`. A
+    path is never read for a client: it would be one of the server's files."""
+    from neurobrix.core.module.audio.spoken_voice import is_a_file
+    parts = voice.get("mix") if isinstance(voice, dict) and set(voice) == {"mix"} else [voice]
+    if not isinstance(parts, list) or not parts or not all(isinstance(part, str) and part for part in parts):
+        raise errors.ApiError(400, "`voice` must be a voice's name, a data URL of its file, {\"mix\": [several of them]}, or "
+                                   "a list of voices, one a speaker", param="voice")
+    given = []
+    for part in parts:
+        if part.startswith("data:"):
+            given.append(_voice_file(part, spool / f"voice{len(list(spool.iterdir()))}"))
+        elif any(is_a_file(name.strip()) for name in part.split(",")):
+            raise errors.ApiError(400, "`voice`: the file of a voice is given as a data URL (data:...;base64,...): a path of "
+                                       "the server is not read", param="voice")
+        else:
+            given.append(part)
+    return ",".join(given)
+
+
+def asked_aloud(served, model: str, body, params: Dict[str, Any], spool: Path) -> Optional[SpokenReply]:
+    """The reply asked aloud (None: in text alone), `params` given what the request says of its voice and the mode that
+    speaks."""
+    from neurobrix.serving.openai_api.media_params import spool_data_url
+    audio = read_audio(body)
+    if audio.get("voice") is not None:
+        params["speaker"] = voice_asked(audio["voice"], spool)
+    for key in ("task", "language"):
+        if body.get(key) is not None:
+            params[key] = str(body[key])
+    if body.get("reference_audio") is not None:
+        params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio",
+                                                       default_ext=".wav", name="voice"))
+    if not is_answered_aloud(served, model, body, served.package.topology):
+        return None
+    params.update(served.mode_arg("audio"))
+    return SpokenReply(spool / "reply.wav", audio.get("format") or "wav")

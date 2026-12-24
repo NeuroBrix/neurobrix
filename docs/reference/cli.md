@@ -183,7 +183,7 @@ neurobrix run [options]
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
 | `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
 | `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
-| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
@@ -242,6 +242,7 @@ neurobrix inspect [options] PATH_OR_MODEL
 | `PATH_OR_MODEL` | required | Path to a .nbx file, or an installed model name |
 | `--topology` | off | Show topology details |
 | `--weights` | off | Show weight statistics |
+| `--licenses` | off | Show in full the licenses of the works of other authors the model holds |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
@@ -609,7 +610,7 @@ neurobrix plan [options] [target]
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
 | `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
 | `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
-| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
 | `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
@@ -802,7 +803,7 @@ neurobrix calibrate [options]
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
 | `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
 | `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
-| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
@@ -1045,7 +1046,7 @@ neurobrix drift [options]
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
 | `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
 | `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
-| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |

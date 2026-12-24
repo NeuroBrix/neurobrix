@@ -34,7 +34,7 @@ from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.core.runtime.reply_marks import reply_marks
 from neurobrix.core.runtime.request_options import RefusedInput
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
-from neurobrix.serving.openai_api.spoken_reply import SpokenReply, asks_a_sound, audio_part, read_audio, why_not_spoken, words_of
+from neurobrix.serving.openai_api.spoken_reply import asked_aloud, audio_part, each_of, is_answered_aloud, voice_asked, words_of
 from neurobrix.serving.worker import Work, request_prefix_key
 
 _log = logging.getLogger(__name__)
@@ -701,28 +701,6 @@ def _marks_of(served, tokenizer, params) -> Tuple[Any, bool]:
         raise errors.ApiError(400, str(exc), param="messages", code=exc.api_code) from exc
 
 
-def _asked_aloud(served, model: str, body, params: Dict[str, Any], spool: Path) -> Optional[SpokenReply]:
-    """The reply asked aloud (None: in text alone), `params` given what the request says of its voice and the mode that
-    speaks."""
-    from neurobrix.serving.openai_api.media_params import spool_data_url
-    audio = read_audio(body)
-    if audio.get("voice") is not None:
-        params["speaker"] = _voice_asked(audio["voice"], spool)
-    for key in ("task", "language"):
-        if body.get(key) is not None:
-            params[key] = str(body[key])
-    if body.get("reference_audio") is not None:
-        params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio",
-                                                       default_ext=".wav", name="voice"))
-    if not asks_a_sound(body):
-        return None
-    why = why_not_spoken(served.supported, served.package.topology)
-    if why:
-        raise errors.not_served("/v1/chat/completions with audio", model, served.family, why)
-    params.update(served.mode_arg("audio"))
-    return SpokenReply(spool / "reply.wav", audio.get("format") or "wav")
-
-
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
     mode = served.converses_in
     if mode is None or served.refusal(mode):
@@ -738,7 +716,7 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
         for name, value in (("tools", tools), ("enable_thinking", enable_thinking), ("chat_template_kwargs", ctk or None)):
             if value is not None:
                 params[name] = value
-        spoken = _asked_aloud(served, model, body, params, spool)
+        spoken = asked_aloud(served, model, body, params, spool)
         _what_the_model_reads(door, params)
         if spoken is not None:
             params["output_path"] = str(spoken.path)
@@ -809,10 +787,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     ctk, notes = _template_kwargs_and_notes(body, template, defaults=getattr(engine, "defaults", None))
     spoken = None
     if "agent" in served.supported:
-        if asks_a_sound(body):
-            raise errors.not_served("/v1/chat/completions with audio", model, served.family, why_not_spoken(served.supported, None))
-        notes += [f"`{name}` is not read by this model, which sees nothing: ignored" for name in detail]
-        notes += [f"`{name}` is not read by this model, which answers in text: ignored" for name in _SAID_ALOUD if name in body]
+        is_answered_aloud(served, model, body, None)
+        notes += [f"`{name}` is not read by this model, which {why}: ignored" for names, why in (
+            (detail, "sees nothing"), ([k for k in _SAID_ALOUD if k in body], "answers in text")) for name in names]
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
@@ -980,6 +957,21 @@ def _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, deltas):
             state["calls"] += 1
 
 
+def _last_words(sse, chunk, handler, state, tools, stopper, reader, last, result) -> Tuple[list, str]:
+    """What a stream still holds of its text once the run ended; the calls and the whole text of the turn."""
+    if reader is not None:
+        if not stopper.stopped:
+            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish() if last is None else last)
+            tail = stopper.flush()
+            if tail:
+                sse.send(chunk({"content": tail}))
+        return reader.turn.calls, reader.turn.content
+    text, _ = stopper.truncate(result.get("text", ""))
+    if text:
+        sse.send(chunk({"content": text}))
+    return [], text
+
+
 def _stream_chat(door, handler, method, model, created, reader, work, tools, include_usage,
                  stops: Optional[List[str]] = None, again=None, *, prefix_key=None, spoken=None) -> None:
     """`again`: the turn -> the reader and work of its one retry (an unparsed call block, chat_completions), or None.
@@ -1024,20 +1016,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         state["id"] = f"chatcmpl-{op.op_id}"
         sse.send(chunk({"role": "assistant", "content": ""}))
     ids = result.get("token_ids")
-    if reader is not None:
-        if not stopper.stopped:
-            _emit_stream_deltas(sse, chunk, handler, state, tools, stopper, reader.finish() if last is None else last)
-            tail = stopper.flush()
-            if tail:
-                sse.send(chunk({"content": tail}))
-        calls, text = reader.turn.calls, reader.turn.content
-    else:
-        text = result.get("text", "")
-        if stopper.active and text:
-            text, _ = stopper.truncate(text)
-        if text:
-            sse.send(chunk({"content": text}))
-        calls = []
+    calls, text = _last_words(sse, chunk, handler, state, tools, stopper, reader, last, result)
     if sound is not None:
         sse.send(chunk({"audio": audio_part(op.op_id, created, sound, stopper.truncate(text)[0])}))
     final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, reader.turn.malformed if reader else ()))
@@ -1412,46 +1391,13 @@ def audio_voices(door) -> Dict[str, Any]:
             "data": [{"object": "voice", **v} for v in listing["voices"]]}
 
 
-def _each(value: Any) -> List[Any]:
-    return value if isinstance(value, list) else [value]
-
-
-def _voice_file(url: str, folder: Path) -> str:
-    """The path of a voice given as a data URL, written under the name its own first bytes say it is read by."""
-    from neurobrix.serving.openai_api.media_params import spool_data_url
-    folder.mkdir()
-    path = spool_data_url(url, folder, kind="application", param="voice", default_ext=".bin")
-    pickled = path.read_bytes()[:2] == b"PK"                  # what PyTorch saves is a zip archive
-    return str(path.rename(folder / ("voice.pt" if pickled else "voice.safetensors")))
-
-
-def _voice_asked(voice: Any, spool: Path) -> str:
-    """One voice of a request: a name, several between commas, a file as a data URL, or `{"mix": [names and files]}`. A
-    path is never read for a client: it would be one of the server's files."""
-    from neurobrix.core.module.audio.spoken_voice import is_a_file
-    parts = voice.get("mix") if isinstance(voice, dict) and set(voice) == {"mix"} else [voice]
-    if not isinstance(parts, list) or not parts or not all(isinstance(part, str) and part for part in parts):
-        raise errors.ApiError(400, "`voice` must be a voice's name, a data URL of its file, {\"mix\": [several of them]}, or "
-                                   "a list of voices, one a speaker", param="voice")
-    given = []
-    for part in parts:
-        if part.startswith("data:"):
-            given.append(_voice_file(part, spool / f"voice{len(list(spool.iterdir()))}"))
-        elif any(is_a_file(name.strip()) for name in part.split(",")):
-            raise errors.ApiError(400, "`voice`: the file of a voice is given as a data URL (data:...;base64,...): a path of "
-                                       "the server is not read", param="voice")
-        else:
-            given.append(part)
-    return ",".join(given)
-
-
 def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) -> None:
     """What the request says of the speech itself, beside its text and what every generation reads."""
     for key in ("reference_text", "reference_audio"):
         if body.get(key) == []:
             raise errors.ApiError(400, f"`{key}` is an empty list: give one or several, or leave the key out", param=key)
     if body.get("voice") is not None:
-        voices = [_voice_asked(voice, spool) for voice in _each(body["voice"])]
+        voices = [voice_asked(voice, spool) for voice in each_of(body["voice"])]
         params["speaker"] = voices if isinstance(body["voice"], list) else voices[0]
     for key, dst in (("no_voice",) * 2, ("phonemes_only",) * 2, ("word_timestamps",) * 2, ("stream", "as_made")):
         if body.get(key) is not None and not isinstance(body[key], bool):
@@ -1471,7 +1417,7 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         if body.get(key) is not None:
             params[key] = str(body[key])
     if body.get("reference_text") is not None:
-        words = [str(one) for one in _each(body["reference_text"])]
+        words = [str(one) for one in each_of(body["reference_text"])]
         params["reference_text"] = words if len(words) > 1 else words[0]
 
 
@@ -1527,7 +1473,7 @@ def audio_speech(door, handler, body) -> Any:
         if "reference_audio" in params:
             from neurobrix.serving.openai_api.media_params import spool_data_url
             sounds = []
-            for n, sound in enumerate(_each(params["reference_audio"])):
+            for n, sound in enumerate(each_of(params["reference_audio"])):
                 (folder := spool / str(n)).mkdir()
                 sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
             params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]

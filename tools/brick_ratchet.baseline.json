@@ -11,7 +11,7 @@
   ],
   "functions": {
    "src/neurobrix/cli/__init__.py::create_parser": [
-    250,
+    239,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -171,7 +171,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    203,
+    202,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
@@ -535,7 +535,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
-    192,
+    191,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [
@@ -543,7 +543,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
-    166,
+    165,
     5
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [

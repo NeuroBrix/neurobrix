@@ -14,7 +14,7 @@ from neurobrix.core.flow.base import unloaded_by_request
 from neurobrix.core.runtime.request_options import MissingInput, Model, RefusedInput, refuse_a_missing_input, settle
 from tests.unit.flow._component_dtypes import SIDES, Side
 from tests.unit.flow._vlm_walk import APROJ, AUDIO, Walk
-from tests.unit.flow.test_a_model_hears_the_voice_it_speaks_in import CLOSES, OPENS, SPEECH, VOICE, _recording, _voices
+from tests.unit.flow.test_a_model_hears_the_voice_it_speaks_in import CLOSES, OPENS, SPEECH, VOICE, _voices
 
 PLAIN = {"before": None, "after": None, "without_sound": ["I help."]}
 TASKS = {"default": {"en": PLAIN, "zh": PLAIN},

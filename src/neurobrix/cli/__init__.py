@@ -779,6 +779,22 @@ def _add_autotune_subparser(subparsers):
     status_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
 
+def _add_inspect_command(subparsers) -> None:
+    inspect_parser = subparsers.add_parser(
+        'inspect',
+        help='Inspect a .nbx file or an installed model',
+        description='Show contents and metadata of a .nbx container. Accepts '
+                    'either a path to a .nbx file or the name of an installed '
+                    'model.'
+    )
+    inspect_parser.add_argument('nbx_path', metavar='PATH_OR_MODEL',
+                                help='Path to a .nbx file, or an installed model name')
+    inspect_parser.add_argument('--topology', action='store_true', help='Show topology details')
+    inspect_parser.add_argument('--weights', action='store_true', help='Show weight statistics')
+    inspect_parser.add_argument('--licenses', action='store_true', help='Show in full the licenses of the works of other authors the model holds')
+    inspect_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+
+
 def create_parser(show_dev: bool = False):
     """Create the main argument parser with subcommands. `show_dev`: the developer commands are listed in the help."""
     from neurobrix.cli.utils import REGISTRY_URL, IMPORT_EXAMPLES     # not at import: it resolves the paths
@@ -881,22 +897,7 @@ def create_parser(show_dev: bool = False):
     info_parser.add_argument('--system', action='store_true', help='Show system configuration')
     info_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
-    # ========================================
-    # INSPECT command
-    # ========================================
-    inspect_parser = subparsers.add_parser(
-        'inspect',
-        help='Inspect a .nbx file or an installed model',
-        description='Show contents and metadata of a .nbx container. Accepts '
-                    'either a path to a .nbx file or the name of an installed '
-                    'model.'
-    )
-    inspect_parser.add_argument('nbx_path', metavar='PATH_OR_MODEL',
-                                help='Path to a .nbx file, or an installed model name')
-    inspect_parser.add_argument('--topology', action='store_true', help='Show topology details')
-    inspect_parser.add_argument('--weights', action='store_true', help='Show weight statistics')
-    inspect_parser.add_argument('--licenses', action='store_true', help='Show in full the licenses of the works of other authors the model holds')
-    inspect_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+    _add_inspect_command(subparsers)
 
     # ========================================
     # IMPORT command
