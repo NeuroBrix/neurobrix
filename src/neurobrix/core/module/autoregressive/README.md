@@ -1,4 +1,5 @@
-# Autoregressive Generation Helpers (Shared, Tensor-Free)
+# Core Autoregressive Samplers (`core/module/autoregressive/`)
 
-Sub-engine #14 (Autoregressive helpers): sampling, logit warping, stopping criteria, and decoding
-budget helpers shared across text, audio, and multimodal autoregressive flows.
+Sub-engine #11 (Autoregressive generation) - pure-Python sampling configuration, no tensors.
+
+- `samplers.py`: `SamplerConfig` and sampling parameter containers shared by the PyTorch and Triton generation loops.

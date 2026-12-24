@@ -1,31 +1,20 @@
-# Tool-Call Dialects and Parser Architecture
-
-Status: design note aligned with `src/neurobrix/serving/tool_calls/`.
+# Tool-Call Dialects
 
 ## 1. Purpose
 
-Chat models emit structured function calls in different text formats depending on their chat
-template. The serving layer normalizes these formats into a single OpenAI-compatible tool-call
-envelope (`serving/tool_calls/envelope.py`) without hardcoding model names in the engine.
+NeuroBrix parses structured tool invocations emitted by language models without hardcoding model names. All dialect parsers live under `src/neurobrix/serving/tool_calls/parsers/`.
 
-## 2. Selection from Container Config
+## 2. Dialect Selection
 
-Each container declares its tool-call parser dialect in its configuration. The serving layer
-dispatches to the matching parser class under `serving/tool_calls/parsers/` based on that declared
-dialect name.
+`select_parser(template_text, family)` (`serving/tool_calls/parsers/__init__.py`) picks the parser from data:
+1. It checks dialect markers present in the embedded chat template text (`GlmToolCallParser`, `XmlToolCallParser`, `JsonToolCallParser`, `MistralArgsToolCallParser`, `MistralListToolCallParser`, `JsonListToolCallParser`).
+2. If no marker matches the template text, it reads `tools.declared_format` from `config/families/<family>.yml` and binds the named dialect with its declared system/call/result texts and reply shape.
+3. If neither the template nor the family declares a tool contract, `select_parser` returns `None` and tool requests are refused upstream by name (zero guessing).
 
-## 3. Supported Dialect Parsers
+## 3. Parser Contract
 
-All parsers implement the `BaseToolCallParser` interface (`parsers/base.py`), returning extracted
-tool calls (name + parsed JSON arguments) and any remaining assistant text:
+All dialect parsers inherit from `ToolCallParser` (`serving/tool_calls/parsers/base.py`) and return a `ParseResult(prose, calls, malformed)` where `calls` is a list of `ToolCall(name, arguments)` objects in emission order.
 
-- `parsers/jsonfmt.py`: JSON object or tagged JSON block tool calls.
-- `parsers/jsonlist.py`: JSON array of tool-call objects.
-- `parsers/xml.py`: XML-delimited tool-call tags containing function name and arguments.
-- `parsers/mistral.py`: `[TOOL_CALLS]NAME[ARGS]` bracketed call dialect.
-- `parsers/glm.py`: key/value structured call dialect.
+## 4. Malformed Tool-Call Blocks
 
-## 4. Malformed Output Handling
-
-When a model output contains no valid tool-call markers or fails argument parsing, the parser
-returns the raw text as ordinary assistant content rather than crashing the serving request.
+When output opens like a tool call but fails to parse, the parser places the raw block text in `ParseResult.malformed` (never silently dropping it). The serving layer (`serving/openai_api/turn.py`, `_close_block`) decides whether to surface it as assistant text, and an unconstrained turn with tools can be retried once with grammar-forced call decoding (`serving/openai_api/constraint_policy.py`, `retry_an_unparsed_call`).

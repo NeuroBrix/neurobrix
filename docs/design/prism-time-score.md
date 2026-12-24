@@ -1,36 +1,25 @@
-# Prism Candidate Plan Time Score
+# Prism Time Score
 
-Status: design note aligned with `src/neurobrix/pytorch/prism/work.py`,
-`src/neurobrix/pytorch/prism/time_estimate.py`, `src/neurobrix/triton/prism/work.py`,
-`src/neurobrix/triton/prism/time_estimate.py`, and `src/neurobrix/config/vendors/`.
+## §1 Measured Hardware Facts
 
-## 1. Measured Machine Facts
+Prism estimates plan runtime from measured hardware facts (`tools/profile_facts.py`, recorded with their sources in `config/hardware/*.yml`, `config/vendors/<vendor>/<arch>.yml`, or probed at startup):
+- Device compute throughput (`matmul_flops` per compute dtype), device memory bandwidth (`memory_bps`), host-to-device bandwidth (`h2d_bps`, `h2d_pageable_bps`), loader rates (`weight_load_gbps`), and decode GEMV bandwidth (`gemv_gbps`).
+- Host compute throughput (`matmul_flops`), host memory bandwidth (`memory_bps`), storage read rate (`storage_bps`), and streamed reload rates (`weight_reload_gbps`, `host_slab_gbps`).
+- Inter-device link bandwidth (`link_seconds` in `time_estimate.py`), read from `interconnect` or `pcie_fallback` on the **hardware profile** (`config/hardware/*.yml` or detected hardware facts), never from vendor architecture files.
 
-Each vendor hardware profile (`config/vendors/<vendor>/<arch>.yml`, e.g. `apple_m4_pro.yml`)
-records measured device constants: compute throughput by dtype, device memory bandwidth, host-to-
-device transfer bandwidth, and inter-device link bandwidth. Prism reads these facts directly from
-the active hardware profile.
+## §2 Work Extraction
 
-## 2. Component Work Derivation
+`pytorch/prism/work.py` and `triton/prism/work.py` read each component's FLOPs, weight bytes, activation bytes, and output bytes directly from its symbolic graph at the request's resolved shapes.
 
-`work.py` (in both `pytorch/prism/` and `triton/prism/`) walks each component graph using the same
-symbolic shape resolution as peak activation profiling. For each op it sums:
+## §3 Combining Time Terms and Missing Facts
 
-- Floating-point operations (GEMMs, convolutions, attention, elementwise ops).
-- Memory traffic bytes (weight reads, activation reads and writes).
+`plan_seconds` (`pytorch/prism/time_estimate.py` and `triton/prism/time_estimate.py`) combines three terms:
+1. **Compute (roofline)**: per use, `max(flops / matmul_throughput, (weight + activation bytes) / memory_bandwidth)` on the assigned device or host.
+2. **Weight movement**: weights loaded once over the host link for resident strategies, once per phase for lazy strategies, every use over the host link for streaming strategies (`zero3`, `layer_streaming`), or every use from storage for `cpu_streaming`.
+3. **Inter-device links**: `link_seconds` adds the bytes crossing each inter-device boundary divided by the hardware profile's measured link bandwidth.
 
-No device execution or benchmark run is required during planning.
+Any required fact absent from the profile raises `MissingFact` by name (never substituted with an invented default).
 
-## 3. Candidate Plan Time Estimate and Ranking
+## §4 Plan Ranking and Reporting
 
-`time_estimate.py` combines the component work (section 2) with the machine facts (section 1) and
-the candidate strategy placement (resident, multi-GPU sharded, tiled, or streamed) to estimate wall
-seconds for a request:
-
-- Compute time = FLOPs / device throughput at the op compute width.
-- Memory time = bytes / device memory bandwidth.
-- Transfer time = cross-link bytes / link bandwidth (host-to-device for streamed layers or experts,
-  device-to-device for sharded or pipelined components).
-
-Prism stores the estimated seconds on the chosen plan and alongside every ranked candidate
-(`solver.py`) so plan selection is auditable and prefers the fastest strategy that fits in memory.
+Candidate plans that fit the memory budget are ordered by estimated runtime (`in_time_order`), selecting the fastest fitting plan. The chosen plan records its estimated seconds and per-candidate estimates via `said_of_the_times`.

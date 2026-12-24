@@ -1,58 +1,34 @@
-# State Engine: Kept Memory Across Steps
+# State Engine Design
 
-Status: design note aligned with `src/neurobrix/core/state/`, `src/neurobrix/pytorch/core/state/`,
-`src/neurobrix/pytorch/core/runtime/graph/paged_kv_cache.py`, `src/neurobrix/triton/kv_cache.py`,
-and `src/neurobrix/core/optim/passes/invariant.py`.
+## §1 Scope
 
-## 1. Scope
+The state engine (`core/state/`, `pytorch/kv_pages.py`, `triton/kv_cache.py`, `triton/recurrent_state.py`) manages all memory a model retains across steps: KV caches, paged KV blocks, loop-invariant cross-attention projections (`invariant`, `cross_kv`), and recurrent state.
 
-The state engine owns every byte a model keeps between steps of a single run or across turns of a
-serving session:
+## §3.3 Machine Profile and State Tiers
 
-- Paged KV caches for autoregressive decoders (both self-attention and cross-attention).
-- Recurrent state tensors for state-space and linear-attention layers (`core/state/recurrent_spec.py`).
-- Loop-invariant frontiers produced once and reused across denoising or decoding iterations.
-- Host-tiered KV pages when device memory is bounded (`kv_host_tier.py`).
+Each executing machine profile (`structure.py`) exposes its devices, host memory, and links so Prism can place state on device memory or spill/host tiers according to the plan's memory budget.
 
-## 3.3 Machine Profile (Point 6)
+## §4.1 Loop-Invariant State
 
-Prism reads the machine profile (`structure.py`) to know each device capacity, host RAM, and
-interconnect bandwidth before pricing any state tier or strategy.
+`core/optim/passes/invariant.py` and `core/state/invariant.py` identify graph operations whose inputs are loop-invariant across autoregressive steps and keep their outputs resident between steps instead of recomputing them.
 
-## 4.1 Invariant and Cross-KV Frontiers
+## §4.2 State Pricing
 
-`core/optim/passes/invariant.py` (`plan_invariant`) identifies ops in a loop component whose inputs
-are all loop-invariant (constant across every iteration of the loop). `core/state/invariant.py`
-(`InvariantState`) evaluates those ops once on the first step and holds their frontier tensors for
-subsequent steps, avoiding redundant projections (such as cross-attention K/V projections).
+`core/state/price.py` is the single source of truth for state byte calculations, context floors, and memory budgets (`kv_cache_size`, `kv_min_tokens`). Undeclared required state parameters raise `StateUndeclared`.
 
-## 4.2 State Pricing
+## §4.3.1 Paged KV Cache Geometry
 
-`core/state/price.py` is the single place where the byte cost of kept state is computed. Both Prism
-branches call it so planning and execution agree on KV page bytes, recurrent state bytes, and
-invariant frontier bytes.
+Vendor profiles (`config/vendors/<vendor>/<arch>.yml`) declare `memory.state_page_granule_bytes` and `memory.async_release`; missing keys are refused by name (`StateUndeclared`).
 
-## 4.3 Paged KV Cache and Release Fence
+`page_tokens` (`core/state/price.py`) is **derived, never a hand value**:
+- It starts from the largest tile in `tile_candidates` (the position tiles declared by the paged attention read, ensuring every candidate divides the page and no tile straddles two pages).
+- It doubles until one layer's page (`tokens * token_bytes_per_layer`) reaches `state_page_granule_bytes`.
+- If a single page exceeds the memory rung, `page_tokens` refuses by name (`StateUndeclared`).
 
-### 4.3.1 Paged Allocation
+## §4.4 Policies
 
-KV caches are allocated in fixed-size token pages (`page_tokens` declared in the vendor profile,
-e.g. `config/vendors/nvidia/volta.yml`). Each layer requests pages on demand as sequence length
-grows, avoiding contiguous worst-case preallocation.
+`core/state/policy.py` selects state retention and placement policies by score and always records the chosen policy in the plan.
 
-- PyTorch branch: `pytorch/core/runtime/graph/paged_kv_cache.py` and `pytorch/kv_pages.py`.
-- Triton branch: `triton/kv_cache.py` (backed by `nbxtensor`).
+## §4.5 and §4.8 Release Lifecycle and Fences
 
-On Apple Silicon (MPS), `pytorch/core/state/mps_fence.py` inserts a release fence before returning
-freed page storage to the pool so in-flight GPU work completes before reuse.
-
-## 4.4 Policy Selection
-
-`core/state/policy.py` selects the state residency policy (all-device, host-tiered KV, or eviction
-within budget) by explicit score and records the chosen policy on the plan.
-
-## 4.5 Page Recycling
-
-When a session closes or a prefix is released, freed page indices return to the page pool
-(`pytorch/kv_pages.py`, `triton/kv_cache.py`) and may be granted to later turns or requests without
-re-allocating device buffers.
+When `memory.async_release` is true on the executing backend (for example MPS via `pytorch/core/state/mps_fence.py`), a released page waits for its release fence before being granted again, preventing reuse while asynchronous GPU reads are still in flight.
