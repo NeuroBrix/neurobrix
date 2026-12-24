@@ -18,8 +18,8 @@ from neurobrix.core.module.weights.user_lora import (
     LoraDelta,
     apply_deltas_np,
     apply_lora_to_weights_dict,
-    extract_lora_pairs,
-    load_safetensors_np,
+    extract_lora_pairs_detailed,
+    load_safetensors_with_metadata_np,
     parse_lora_request,
     resolve_lora_deltas,
 )
@@ -244,7 +244,7 @@ def test_c16_safetensors_loader_dtypes_and_refusals(tmp_path):
     i8 = np.array([[12, -34]], dtype=np.int8)
     _write_safetensors(p, {"a": f32, "b": f16, "c": bf16, "d": i8}, bf16_keys={"c"})
 
-    loaded = load_safetensors_np(p)
+    loaded, _ = load_safetensors_with_metadata_np(p)
     np.testing.assert_array_equal(loaded["a"], f32)
     np.testing.assert_allclose(loaded["b"], f16.astype(np.float32), atol=0.0)
     np.testing.assert_allclose(loaded["c"], bf16, atol=0.0)
@@ -252,13 +252,13 @@ def test_c16_safetensors_loader_dtypes_and_refusals(tmp_path):
 
     # Missing file refused
     with pytest.raises(FileNotFoundError, match="not found"):
-        load_safetensors_np(tmp_path / "missing.safetensors")
+        load_safetensors_with_metadata_np(tmp_path / "missing.safetensors")
 
     # Corrupt file refused
     bad = tmp_path / "corrupt.safetensors"
     bad.write_bytes(b"short")
     with pytest.raises(ValueError):
-        load_safetensors_np(bad)
+        load_safetensors_with_metadata_np(bad)
 
 
 def test_c16_extract_lora_pairs_all_formats_and_alpha_default():
@@ -275,8 +275,8 @@ def test_c16_extract_lora_pairs_all_formats_and_alpha_default():
         "blk.0.o.lora_down.weight": A,
         "blk.0.o.lora_up.weight": B,
     }
-    pairs = extract_lora_pairs(tensors)
-    by_pref = {pref: (pa, pb, alpha) for pref, pa, pb, alpha in pairs}
+    pairs = extract_lora_pairs_detailed(tensors)
+    by_pref = {p.base: (p.a_arr, p.b_arr, p.alpha) for p in pairs}
     assert set(by_pref) == {"blk.0.q", "blk.0.k", "blk.0.v", "blk.0.o"}
     assert by_pref["blk.0.q"][2] == pytest.approx(4.0)
     assert by_pref["blk.0.q"][0].shape[0] == 2
@@ -286,7 +286,7 @@ def test_c16_extract_lora_pairs_all_formats_and_alpha_default():
 
     # Unbalanced pair refused
     with pytest.raises(ValueError):
-        extract_lora_pairs({"blk.0.q.lora_A.weight": A})
+        extract_lora_pairs_detailed({"blk.0.q.lora_A.weight": A})
 
 
 def test_c16_parse_lora_request_dual_denoiser_and_scale_strict(tmp_path):
@@ -904,7 +904,7 @@ def test_c16_qa4_multigpu_pipeline_parallel_and_block_scatter_lora(tmp_path: Pat
 
         def load_weights(self, nbx_path, component_name, shard_map=None):
             self.seen_shard_map = shard_map
-            raw = load_safetensors_np(Path(nbx_path) / "components" / component_name / "weights.safetensors")
+            raw, _ = load_safetensors_with_metadata_np(Path(nbx_path) / "components" / component_name / "weights.safetensors")
             if branch == "pytorch":
                 self._weights = {k: torch.from_numpy(v.copy()) for k, v in raw.items()}
             else:

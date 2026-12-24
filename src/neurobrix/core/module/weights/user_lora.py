@@ -109,11 +109,6 @@ def load_safetensors_with_metadata_np(path: Path) -> Tuple[Dict[str, np.ndarray]
     return out, metadata
 
 
-def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
-    """Load a `.safetensors` file as NumPy float32/native arrays without importing Torch."""
-    tensors, _ = load_safetensors_with_metadata_np(path)
-    return tensors
-
 
 def _parse_lora_adapter_metadata(raw_metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """Extract the parsed JSON dict from safetensors `__metadata__["lora_adapter_metadata"]` if present."""
@@ -268,17 +263,6 @@ def extract_lora_pairs_detailed(
         raise ValueError("ZERO FALLBACK: no LoRA weight pairs found in safetensors file.")
     return pairs
 
-
-def extract_lora_pairs(
-    tensors: Mapping[str, np.ndarray],
-    *,
-    adapter_metadata: Optional[Mapping[str, Any]] = None,
-) -> List[Tuple[str, np.ndarray, np.ndarray, float]]:
-    """Pair `(lora_A/down, lora_B/up)` tensors and `alpha` (defaults to rank per peft/diffusers LoRALayer)."""
-    return [
-        (p.base, p.a_arr, p.b_arr, p.alpha)
-        for p in extract_lora_pairs_detailed(tensors, adapter_metadata=adapter_metadata)
-    ]
 
 
 def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:

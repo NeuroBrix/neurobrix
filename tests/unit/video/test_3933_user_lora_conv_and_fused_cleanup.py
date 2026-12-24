@@ -18,7 +18,7 @@ from neurobrix.core.module.weights.user_lora import (
     _load_neurotax_map,
     apply_lora_to_weights_dict,
     compute_lora_delta_np,
-    extract_lora_pairs,
+    extract_lora_pairs_detailed,
     resolve_lora_deltas,
     resolve_lora_target_keys,
     scale_sizes_for_lora,
@@ -162,20 +162,20 @@ def test_conv_lora_refusals_and_atomic_rollback(tmp_path: Path):
     rng = np.random.default_rng(9)
     # 1. Non-1x1 B kernel on Conv2d refused
     with pytest.raises(ValueError, match="incompatible LoRA shapes"):
-        extract_lora_pairs({
+        extract_lora_pairs_detailed({
             "c.lora_A.weight": rng.standard_normal((4, 8, 3, 3)).astype(np.float32),
             "c.lora_B.weight": rng.standard_normal((12, 4, 3, 3)).astype(np.float32),
         })
     # 2. groups > 1 rank mismatch (B.shape[1] != A.shape[0]) refused (matches PEFT)
     with pytest.raises(ValueError, match="incompatible LoRA shapes"):
-        extract_lora_pairs({
+        extract_lora_pairs_detailed({
             "c.lora_A.weight": rng.standard_normal((4, 8, 3, 3)).astype(np.float32),
             "c.lora_B.weight": rng.standard_normal((12, 2, 1, 1)).astype(np.float32),
         })
     # 3. Invalid ndim (1D, 6D) and mismatched ndim (4D vs 3D) refused
     for a_shape, b_shape in [((4,), (4,)), ((2, 3, 1, 1, 1, 1), (4, 2, 1, 1, 1, 1)), ((4, 8, 3, 3), (12, 4, 1))]:
         with pytest.raises(ValueError, match="incompatible LoRA shapes"):
-            extract_lora_pairs({
+            extract_lora_pairs_detailed({
                 "c.lora_A.weight": np.zeros(a_shape, dtype=np.float32),
                 "c.lora_B.weight": np.zeros(b_shape, dtype=np.float32),
             })
