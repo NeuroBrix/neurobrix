@@ -22,10 +22,8 @@ from typing import Any, Mapping, Optional, Tuple
 from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guided_decode_component
 from neurobrix.core.guidance_cascade import asked_guidance, diffusion_passes
 from neurobrix.core.runtime.lm_facts import answers_in_words
-from neurobrix.core.runtime_values import resolve
+from neurobrix.core.runtime_values import ENGINE_BATCH_SIZE, resolve
 
-#: the batch a request that states none is planned with (contract 2.8, an engine setting: one item)
-ENGINE_BATCH_SIZE = 1
 
 
 def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Optional[int],

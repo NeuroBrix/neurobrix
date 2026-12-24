@@ -58,8 +58,9 @@ def _make_vae_with_a_large_add(root: Path) -> Path:
     t = {"shape": SHAPE, "dtype": "float16"}
 
     def op(uid, op_type, ins, outs):
+        attrs = {"args": [], "kwargs": {"alpha": 1}} if op_type == "aten::add" else {"args": [], "kwargs": {}}
         return {"op_uid": uid, "op_type": op_type, "input_tensor_ids": ins, "output_tensor_ids": outs,
-                "input_shapes": [SHAPE] * len(ins), "output_shapes": [SHAPE]}
+                "input_shapes": [SHAPE] * len(ins), "output_shapes": [SHAPE], "attributes": attrs}
     dag = as_graph({
         "tensors": {k: dict(t) for k in ("x", "a", "b", "out")},
         "ops": {

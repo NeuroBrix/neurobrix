@@ -179,12 +179,15 @@ class NBXContainer:
             description: Human-readable description
             **kwargs: Additional metadata fields
         """
+        family = kwargs.pop("family", None)
+        if not isinstance(family, str) or not family.strip():
+            from neurobrix.core.config.container_contract import ContractRefusal
+            raise ContractRefusal("ZERO FALLBACK: manifest.json requires a non-empty 'family'")
         self._manifest = {
             "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
-            "format_version": NBX_VERSION,
             "model_name": model_name,
+            "family": family,
             "created_at": datetime.now().isoformat(),
-            "framework_source": framework_source,
         }
 
         if model_type:
@@ -525,7 +528,7 @@ class NBXContainer:
         if not self._manifest:
             errors.append("Missing manifest")
         else:
-            required = ["format_version", "model_name", "created_at", "framework_source"]
+            required = ["nbx_container_version", "model_name", "family", "created_at"]
             for key in required:
                 if key not in self._manifest:
                     errors.append(f"Manifest missing required field: {key}")
@@ -563,9 +566,7 @@ class NBXContainer:
 
         if self._manifest:
             info["model_name"] = self._manifest.get("model_name")
-            info["framework_source"] = self._manifest.get("framework_source")
             info["nbx_container_version"] = self._manifest.get("nbx_container_version")
-            info["format_version"] = self._manifest.get("format_version")
 
         # Count ops across all component graphs
         total_ops = 0

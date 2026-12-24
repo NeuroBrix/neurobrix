@@ -50,7 +50,7 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.flow.shared_steps import require_contract
 from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt, language_of
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 import logging
 log = logging.getLogger(__name__)
 
@@ -262,10 +262,6 @@ _CAUSAL_BACKBONE_ALLOWED_OPS = frozenset({
 })
 
 
-def _attr_scalar(val: Any) -> Any:
-    return val.get("value") if isinstance(val, dict) else val
-
-
 def _tensor_shape(tid: str, tensors: Dict[str, Any], op: Dict[str, Any], idx: int) -> Optional[List[Any]]:
     t_info = tensors.get(tid) if isinstance(tensors, dict) else None
     if isinstance(t_info, dict) and isinstance(t_info.get("shape"), list):
@@ -285,9 +281,7 @@ def _is_neg_inf_fill(val: Any) -> bool:
 def _is_causal_triu_source(op: Dict[str, Any], ops: Dict[str, Any], producer: Dict[str, str]) -> bool:
     """True only for `aten::triu(full(-inf/dtype_min), diagonal=1)` (strictly upper-triangular causal mask)."""
     attrs = op.get("attributes") or {}
-    args = attrs.get("args") or []
-    kw = attrs.get("kwargs") or {}
-    diag = _attr_scalar(args[1] if len(args) > 1 else kw.get("diagonal", 0))
+    diag = op_argument(attrs, "diagonal", 1, op="aten::triu", when_none=0)
     if diag != 1:
         return False
     ins = op.get("input_tensor_ids") or []
@@ -296,9 +290,7 @@ def _is_causal_triu_source(op: Dict[str, Any], ops: Dict[str, Any], producer: Di
     src = ops.get(producer.get(ins[0], "")) or {}
     if src.get("op_type") != "aten::full":
         return False
-    s_args = (src.get("attributes") or {}).get("args") or []
-    s_kw = (src.get("attributes") or {}).get("kwargs") or {}
-    fill_val = _attr_scalar(s_args[1] if len(s_args) > 1 else s_kw.get("fill_value"))
+    fill_val = op_argument(src.get("attributes") or {}, "fill_value", 1, op="aten::full", when_none=None)
     return _is_neg_inf_fill(fill_val)
 
 
@@ -351,12 +343,12 @@ def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set, tensors:
     ot = op.get("op_type")
     attrs = op.get("attributes") or {}
     if ot == "aten::cat":
-        dim = graph_argument(attrs, "dim", 1, 0)
+        dim = op_argument(attrs, "dim", 1, op="aten::cat", when_none=0)
         if dim != -1:
             return True
     elif ot == "aten::slice":
-        dim = graph_argument(attrs, "dim", 1, 0)
-        start = graph_argument(attrs, "start", 2, 0)
+        dim = op_argument(attrs, "dim", 1, op="aten::slice", when_none=0)
+        start = op_argument(attrs, "start", 2, op="aten::slice", when_none=0)
         ins = op.get("input_tensor_ids") or []
         shape = _tensor_shape(ins[0], tensors, op, 0) if ins else None
         ndim = len(shape) if shape is not None else None
@@ -370,7 +362,7 @@ def _op_is_causal_sdpa(op: Dict[str, Any], producer: Dict[str, str], tainted: se
     attrs = op.get("attributes") or {}
     if attrs.get("nbx_causal_from_mask"):
         return True
-    if graph_argument(attrs, "is_causal", 5, False) is True:
+    if op_argument(attrs, "is_causal", 5, op="aten::scaled_dot_product_attention", when_none=False) is True:
         return True
     ins = op.get("input_tensor_ids") or []
     return len(ins) > 3 and producer.get(ins[3]) in tainted
@@ -486,13 +478,13 @@ def _op_is_safe_axis_move(
     shape = _tensor_shape(ins[0], tensors, op, 0)
     ndim = len(shape) if shape is not None else None
     if ot == "aten::transpose":
-        d0 = graph_argument(attrs, "dim0", 1, None)
-        d1 = graph_argument(attrs, "dim1", 2, None)
+        d0 = op_argument(attrs, "dim0", 1, op="aten::transpose", when_none=None)
+        d1 = op_argument(attrs, "dim1", 2, op="aten::transpose", when_none=None)
         if ndim is not None and isinstance(d0, int) and isinstance(d1, int):
             if (d0 % ndim) != ndim - 1 and (d1 % ndim) != ndim - 1:
                 return True
     elif ot == "aten::permute":
-        dims = graph_argument(attrs, "dims", 1, None)
+        dims = op_argument(attrs, "dims", 1, op="aten::permute", when_none=None)
         if ndim is not None and isinstance(dims, list) and dims and isinstance(dims[-1], int):
             if (dims[-1] % ndim) == ndim - 1:
                 return True

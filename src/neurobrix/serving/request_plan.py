@@ -42,15 +42,17 @@ AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_siz
 
 def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     """The request's size facts, under the names a run's rules read them by."""
+    from neurobrix.core.guidance_cascade import CHOICES, SCALES
+    _gnames = {n for names in SCALES.values() for n in names if n not in ("cfg", "guidance_scale", "cfg_2")} | set(CHOICES.values())
+    _copied = ("num_images", "tile", "tile_pad", "tile_overlap", "patches_size", "padding", "pre_pad", *sorted(_gnames))
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), cfg_2=params.get("cfg_2"),
                            input_image=params.get("image_path"), last_image=params.get("last_image_path"),
                            video=params.get("video_path"), video_at=params.get("video_at"),
                            video_frames=params.get("video_frames"), mask_image=params.get("mask_path"),
+                           reference_image=params.get("reference_images") or params.get("reference_image"),
                            mode=params.get("mode"), input_video=params.get("input_video"),
-                           **{name: params.get(name) for name in ("num_images", "pag_scale", "guidance_mode",
-                                                                  "negative_prompt", "tile", "tile_pad", "tile_overlap",
-                                                                  "patches_size", "padding", "pre_pad")})
+                           **{name: params.get(name) for name in _copied})
 
 
 def flow_of(params: Mapping[str, Any], topology: Mapping[str, Any], cache_path: Any, name: Optional[str]) -> Any:
@@ -89,7 +91,20 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
         fields["height"], fields["width"], fields["num_frames"] = clip
     else:
         fields["height"], fields["width"] = planned_size(asked, defaults, cache_path)
-        fields["num_frames"] = resolve("num_frames", asked, defaults, default=None)
+        from neurobrix.core.flow.video_start import video_start
+        if asked.video and video_start(cache_path, topology, str(cache_path)) is not None:
+            from neurobrix.core.module.vision.video_frames import frame_count
+            fields["num_frames"] = int(frame_count(str(asked.video)))
+        else:
+            fields["num_frames"] = resolve("num_frames", asked, defaults, default=None)
+    if asked.reference_image and fields["num_frames"] is not None:
+        from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
+        from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+        from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
+        n_refs = len(parse_reference_image_paths(asked.reference_image))
+        t_cr = vae_temporal_ratio(cache_path)
+        if n_refs > 0 and t_cr and vace_decl(cache_path, topology, str(cache_path)) is not None:
+            fields["num_frames"] = int(fields["num_frames"]) + n_refs * int(t_cr)
     from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
     fields["told_frames"] = frames_told_of(asked, cache_path, topology, str(cache_path), fields["num_frames"])
     if all(getattr(planned, k) == v for k, v in fields.items()):

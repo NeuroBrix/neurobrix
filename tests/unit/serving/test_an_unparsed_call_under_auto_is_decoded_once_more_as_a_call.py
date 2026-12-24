@@ -9,7 +9,10 @@ red, naming it.
 """
 import json
 
+import pytest
+
 from neurobrix.serving.openai_api import constraint_policy as policy
+from neurobrix.serving.openai_api import errors, routes
 from neurobrix.serving.openai_api.turn import Turn, TurnReader
 from neurobrix.serving.tool_calls.parsers import JsonListToolCallParser
 from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
@@ -123,3 +126,22 @@ def test_a_parsed_call_or_a_plain_answer_is_decoded_once(make, monkeypatch):
         assert status == 200, body
         assert len(_completes(eng)) == 1 and _completes(eng)[0][3].get("grammar") is None
     assert seen == []
+
+
+def test_the_second_decode_reads_the_template_as_the_first_did(make, monkeypatch):
+    _recorded(monkeypatch)
+    eng = RetriedEngine([1, 2])
+    eng.template = "{% if enable_thinking %}{% endif %}" + TEMPLATE
+    _, base = make(eng)
+    status, body, _ = _post(base + "/v1/chat/completions", {"model": "fake-model", "messages": [{"role": "user", "content": "read calc.py"}],
+                                                            "tools": TOOLS, "chat_template_kwargs": {"enable_thinking": False}})
+    assert status == 200, body
+    assert [c[3].get("chat_template_kwargs") for c in _completes(eng)] == [{"enable_thinking": False}] * 2
+
+
+def test_a_choice_that_names_no_function_is_refused(make):
+    for choice in ({"type": "function"}, {"type": "function", "function": {}}, {"type": "function", "function": {"name": 3}},
+                   {"type": "tool", "function": {"name": "read"}}, {"function": {"name": "read"}}):
+        with pytest.raises(errors.ApiError, match="tool_choice names a function"):
+            routes._tools_and_choice({"tools": TOOLS, "tool_choice": choice})
+    assert routes._tools_and_choice({"tools": TOOLS, "tool_choice": {"type": "function", "function": {"name": "read"}}})[2] == "read"

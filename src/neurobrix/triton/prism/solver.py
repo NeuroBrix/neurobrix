@@ -77,6 +77,8 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
+from neurobrix.core.config.container_contract import window_alignment_of
+from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
@@ -4424,10 +4426,8 @@ class PrismSolver:
         from neurobrix.triton.prism.runtime_widths import (
             conservative_contract, plan_time_contract, runtime_widths)
         cache_path = getattr(container, "cache_path", None)
-        if cache_path:
-            contract = plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow)
-        else:
-            contract = conservative_contract("the container has no cache path to read a record from")
+        contract = (plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow) if cache_path
+                    else conservative_contract("the container has no cache path to read a record from"))
         if contract.unmeasured:
             self.__dict__.setdefault("_unmeasured", set()).add(comp.name)
         native_bf16 = bool(profile.has_native_bf16) if profile is not None else False
@@ -6742,7 +6742,7 @@ class PrismSolver:
             # model cannot have is not a refusal, it is a wrong question.
             latent_h, latent_w = _h, _w
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # The fixed rule: the activation per latent pixel is the component's own constant (the
         # estimate at this request divided by its latent area), and the tile is the largest
         # square whose activation fits the rung's tile budget - independent of the request's
@@ -6750,8 +6750,7 @@ class PrismSolver:
         frac = budget_bytes / full_act
         bytes_per_pixel = full_act / float(max(1, latent_h * latent_w))
         tile_size = int(math.sqrt(budget_bytes / bytes_per_pixel))
-        if window_alignment > 1:
-            tile_size = (tile_size // window_alignment) * window_alignment
+        tile_size = (tile_size // window_alignment) * window_alignment if window_alignment > 1 else tile_size
         # THE LADDER'S OTHER HALF (2026-09-21): the extent handed to the kernels is snapped
         # DOWN onto the vendor profile's tile lattice (`tiling.extent_lattice`, 16 on Volta -
         # the measurement is beside the value in volta.yml: 457 → 717.9 s, 448 → 40.9 s under
@@ -6969,7 +6968,7 @@ class PrismSolver:
                 comp_name, f"the request {num_frames}x{height}x{width} is off the lattice its tiles are "
                            f"placed on ({sp_ratio} pixels" + ("" if causal else f", {t_ratio} frames") + ")")
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # Spatial tile lattice: multiples of the compression ratio (latent
         # grid exactness) and of any window alignment.
         lat = sp_ratio * window_alignment // math.gcd(sp_ratio, window_alignment)
@@ -8738,9 +8737,7 @@ class PrismSolver:
                         _man = getattr(container, _attr, None) or {}
                         if isinstance(_man, dict):
                             _family = str(_man.get("family") or "")
-                    if not _family:
-                        _topo = getattr(container, "topology", None) or {}
-                        _family = str(_topo.get("family") or "")
+                    # manifest.family is required by contract (no legacy topology.family fallback)
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
                 # A MoE LM packaged under another family is fused by the runtime once its flow
@@ -9487,7 +9484,7 @@ class PrismSolver:
             _bound = (f"The last rung needs only the largest single component to fit in "
                       f"memory, and it does not:\n"
                       f"  largest component: {biggest} at {peak_mb:.0f}MB\n\n")
-        raise SP.capacity_refusal(
+        raise naming(SP.capacity_refusal(
             f"\n\nEvery strategy was tried, down to streaming one component at a "
             f"time from disk:\n  {tried_str}\n\n"
             f"{_bound}"
@@ -9496,7 +9493,7 @@ class PrismSolver:
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
-            "What would make it run:\n" + SP.unmeasured_said(self.__dict__.get("_unmeasured") or ())
+            "What would make it run:\n" + unmeasured_said(self.__dict__.get("_unmeasured") or ())
             + ("  1. More memory - the streaming path above says what it lacked\n" if (_unified or _triton) else
                f"  1. More host RAM - the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
@@ -9504,7 +9501,7 @@ class PrismSolver:
             f"  4. A smaller model"
             f"{_reshape_block}",
             on_card=_triton, unified=_unified, devices=devices, sorted_comps=sorted_comps, host_mb=host_mb,
-            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb))
+            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb)), self.__dict__.get("_unmeasured") or ())
 
     def _print_summary(self, devices: List[DeviceState], plan: ExecutionPlan, profile: PrismProfile):
         """Print allocation summary."""

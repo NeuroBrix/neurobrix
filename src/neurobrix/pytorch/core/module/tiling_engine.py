@@ -247,7 +247,8 @@ class TilingEngine:
             return None             # no scale/compression info - tiling not applicable
 
         # Window alignment (for window-attention models); the overlap is the proportional law, aligned to it.
-        window_alignment = config.get("window_size", 1)
+        from neurobrix.core.config.container_contract import window_alignment_of
+        window_alignment = window_alignment_of(config)
         overlap = tiling_sizes.spatial_overlap(build_size)
         if window_alignment > 1:
             overlap = ((overlap + window_alignment - 1) // window_alignment) * window_alignment

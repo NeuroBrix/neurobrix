@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, graph_argument, stated_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, op_argument, optional_argument, stated_argument
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 _log = logging.getLogger(__name__)
@@ -193,7 +193,7 @@ def _is_tensor_tid(tid: Any, tensors: Dict[str, Any]) -> bool:
 
 
 def _gelu_approximate(op_data: Dict[str, Any]) -> Optional[str]:
-    approx = graph_argument(op_data.get("attributes") or {}, "approximate", None, "none")
+    approx = op_argument(op_data.get("attributes") or {}, "approximate", None, op="aten::gelu", when_none="none")
     return approx if approx in ("none", "tanh") else None
 
 
@@ -207,7 +207,7 @@ def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
     if len(op_data.get("input_tensor_ids") or ()) != 1 or len(op_data.get("output_tensor_ids") or ()) != 1:
         return False
     attrs = op_data.get("attributes") or {}
-    return asks_only_a_dtype(attrs) and graph_argument(attrs, "dtype", None, None) in ("torch.float32", "float32")
+    return asks_only_a_dtype(attrs) and optional_argument(attrs, "dtype", None) in ("torch.float32", "float32")
 
 
 def _build_consumer_maps(

@@ -328,8 +328,8 @@ def _add_picture_flags(p):
     p.add_argument('--mask-image', default=None, dest='mask_image',
                    help='Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip)')
     _add_image_gen_args(p)
-    p.add_argument('--reference-image', default=None, dest='reference_image',
-                   help='Style reference image (Reference image for container-declared masked_start reference mode: ignored)')
+    p.add_argument('--reference-image', default=None, dest='reference_image', action=_OneOrSeveral,
+                   help='Reference image path (repeatable or comma-separated for video models declaring reference_images)')
 
 
 def _add_image_gen_args(p):
@@ -343,6 +343,16 @@ def _add_image_gen_args(p):
                    help='Decoder name when container declares multiple decoders')
     p.add_argument('--scheduler', default=None, dest='scheduler',
                    help='Scheduler name when container declares multiple schedulers')
+    p.add_argument('--guidance-type', default=None, dest='guidance_type',
+                   help='Video guidance type (classifier_free, adaptive_projected, skipped_attention)')
+    p.add_argument('--apg-mode', default=None, dest='apg_mode',
+                   help='Adaptive projected guidance norm axes (hw, thw, t)')
+    p.add_argument('--stg-scale', type=float, default=None, dest='stg_scale',
+                   help='Spatio-temporal skipped-attention guidance scale')
+    p.add_argument('--stg-layers', default=None, dest='stg_layers',
+                   help='Comma-separated transformer layer indices for skipped-attention guidance')
+    p.add_argument('--step-spacing', default=None, dest='step_spacing',
+                   help='Step spacing schedule (scheduler, linear_quadratic)')
     p.add_argument('--flow-shift', type=float, default=None, dest='flow_shift',
                    help='Flow shift override for flow-sigma schedulers')
     p.add_argument('--style', default=None, dest='style',
@@ -468,6 +478,19 @@ def _add_run_arguments(p):
     chat_group.add_argument('--no-chat', action='store_false', dest='chat_mode',
                             help='Force raw text completion')
     _add_diffusion_and_thinking_args(p)
+
+
+def _add_calibrate_arguments(calibrate_parser) -> None:
+    """`calibrate`'s own, over every argument of a request."""
+    calibrate_parser.add_argument('--time-arms', type=int, default=0, metavar='N',
+                                  help='after the census, run the request N times under each arm (conservative, '
+                                       'calibrated), keep the least execution time of each and byte-compare the '
+                                       'outputs; a calibrated arm that is identical and not faster marks the record '
+                                       '"prefer conservative" for this hardware profile')
+    calibrate_parser.add_argument('--only-missing', action='store_true', dest='only_missing',
+                                  help='Write only the records of the components that have no usable one: a record '
+                                       'measured on a larger request stays as it is')
+    _add_run_arguments(calibrate_parser)
 
 
 #: Developer commands: listed by `neurobrix --help -v`, hidden from the user's `--help` (they still run).
@@ -800,12 +823,7 @@ def create_parser(show_dev: bool = False):
                     'later run derives its fp32 islands from. Same request arguments as `run`; '
                     'a family without media inputs takes its stimulus from config/families/<family>.yml.'
     )
-    calibrate_parser.add_argument('--time-arms', type=int, default=0, metavar='N',
-                                  help='after the census, run the request N times under each arm (conservative, '
-                                       'calibrated), keep the least execution time of each and byte-compare the '
-                                       'outputs; a calibrated arm that is identical and not faster marks the record '
-                                       '"prefer conservative" for this hardware profile')
-    _add_run_arguments(calibrate_parser)
+    _add_calibrate_arguments(calibrate_parser)
 
     _add_autotune_subparser(subparsers)
 

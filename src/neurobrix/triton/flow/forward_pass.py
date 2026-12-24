@@ -102,7 +102,8 @@ class TritonForwardPassHandler(ForwardPassSteps, ComponentFlowHandler):
         import numpy as np
         if isinstance(ref, np.ndarray):
             return arr.astype(ref.dtype)
-        from nbxtensor import Tensor
-        return Tensor.from_numpy(np.ascontiguousarray(arr), dtype=ref.nbx_dtype, device=ref.device)
+        from nbxtensor import DType, Tensor
+        t = Tensor.from_numpy(np.ascontiguousarray(arr, dtype=np.float32), dtype=DType.float32, device=ref.device)
+        return t if ref.nbx_dtype == DType.float32 else t.to(ref.nbx_dtype)
 
     _preprocess_inputs = IterativeSteps._preprocess_inputs

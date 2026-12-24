@@ -81,7 +81,7 @@ def daemon(request, tmp_path, monkeypatch):
     e._plan = ex.plan = _plan(e._input_config)
     e.answer = lambda config: _plan(config)
 
-    def solve(hw_profile, config):
+    def solve(hw_profile, config, request=None):
         e.asked.append(config)
         log.append(("solve", [c for c, x in ex.executors.items() if x.loaded]))
         answer = e.answer(config)

@@ -203,7 +203,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             do_cfg: Whether CFG is enabled
         """
         for comp_name in pre_loop:
-            if not self._encode_told_images(comp_name):
+            if not self._encode_told_images(comp_name) and not self._skips_absent_optional_media(comp_name):
                 self._execute_component(comp_name, "pre_loop", None)
 
             # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.
@@ -351,11 +351,29 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
 
     def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
+        self._apply_step_spacing(driver, num_steps)
         req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
         from neurobrix.core.flow.latent_conditioning import latent_start, starts_from_noised_latents
         from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
         from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
+        from neurobrix.core.flow.video_start import frame_start_spec
+        fs = frame_start_spec(self.ctx.pkg.cache_path, self.ctx.pkg.topology)
+        if fs is not None and self.ctx.variable_resolver.resolved.get("global.image") is not None:
+            vae_lat = self.ctx.variable_resolver.resolved.get(f"{fs.condition_component}.output_0")
+            if not isinstance(vae_lat, torch.Tensor):
+                raise RuntimeError(f"ZERO FALLBACK: frame_start requires resolved {fs.condition_component}.output_0 when global.image is provided.")
+            scale = latent_scale(self.ctx.pkg.cache_path, fs.condition_component)
+            from neurobrix.pytorch.core.flow.latent_conditioning import apply_vae_norm
+            clean = apply_vae_norm(vae_lat.to(device=current_state.device, dtype=current_state.dtype), scale)
+            current_state = (current_state * driver.init_noise_sigma).clone()
+            for idx_i, f_pos in enumerate(fs.latent_frames):
+                src_f = clean[:, :, idx_i:idx_i + 1, :, :] if clean.dim() == 5 else clean.unsqueeze(2)
+                current_state[:, :, f_pos:f_pos + 1, :, :] = src_f
+            clean_slices = {f_pos: current_state[:, :, f_pos:f_pos + 1, :, :].clone() for f_pos in fs.latent_frames}
+            self._frame_start_clean = (fs, clean_slices)
+            self.ctx.variable_resolver.set(state_key, current_state)
+            return current_state, num_steps
         if getattr(self, "_pixart_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
                 self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name, req_mode):
             current_state = current_state * driver.init_noise_sigma
@@ -370,7 +388,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
         if getattr(self, "_pixart_mode", None) in ("inpaint", "reference"):
             return self._condition_pixart_masked_latents(vae_latent, current_state, driver, strength, scale, state_key)
-        current_state = condition_latents_from_vae_encoder(vae_latent, current_state, driver, first_step, scale)
+        from neurobrix.core.runtime.resolution.axis_alignment import latent_axis_roles_from_variables
+        dst_roles = latent_axis_roles_from_variables(getattr(self.ctx.pkg, "variables", None) or {})
+        src_roles = ["batch", "channels", "time", "height", "width"]
+        perm = tuple(src_roles.index(r) for r in dst_roles) if dst_roles is not None else None
+        current_state = condition_latents_from_vae_encoder(vae_latent, current_state, driver, first_step, scale, perm=perm)
         self.ctx.variable_resolver.set(state_key, current_state)
         return current_state, len(driver.timesteps)
 
@@ -378,7 +400,20 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         spec = vace_control_conditioning.conditioning_spec(self.ctx, loop_comp0) if loop_comp0 else None
         if spec is None:
             return
-        ctrl = vace_control_conditioning.build_control(self.ctx, spec)
+        def _encode_ref(comp_name: str, ref_arr):
+            vr = self.ctx.variable_resolver
+            prev_img = vr.resolved.get("global.image")
+            prev_out = vr.resolved.get(f"{comp_name}.output_0")
+            try:
+                vr.set("global.image", torch.from_numpy(ref_arr).to(device=self.ctx.primary_device))
+                self._execute_component(comp_name)
+                return vr.resolved.get(f"{comp_name}.output_0")
+            finally:
+                if prev_img is not None:
+                    vr.set("global.image", prev_img)
+                if prev_out is not None:
+                    vr.set(f"{comp_name}.output_0", prev_out)
+        ctrl = vace_control_conditioning.build_control(self.ctx, spec, encode_ref_fn=_encode_ref)
         if ctrl is None:
             return
         from neurobrix.core.runtime.resolution.vace_spec import resolve_control_scale
@@ -562,7 +597,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 self.ctx.variable_resolver.set(state_key, scaled_state)
 
                 (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
-                scaled_timestep = torch.tensor([_t], dtype=getattr(torch, _t_dtype))
+                scaled_state, scaled_timestep = self._build_step_timestep(comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep)
                 self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, self._step_uses_cfg(do_cfg, dual, comp_name, _step_cfg_scale),
@@ -703,7 +738,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     self.ctx.variable_resolver.set(state_key, current_state)
             self._checkpoint_save(_ckpt, step_idx, num_steps, state_key, driver)
             _progress.step(step_idx)
-        self._finish_main_loop(_progress, _ckpt, _sc)
+        self._trim_vace_refs(state_key); self._finish_main_loop(_progress, _ckpt, _sc)
 
     # ------------------------------------------------------------------
     # F1 step cache - delayed-signal whole-output reuse (drift tier).
@@ -865,6 +900,42 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
     def _to_numpy_f32(t):
         return t.detach().float().cpu().numpy()
 
+    def _build_step_timestep(self, comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep):
+        from neurobrix.core.flow.video_start import timestep_axes_of
+        if timestep_axes_of(self.ctx.pkg.cache_path, comp_name) != ("batch", "time") or scaled_state.dim() != 5:
+            return scaled_state, torch.tensor([_t], dtype=getattr(torch, _t_dtype))
+        t_mat = torch.full((scaled_state.shape[0], scaled_state.shape[2]), _t, dtype=getattr(torch, _t_dtype))
+        fsc = getattr(self, "_frame_start_clean", None)
+        if fsc is not None:
+            fs_spec, _ = fsc
+            for fp in fs_spec.latent_frames:
+                t_mat[:, fp] = fs_spec.timestep_of_given
+            if fs_spec.noise_scale > 0.0:
+                t_norm = float(timestep) / float(driver.solver.num_train_timesteps)
+                cloned = scaled_state.clone()
+                for fp in fs_spec.latent_frames:
+                    sl = cloned[:, :, fp:fp + 1, :, :]
+                    cloned[:, :, fp:fp + 1, :, :] = sl + (t_norm * t_norm * fs_spec.noise_scale) * self._draw_run_stream_like(tuple(sl.shape), sl)
+                scaled_state = cloned
+                self.ctx.variable_resolver.set(state_key, scaled_state)
+        return scaled_state, t_mat
+
+    def _restore_frame_start(self, current_state):
+        fsc = getattr(self, "_frame_start_clean", None)
+        if fsc is None or current_state.dim() != 5:
+            return current_state
+        out = current_state.clone()
+        for fp, cs in fsc[1].items():
+            out[:, :, fp:fp + 1, :, :] = cs
+        return out
+
+    def _trim_vace_refs(self, state_key):
+        n_refs = int(self.ctx.variable_resolver.resolved.get("global.vace_num_refs") or 0)
+        if state_key and n_refs > 0:
+            st = self.ctx.variable_resolver.get(state_key)
+            if isinstance(st, torch.Tensor) and st.dim() == 5 and st.shape[2] > n_refs:
+                self.ctx.variable_resolver.set(state_key, st[:, :, n_refs:, :, :].contiguous())
+
     def _execute_post_loop(self, post_loop: List[str], loop_components: List[str]) -> None:
         """
         Execute post-loop components (e.g., VAE decoder).
@@ -888,6 +959,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # Get state variable for validation
         loop_def = self.ctx.pkg.topology.get("flow", {}).get("loop", {})
         state_key = loop_def.get("state_variable")
+
 
         # Unpack latents if packing was used (Flux-style)
         if state_key and self._packing_info is not None:

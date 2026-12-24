@@ -90,7 +90,7 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
     _denoiser(tmp_path, "cfg")
     img_defaults = {
         "guidance_scale": 4.5,
-        "guidances": {"skipped_attention": {"scale": 2.0}, "classifier_free": {"guidance_scale": 7.0}},
+        "guidances": {"default": "classifier_free", "skipped_attention": {"scale": 2.0}, "classifier_free": {"guidance_scale": 7.0}},
         "decoders": {"default": "vae", "choices": ["vae", "consistency_decoder"]},
         "schedulers": {"default": "dpm_solver", "sa_solver": {"module": "scheduler_sa_solver", "num_inference_steps": 25, "guidance_scale": 3.0}},
         "styles": [{"name": "anime", "prompt": "{prompt}, anime", "negative_prompt": "blurry"}],
@@ -456,6 +456,9 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
         @staticmethod
         def _to_numpy_f32(t):
             return np.asarray(t, dtype=np.float32)
+        @staticmethod
+        def _restore_frame_start(state):
+            return state
 
     base_16ch = np.zeros((1, 16, 8, 8), dtype=np.float32)
     def _mk_vr(idx):

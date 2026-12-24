@@ -102,7 +102,7 @@ def cmd_calibrate(args) -> int:
         return 2
     from neurobrix.cli.utils import resolve_model_arg
     model_entry = resolve_model_arg(args.model)     # the one name -> its cache entry (nbx/names.py)
-    if DaemonClient.is_running():
+    if DaemonClient.another_is_running():
         print("ERROR: a serving daemon is running - the census must run in this process. "
               "Stop it first (neurobrix stop).")
         return 2
@@ -141,6 +141,21 @@ def cmd_calibrate(args) -> int:
         print(f"[calibrate] the reference run failed ({rc}); no record written")
         return int(rc)
 
+    written = _write_records(session, model_name, stimulus, engine, bool(getattr(args, "only_missing", False)))
+    if not written:
+        print("[calibrate] no component was measured - nothing written")
+        return 0
+    reps = int(getattr(args, "time_arms", 0) or 0)
+    if reps:
+        _time_arms(args, model_name, family, written, reps)
+    return 0
+
+
+def _write_records(session, model_name: str, stimulus: Dict[str, Any], engine: str, only_missing: bool) -> list:
+    """The record of each component the reference run measured, written to the store; the paths written. `only_missing`:
+    a component whose stored record its runs read keeps it."""
+    from neurobrix.core.dtype import calibration as cal
+    branch = branch_door.side_of(engine)
     written = []
     # The session holds a census per (container, component): the reference run's one container here.
     for (_container, component), census in session.items():
@@ -149,19 +164,25 @@ def cmd_calibrate(args) -> int:
             print(f"[calibrate] {component}: census never bound to a graph - skipped")
             continue
         path = cal.store_path(model_name, component, branch)
+        if only_missing and _measured_already(path, census.dag):
+            print(f"[calibrate] {component}: its record stays as it is")
+            continue
         record.save(path)
         top = max(record.max_abs.values()) if record.max_abs else 0.0
         print(f"[calibrate] {component}: {len(record.max_abs)} op(s) over {record.passes} pass(es), "
               f"largest finite magnitude {top:.4g}, {len(record.non_finite)} op(s) with a "
               f"non-finite value on the reference → {path}")
         written.append(path)
-    if not written:
-        print("[calibrate] no component was measured - nothing written")
-        return 0
-    reps = int(getattr(args, "time_arms", 0) or 0)
-    if reps:
-        _time_arms(args, model_name, family, written, reps)
-    return 0
+    return written
+
+
+def _measured_already(path: Path, dag) -> bool:
+    """Whether the store holds a record this component's runs read (`precision_contract.load_calibration`'s own tests)."""
+    from neurobrix.core.dtype.calibration import CalibrationRecord
+    if not path.exists():
+        return False
+    record = CalibrationRecord.load(path)
+    return not record.observed_nothing() and record.matches(dag)
 
 
 def _time_arms(args, model_name: str, family: str, record_paths: list, reps: int) -> None:

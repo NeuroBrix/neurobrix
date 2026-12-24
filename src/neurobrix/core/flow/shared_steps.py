@@ -34,14 +34,16 @@ class ForwardPassSteps:
             self._execute_component(comp_name, "forward", None)
             new = [k for k, v in res.items()
                    if k.startswith(comp_name + ".") and self._is_tensor(v) and before.get(k) != id(v)]
-            if len(new) != 1:
+            if len({id(res[k]) for k in new}) != 1:
                 raise RuntimeError(f"ZERO FALLBACK: a patch run of {comp_name!r} made {new}; one output is stitched.")
-            made["key"], made["ref"] = new[0], res[new[0]]
+            made["keys"], made["ref"] = new, res[new[0]]
             return self._host(res[new[0]])
 
         out = run_over_patches(self._host(x), patches, container_upscale_factor(self.ctx.pkg), run)
         res[key] = x
-        res[made["key"]] = self._like(out, made["ref"])
+        stitched = self._like(out, made["ref"])
+        for out_key in made["keys"]:
+            res[out_key] = stitched
 
 
 class VLMSteps:

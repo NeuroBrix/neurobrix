@@ -52,7 +52,7 @@ def _dag(true_fill=float("-inf"), false_fill=0.0, tril_args=None, sdpa_extra_arg
         "aten.ones::0": _op("aten::ones", [], "t::ones", args=[{"type": "list", "value": list(ones_size)}],
                             kwargs={"dtype": {"type": "dtype", "value": "torch.bool"}}),
         "aten.tril::0": _op("aten::tril", ["t::ones"], "t::tril",
-                            args=[_t("t::ones")] + list(tril_args or [])),
+                            args=[_t("t::ones")] + (list(tril_args) if tril_args is not None else [{"type": "scalar", "value": 0}])),
         "aten.logical_not::0": _op("aten::logical_not", ["t::tril"], "t::cond"),
         "aten.scalar_tensor::0": _op("aten::scalar_tensor", [], "t::fill_t", args=[{"type": "scalar", "value": true_fill}]),
         "aten.scalar_tensor::1": _op("aten::scalar_tensor", [], "t::fill_f", args=[{"type": "scalar", "value": false_fill}]),
@@ -64,7 +64,7 @@ def _dag(true_fill=float("-inf"), false_fill=0.0, tril_args=None, sdpa_extra_arg
     ops[SDPA]["attributes"]["nbx_k_pre_transposed"] = False
     if extra_term:                                     # mask = where(...) + bias, built before the attention
         ops = {**{u: o for u, o in ops.items() if u != SDPA},
-               "aten.add::bias": _op("aten::add", [where_out, "input::bias"], "t::mask"), SDPA: ops[SDPA]}
+               "aten.add::bias": _op("aten::add", [where_out, "input::bias"], "t::mask", kwargs={"alpha": 1}), SDPA: ops[SDPA]}
     outputs = ["t::out"]
     if mask_reader:                                    # a second consumer of the where's output
         ops["aten.neg::0"] = _op("aten::neg", ["t::mask"], "t::neg")
@@ -269,7 +269,7 @@ def test_direct_tril_and_triu_causal_spellings_are_eliminated(spelling):
     }
     order = ["aten.ones::0", "aten.scalar_tensor::0", "aten.scalar_tensor::1"]
     if spelling == "direct_tril":
-        ops["aten.tril::0"] = _op("aten::tril", ["t::ones"], "t::cond")
+        ops["aten.tril::0"] = _op("aten::tril", ["t::ones"], "t::cond", kwargs={"diagonal": 0})
         ops["aten.where::0"] = _op("aten::where", ["t::cond", "t::zero", "t::neg_inf"], "t::mask")
         order += ["aten.tril::0", "aten.where::0"]
     elif spelling == "direct_triu":
@@ -285,7 +285,8 @@ def test_direct_tril_and_triu_causal_spellings_are_eliminated(spelling):
         order += ["aten.triu::0", "aten.logical_not::0", "aten.where::0"]
     ops[SDPA] = _op("aten::scaled_dot_product_attention",
                     ["input::q", "input::k", "input::v", "t::mask"], "t::out",
-                    args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")])
+                    args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")],
+                    kwargs={"is_causal": False})
     order.append(SDPA)
     assert eliminate_dead_causal_mask_ops(ops, order) == 1
     assert order == [SDPA]
@@ -312,7 +313,8 @@ def test_non_causal_tril_and_triu_spellings_are_never_touched(bad_case):
         "aten.where::0": _op("aten::where", ["t::cond", "t::t", "t::f"], "t::mask"),
         SDPA: _op("aten::scaled_dot_product_attention",
                   ["input::q", "input::k", "input::v", "t::mask"], "t::out",
-                  args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")]),
+                  args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")],
+                  kwargs={"is_causal": False}),
     }
     order = ["aten.ones::0", "aten.tri::0", "aten.scalar_tensor::0", "aten.scalar_tensor::1", "aten.where::0", SDPA]
     before = (copy.deepcopy(ops), list(order))

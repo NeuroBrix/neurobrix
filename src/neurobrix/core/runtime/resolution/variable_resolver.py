@@ -143,7 +143,7 @@ class VariableResolver:
         Resolves a NBX v0.1 pointer (without $ prefix).
 
         Formats supported:
-        - "runtime.batch_size" -> self.defaults["batch_size"]
+        - "runtime.batch_size" -> global.batch_size if set, else ENGINE_BATCH_SIZE (1)
         - "component.vae.config.latent_channels" -> components/vae/profile.json `config.latent_channels` (contract
           2.2; amendment 17: the runtime.json `attributes` copies are gone)
         - "module.scheduler.config.noise_dtype" -> modules/scheduler/scheduler_config.json `noise_dtype` (contract
@@ -170,10 +170,13 @@ class VariableResolver:
         root = parts[0]
 
         if root == "runtime":
-            # "runtime.batch_size" → defaults["batch_size"]
             if len(parts) < 2:
                 raise RuntimeError(f"Malformed runtime pointer: {pointer}")
             key = parts[1]
+            if key == "batch_size":
+                from neurobrix.core.runtime_values import ENGINE_BATCH_SIZE
+                raw_bs = self.resolved.get("global.batch_size")
+                return int(raw_bs) if raw_bs is not None else ENGINE_BATCH_SIZE
             if key not in self.defaults:
                 raise RuntimeError(f"Key '{key}' not found in runtime/defaults.json")
             return self.defaults[key]

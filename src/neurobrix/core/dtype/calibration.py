@@ -422,6 +422,11 @@ def end_calibration() -> Optional[Dict[Tuple[Optional[str], str], RangeCensus]]:
     return session
 
 
+def calibrating() -> bool:
+    """Whether `neurobrix calibrate`'s reference run is under way: every component on the conservative path."""
+    return _EVERY
+
+
 def active_census(component_name: Optional[str], container: Optional[str] = None) -> Optional[RangeCensus]:
     """The census of one component of `container` (default: the container whose work runs,
     `container_scope`) while a calibration is active, or while a model run measures that

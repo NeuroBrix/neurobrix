@@ -26,6 +26,9 @@ class MissingRuntimeValue(RuntimeError):
     was looked for, so the fix is a declaration, never a guess."""
 
 
+#: the batch a request that states none is planned and resolved with (contract 2.8, an engine setting: one item)
+ENGINE_BATCH_SIZE = 1
+
 _SENTINEL = object()
 
 

@@ -296,16 +296,6 @@ def room_said(usable: float, free: Optional[float]) -> str:
             f"aside for the runtime's growth during a run and its reserves")
 
 
-def unmeasured_said(names) -> str:
-    """What frees memory on a card that computes in fp16 when the magnitudes of the components `names` were never measured:
-    their results are held in fp32, twice as wide, until one run measured them. The record holds whatever the size of
-    the request, so a smaller one measures it. Nothing to say of no component."""
-    if not names:
-        return ""
-    return (f"  0. `neurobrix calibrate` on a smaller request of this model: {', '.join(sorted(names))} held in fp32 until "
-            f"their magnitudes are measured, then in fp16 at any size\n")
-
-
 def capacity_refusal(details: str, *, on_card: bool, unified: bool, devices: list, sorted_comps: list,
                      host_mb: Optional[float], overflow: Dict[str, tuple], biggest: tuple) -> RuntimeError:
     """Prism's capacity refusal (`PrismSolver._fail_error`, every rung declined): it opens "No plan fits", gives what

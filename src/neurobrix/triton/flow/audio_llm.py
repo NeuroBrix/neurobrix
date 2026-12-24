@@ -56,11 +56,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         res = self.ctx.variable_resolver.resolved
         req_lp = res.get("global.length_penalty")
-        gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
-        scfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+        scfg = defaults.get("search") if isinstance(defaults.get("search"), dict) else {}
         lp = req_lp if req_lp is not None else scfg.get("length_penalty", defaults.get("length_penalty"))
         if lp is None:
-            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
+            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `search.length_penalty`) for audio_llm beam search.")
         wrapper = open_decoder_cache(self.ctx, lm_name, max_tokens)
         beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
         beam_contexts = [context_embeds] * beam_size

@@ -96,8 +96,9 @@ def _graph():
     ops = {
         "aten.mul::0": _op("aten.mul::0", "aten::mul", [x, "param::layers.0.w"],
                            ["aten.mul::0::out_0"], [_ref(x), _ref("param::layers.0.w")]),
-        "aten.add::0": _op("aten.add::0", "aten::add", ["aten.mul::0::out_0", x],
+        "aten.add::0": {**_op("aten.add::0", "aten::add", ["aten.mul::0::out_0", x],
                            ["aten.add::0::out_0"], [_ref("aten.mul::0::out_0"), _ref(x)]),
+                        "attributes": {"args": [_ref("aten.mul::0::out_0"), _ref(x)], "kwargs": {"alpha": 1}}},
         "aten.mul::1": _op("aten.mul::1", "aten::mul",
                            ["aten.add::0::out_0", "param::layers.1.w"], ["aten.mul::1::out_0"],
                            [_ref("aten.add::0::out_0"), _ref("param::layers.1.w")]),

@@ -53,10 +53,28 @@ def condition_latents_from_vae_encoder(
     driver: Any,
     first_step: int,
     scale: LatentScale,
+    *,
+    perm: Any = None,
 ) -> torch.Tensor:
     """Normalize `clean_latents` by the VAE's `scale`, advance `driver` to `first_step`, and return the latents noised
     to it (at the end of the schedule no noise is left: the latents themselves)."""
-    aligned = _align_latent_layout(clean_latents, noise, scale.channels)
-    latents = _apply_vae_norm(aligned.to(device=noise.device, dtype=noise.dtype), scale)
+    if perm is not None and clean_latents.dim() == 5 and noise.dim() == 5:
+        if clean_latents.shape[0] > noise.shape[0]:
+            clean_latents = clean_latents[:noise.shape[0]]
+        if clean_latents.shape[1] == 2 * scale.channels:
+            clean_latents = clean_latents[:, :scale.channels]
+        latents = _apply_vae_norm(clean_latents.to(device=noise.device, dtype=noise.dtype), scale)
+        if tuple(perm) != (0, 1, 2, 3, 4):
+            latents = latents.permute(*perm).contiguous()
+        if tuple(latents.shape) != tuple(noise.shape):
+            raise RuntimeError(
+                f"ZERO FALLBACK: vae_encoder latent shape {tuple(latents.shape)} does not match "
+                f"denoiser noise shape {tuple(noise.shape)}"
+            )
+    else:
+        aligned = _align_latent_layout(clean_latents, noise, scale.channels)
+        latents = _apply_vae_norm(aligned.to(device=noise.device, dtype=noise.dtype), scale)
     driver.set_begin_index(first_step)
     return driver.add_noise(latents, noise)
+
+apply_vae_norm = _apply_vae_norm

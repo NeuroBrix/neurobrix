@@ -57,15 +57,38 @@ def condition_latents_from_vae_encoder(
     driver: Any,
     first_step: int,
     scale: LatentScale,
+    *,
+    perm: Any = None,
 ) -> Tensor:
     """Normalize `clean_latents` by the VAE's `scale`, advance `driver` to `first_step`, and return the latents noised
     to it (at the end of the schedule no noise is left: the latents themselves)."""
-    aligned = _align_latent_layout(clean_latents, noise, scale.channels)
-    latents = aligned
-    if getattr(latents, "device", None) != getattr(noise, "device", None) and hasattr(latents, "to"):
-        latents = latents.to(noise.device)
-    if latents.dtype != noise.dtype:
-        latents = latents.to(noise.dtype)
-    latents = _apply_vae_norm(latents, scale)
+    if perm is not None and len(clean_latents.shape) == 5 and len(noise.shape) == 5:
+        latents = clean_latents
+        if latents.shape[0] > noise.shape[0]:
+            latents = latents[:noise.shape[0]]
+        if latents.shape[1] == 2 * scale.channels:
+            latents = latents[:, :scale.channels]
+        if getattr(latents, "device", None) != getattr(noise, "device", None) and hasattr(latents, "to"):
+            latents = latents.to(noise.device)
+        if latents.dtype != noise.dtype:
+            latents = latents.to(noise.dtype)
+        latents = _apply_vae_norm(latents, scale)
+        if tuple(perm) != (0, 1, 2, 3, 4):
+            latents = latents.permute(*perm).contiguous()
+        if tuple(latents.shape) != tuple(noise.shape):
+            raise RuntimeError(
+                f"ZERO FALLBACK: vae_encoder latent shape {tuple(latents.shape)} does not match "
+                f"denoiser noise shape {tuple(noise.shape)}"
+            )
+    else:
+        aligned = _align_latent_layout(clean_latents, noise, scale.channels)
+        latents = aligned
+        if getattr(latents, "device", None) != getattr(noise, "device", None) and hasattr(latents, "to"):
+            latents = latents.to(noise.device)
+        if latents.dtype != noise.dtype:
+            latents = latents.to(noise.dtype)
+        latents = _apply_vae_norm(latents, scale)
     driver.set_begin_index(first_step)
     return driver.add_noise(latents, noise)
+
+apply_vae_norm = _apply_vae_norm

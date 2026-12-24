@@ -111,6 +111,7 @@ def _make_grouped_mm_choice_dag(
             "aten.add::0", "aten::add",
             ["sig_out", "param::block.1.ffn.router.e_score_correction_bias"],
             ["choice_bias_out"], [[T, E]],
+            attrs={"kwargs": {"alpha": 1}},
         )
         cur_choice = "choice_bias_out"
 
@@ -119,7 +120,7 @@ def _make_grouped_mm_choice_dag(
            attrs={"shape": [-1, G, GS]})
     add_op("aten.topk::0", "aten::topk", ["grp_view"], ["grp_tk_v", "grp_tk_i"],
            [[T, G, group_topk_k], [T, G, group_topk_k]], ["float32", "int64"],
-           attrs={"args": [{"type": "tensor", "tensor_id": "grp_view"}, {"type": "scalar", "value": group_topk_k}]})
+           attrs={"args": [{"type": "tensor", "tensor_id": "grp_view"}, {"type": "scalar", "value": group_topk_k}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
     add_op("aten.sum::0", "aten::sum", ["grp_tk_v"], ["grp_sum"], [[T, G]],
            attrs={"args": [{"type": "tensor", "tensor_id": "grp_tk_v"}, {"type": "list", "value": [-1]}], "dim": [-1]})
     add_op("aten.topk::1", "aten::topk", ["grp_sum"], ["sel_g_v", "sel_g_i"],
@@ -174,7 +175,8 @@ def _make_grouped_mm_choice_dag(
         if norm_eps != 0.0:
             add_op("aten.add::1", "aten::add", ["w_sum"], ["w_denom"], [[T, 1]],
                    attrs={"args": [{"type": "tensor", "tensor_id": "w_sum"},
-                                   {"type": "scalar", "value": norm_eps}]})
+                                   {"type": "scalar", "value": norm_eps}],
+                          "kwargs": {"alpha": 1}})
             denom = "w_denom"
         add_op("aten.div::0", "aten::div", [w_cur, denom], ["w_norm"], [[T, K]])
         w_cur = "w_norm"

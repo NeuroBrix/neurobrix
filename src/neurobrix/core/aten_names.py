@@ -69,3 +69,38 @@ def is_metadata_op(op_name: str) -> bool:
     compute kernel runs."""
     bare = op_name[len("aten::"):] if op_name.startswith("aten::") else op_name
     return canonical_aten(bare) in METADATA_OPS
+
+#: ATen ops whose output is a VIEW of their first input (https://docs.pytorch.org/docs/2.14/tensor_view.html), in both
+#: engines for the contiguous tensors a graph hands them: the op allocates nothing WHILE it runs, and its input's
+#: storage lives as long as its output does (`core/runtime/liveness.ViewStorage`). ONE list for every walk of a graph's
+#: activations, on both branches. Not `reshape` or `contiguous` (they copy a strided input), and not `expand`
+#: (allocation-free for its whole life, `ZERO_ALLOC_OP_TYPES`).
+VIEW_OP_TYPES = frozenset({
+    "aten::view", "aten::_unsafe_view", "aten::t", "aten::transpose", "aten::permute",
+    "aten::unsqueeze", "aten::squeeze", "aten::slice", "aten::select", "aten::narrow",
+    "aten::as_strided", "aten::alias", "aten::split", "aten::split_with_sizes", "aten::chunk",
+    "aten::unbind",
+})
+#: Ops whose output is a STRIDE-0 broadcast view at runtime: they allocate nothing for their whole life.
+ZERO_ALLOC_OP_TYPES = ("aten::expand", "aten::broadcast_to")
+#: The ops of the tensor library that read a stretched operand (`ZERO_ALLOC_OP_TYPES`) where it lies: term by term with
+#: strides, or block by block (an attention's mask); the last line's make their own dense result from it, counted as
+#: theirs. Any other kernel copies it whole first (measured on Metal, 2026-12-23: neg, gelu, softmax, matmul, cat, sum).
+READ_STRETCHED_IN_PLACE = frozenset({
+    "aten::add", "aten::sub", "aten::mul", "aten::div", "aten::scaled_dot_product_attention",
+    "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
+    "aten::_scaled_dot_product_attention_math", "aten::_scaled_dot_product_cudnn_attention",
+    "aten::clone", "aten::contiguous", "aten::reshape",
+})
+#: The ops PyTorch runs on a dense copy of an operand that does not lie in one run, cut across the rows or stretched: its
+#: kernels call `contiguous()` first (PyTorch 2.14, aten/src/ATen/native: Convolution.cpp, layer_norm.cpp, group_norm.cpp,
+#: SoftMax.cpp). Every other one reads it with its strides.
+TORCH_COPIES_APART = frozenset({
+    "aten::convolution", "aten::conv1d", "aten::conv2d", "aten::conv3d", "aten::conv_transpose1d", "aten::layer_norm",
+    "aten::native_layer_norm", "aten::group_norm", "aten::native_group_norm", "custom::rms_norm",
+    "aten::softmax", "aten::_softmax", "aten::_safe_softmax",
+})
+#: The products take the stride of a cut operand, and copy a stretched one (cuda/Blas.cpp, prepare_batch_matrix_for_cublas).
+TORCH_COPIES_STRETCHED = TORCH_COPIES_APART | {"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"}
+#: the ops whose output reads its first input's storage, which lives as long as it does
+STORAGE_SHARERS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES)

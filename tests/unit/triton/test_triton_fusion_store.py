@@ -61,7 +61,7 @@ def test_fuse_swiglu_and_geglu_ops_and_safety_guards():
             "op_type": "aten::gelu",
             "input_tensor_ids": ["g"],
             "output_tensor_ids": ["g2_out"],
-            "attributes": {"kwargs": {}},
+            "attributes": {"kwargs": {"approximate": "none"}},
         },
         "mul1": {
             "op_uid": "mul1",
@@ -100,6 +100,7 @@ def test_fuse_residual_rms_norm_ops_preserves_skip_and_respects_fp32_pins():
             "input_tensor_ids": ["x", "r"],
             "output_tensor_ids": ["sum0"],
             "output_shapes": [[2, 16]],
+            "attributes": {"kwargs": {"alpha": 1}},
             "output_dtypes": ["float16"],
         },
         "rms0": {
@@ -117,6 +118,7 @@ def test_fuse_residual_rms_norm_ops_preserves_skip_and_respects_fp32_pins():
             "input_tensor_ids": ["sum0", "norm0"],
             "output_tensor_ids": ["sum1"],
             "output_shapes": [[2, 16]],
+            "attributes": {"kwargs": {"alpha": 1}},
             "output_dtypes": ["float16"],
         },
         "rms1": {
@@ -145,7 +147,7 @@ def test_apply_fusion_store_passes_honors_disable_gates(monkeypatch):
     monkeypatch.setenv("NBX_DISABLE_RESIDUAL_RMSNORM_FUSION", "1")
     tensors = {"g": {"shape": [2, 8], "dtype": "float16"}, "u": {"shape": [2, 8], "dtype": "float16"}}
     ops = {
-        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"]},
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
         "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
     }
     order = ["gelu0", "mul0"]
@@ -171,6 +173,7 @@ def test_fuse_residual_rms_norm_elides_intervening_fp32_to_copy(caplog):
             "input_tensor_ids": ["x", "r"],
             "output_tensor_ids": ["sum0"],
             "output_shapes": [[2, 16]],
+            "attributes": {"kwargs": {"alpha": 1}},
             "output_dtypes": ["float16"],
         },
         "cast0": {
@@ -217,7 +220,7 @@ def test_all_fusion_store_passes_respect_fp32_pins_on_every_removed_op():
     # 2. GeGLU: gelu pinned vs mul pinned
     for pin in ("gelu0", "mul0"):
         ops = {
-            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         }
         order = ["gelu0", "mul0"]
@@ -239,7 +242,7 @@ def test_all_fusion_store_passes_respect_fp32_pins_on_every_removed_op():
     r_tensors = {"x": {"shape": [2, 16], "dtype": "float16"}, "r": {"shape": [2, 16], "dtype": "float16"}, "w": {"shape": [16], "dtype": "float16"}}
     for pin in ("add0", "rms0"):
         ops = {
-            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
             "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
         }
         order = ["add0", "rms0"]
@@ -263,9 +266,9 @@ def test_normalize_for_branch_matches_compiled_fusion_with_fp32_island():
             "out": {"shape": [2, 8], "dtype": "float16"},
         },
         "ops": {
-            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
             "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
-            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
         "execution_order": ["add0", "rms0", "gelu0", "mul0"],
@@ -305,9 +308,9 @@ def test_normalize_for_container_matches_compiled_for_fp16_and_non_fp16(tmp_path
             "out": {"shape": [2, 8], "dtype": "float16"},
         },
         "ops": {
-            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
             "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
-            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
         "execution_order": ["add0", "rms0", "gelu0", "mul0"],
@@ -348,8 +351,8 @@ def test_geglu_reserves_mul_and_blocks_intervening_mutation():
         "out": {"shape": [2, 8], "dtype": "float16"},
     }
     ops = {
-        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {}}},
-        "gelu1": {"op_uid": "gelu1", "op_type": "aten::gelu", "input_tensor_ids": ["u"], "output_tensor_ids": ["gb"], "attributes": {"kwargs": {}}},
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {"approximate": "none"}}},
+        "gelu1": {"op_uid": "gelu1", "op_type": "aten::gelu", "input_tensor_ids": ["u"], "output_tensor_ids": ["gb"], "attributes": {"kwargs": {"approximate": "none"}}},
         "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["ga", "gb"], "output_tensor_ids": ["out"]},
     }
     order = ["gelu0", "gelu1", "mul0"]
@@ -359,7 +362,7 @@ def test_geglu_reserves_mul_and_blocks_intervening_mutation():
 
     # Intervening in-place mutation blocks fusion
     ops_mut = {
-        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {}}},
+        "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["ga"], "attributes": {"kwargs": {"approximate": "none"}}},
         "mut0": {"op_uid": "mut0", "op_type": "aten::add_", "input_tensor_ids": ["u", "g"], "output_tensor_ids": ["u"]},
         "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["ga", "u"], "output_tensor_ids": ["out"]},
     }
@@ -371,7 +374,7 @@ def test_geglu_reserves_mul_and_blocks_intervening_mutation():
 def test_residual_rms_norm_preserves_explicit_zero_epsilon():
     tensors = {"x": {"shape": [2, 16], "dtype": "float16"}, "r": {"shape": [2, 16], "dtype": "float16"}, "w": {"shape": [16], "dtype": "float16"}}
     ops = {
-        "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+        "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
         "rms0": {
             "op_uid": "rms0",
             "op_type": "custom::rms_norm",
@@ -403,6 +406,7 @@ def test_triton_sequence_skips_fusion_store_during_active_calibration():
                 "op_type": "aten::add",
                 "input_tensor_ids": ["x", "r"],
                 "output_tensor_ids": ["h"],
+                "attributes": {"kwargs": {"alpha": 1}},
             },
             "op_norm": {
                 "op_uid": "op_norm",
@@ -476,9 +480,9 @@ def test_normalize_for_container_skips_fusion_store_during_active_calibration(tm
             "out": {"shape": [2, 8], "dtype": "float16"},
         },
         "ops": {
-            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
             "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
-            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
         "execution_order": ["add0", "rms0", "gelu0", "mul0"],
@@ -517,9 +521,9 @@ def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibrati
             "out": {"shape": [2, 8], "dtype": "float16"},
         },
         "ops": {
-            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
+            "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"], "attributes": {"kwargs": {"alpha": 1}}},
             "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
-            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
+            "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {"approximate": "none"}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
         "execution_order": ["add0", "rms0", "gelu0", "mul0"],

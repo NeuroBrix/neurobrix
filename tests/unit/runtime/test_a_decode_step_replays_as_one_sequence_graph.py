@@ -118,7 +118,7 @@ def _dag():
         "aten::view::2": {"op_type": "aten::view",
                           "attributes": {"args": [_t("t::m"), {"type": "list", "value": [s0, 4]}]},
                           "output_tensor_ids": ["t::v"]},
-        "aten::add::3": {"op_type": "aten::add", "attributes": {"args": [_t("t::v"), _t("input::x")]},
+        "aten::add::3": {"op_type": "aten::add", "attributes": {"args": [_t("t::v"), _t("input::x")], "kwargs": {"alpha": 1}},
                          "output_tensor_ids": ["t::a"]},
         "aten::mm::4": {"op_type": "aten::mm", "attributes": {"args": [_t("t::a"), _t("param::w2")]},
                         "output_tensor_ids": ["t::y"]},

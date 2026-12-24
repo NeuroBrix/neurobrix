@@ -115,7 +115,7 @@ _CHILD = textwrap.dedent("""
     assert te.OpLevelTilingEngine._detect_residual_chains(SimpleNamespace(_dag=None)) == []
     graph = {"input_tensor_ids": ["x"], "output_tensor_ids": ["y"],
              "tensors": {"x": {"shape": [1, 3, 64, 64]}, "y": {"shape": [1, 3, 256, 256]}}}
-    engine = te.TilingEngine.from_graph(graph, {"config": {"upscale": 4}})
+    engine = te.TilingEngine.from_graph(graph, {"config": {"upscale": 4, "window_size": None}})
     assert engine is not None and engine.overlap == 8, engine
 
     # the compiled attention's chunks: priced by the PyTorch Prism, cut by the compiled engine

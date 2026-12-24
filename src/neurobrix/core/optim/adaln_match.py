@@ -39,13 +39,12 @@ def _scalar_one_add(op: Dict[str, Any]) -> Optional[str]:
     if op.get("op_type") != "aten::add":
         return None
     ins, outs = op.get("input_tensor_ids") or [], op.get("output_tensor_ids") or []
+    from neurobrix.core.runtime.op_arguments import op_argument
     attrs = op.get("attributes") or {}
-    args = attrs.get("args") or []
-    if len(ins) != 1 or len(outs) != 1 or len(args) < 2 or not adds_unscaled(op):
+    if len(ins) != 1 or len(outs) != 1 or not adds_unscaled(op):
         return None
-    one = args[1]
-    if not (isinstance(one, dict) and one.get("type") == "scalar" and not isinstance(one.get("value"), bool)
-            and one.get("value") == 1):
+    one = op_argument(attrs, "other", 1, op="aten::add", when_none=None)
+    if isinstance(one, bool) or one != 1:
         return None
     return ins[0]
 

@@ -150,9 +150,10 @@ def frames_told_of(request: Any, cache_path: Any, topology: Any, model: str, num
 
 
 def takes_an_image(cache_path: Any, topology: Any, model: str) -> bool:
-    """Whether a denoiser of the loop is conditioned by an image: by its latents, or by a control (`vace_spec`)."""
+    """Whether a denoiser of the loop is conditioned by an image: by its latents, by a control (`vace_spec`), or by `frame_start`."""
+    from neurobrix.core.flow.video_start import frame_start_spec
     from neurobrix.core.runtime.resolution.vace_spec import declaration
-    return bool(_declared(cache_path, topology, model)) or declaration(cache_path, topology, model) is not None
+    return bool(_declared(cache_path, topology, model)) or declaration(cache_path, topology, model) is not None or frame_start_spec(cache_path, topology) is not None
 
 
 def condition_channel_dim(ctx: Any, loop_comp: str) -> int:

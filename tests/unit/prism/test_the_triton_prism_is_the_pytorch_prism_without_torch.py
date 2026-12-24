@@ -90,9 +90,8 @@ TRITON_ONLY = {
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
     # the Triton engine computes on the card in every plan: where none of its plans fits, the PyTorch engine's CPU plan
-    # is offered by a typed refusal; the PyTorch Prism plans that CPU plan itself and offers nothing; and it measures by
-    # itself, on the first run, the record the Triton plan's refusal names the command of
-    "slow_plan.py": {"cpu_plan_refusal", "unmeasured_said"},
+    # is offered by a typed refusal; the PyTorch Prism plans that CPU plan itself and offers nothing
+    "slow_plan.py": {"cpu_plan_refusal"},
 }
 
 

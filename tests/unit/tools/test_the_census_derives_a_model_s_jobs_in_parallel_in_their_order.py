@@ -26,7 +26,7 @@ def _fake_derive_keys(model, hw, mode, rung, req):
         raise DC.PlanRefused(f"{mode} r{rung} refused")
     if rung == 5:
         raise SystemExit(f"{mode} r{rung} not derivable")
-    return ([(f"op{rung}", "kern", f"({mode}, {rung})")], {"strategy": f"plan r{rung}"}, None, {f"NOTE {mode}": rung})
+    return ([(f"op{rung}", "kern", f"({mode}, {rung})")], {"strategy": f"plan r{rung}", "components": []}, None, {f"NOTE {mode}": rung})
 
 
 def test_the_parallel_results_are_the_serial_results_in_the_jobs_order(monkeypatch, workshop_roles):

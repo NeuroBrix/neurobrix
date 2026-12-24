@@ -36,7 +36,7 @@ from collections import defaultdict
 from typing import AbstractSet, Any, Dict, List, Optional, Tuple
 
 from neurobrix.core.optim.passes.dead_causal_mask import producers_and_consumers
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 
 _log = logging.getLogger(__name__)
 
@@ -50,8 +50,8 @@ def _is_int(val: Any) -> bool:
 
 
 def _arg(od: Dict[str, Any], pos: int, name: str, default: Any) -> Any:
-    """The op's argument `name` via `op_arguments.graph_argument` (absent or null takes `default`)."""
-    return graph_argument(od.get("attributes") or {}, name, pos, default)
+    """The op's argument `name` via `op_arguments.op_argument` (absent refused; explicit None takes `default`)."""
+    return op_argument(od.get("attributes") or {}, name, pos, op=od.get("op_type") or "op", when_none=default)
 
 
 def _is_last_dim(dim: Any, rank: int) -> bool:

@@ -417,6 +417,12 @@ def written_conversation(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping
         if voice is not None:
             raise RuntimeError("ZERO FALLBACK: a request for speech opens with the turn its model hears the voice in, and "
                                "--set global.prompt_template leaves it no place. Remove the setting.")
+        extra_ctk = (getattr(ctx.variable_resolver, "resolved", None) or {}).get("global.chat_template_kwargs")
+        if extra_ctk:
+            import logging
+            _pp_log = logging.getLogger(__name__)
+            _pp_log.info("ignoring --template-arg %s: prompt_template renders this turn instead of a chat template",
+                         sorted(extra_ctk.keys()) if isinstance(extra_ctk, dict) else extra_ctk)
         return _in_one_turn(template, messages, own, ctx.pkg.defaults), own
     tokenizer = ctx.modules["tokenizer"]
     path, waiting = Path(ctx.pkg.cache_path) / MEMBER, iter(own)

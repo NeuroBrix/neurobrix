@@ -27,13 +27,14 @@ def _shape_of(tensors: Dict[str, Any], tid: str) -> Optional[List[Any]]:
 
 def _swaps_last_two(tensors: Dict[str, Any], op: Dict[str, Any], in_tid: str) -> bool:
     """Whether the transpose `op` swaps the last two axes of its input `in_tid`."""
-    from neurobrix.core.runtime.op_arguments import graph_argument, positional_scalars
+    from neurobrix.core.runtime.op_arguments import op_argument, positional_scalars
     in_shape = _shape_of(tensors, in_tid)
     if not in_shape:
         return False
     rank = len(in_shape)
     attrs = op.get("attributes") or {}
-    d0, d1 = graph_argument(attrs, "dim0", 1, None), graph_argument(attrs, "dim1", 2, None)
+    d0 = op_argument(attrs, "dim0", 1, op="aten::transpose", when_none=None)
+    d1 = op_argument(attrs, "dim1", 2, op="aten::transpose", when_none=None)
     dims = (d0, d1) if (d0 is not None and d1 is not None) else positional_scalars(attrs)
     if len(dims) != 2 or not all(isinstance(d, int) and not isinstance(d, bool) for d in dims):
         return False

@@ -21,11 +21,11 @@ def _graph(dtype="float32", x=(2, 64, 32), mod=(2, 1, 32), shift_order="late", e
                  "attributes": {"args": []}},
         "gain": {"op_type": "aten::add", "input_tensor_ids": ["scale"], "output_tensor_ids": ["g0"],
                  "attributes": {"args": [{"type": "tensor", "tensor_id": "scale"}, {"type": "scalar", "value": 1}],
-                                "kwargs": {}}},
+                                "kwargs": {"alpha": 1}}},
         "mul": {"op_type": "aten::mul", "input_tensor_ids": ["n0", "g0"], "output_tensor_ids": ["m0"],
                 "attributes": {"args": [], "kwargs": {}}},
         "bias": {"op_type": "aten::add", "input_tensor_ids": ["m0", "shift"], "output_tensor_ids": ["o0"],
-                 "attributes": {"args": [], "kwargs": {}}, "output_shapes": [list(x)], "output_dtypes": [dtype]},
+                 "attributes": {"args": [], "kwargs": {"alpha": 1}}, "output_shapes": [list(x)], "output_dtypes": [dtype]},
     }
     order = ["norm", "gain", "mul", "bias"]
     if extra_consumer:

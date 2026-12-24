@@ -331,7 +331,7 @@ def v2v_vae_condition_np(
     needed = set(indices)
     sampled = {}
     try:
-        frames = decode_frames(video_path, needed)
+        frames = decode_frames(video_path, needed, turned=bool(fit['exif_transpose']))
         next(frames)                                                      # what the file says of itself: not read here
         for idx, frame in frames:
             sampled[idx] = _fit_condition(Image.fromarray(frame, mode="RGB"), h, w, fit)
