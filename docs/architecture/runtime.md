@@ -278,17 +278,18 @@ src/neurobrix/
       cfg/                  CFG engine (batched and split-branch guidance)
       dtype/                DtypeEngine (mixed precision and calibration)
       flow/                 PyTorch flow handlers
-      io/                   weight loading and runtime quantization
+      io/                   weight and constants loading
       module/               TilingEngine, OpLevelTilingEngine, vendor tiling, schedulers
-      runtime/              RuntimeExecutor, CompiledSequence, SequentialDispatcher, SequenceGraph
-      state/                paged KV cache, host tier, MPS release fence
+      runtime/              RuntimeExecutor, CompiledSequence, NativeATenDispatcher, SequenceGraph, runtime quantization (runtime_quant.py), paged KV cache (graph/paged_kv_cache.py)
+      state/                MPS release fence (mps_fence.py)
     kernels/                PyTorch fused op wrappers
+    kv_host_tier.py         host-tier KV cache offload
     neurotax/               canonical component and weight naming
   triton/                   Triton zero-Torch compute branch (--triton, --triton-sequential)
     prism/                  Prism planner (Triton mirror)
     strategies/             placement and streaming strategies (Triton mirror)
     cfg/                    TritonCFGEngine
-    core/                   TritonRuntimeExecutor, tiling engine, runtime quantization
+    core/                   RuntimeExecutor, tiling engine, runtime quantization
     flow/                   Triton flow handlers
     kernels/                autotune certification and kernel launch wrappers
     neurotax/               canonical component and weight naming (Triton mirror)

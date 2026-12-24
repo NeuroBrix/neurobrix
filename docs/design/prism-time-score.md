@@ -3,8 +3,8 @@
 ## §1 Measured Hardware Facts
 
 Prism estimates plan runtime from measured hardware facts (`tools/profile_facts.py`, recorded with their sources in `config/hardware/*.yml`, `config/vendors/<vendor>/<arch>.yml`, or probed at startup):
-- Device compute throughput (`matmul_flops` per compute dtype), device memory bandwidth (`memory_bps`), host-to-device bandwidth (`h2d_bps`, `h2d_pageable_bps`), loader rates (`weight_load_gbps`), and decode GEMV bandwidth (`gemv_gbps`).
-- Host compute throughput (`matmul_flops`), host memory bandwidth (`memory_bps`), storage read rate (`storage_bps`), and streamed reload rates (`weight_reload_gbps`, `host_slab_gbps`).
+- Device compute throughput (`matmul_tflops` per compute dtype), device memory bandwidth (`memory_gbps`), host-to-device and device-to-host bandwidth (`h2d_gbps`, `d2h_gbps`, `h2d_pageable_gbps`), loader rates (`weight_load_gbps`), and decode GEMV bandwidth (`gemv_gbps`).
+- Host compute throughput (`host_matmul_gflops`), host memory bandwidth (`host_memory_gbps`), storage read rate (`storage_read_gbps`), and streamed reload rates (`weight_reload_gbps`, and `host_slab_gbps` when declared on a profile).
 - Inter-device link bandwidth (`link_seconds` in `time_estimate.py`), read from `interconnect` or `pcie_fallback` on the **hardware profile** (`config/hardware/*.yml` or detected hardware facts), never from vendor architecture files.
 
 ## §2 Work Extraction
@@ -22,4 +22,4 @@ Any required fact absent from the profile raises `MissingFact` by name (never su
 
 ## §4 Plan Ranking and Reporting
 
-Candidate plans that fit the memory budget are ordered by estimated runtime (`in_time_order`), selecting the fastest fitting plan. The chosen plan records its estimated seconds and per-candidate estimates via `said_of_the_times`.
+Candidate plans that fit the memory budget are grouped first by physical strategy rank (`STRATEGY_RANK`; see the strategy ranking in `docs/architecture/runtime.md`). Estimated runtime (`in_time_order`) decides only among candidates within the same rank. The chosen plan records its estimated seconds and per-candidate estimates via `said_of_the_times`.

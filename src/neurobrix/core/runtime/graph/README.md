@@ -1,6 +1,6 @@
 # Graph Helpers and MoE Fusion (Shared, Tensor-Free)
 
-Sub-engine #3 (Graph helpers) and #9 (MoE fusion): pure-Python graph transformations and state
+Sub-engines: Graph helpers and MoE fusion - pure-Python graph transformations and state
 descriptors shared by both compute branches.
 
 Key files:

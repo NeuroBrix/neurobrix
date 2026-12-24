@@ -1,6 +1,6 @@
 # Graph Executor (PyTorch Branch)
 
-Sub-engine #3 (Executor, PyTorch branch): runs component graphs on PyTorch tensors.
+Sub-engine: Executor, PyTorch branch - runs component graphs on PyTorch tensors.
 
 Key files:
 - `executor.py`: `RuntimeExecutor` coordinating setup, replanning, and flow dispatch.

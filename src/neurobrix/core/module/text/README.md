@@ -1,6 +1,6 @@
 # Core Text Domain (`core/module/text/`)
 
-Sub-engine #14 (Domain bricks - text) - pure-Python text preparation helpers.
+Sub-engine: Domain bricks - text - pure-Python text preparation helpers.
 
 - `normalization.py`: text normalization helpers.
 - `written_prompt.py`: prompt template rendering and `motion_score` formatting.

@@ -1,6 +1,6 @@
 # Core Graph Runtime (Shared, Tensor-Free)
 
-Sub-engine #3 (Executor shell) and #4 (Symbolic shapes): tensor-free graph execution machinery
+Sub-engines: Executor shell and Symbolic shapes - tensor-free graph execution machinery
 shared by both compute branches.
 
 Key files:

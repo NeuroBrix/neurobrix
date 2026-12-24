@@ -7,7 +7,7 @@ NeuroBrix parses structured tool invocations emitted by language models without 
 ## 2. Dialect Selection
 
 `select_parser(template_text, family)` (`serving/tool_calls/parsers/__init__.py`) picks the parser from data:
-1. It checks dialect markers present in the embedded chat template text (`GlmToolCallParser`, `XmlToolCallParser`, `JsonToolCallParser`, `MistralArgsToolCallParser`, `MistralListToolCallParser`, `JsonListToolCallParser`).
+1. It checks dialect markers present in the embedded chat template text (`BracesToolCallParser`, `GlmToolCallParser`, `XmlToolCallParser`, `JsonToolCallParser`, `MistralArgsToolCallParser`, `MistralListToolCallParser`, `JsonListToolCallParser`).
 2. If no marker matches the template text, it reads `tools.declared_format` from `config/families/<family>.yml` and binds the named dialect with its declared system/call/result texts and reply shape.
 3. If neither the template nor the family declares a tool contract, `select_parser` returns `None` and tool requests are refused upstream by name (zero guessing).
 

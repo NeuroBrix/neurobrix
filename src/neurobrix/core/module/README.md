@@ -1,6 +1,6 @@
 # Domain Modules and Tiling Specifications (Shared, Tensor-Free)
 
-Sub-engine #4 (Tiling specs) and #14 (Domain bricks): tensor-free module helpers shared across
+Sub-engines: Tiling specs and Domain bricks - tensor-free module helpers shared across
 both compute branches.
 
 Key files and subdirectories:
