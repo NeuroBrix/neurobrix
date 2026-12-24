@@ -11,6 +11,7 @@ import pytest
 from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
 from tests.unit.tokenizer_facts import prompt_facts
 from nbxtensor.ops import launch_keys as LK
+from nbxtensor.ops import tiling_sizes as TS
 from nbxtensor import DType
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -76,20 +77,21 @@ def test_disagreeing_attention_operands_are_aligned_to_the_narrowest(volta_profi
     assert LK.sdpa_operand_dtypes(F32, F16, F16, F16) == (F32, F16, F16, F16)
 
 
-def test_a_conv_row_over_the_band_budget_is_refused_not_recursed():
-    """`conv2d_band_rows` is the one band cut of `_conv2d_band_streamed` and of the derived
-    census: a single output row over the budget cannot be banded, and the per-band recursion
-    called itself on the same row until Python's stack ran out (the derivation on orpheus's codec
-    and on Sana-4K's contradicting annotation, the Mac and this rack, 2026-09-29). Now a named
-    refusal. Injection: the refusal removed -> the 1-row case returns 1 and the launch
-    recursion ends in RecursionError, RED."""
+def test_a_conv_row_over_the_band_budget_is_keyed_by_its_width_tiles():
+    """One output row over the band budget is cut in width (`tiling_sizes.conv2d_tiles`, the cut the run launches):
+    the derivation files the keys of those tiles, where it once refused the operation and left the model without its
+    keys. 2**25 columns of 256 fp16 channels are 16 GiB, cut in 8 tiles of 2 GiB: the two at the edges read 3 columns
+    past theirs, the six inner ones 3 on each side. No matrix unit is
+    declared (`unit={}`), whatever the profile in force: a convolution on the unit has no key. Injection: the tiles cut
+    in height -> the whole row is keyed, red."""
     GiB = 1 << 30
-    assert LK.conv2d_band_rows(1, 256, 64, 1 << 16, 4, 4 * GiB) < 64      # rows split
-    with pytest.raises(LK.ConvRowOverBand, match="one row is"):
-        LK.conv2d_band_rows(1, 256, 1, 1 << 25, 2, 4 * GiB)
-    with pytest.raises(LK.ConvRowOverBand):
-        LK.conv2d_launches(1, 256, 1, 1 << 25, 256, 1, 7, 1, 1, 0, 3, 1, 1, 1,
-                           F16, F16, F16, 4 * GiB)
+    conv = lambda iw, band: LK.conv2d_launches(1, 256, 1, iw, 256, 1, 7, 1, 1, 0, 3, 1, 1, 1, F16, F16, F16, band, unit={})  # noqa: E731
+    axis, tiles = TS.conv2d_tiles(1, 256, (1, 1 << 25), (1, 1 << 25), (1, 7), (1, 1), (0, 3), (1, 1), 2, 4 * GiB)
+    widths = [i1 - i0 for _o0, _o1, i0, i1, _skip in tiles]
+    assert axis == 3 and len(tiles) == 8 and max(widths) < 1 << 23, (axis, tiles)
+    keys = conv(1 << 25, 4 * GiB)
+    assert keys and set(keys) == {k for iw in widths for k in conv(iw, 1 << 62)}
+    assert not set(keys) & set(conv(1 << 25, 1 << 62))                      # never the whole row's key
 
 
 @pytest.mark.parametrize("IH,kh,sh,dh,ph,tf", [(37, 3, 1, 1, 1, 4), (64, 3, 2, 1, 1, 3), (50, 5, 1, 2, 4, 5),

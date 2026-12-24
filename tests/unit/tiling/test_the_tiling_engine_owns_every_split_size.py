@@ -61,6 +61,13 @@ def test_the_conv_thresholds_are_unchanged():
 
 # --- conv2d: the band cut -------------------------------------------------------------------------
 
+def _cut(N, out_c, out_h, out_w, out_bytes, band_bytes):
+    """(axis, output size of the largest tile) of a 1 x 1 convolution, whose tiles read the rows they write."""
+    axis, tiles = TS.conv2d_tiles(N, out_c, (out_h, out_w), (out_h, out_w), (1, 1), (1, 1), (0, 0), (1, 1), out_bytes,
+                                  band_bytes)
+    return axis, max(o1 - o0 for o0, o1, _i0, _i1, _skip in tiles)
+
+
 @pytest.mark.parametrize("args,expected", [
     ((1, 256, 64, 1 << 16, 4, 4 * GiB), 32),
     ((1, 128, 4096, 4096, 2, 4 * GiB), 2048),
@@ -68,12 +75,12 @@ def test_the_conv_thresholds_are_unchanged():
     ((1, 512, 1000, 3000, 2, 4 * GiB), 500),
 ])
 def test_the_conv2d_band_rows_are_unchanged(args, expected):
-    assert LK.conv2d_band_rows(*args) == expected
+    assert _cut(*args) == (2, expected)
 
 
-def test_a_conv2d_row_over_the_band_is_still_refused():
-    with pytest.raises(LK.ConvRowOverBand):
-        LK.conv2d_band_rows(1, 256, 1, 1 << 25, 2, 4 * GiB)
+def test_a_conv2d_row_over_the_band_is_cut_in_width():
+    # one row of 2**25 columns, 256 fp16 channels: 16 GiB, in tiles of 2 GiB (`conv2d.band_budget_divisor`)
+    assert _cut(1, 256, 1, 1 << 25, 2, 4 * GiB) == (3, 1 << 22)
 
 
 # --- attention: the chunk rows, the route, the scores budget --------------------------------------

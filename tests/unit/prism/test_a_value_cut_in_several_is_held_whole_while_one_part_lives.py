@@ -159,13 +159,15 @@ def _rules(branch):
 
 
 def _reader(branch, shapes, *views):
-    """What an op copies of the values `views` (kind, source, view, its arguments) lay out, two bytes an element."""
+    """What an op copies of the values `views` (kind, source, view, its arguments) lay out, two bytes an element. Its result
+    is as large as its first operand."""
     storage = ViewStorage(_rules(branch))
     for i, (kind, source, view, arguments) in enumerate(views):
         storage.laid(f"v{i}", {"op_type": f"aten::{kind}", "input_tensor_ids": [source],
                                "attributes": {"args": [None, *arguments]}}, view, shapes.get)
     return lambda kind, *tids, args=(): storage.layouts.copied(
-        {"op_type": f"aten::{kind}", "input_tensor_ids": list(tids), "attributes": {"args": [None] * len(tids) + list(args)}},
+        {"op_type": f"aten::{kind}", "input_tensor_ids": list(tids), "output_tensor_ids": [tids[0]],
+         "attributes": {"args": [None] * len(tids) + list(args)}},
         shapes.get, lambda t: 2 * math.prod(shapes[t]))
 
 
@@ -189,14 +191,14 @@ def test_a_view_of_a_part_cut_across_the_rows_is_copied_as_the_part_is():
     assert read("mul", "s", "p") == 0 and read("sub", "s") == 16                 # by strides in pairs, not beside a number
 
 
-def test_a_view_of_a_stretched_view_is_a_copy_of_its_own_in_triton_and_none_in_pytorch():
+def test_a_view_of_a_stretched_view_copies_nothing_beside_itself_and_the_softmax_after_it_does():
     shapes = {"a": [1, 4], "e": [8, 4], "v": [2, 4, 4], "same": [1, 4]}
     views = (("expand", "a", "e", ()), ("view", "e", "v", ()), ("expand", "a", "same", ()))
-    for branch, copied_view in (("triton", 64), ("pytorch", 0)):
+    for branch in BRANCHES:
         read = _reader(branch, shapes, *views)
-        assert (read("view", "e"), read("gelu", "a"), read("gelu", "same"), read("clone", "e")) == (copied_view, 0, 0, 0)
+        assert (read("view", "e"), read("gelu", "a"), read("gelu", "same"), read("clone", "e")) == (0, 0, 0, 0)
         assert read("softmax", "e", args=(-1,)) == 64
-        assert read("softmax", "v", args=(-1,)) == (0 if branch == "triton" else 64)     # Triton's view lies row-major
+        assert read("softmax", "v", args=(-1,)) == 64                    # the view keeps the strides of what it shows
     assert _reader("triton", shapes, *views)("gelu", "e") == 64
 
 
@@ -311,7 +313,7 @@ def test_a_product_of_a_few_rows_copies_the_matrix_it_does_not_read_along_the_ax
         read = _reader(branch, shapes, ("t", "stored", "turned", ()))
         whole = 2 * 40 * 48 if branch == "triton" else 0
         assert [read("mm", rows, w) for rows in ("few", "many") for w in ("w", "turned")] == [whole, 0, 0, 0]
-        assert read("linear", "batch", "stored") == 3 * whole            # a copy for each matrix of the batch
+        assert read("linear", "batch", "stored") == whole                # one copy, read by every matrix of the batch
 
 
 def test_an_operand_that_lies_row_major_is_not_copied_beside_one_that_does_not():

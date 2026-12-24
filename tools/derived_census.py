@@ -515,9 +515,6 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         except AnnotationContradiction as e:
             unhandled[f"annotation contradicts its build - {str(e).split(' dim ')[0]}"] += 1
             continue
-        except LK.ConvRowOverBand as e:
-            unhandled[f"conv row over the band budget - {e}"] += 1
-            continue
         if launches is None:
             continue
         if not launches:

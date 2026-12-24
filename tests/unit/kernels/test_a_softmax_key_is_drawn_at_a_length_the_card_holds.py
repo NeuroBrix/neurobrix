@@ -57,7 +57,9 @@ def test_on_unified_memory_a_key_over_the_card_is_drawn_at_the_shortest_row(fp32
     A._refuse_unified(SOFTMAX, None, drawn, UNIFIED)                               # the shortest row: held
 
 
-def test_on_unified_memory_a_key_no_row_of_its_class_holds_is_still_refused(fp32_out):
+def test_on_unified_memory_a_key_no_row_of_its_class_holds_is_still_refused(fp32_out, monkeypatch):
+    from nbxtensor.ops import autotune_bucket as B
+    monkeypatch.setattr(B, "ladder_for", lambda dim, profile=None: [(None, 1)])     # exact rows: none fewer in the class
     key = (25165824, 1024, False, "fp32", "fp32")
     drawn = A._unified_padded_row(SOFTMAX, None, key, UNIFIED)
     with pytest.raises(H.KeyTooLargeForClass):
