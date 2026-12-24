@@ -14,6 +14,7 @@ _MEMORY_CACHE_ATTRS = (
     "_conv_tiles",
     "_conv_band_bytes",
     "_live_floor",
+    "_lora_target_keys",
 )
 
 _SOLVE_CACHE_ATTRS = ("_memory_cache", "_device_sharing_cache")

@@ -38,6 +38,7 @@ from neurobrix.pytorch.prism.host_ram_ledger import (
     apply_zero3_residency, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
+from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (
     compute_kv_floor_bytes, cut_beside_the_cache, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, make_pages_policy_decision, per_card_kv_accounting,
@@ -328,6 +329,8 @@ class ComponentMemory:
     sequence_graph_bytes: int = 0
     sequence_graph_note: str = ""
     sequence_graph_unmeasured_on: Tuple[str, ...] = ()
+    # Bytes of original-weight backups kept alongside user LoRA fused weights for this request (already included in weight_bytes).
+    lora_backup_bytes: int = 0
 
     @property
     def total_bytes(self) -> int:
@@ -3506,8 +3509,7 @@ class PrismSolver:
         lm_component_name = self._lm_component_name = \
             decode_lm_component(self._flow_topology(container)) if needs_kv_cache else None
         # {component: ExpertTopology} of the routed components sized below (`expert_topology.py`).
-        self._expert_topology = {}
-        self._executed_graphs = {}
+        self._expert_topology, self._executed_graphs, self._lora_target_keys = {}, {}, _plan_lora_targets(container, self._flow_topology(container), input_config)
         # A component the request never loads (`_unloaded_by_request`) runs no activation: its walk would bind symbols
         # the request does not state (a VLM's vision tower on a text request: no height) and price nothing that runs.
         unloaded = self._unloaded_by_request(container)
@@ -3555,6 +3557,7 @@ class PrismSolver:
             if weight_bytes is None:
                 weight_bytes = sum(int(s * dtype_mult)
                                    for s in shard_sizes.get(comp.name, {}).values())
+            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed), dtype_mult, _quant))
             arena_bytes = dense_arena_bytes = None
 
             # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
@@ -3807,7 +3810,7 @@ class PrismSolver:
             # (`ActivationProfile.held_peak_bytes`), beside the component's arena: stated, read by no decision yet.
             held_peak_bytes = None
             if _kept is not None and _kept.held_peak_bytes is not None:
-                held_peak_bytes = int(_kept.held_peak_bytes) + int(arena_bytes or 0)
+                held_peak_bytes = int(_kept.held_peak_bytes) + int(arena_bytes or 0) + lora_backup_bytes
             # what the pool alone holds over the walked live set (every dead tensor freed at once): stated, read by no
             # decision here (M3)
             pool_ratio = None
@@ -3827,7 +3830,7 @@ class PrismSolver:
                 held_peak_bytes=held_peak_bytes,
                 pool_ratio=pool_ratio,
                 kv_bytes=int(kv_estimate), sequence_graph_unmeasured_on=graph_price.unmeasured_on, weight_quant=_quant,
-                sequence_graph_bytes=graph_price.total_bytes, sequence_graph_note=graph_price.note,
+                sequence_graph_bytes=graph_price.total_bytes, sequence_graph_note=graph_price.note, lora_backup_bytes=lora_backup_bytes,
             )
 
         return result
@@ -7760,9 +7763,7 @@ class PrismSolver:
         # A piece holds its weights as the engine LANDS them, the stored bytes times the factor the component's weights
         # are priced at (`_compute_memory`'s `dtype_mult`): mochi-1-preview's text encoder, stored F32 and run in fp16,
         # was cut against its stored bytes, twice what its pieces hold - three pieces where two hold (2026-10-28).
-        _wmult = self.__dict__.get("_weight_dtype_mult") or {}
-        sizes_by_comp = {name: ({k: int(v * _wmult[name]) for k, v in sizes.items()} if name in _wmult else sizes)
-                         for name, sizes in self._weight_sizes_by_component(container).items()}
+        sizes_by_comp = _scale_lora(self._weight_sizes_by_component(container), self.__dict__.get("_weight_dtype_mult") or {}, self.__dict__.get("_lora_target_keys") or {})
 
         allocations: Dict[str, Tuple[str, Dict[str, str]]] = {}
         partitions = {}
