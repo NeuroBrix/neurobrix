@@ -1,6 +1,7 @@
 """Per-card KV cache accounting and block-sharded weight attribution for PrismSolver."""
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Tuple
 
 
@@ -153,14 +154,52 @@ def finalize_rung_kv_room(
     per_card_fn, kv_capacity_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
     kv_already_counted, container, remaining: int,
-) -> int:
-    """The remaining KV room for `_solve_at_rung`, clamped by the per-card KV accounting where the cache spans cards."""
+):
+    """(the per-card KV accounting where the cache spans cards, else None; the remaining KV room for `_solve_at_rung`,
+    clamped by it)."""
     per_card_kv = (
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
     remaining = clamp_remaining_by_card_kv(remaining, kv_only, per_card_kv, kv_capacity_fn)
-    return remaining
+    return per_card_kv, remaining
+
+
+def kv_stage_reserve(remaining: int, cards, kv_share: Optional[Dict[str, float]], room_of, layers: int, page_bytes_of,
+                     stage_fn) -> Tuple[int, Dict[str, int]]:
+    """(the room a served decode cache is sized from once each card it lives on keeps the staging buffer its KV host
+    tier copies go through, each card's buffer). One point before the cache is sized, one card as several:
+
+    * the buffer is the branch's `kv_stage_bytes` (`stage_fn(layers, k_page_bytes, v_page_bytes, pages)`), which stops
+      growing past one buffer: it is given the pages the room holds BEFORE the reserve, never a loop;
+    * of the layers each card holds: the model's on one card (`kv_share` None), `kv_share` of them on each card the
+      decoder's blocks are spread over - never the model's total on every card;
+    * `page_bytes_of(card)`: (K, V) bytes of one layer's page on that card; `room_of(card)`: what its cache may take
+      there before the reserve, the per-card clamp read again with the buffer off it."""
+    remaining = max(int(remaining), 0)
+    if not cards or int(layers) <= 0:
+        return remaining, {}
+    if kv_share is None:
+        on_card = {cards[0].device_string: int(layers)}
+    else:
+        # a share is the card's blocks over the decoder's: its layers rounded UP (a float's last bit never drops one)
+        on_card = {d.device_string: math.ceil(round(kv_share[d.device_string] * int(layers), 6))
+                   for d in cards if kv_share.get(d.device_string, 0.0) > 0}
+    by_card: Dict[str, int] = {}
+    for d in cards:
+        n = on_card.get(d.device_string, 0)
+        if n <= 0:
+            continue
+        kb, vb = page_bytes_of(d)
+        pages = remaining // (int(layers) * (int(kb) + int(vb)))
+        by_card[d.device_string] = int(stage_fn(n, int(kb), int(vb), int(pages)))
+    after = remaining - sum(by_card.values())
+    if kv_share is not None:
+        for d in cards:
+            share = kv_share.get(d.device_string, 0.0)
+            if share > 0:
+                after = min(after, int(max(room_of(d) - by_card.get(d.device_string, 0), 0) / share))
+    return max(after, 0), by_card
 
 
 def compute_kv_floor_bytes(defaults: dict, max_context: Optional[int], token_bytes: int) -> int:

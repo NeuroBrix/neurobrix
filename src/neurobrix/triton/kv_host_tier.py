@@ -14,7 +14,7 @@ import numpy as np
 
 from nbxtensor.dtype.itemsize import itemsize
 from nbxtensor.io import ShardMaps, advise_no_cache
-from nbxtensor.memory import HostPages, HostSpill, spill_bytes_per_position
+from nbxtensor.memory import KV_STAGE_BYTES, HostPages, HostSpill, kv_stage_bytes, spill_bytes_per_position
 from nbxtensor.memory.kv_host_tier import HostPagePool, PrefixIndex, host_tier_pages, sequence_pages
 from neurobrix.triton.mapped_pages import read_mapped_slice
 
@@ -107,10 +107,12 @@ __all__ = [
     "HostPagePool",
     "HostPages",
     "HostSpill",
+    "KV_STAGE_BYTES",
     "L3PageStore",
     "PrefixIndex",
     "host_tier_pages",
     "itemsize",
+    "kv_stage_bytes",
     "sequence_pages",
     "spill_bytes_per_position",
 ]
