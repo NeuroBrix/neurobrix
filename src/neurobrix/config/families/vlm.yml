@@ -44,6 +44,8 @@ inputs:
     - flag: "--min-sampled-frames"
     - flag: "--max-sampled-frames"
     - flag: "--frame-sampling"
+    - flag: "--stack-frames"
+    - flag: "--video-sound"
 
 modes:
   supported: ["text", "chat"]

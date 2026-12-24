@@ -33,6 +33,8 @@ DETAIL: Dict[str, Detail] = {
     "sampled_frames": Detail((VIDEO,), "sampled_frames", int, "How many frames of a video are read"),
     "min_sampled_frames": Detail((VIDEO,), "min_frames", int, "The fewest frames read of a video, however short"),
     "max_sampled_frames": Detail((VIDEO,), "max_frames", int, "The most frames read of a video, however long"),
+    "stack_frames": Detail((VIDEO,), "stack_frames", int, "How many frames a second of a video are read, those after the first on one sheet"),
+    "video_sound": Detail((VIDEO,), "video_sound", bool, "The videos are heard with their own sound"),
     "frame_sampling": Detail((VIDEO,), "frame_sampling", str, "Which frames of a video are read, by one of the names the model states"),
 }
 #: the ways of taking frames whose creators also take their number; the others are bounded, or thinned by rate, alone
@@ -52,14 +54,19 @@ def asked_detail(request: Any) -> Dict[str, Any]:
     """{option: value} of what a request asks, its names read off a mapping or off the attributes of an object; with its
     seed when the frames it asks are drawn."""
     held = request.get if isinstance(request, Mapping) else lambda name: getattr(request, name, None)
-    asked = {name: value for name in DETAIL if (value := held(name)) is not None}
+    asked = {name: value for name in DETAIL if (value := held(name)) is not None and value is not False}
     if "frame_sampling" in asked and held("seed") is not None:
         asked["seed"] = held("seed")
     return asked
 
 
-def takes(block: Mapping[str, Any], name: str) -> bool:
-    """Whether the creator of a container whose image or video is prepared by `block` takes the option."""
+def takes(block: Mapping[str, Any], name: str, heard: Optional[Mapping[str, Any]] = None) -> bool:
+    """Whether the creator of a container whose image or video is prepared by `block`, and whose videos are `heard` that way
+    (contract 2.6 `video_with_sound`), takes the option."""
+    if name == "video_sound":
+        return heard is not None
+    if name == "stack_frames":
+        return "stack_frames" in (heard or block)
     kind, word, fact = block.get("type"), block.get("frame_sampling"), DETAIL[name].fact
     if fact in ("min_pixels", "max_pixels"):
         return str(kind).startswith("native_patch_grid")
@@ -83,7 +90,7 @@ def _refused(name: str, why: str) -> Exception:
 
 def _refuse_what_contradicts(asked: Mapping[str, Any]) -> None:
     for name, value in asked.items():
-        if name in DETAIL and DETAIL[name].kind is not str and not value > 0:
+        if name in DETAIL and DETAIL[name].kind in (int, float) and not value > 0:
             raise _refused(name, f"{value} reads nothing; it is more than 0.")
     if "fps" in asked and "sampled_frames" in asked:
         raise _refused("sampled_frames", f"{asked['sampled_frames']} and --fps {asked['fps']} both say how many frames are "
@@ -101,7 +108,7 @@ def with_detail(facts: Dict[str, Any], sense: str, asked: Optional[Mapping[str, 
     _refuse_what_contradicts(asked)
     out = dict(facts)
     for name, value in asked.items():
-        if name not in DETAIL or sense not in DETAIL[name].senses:
+        if name not in DETAIL or sense not in DETAIL[name].senses or name == "video_sound":     # heard, not seen
             continue
         if not takes(facts, name):
             raise _refused(name, f"{value} has no use: this model's creator does not take it.")

@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+import numpy as np
+
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.flow.conversation import MESSAGES, SEEN, ConversationRefused, checked, media_of, one_turn, sounds_of, system_text
 from neurobrix.core.flow.reference_turn import ReferenceTurn
@@ -23,6 +25,7 @@ from neurobrix.core.module.tokenizer.chat_template import (
     refuse_an_unplaced_system, tokenizer_chat_template_text, vlm_thinking_template_kwargs, with_its_json_rewritten,
 )
 from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_texts, read_tokenizer_config
+from neurobrix.core.module.vision.heard_video import BY_TIME, heard_video_facts, in_order_of_time
 from neurobrix.core.module.vision.visual import Visual
 from neurobrix.core.module.vision.visual_facts import MEMBER, front_end
 
@@ -46,14 +49,22 @@ def _kind(sense: str) -> str:
 class PlacedRun(NamedTuple):
     """An unbroken run of places [start, end) of `sense`: the vectors `at`, `at + end - start` of all the request sees
     (its images and videos, one after the other) or hears; `cells`, the
-    (time, height, width) they are laid on when the model counts positions on three planes, and `step`, the positions
-    between two of them in time."""
+    (time, height, width) they are laid on when the model counts positions on three planes, `step`, the positions
+    between two of them in time, and how it is `laid` when it is of a video heard with its sound."""
     sense: str
     start: int
     end: int
     at: int
     cells: Optional[Tuple[int, int, int]]
     step: float = 1.0
+    laid: Optional["Laid"] = None
+
+
+class Laid(NamedTuple):
+    """Where a run stands among those of a video and its sound, which share one set of positions: the `planes` [3, n] of its
+    places, counted from the first of the set, and the positions `after` it, none but for the last run of the set."""
+    planes: np.ndarray
+    after: int
 
 
 class PlacedPrompt(NamedTuple):
@@ -81,17 +92,20 @@ class PlacedPrompt(NamedTuple):
         """The places [start, end) of `senses`."""
         return tuple((run.start, run.end) for run in self.runs if run.sense in senses)
 
-    def segments(self) -> List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]]:
-        """The prompt in order for positions on three planes: text (a sound counts as text) and grids of cells, with the
-        positions between two of their steps in time."""
-        out, at = [], 0
+    def segments(self, start: int = 0, end: Optional[int] = None) -> List[Tuple[str, int, Any]]:
+        """The prompt [start, end) in order for positions on three planes: text (a sound counts as text), grids of cells with
+        the positions between two of their steps in time, and the runs of a video and its sound, laid together (`Laid`)."""
+        out, at, end = [], start, len(self.ids) if end is None else end
         for run in self.runs:
+            if run.start < start or run.start >= end:
+                continue
             if run.start > at:
                 out.append(("text", run.start - at, None))
-            out.append(("text", run.end - run.start, None) if run.cells is None
+            out.append(("laid", run.end - run.start, run.laid) if run.laid is not None else
+                       ("text", run.end - run.start, None) if run.cells is None
                        else ("visual", run.end - run.start, (*run.cells, run.step)))
             at = run.end
-        return out + ([("text", len(self.ids) - at, None)] if at < len(self.ids) else [])
+        return out + ([("text", end - at, None)] if at < end else [])
 
 
 class VLMRequest(NamedTuple):
@@ -199,14 +213,22 @@ def _only_hears(vlm: Mapping[str, Any]) -> bool:
     return vlm.get("type") == "audio_llm"
 
 
-class _Written(NamedTuple):
-    """What stands in the prompt for one image, video or sound: its text, the id at each place, its runs of places with
-    their cells, the tokens it opens and closes with, and the positions between two of its cells in time."""
-    text: str
-    place: int
-    runs: Tuple[Tuple[int, Optional[Tuple[int, int, int]]], ...]
-    bounds: Tuple[str, str]
+class _Places(NamedTuple):
+    """An unbroken run of `count` places of `sense`, the id `token` at each: a `PlacedRun` before the prompt is encoded."""
+    sense: str
+    token: int
+    count: int
+    cells: Optional[Tuple[int, int, int]] = None
     step: float = 1.0
+    laid: Optional[Laid] = None
+
+
+class _Written(NamedTuple):
+    """What stands in the prompt for one image, video or sound, or for a video with its own sound: its text, its runs of
+    places, and the tokens it opens and closes with."""
+    text: str
+    runs: Tuple[_Places, ...]
+    bounds: Tuple[str, str]
 
 
 class _Tokens:
@@ -251,27 +273,35 @@ def _visual_written(tokens: _Tokens, visual: Visual, index: int, step: float) ->
     if kind == "longest_edge_patch_grid":                  # each row is closed by a token, the last one by another
         rows = visual.groups[0].runs
         breaks = [tokens.text("image_break")] * (len(rows) - 1) + [tokens.text("image_end")]
-        return _Written("".join(place * n + end for n, end in zip(rows, breaks)), tokens.id(name),
-                        tuple((n, None) for n in rows), ("", ""), step)
-    opening, closing = tokens.bounds(visual)
-
-    def picture(group) -> str:
-        text = opening + place * group.runs[0] + closing
-        if facts.get("use_image_id"):
-            text = f"{tokens.text('image_id_start')}{index}{tokens.text('image_id_end')}{text}"
-        if group.slices is not None:
-            columns, rows = group.slices
-            one = tokens.text("slice_start") + place * group.runs[1] + tokens.text("slice_end")
-            text += "\n".join([one * columns] * rows)
-        return text
-
+        return _Written("".join(place * n + end for n, end in zip(rows, breaks)),
+                        tuple(_Places(visual.sense, tokens.id(name), n) for n in rows), ("", ""))
     layout = facts.get("frame_layout")
     if layout is None:
-        text = picture(visual.groups[0])
+        text = _picture(tokens, visual, visual.groups[0], index)
     else:
-        text = facts["frame_separator"].join(layout.format(frame=picture(g), **_instant(g.seconds)) for g in visual.groups)
-    return _Written(text + facts.get("text_after", ""), tokens.id(name),
-                    tuple((n, group.cells) for group in visual.groups for n in group.runs), (opening, closing), step)
+        text = facts["frame_separator"].join(layout.format(frame=_picture(tokens, visual, g, index), **_instant(g.seconds))
+                                             for g in visual.groups)
+    return _Written(text + facts.get("text_after", ""),
+                    tuple(run for group in visual.groups for run in _places_of(tokens, visual, group, step)), tokens.bounds(visual))
+
+
+def _picture(tokens: _Tokens, visual: Visual, group, index: int) -> str:
+    """An image, or a group of frames, between its tokens, with its rank and its slices where its creator writes them."""
+    facts, (opening, closing) = visual.facts, tokens.bounds(visual)
+    place = tokens.text("image" if visual.sense == "image" else facts["placeholder"])
+    text = opening + place * group.runs[0] + closing
+    if facts.get("use_image_id"):
+        text = f"{tokens.text('image_id_start')}{index}{tokens.text('image_id_end')}{text}"
+    if group.slices is not None:
+        columns, rows = group.slices
+        one = tokens.text("slice_start") + place * group.runs[1] + tokens.text("slice_end")
+        text += "\n".join([one * columns] * rows)
+    return text
+
+
+def _places_of(tokens: _Tokens, visual: Visual, group, step: float) -> List[_Places]:
+    token = tokens.id("image" if visual.sense == "image" else visual.facts["placeholder"])
+    return [_Places(visual.sense, token, n, group.cells, step) for n in group.runs]
 
 
 def _instant(seconds: Optional[float]) -> Dict[str, Any]:
@@ -285,8 +315,40 @@ def _sound_written(tokens: _Tokens, count: int, block: Mapping[str, Any]) -> _Wr
     """A sound of `count` vectors: one run between the tokens its creator opens and closes it with, then the text it adds."""
     opening, closing = tokens.text_or_none("audio_start"), tokens.text_or_none("audio_end")
     after = read_fact(block, "text_after", where=f"{MEMBER} audio", kind=str) if "text_after" in block else ""
-    return _Written(opening + tokens.text("audio") * count + closing + after, tokens.id("audio"), ((count, None),),
+    return _Written(opening + tokens.text("audio") * count + closing + after, (_Places("audio", tokens.id("audio"), count),),
                     (opening, closing))
+
+
+def _heard_video_written(tokens: _Tokens, visual: Visual, index: int, step: float, sounds: Sequence[int],
+                         block: Mapping[str, Any], heard: Mapping[str, Any]) -> _Written:
+    """A video and its own sound, whose stretches make `sounds` vectors each, the way its creator has them `heard`."""
+    if heard["method"] == BY_TIME:
+        return _laid_by_time(tokens, visual, step, sounds[0], heard)
+    parts, waiting = [], iter(sounds)
+    for group in visual.groups:
+        parts.append(_Written(_picture(tokens, visual, group, index), tuple(_places_of(tokens, visual, group, step)), ("", "")))
+        if not group.between and sounds:
+            parts.append(_sound_written(tokens, next(waiting), block))
+    # what follows a frame is its sound, then the sheet of the frames in between: the groups are in that order already
+    return _Written(heard["separator"].join(part.text for part in parts), tuple(run for part in parts for run in part.runs), ("", ""))
+
+
+def _laid_by_time(tokens: _Tokens, visual: Visual, step: float, count: int, heard: Mapping[str, Any]) -> _Written:
+    """One run of the vectors of a video and of its sound in the order of their instants, on one set of positions."""
+    (frames, high, wide), (opening, closing) = visual.groups[0].cells, tokens.bounds(visual)
+    apart = heard["position_id_per_seconds"] * read_fact(visual.facts, "second_per_grid", where=f"{MEMBER} video", kind=float)
+    name, text, runs = visual.facts["placeholder"], [], []
+    order = in_order_of_time(frames, apart, count)
+    for stretch in order:
+        if stretch.frame is None:
+            sense, token, planes = "audio", "audio", np.broadcast_to(np.arange(stretch.at, stretch.at + stretch.count), (3, stretch.count))
+        else:
+            tall, across = (side.reshape(-1) for side in np.indices((high, wide)))
+            sense, token, planes = visual.sense, name, np.stack([np.full(high * wide, int(np.float32(stretch.frame) * np.float32(step))), tall, across])
+        after = int(planes.max()) + 1 if stretch is order[-1] else 0
+        runs.append(_Places(sense, tokens.id(token), planes.shape[1], laid=Laid(planes.astype(np.int64), after)))
+        text.append(tokens.text(token) * planes.shape[1])
+    return _Written("".join((opening, tokens.text("audio_start"), *text, tokens.text("audio_end"), closing)), tuple(runs), (opening, closing))
 
 
 def placed_prompt(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], visuals: Sequence[Visual] = (),
@@ -310,17 +372,26 @@ def placed_prompt(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, A
 def _items(ctx, vlm: Mapping[str, Any], messages, visuals: Sequence[Visual], sounds: Sequence[int],
            voice: Optional[ReferenceTurn]) -> List[Tuple[str, _Written]]:
     """What stands for each image, video and sound, in the order the conversation meets them."""
-    if min((*sounds, *(v.count for v in visuals))) <= 0:
-        raise RuntimeError("ZERO FALLBACK: an image, a video or a sound of this request made no vector.")
+    media = media_of(messages)
+    wanted = [1] * (voice is not None) + [1 if part["type"] == "audio" else len(part.get("heard", ())) for part in media]
+    if sum(wanted) != len(sounds) or len(media_of(messages, *SEEN)) != len(visuals):
+        raise RuntimeError(f"ZERO FALLBACK: the conversation holds {len(media_of(messages, *SEEN))} image(s) or video(s) and "
+                           f"{sum(wanted)} sound(s); {len(visuals)} and {len(sounds)} were read.")
     tokens = _Tokens(ctx, ctx.modules["tokenizer"])
     facts = {} if _only_hears(vlm) or not sounds else read_member(Path(ctx.pkg.cache_path) / MEMBER)["audio"]
-    heard = iter([("audio", _sound_written(tokens, n, facts)) for n in sounds])
-    seen = iter([(v.sense, _visual_written(tokens, v, i, time_scale(ctx, v))) for i, v in enumerate(visuals)])
-    met = [] if voice is None else [next(heard)]
-    met += [next(heard if part["type"] == "audio" else seen, None) for part in media_of(messages)]
-    if None in met or next(heard, None) or next(seen, None):
-        raise RuntimeError(f"ZERO FALLBACK: the conversation holds {len(media_of(messages, *SEEN))} image(s) or video(s) and "
-                           f"{len(media_of(messages, 'audio'))} sound(s); {len(visuals)} and {len(sounds)} were read.")
+    counts, seen, heard = iter(sounds), enumerate(visuals), heard_video_facts(vlm)
+    met = [] if voice is None else [("audio", _sound_written(tokens, next(counts), facts))]
+    for part, takes in zip(media, wanted[voice is not None:]):
+        own = [next(counts) for _ in range(takes)]
+        if part["type"] == "audio":
+            met.append(("audio", _sound_written(tokens, own[0], facts)))
+            continue
+        index, visual = next(seen)
+        given = (tokens, visual, index, time_scale(ctx, visual))
+        met.append((visual.sense, _heard_video_written(*given, own, facts, heard) if "heard" in part else _visual_written(*given)))
+    # a stretch of a video past the end of its sound has no vector; anything else has some
+    if any(not sum(run.count for run in item.runs) for _, item in met):
+        raise RuntimeError("ZERO FALLBACK: an image, a video or a sound of this request made no vector.")
     return met
 
 
@@ -352,6 +423,8 @@ def written_conversation(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping
     in_parts = voice is not None or any(isinstance(message["content"], list) for message in messages)
     member = read_member(path) if in_parts else {}
     separator = read_fact(member, "part_separator", where=MEMBER, kind=str) if "part_separator" in member else None
+    if any("heard" in part for part in media):               # a creator that reads it a second at a time joins every part so
+        separator = heard_video_facts(vlm).get("separator", separator)
     marks = own
     if media and separator is None:                          # the template writes a mark of its own for each part
         tokens = _Tokens(ctx, tokenizer)
@@ -482,7 +555,7 @@ def _with_marks_written(text: str, marks: Sequence[str], items: Sequence[Tuple[s
 def _runs(ids: Sequence[int], written: Sequence[Tuple[str, _Written]]) -> Tuple[PlacedRun, ...]:
     """The runs of places in the encoded prompt, checked against what was written: a tokenizer that does not give the
     places back, or a prompt that writes some of its own, is refused."""
-    places = {item.place for _, item in written}
+    places = {run.token for _, item in written for run in item.runs}
     found, start = [], None
     for i, token in enumerate((*ids, None)):
         if start is not None and token != ids[start]:
@@ -490,19 +563,18 @@ def _runs(ids: Sequence[int], written: Sequence[Tuple[str, _Written]]) -> Tuple[
             start = None
         if start is None and token in places:
             start = i
-    wanted = [(item.place, n) for _, item in written for n, _ in item.runs]
+    runs = [run for _, item in written for run in item.runs if run.count]
+    wanted = [(run.token, run.count) for run in runs]
     found = _apart(found, wanted)
     if [(token, end - start) for token, start, end in found] != wanted:
         raise RuntimeError(f"ZERO FALLBACK: the encoded prompt holds {len(found)} run(s) of places, "
                            f"{sum(end - start for _, start, end in found)} in all, for {len(wanted)} written, "
                            f"{sum(n for _, n in wanted)} in all; its places cannot be told from the prompt's own text.")
-    out, at, spots = [], {}, iter(found)
-    for sense, item in written:
-        for n, cells in item.runs:
-            _, start, end = next(spots)
-            kind = _kind(sense)
-            out.append(PlacedRun(sense, start, end, at.get(kind, 0), cells, item.step))
-            at[kind] = at.get(kind, 0) + n
+    out, at = [], {}
+    for run, (_, start, end) in zip(runs, found):
+        kind = _kind(run.sense)
+        out.append(PlacedRun(run.sense, start, end, at.get(kind, 0), run.cells, run.step, run.laid))
+        at[kind] = at.get(kind, 0) + run.count
     return tuple(out)
 
 

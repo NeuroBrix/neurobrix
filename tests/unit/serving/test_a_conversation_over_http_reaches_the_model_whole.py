@@ -11,6 +11,7 @@ import pytest
 
 from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.serving.engine import InferenceEngine
+from tests.unit.flow.test_a_video_is_heard_with_its_own_sound import BY_SECOND, _model, films  # noqa: F401
 from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said import _hears, _sees
 from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _container, _engine
 from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
@@ -182,7 +183,7 @@ def test_a_request_is_read_and_planned_as_finely_as_it_asks(make, tmp_path, monk
     assert seen[2:] == [("image", {"image_max_pixels": 90000})] and planned[1]["prompt"] == "what?"
 
 
-@pytest.mark.parametrize("name,value", [("sampled_frames", 0), ("sampled_frames", 1.5), ("image_tokens", "70"), ("frame_sampling", 3), ("max_slices", -1), ("video_max_pixels", True)])
+@pytest.mark.parametrize("name,value", [("sampled_frames", 0), ("sampled_frames", 1.5), ("image_tokens", "70"), ("frame_sampling", 3), ("max_slices", -1), ("video_max_pixels", True), ("video_sound", 1), ("video_sound", "yes"), ("stack_frames", 0)])
 def test_a_detail_that_is_no_value_of_its_kind_is_a_400_naming_it(make, tmp_path, name, value):   # noqa: F811
     engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
     _srv, url = make(engine)
@@ -468,3 +469,21 @@ def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):
     asked = lambda **axes: SimpleNamespace(axes=axes, flow=SimpleNamespace(graph=lambda comp: comp))   # noqa: E731
     grows = lambda now, held: request_plan._outgrows(asked(**now), asked(**held), {"components": {"ear": {}}})   # noqa: E731
     assert grows({"time": 3}, {}) and grows({"time": 3}, {"time": 2}) and not grows({"time": 3}, {"time": 3, "other": 1})
+
+
+def test_a_video_is_heard_with_its_own_sound_over_http(make, films, tmp_path, monkeypatch):   # noqa: F811
+    seen = []
+    _reads_as(monkeypatch, lambda root, sense, path, detail=None, beside_a_video=False: seen.append((sense, detail)))
+    model = _model(tmp_path, "minicpm", BY_SECOND)
+    model.topology["flow"]["vlm"]["image_variable"] = "global.image"
+    engine = Reads(tmp_path, model)
+    _srv, url = make(engine)
+    film = open(films.heard, "rb").read()
+    for asked, heard in (({"video_sound": True, "stack_frames": 2}, [(0.0, 1.0), (1.0, 2.0), (2.0, 2.5)]), ({"video_sound": False}, None)):
+        status, body, _ = _asked(url, [{"role": "user", "content": [_video(film), _text("what?")]}], **asked)
+        assert status == 200, body
+        turns = engine.runs[-1][0].get(MESSAGES)
+        assert (turns[0]["content"][0].get("heard") if turns else None) == heard
+    assert seen[0] == ("video", {"stack_frames": 2, "video_sound": True}) and not (seen[1][1] or {})
+    status, body, _ = _asked(url, [{"role": "user", "content": [_video(open(films.mute, "rb").read())]}], video_sound=True)
+    assert status == 200 and engine.runs[-1][0][MESSAGES][0]["content"][0]["heard"] == []

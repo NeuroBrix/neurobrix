@@ -47,6 +47,8 @@ TAKEN = {
     "minicpm": {"max_slices", "max_sampled_frames"},
     "devstral": set(), "janus": set(),
 }
+#: the two about a video heard with its own sound: `test_a_video_is_heard_with_its_own_sound.py`
+HEARD = {"video_sound", "stack_frames"}
 SOME = {"fps": 1.0, "image_tokens": 560, "video_tokens": 140, "max_slices": 4, "sampled_frames": 6, "min_sampled_frames": 6,
         "max_sampled_frames": 8, "frame_sampling": "sequence", **{name: 90000 for name in IMAGE_BUDGET | VIDEO_BUDGET}}
 
@@ -55,7 +57,7 @@ SOME = {"fps": 1.0, "image_tokens": 560, "video_tokens": 140, "max_slices": 4, "
 def test_a_request_keeps_the_options_its_model_s_creator_takes_and_names_the_others(creator, tmp_path):
     model = _sees(tmp_path, creator)
     front_end(tmp_path, creator)
-    assert set(SOME) == set(DETAIL)
+    assert set(SOME) == set(DETAIL) - HEARD
     for media, senses in (({"input_image": "a.png"}, {"image"}), ({"input_video": "a.mp4"}, {"video"}),
                           ({"messages": [{"role": "user", "content": "x"}]}, {"image", "video"}), ({}, set())):
         for option, value in SOME.items():
@@ -71,7 +73,7 @@ def test_the_facts_refuse_by_name_what_the_creator_does_not_take(creator, tmp_pa
     block = block_of(creator)
     for sense in ("image", *(["video"] if block["video"] else [])):
         facts = visual_facts(tmp_path, sense)
-        for option in (name for name in DETAIL if sense in DETAIL[name].senses):
+        for option in (name for name in SOME if sense in DETAIL[name].senses):
             assert takes(facts, option) is takes(block if sense == "image" else block["video"], option) is (option in TAKEN[creator])
             if option not in TAKEN[creator]:
                 with pytest.raises(RefusedInput, match="has no use") as refused:

@@ -7,7 +7,8 @@ creator uses for each step, in numpy, for both branches.
   3. `resampler` brings the wave to the model's rate: soxr, resampy, torchaudio's sinc, or ffmpeg while it reads.
      It is never called when the rates are equal; a creator without one takes no other rate.
 
-A web address is never fetched and the sound of a video is never taken: both are refused by name."""
+A web address is never fetched; the sound of a video is taken only of a video the request asks to hear. Both are refused by
+name otherwise."""
 from __future__ import annotations
 
 import io
@@ -34,6 +35,7 @@ _TOOLS = {
 }
 _INT16_SCALE = 32768.0
 _ADDRESS = re.compile(r"[a-z][a-z0-9+.\-]+:/", re.IGNORECASE)
+_SOUND_STREAM = re.compile(r"^\s*Stream #\d+:\d+.*?: Audio: ", re.MULTILINE)
 _VIDEO_STREAM = re.compile(r"^\s*Stream #\d+:\d+.*?: Video: (?!.*\(attached pic\))", re.MULTILINE)
 
 
@@ -79,18 +81,18 @@ def sound_loading(member: Mapping[str, Any], where: str) -> SoundLoading:
     return SoundLoading(reader, None if args is None else tuple(map(str, args)), channels, resampler, other, here)
 
 
-def read_sound(path, loading: SoundLoading, rate: int, slowest: int = 0) -> np.ndarray:
-    """The sound file at `path` as one float32 channel at `rate` samples per second; one sampled less than `slowest` times
-    per second is refused."""
+def read_sound(path, loading: SoundLoading, rate: int, slowest: int = 0, of_a_video: bool = False) -> np.ndarray:
+    """The sound file at `path`, or the sound of the video there, as one float32 channel at `rate` samples per second; one
+    sampled less than `slowest` times per second is refused."""
     file = _local_file(path)
     if loading.reader == "ffmpeg":
         asked = int(loading.ffmpeg_args[loading.ffmpeg_args.index("-ar") + 1])
         if asked != rate:
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {loading.where} ffmpeg_args ask for {asked} samples per "
                                   f"second and the model reads {rate}.")
-        wave = np.frombuffer(_ffmpeg(file, loading.ffmpeg_args), np.int16).astype(np.float32) / np.float32(_INT16_SCALE)
+        wave = np.frombuffer(_ffmpeg(file, loading.ffmpeg_args, of_a_video), np.int16).astype(np.float32) / np.float32(_INT16_SCALE)
     else:
-        channels, own_rate = _opened(file, loading)
+        channels, own_rate = _opened(file, loading, of_a_video)
         if own_rate < slowest:
             raise RuntimeError(f"ZERO FALLBACK: {file} is sampled {own_rate} times per second and this model's creator takes "
                                f"no less than {slowest}. Give a sound of {slowest} or more.")
@@ -151,7 +153,7 @@ def _local_file(path) -> str:
     return text
 
 
-def _opened(file: str, loading: SoundLoading) -> Tuple[np.ndarray, int]:
+def _opened(file: str, loading: SoundLoading, of_a_video: bool = False) -> Tuple[np.ndarray, int]:
     """(samples [n, channels] in float32, rate) of a file at its own rate."""
     import soundfile
     try:
@@ -160,7 +162,7 @@ def _opened(file: str, loading: SoundLoading) -> Tuple[np.ndarray, int]:
         if loading.other_formats is None:
             raise RuntimeError(f"ZERO FALLBACK: {file} is not a sound file this model's creator opens ({exc}); give it "
                                f"as WAV or FLAC.") from exc
-    return _wav16(_ffmpeg(file, ("-vn", "-acodec", "pcm_s16le", "-f", "wav", "-")), file)
+    return _wav16(_ffmpeg(file, ("-vn", "-acodec", "pcm_s16le", "-f", "wav", "-"), of_a_video), file)
 
 
 def _one_channel(samples: np.ndarray, how: str, file: str) -> np.ndarray:
@@ -169,15 +171,25 @@ def _one_channel(samples: np.ndarray, how: str, file: str) -> np.ndarray:
     return samples.T.mean(axis=0) if how == "mean" else samples[:, 0]
 
 
-def _ffmpeg(file: str, options) -> bytes:
-    """What ffmpeg writes on its output for `file` with the creator's `options`; a video is refused."""
+def has_a_sound(video) -> bool:
+    """Whether the video at the path `video` holds a sound."""
+    return _SOUND_STREAM.search(_asked_of_ffmpeg(_local_file(video), ()).stderr.decode("utf-8", errors="replace")) is not None
+
+
+def _asked_of_ffmpeg(file: str, options) -> subprocess.CompletedProcess:
     # the absolute path: a file name is never read as one of ffmpeg's protocols, nor does a play list fetch anything
     command = [ffmpeg_library().get_ffmpeg_exe(), "-nostdin", "-threads", "0", "-protocol_whitelist", "file", "-i", os.path.abspath(file)]
-    done = subprocess.run([*command, *options], stdin=subprocess.DEVNULL, capture_output=True)
+    return subprocess.run([*command, *options], stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def _ffmpeg(file: str, options, of_a_video: bool = False) -> bytes:
+    """What ffmpeg writes on its output for `file` with the creator's `options`; a video is refused, unless its sound is
+    what is asked."""
+    done = _asked_of_ffmpeg(file, options)
     said = done.stderr.decode("utf-8", errors="replace")
-    if _VIDEO_STREAM.search(said):
-        raise RuntimeError(f"ZERO FALLBACK: {file} is a video; the engine reads a sound from a sound file and does not "
-                           f"take the sound of a video. Extract it to a WAV file first.")
+    if not of_a_video and _VIDEO_STREAM.search(said):
+        raise RuntimeError(f"ZERO FALLBACK: {file} is a video, given as a sound. Extract its sound to a WAV file first; a "
+                           f"model that hears the videos it is shown takes it with --input-video and --video-sound.")
     if done.returncode != 0:
         raise RuntimeError(f"ZERO FALLBACK: ffmpeg does not read {file} (exit {done.returncode}): {said.strip()[-400:]}")
     return done.stdout

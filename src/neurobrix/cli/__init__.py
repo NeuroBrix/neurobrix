@@ -306,7 +306,9 @@ def _add_detail_flags(p):
     """How finely the images and videos a question is about are read (vlm, multimodal)."""
     from neurobrix.core.module.vision.visual_detail import DETAIL, flag_of
     for name, option in DETAIL.items():
-        if name != "fps":
+        if option.kind is bool:
+            p.add_argument(flag_of(name), action='store_true', default=None, dest=name, help=f"{option.help} (vlm, multimodal)")
+        elif name != "fps":
             p.add_argument(flag_of(name), type=option.kind, default=None, dest=name,
                            help=f"{option.help} (vlm, multimodal; default: what the model states)")
 

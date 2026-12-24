@@ -114,12 +114,17 @@ def _uniform_count(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]
     return _a_step_apart(video.count, n)
 
 
-def _per_second(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    seconds, most = video.count / video.rate, f["max_frames"]
+def seconds_shown(video: VideoFacts, most: int) -> List[float]:
+    """The instants a video is read at, one a second; `most` of its tenths of a second when it lasts longer."""
+    seconds = video.count / video.rate
     if seconds <= most:
-        return [int(i * video.rate) for i in range(math.ceil(seconds))]
-    tenths = [int(round(0.1 * i, 1) * video.rate) for i in range(int(seconds / 0.1))]
+        return [float(i) for i in range(math.ceil(seconds))]
+    tenths = [round(0.1 * i, 1) for i in range(int(seconds / 0.1))]
     return [tenths[i] for i in np.linspace(0, len(tenths) - 1, most).astype(int)]
+
+
+def _per_second(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+    return [int(at * video.rate) for at in seconds_shown(video, f["max_frames"])]
 
 
 SAMPLINGS = {"fps_linspace": _fps_linspace, "fps_ceil_unique": _fps_ceil_unique, "fps_arange": _fps_arange,

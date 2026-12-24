@@ -176,6 +176,8 @@ neurobrix run [options]
 | `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
 | `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
 | `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
@@ -600,6 +602,8 @@ neurobrix plan [options] [target]
 | `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
 | `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
 | `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
 | `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
@@ -785,6 +789,8 @@ neurobrix calibrate [options]
 | `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
 | `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
 | `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
@@ -1021,6 +1027,8 @@ neurobrix drift [options]
 | `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
 | `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
 | `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
 | `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |

@@ -55,13 +55,13 @@ def _heard(ctx, sounds: Sequence[Any], run: Callable[[Mel], SoundPass]) -> Heard
         counts = [sum(one.count for one in of_one) for of_one in made]
     else:
         apart = [[run(mel) for mel in of_one] for of_one in whisper_mels(cache_path, [
-            str(sound) if isinstance(sound, SaidIn) else sound for sound in sounds])]                # said in no message
+            sound.by_itself() if isinstance(sound, SaidIn) else sound for sound in sounds])]
         counts = [sum(one.count for one in of_one) for of_one in apart]
         if sum(counts) != sum(one.count for of_one in made for one in of_one):
             log.info("the sounds of a message, end to end, give another number of vectors than its places: heard one by one")
             made = apart
     for sound, count in zip(sounds, counts):
-        if not count:
+        if not count and getattr(sound, "span", None) is None:       # a video may outlast its sound: nothing is heard then
             raise RuntimeError(f"ZERO FALLBACK: {named(sound)} is too short for this model: its tower gives no vector.")
     return HeardSounds([one for of_one in made for one in of_one if one.count], counts)
 

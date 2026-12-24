@@ -10,6 +10,7 @@ import numpy as np
 
 from neurobrix import branch_door
 from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.vision.heard_video import BY_SECOND, facts_of_container, frames_between, on_one_sheet
 from neurobrix.core.module.vision.video_frames import group_seconds, grouped, quarter_turns, read_frames, sampled_frames, video_facts_of
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.visual_detail import with_detail
@@ -30,11 +31,13 @@ class VisualPass(NamedTuple):
 class VisualGroup(NamedTuple):
     """The places one image, or one group of frames, takes in the prompt: the length of each unbroken `run` of them; the
     (time, height, width) cells of a run for positions on three planes, None when the model counts one position a
-    place; the instant of a group of frames; the (columns, rows) of slices that follow a whole image."""
+    place; the instant of a group of frames; the (columns, rows) of slices that follow a whole image; whether it is the
+    sheet of the frames `between` the one before it and the next."""
     runs: Tuple[int, ...]
     cells: Optional[Tuple[int, int, int]] = None
     seconds: Optional[float] = None
     slices: Optional[Tuple[int, int]] = None
+    between: bool = False
 
 
 class Visual(NamedTuple):
@@ -62,7 +65,10 @@ def read_visual(cache_path, sense: str, path: str, detail: Optional[Mapping[str,
                 beside_a_video: bool = False) -> Visual:
     """The image or the video at `path`, prepared as this container's creator prepares it. `detail`: what the
     request asks in place of the creator's settings (None: nothing)."""
-    facts = with_detail(visual_facts(cache_path, sense, beside_a_video), sense, detail)
+    facts = visual_facts(cache_path, sense, beside_a_video)
+    if sense == "video" and detail and {"video_sound", "stack_frames"} & set(detail):
+        facts = _as_heard(facts, facts_of_container(cache_path), "video_sound" in detail)
+    facts = with_detail(facts, sense, detail)
     if sense == "image":
         frames, seconds = [read_photo(path, facts["exif_transpose"], facts.get("background_color"))], [None]
     else:
@@ -70,9 +76,34 @@ def read_visual(cache_path, sense: str, path: str, detail: Optional[Mapping[str,
         video = video_facts_of(path)
         taken = sampled_frames(video, facts)
         turns = quarter_turns(path) if facts["exif_transpose"] else 0
-        frames = [Image.fromarray(np.ascontiguousarray(np.rot90(frame, turns))) for frame in read_frames(path, taken, turned=False)]
+        read = lambda which: [Image.fromarray(np.ascontiguousarray(np.rot90(frame, turns)))            # noqa: E731
+                              for frame in read_frames(path, which, turned=False)]
         seconds = group_seconds(taken, video, facts)
+        if facts.get("stack_frames", 1) > 1:
+            return _with_the_frames_between(sense, read, taken, seconds, video, facts)
+        frames = read(taken)
     return _PREPARED[facts["type"]](sense, frames, seconds, facts)
+
+
+def _as_heard(facts: Dict[str, Any], heard: Optional[Mapping[str, Any]], with_its_sound: bool) -> Dict[str, Any]:
+    """The facts of a video whose creator reads it a second at a time (`heard`), beside its sound or not."""
+    if heard is None or heard["method"] != BY_SECOND:
+        return facts
+    own = ("max_frames", "max_slice_nums", "use_image_id") if with_its_sound else ()
+    return {**facts, **{key: heard[key] for key in (*own, "stack_frames", "mosaic")}}
+
+
+def _with_the_frames_between(sense: str, read, taken: Sequence[int], seconds: list, video, facts: Dict[str, Any]) -> Visual:
+    """The video, the sheet of the frames in between behind each frame that has some."""
+    between = frames_between(video, facts["stack_frames"], facts["max_frames"])[:len(taken)]
+    held = iter(read([*taken, *(i for some in between for i in some)]))
+    frames, shown = [next(held) for _ in taken], []
+    for frame, at, some in zip(frames, seconds, between):
+        shown.append((frame, at, False))
+        if some:
+            shown.append((on_one_sheet([next(held) for _ in some], facts["mosaic"]), at, True))
+    made = _PREPARED[facts["type"]](sense, [one[0] for one in shown], [one[1] for one in shown], facts)
+    return Visual(sense, made.passes, tuple(VisualGroup(*group[:4], one[2]) for group, one in zip(made.groups, shown)), made.facts)
 
 
 def _resized(img, height: int, width: int, resample):

@@ -27,7 +27,7 @@ model names, no literals (ZERO FALLBACK on missing contract keys).
 
 import functools
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -39,6 +39,7 @@ from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
+from neurobrix.core.flow.three_planes import of_a_talker
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
 _log = logging.getLogger(__name__)
@@ -75,13 +76,6 @@ class SpeechLeg(FlowLeg):
         if shape is not None:
             arr = arr.reshape(shape)
         return Tensor.from_numpy(arr, device=self._dev)
-
-    def _mrope_positions(self, seq_len: int) -> Tensor:
-        # Text-style positions on all three M-RoPE planes (the talker
-        # consumes projected hiddens - no spatial grid exists for TTS).
-        base = np.arange(seq_len, dtype=np.int64)
-        return Tensor.from_numpy(
-            np.broadcast_to(base, (3, 1, seq_len)).copy(), device=self._dev)
 
     # ── the leg ──
 
@@ -133,7 +127,7 @@ class SpeechLeg(FlowLeg):
                    f"({speaker_id}) seed={seed} max_frames={max_frames}")
 
         # ── 1. thinker-side sequences ─────────────────────────────────
-        input_ids: List[int] = list(state["input_ids"])
+        input_ids: List[int] = list(state["prompt"].ids)
         generated_ids: List[int] = list(state["generated_ids"])
         sequences = input_ids + generated_ids
         thinker_embed: Tensor = state["context_embeds"]  # [1, S0+n-1, 2048]
@@ -181,6 +175,7 @@ class SpeechLeg(FlowLeg):
 
         talker_embeds: List[Tensor] = []
         talker_ids: List[int] = []
+        kept: List[Tuple[int, int]] = []
         trailing_text_hidden: Optional[Tensor] = None
         for i in range(len(im_starts) - 1):
             a, b = im_starts[i], im_starts[i + 1]
@@ -213,6 +208,7 @@ class SpeechLeg(FlowLeg):
                     [pieces[p] for p in range(a, b_c)], dim=1)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
+                kept.append((a, b_c))
             elif role == assistant_tok and i == len(im_starts) - 2:
                 b_c = min(b, S_avail)
                 assistant_hidden = self._run(
@@ -229,10 +225,7 @@ class SpeechLeg(FlowLeg):
                     else int(_require(sp, name, "codec specials"))
                     for name in _require(lay, "codec_specials_order",
                                          "assistant layout")]
-                codec_emb = self._run(
-                    c_cemb,
-                    input=self._ids(codec_specials,
-                                    (1, len(codec_specials)))).to(dtype)       # [1, 6, 1024]
+                codec_emb = self._run(c_cemb, input=self._ids(codec_specials, (1, len(codec_specials)))).to(dtype)   # [1, 6, 1024]
                 h = tts_pad_embed.shape[-1]
                 assistant_text_hidden = nbxtensor.cat(
                     ([assistant_hidden[:, :_kp]]
@@ -257,6 +250,7 @@ class SpeechLeg(FlowLeg):
                 "sequence - speech needs a chat-templated prompt "
                 "(global.chat_mode).")
         talker_context = nbxtensor.cat(talker_embeds, dim=1).to(dtype)
+        positions = of_a_talker(state["prompt"], kept, talker_context.shape[1])
 
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         # MTP componentization (maintainer pattern): every codec embedding
@@ -291,7 +285,7 @@ class SpeechLeg(FlowLeg):
             hidden = self._run(
                 c_backbone,
                 inputs_embeds=talker_context,
-                position_ids=self._mrope_positions(S))
+                position_ids=Tensor.from_numpy(positions.over(S), device=self._dev))
             last_hidden = hidden[:, -1:, :]              # [1, 1, 1024]
             logits = self._run(c_head, input=last_hidden)
             # bf16 has no numpy dtype (raw void bytes) - cast to fp32

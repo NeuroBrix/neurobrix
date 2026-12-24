@@ -30,7 +30,7 @@ def _wave(samples):
 def _file(root, samples, turn=0):
     path = root / f"{samples}.wav"
     pytest.importorskip("soundfile").write(path, _wave(samples), 16000, subtype="FLOAT")
-    return SaidIn(str(path), turn)
+    return SaidIn(str(path), turn, False, None, False)
 
 
 def _mel(samples, bins=128):

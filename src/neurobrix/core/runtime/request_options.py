@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow import spoken_request
+from neurobrix.core.module.vision.heard_video import heard_video_facts
 from neurobrix.core.module.vision.visual_detail import DETAIL, IMAGE, VIDEO, flag_of, takes
 from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again, text_readings
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
@@ -432,7 +433,7 @@ def _reads_in_detail(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
 
     def reads(m: Model, given: Mapping[str, Any]) -> bool:
         blocks = [_visual_block(m, sense) for sense in DETAIL[option].senses if {media[sense], "messages"} & set(given)]
-        return any(block is not None and takes(block, option) for block in blocks)
+        return any(block is not None and takes(block, option, heard_video_facts(m.vlm)) for block in blocks)
     return reads
 
 
@@ -593,18 +594,32 @@ def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optio
     What the model neither sees nor hears is refused."""
     from neurobrix.core.flow import conversation
     if kept.get("messages"):
-        turns = kept["messages"]
+        turns = _with_the_sounds_of_its_videos(m, kept["messages"], kept)
         for sense, reads in (("image", _takes_an_image), ("video", _answers_about_a_video), ("audio", _hears)):
             if conversation.media_of(turns, sense) and not reads(m, {}):
                 raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
         return turns
     media = [{"type": sense, "path": str(path)} for sense, o in SENSES.items() if (given := kept.get(o))
              for path in (given if isinstance(given, (list, tuple)) else [given])]
-    if not _converses(m, kept) or not media or (len(media) == 1 and (kept.get("prompt") or not m.vlm)):
+    alone = len(media) == 1 and not kept.get("video_sound") and (kept.get("prompt") or not m.vlm)
+    if not _converses(m, kept) or not media or alone:
         return None
     from neurobrix.core.flow.placed_prompt import a_users_turn
-    return a_users_turn(m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode},
-                        media)
+    return _with_the_sounds_of_its_videos(m, a_users_turn(
+        m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode}, media), kept)
+
+
+def _with_the_sounds_of_its_videos(m: Model, turns: list, kept: Mapping[str, Any]) -> list:
+    """`turns`, each video carrying the stretches of its own sound the model hears (`heard`) when the request asks it."""
+    from neurobrix.core.module.vision.heard_video import stretches_heard
+    asked, facts = kept.get("video_sound"), heard_video_facts(m.vlm) if kept.get("video_sound") else None
+
+    def of(part: Mapping[str, Any]) -> Dict[str, Any]:
+        said = {name: value for name, value in part.items() if name != "heard"}
+        if asked and part["type"] == "video":
+            said["heard"] = stretches_heard(part["path"], {**facts, "max_frames": kept.get("max_sampled_frames") or facts.get("max_frames")})
+        return said
+    return [{**turn, "content": [of(part) for part in turn["content"]]} if isinstance(turn["content"], list) else turn for turn in turns]
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:

@@ -3,7 +3,8 @@ what is said in it - a text, or its parts, every image, video and sound where th
 
 A turn is the message a chat template reads: `{"role", "content"}`, and of an assistant or a tool `tool_calls`,
 `tool_call_id`, `name`, `reasoning_content`. `content` is a text, or a list of `{"type": "text", "text"}` and
-`{"type": "image" | "video" | "audio", "path"}`; a text stays a text and parts stay parts, which some templates write
+`{"type": "image" | "video" | "audio", "path"}`, a video heard with its own sound carrying `heard`, the stretches of it
+(`core/module/vision/heard_video`); a text stays a text and parts stay parts, which some templates write
 differently. A request states its turns (`global.messages`), or a prompt with its media: one turn of the user, in the
 order the container's creator asks for. Host values only: no tensor of a branch.
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.tokenizer.chat_template import request_turns
@@ -35,7 +36,8 @@ def _checked_part(part: Any, where: str) -> Dict[str, str]:
     if kind == "text" and isinstance(part.get("text"), str):
         return {"type": "text", "text": part["text"]}
     if kind in MEDIA and part.get("path"):
-        return {"type": kind, "path": str(part["path"])}
+        heard = {"heard": part["heard"]} if kind == "video" and "heard" in part else {}
+        return {"type": kind, "path": str(part["path"]), **heard}
     raise ConversationRefused(f"{where} holds {part!r}: a part is {{type: text, text}} or {{type: image, video or audio, "
                               f"path}}.")
 
@@ -87,18 +89,34 @@ def media_of(messages: Sequence[Mapping[str, Any]], *senses: str) -> List[Dict[s
 
 
 class SaidIn(str):
-    """The path of a sound of a conversation; `turn`, the place of the message it stands in."""
-    turn: int
+    """The path of a sound of a conversation; `turn`, the place of the message it stands in (None: heard by itself). The
+    sound of a video (`of_a_video`) may be a `span` of it, in seconds, `last` for the one its end is in."""
+    turn: Optional[int]
+    of_a_video: bool
+    span: Optional[Tuple[float, float]]
+    last: bool
 
-    def __new__(cls, path: str, turn: int) -> "SaidIn":
+    def __new__(cls, path: str, turn: Optional[int], of_a_video: bool, span: Optional[Tuple[float, float]], last: bool) -> "SaidIn":
         said = super().__new__(cls, path)
-        said.turn = turn
+        said.turn, said.of_a_video, said.span, said.last = turn, of_a_video, span, last
         return said
+
+    def by_itself(self) -> "SaidIn":
+        """The same sound, said in no message."""
+        return SaidIn(self, None, self.of_a_video, self.span, self.last)
 
 
 def sounds_said(messages: Sequence[Mapping[str, Any]]) -> List[SaidIn]:
-    """The sounds of `messages`, in the order they are met."""
-    return [SaidIn(part["path"], turn) for turn, message in enumerate(messages) for part in media_of([message], "audio")]
+    """The sounds of `messages`, in the order they are met, those of a video at its place."""
+    said = []
+    for turn, message in enumerate(messages):
+        for part in media_of([message], "video", "audio"):
+            if part["type"] == "audio":
+                said.append(SaidIn(part["path"], turn, False, None, False))
+            else:
+                spans = part.get("heard", ())
+                said += [SaidIn(part["path"], turn, True, span, i == len(spans) - 1) for i, span in enumerate(spans)]
+    return said
 
 
 def sounds_of(asked: Mapping[str, Any]) -> List[str]:

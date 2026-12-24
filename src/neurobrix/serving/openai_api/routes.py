@@ -180,6 +180,10 @@ def _visual_detail(body) -> Dict[str, Any]:
             value = body.get(name)
             if value is not None and not isinstance(value, str):
                 raise errors.ApiError(400, f"`{name}` is the name of a way of reading, got {value!r}", param=name)
+        elif option.kind is bool:
+            value = body.get(name)
+            if value is not None and not isinstance(value, bool):
+                raise errors.ApiError(400, f"`{name}` is true or false, got {value!r}", param=name)
         else:
             value = _number(body, name, option.kind, 1 if option.kind is int else 0)
             if value == 0:

@@ -13,7 +13,7 @@ Three front ends, by the block's `type`:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -73,9 +73,24 @@ def sound_facts(cache_path, types: Sequence[str]) -> dict:
     return facts
 
 
-def _samples(audio, facts: dict) -> np.ndarray:
-    """The samples of the sound at the path `audio`, or `audio` itself when it is samples at the model's own rate."""
-    return audio if isinstance(audio, np.ndarray) else sound_file(str(audio), facts["sound_loading"], facts["sample_rate"])
+#: The samples the last stretch of a video's sound is completed to with silence: the creator's own number.
+_LAST_STRETCH = 1600
+
+
+def _samples(audio, facts: dict, whole: Optional[Dict[str, np.ndarray]] = None) -> np.ndarray:
+    """The samples of the sound at the path `audio`, or `audio` itself when it is samples at the model's own rate. Of the
+    sound of a video, its span; `whole`: the sounds of the videos already read, by their paths."""
+    if isinstance(audio, np.ndarray):
+        return audio
+    if not (isinstance(audio, SaidIn) and audio.of_a_video):
+        return sound_file(str(audio), facts["sound_loading"], facts["sample_rate"])
+    whole = {} if whole is None else whole
+    if audio not in whole:
+        whole[audio] = sound_file(str(audio), facts["sound_loading"], facts["sample_rate"], of_a_video=True)
+    if audio.span is None:
+        return whole[audio]
+    wave = whole[audio][slice(*(int(at * facts["sample_rate"]) for at in audio.span))]
+    return np.pad(wave, (0, max(0, _LAST_STRETCH - len(wave)))) if audio.last else wave
 
 
 def named(audio) -> str:
@@ -103,7 +118,8 @@ def whisper_mels(cache_path, sounds: Sequence[Any]) -> List[List[Mel]]:
     over its own length, or one per `n_samples` samples, as the container's `audio` block says. Runs of one request are
     put together as its creator puts them (`mel_dsp.several_sounds`): sounds he joins make one list."""
     facts = sound_facts(cache_path, ("whisper_mel",))
-    waves, hop = [_samples(sound, facts) for sound in sounds], facts["hop_length"]
+    videos: Dict[str, np.ndarray] = {}
+    waves, hop = [_samples(sound, facts, videos) for sound in sounds], facts["hop_length"]
     size = facts["n_samples"] if facts["windowing"] == "split" else None
     if size is None:
         for sound, wave in zip(sounds, waves):
