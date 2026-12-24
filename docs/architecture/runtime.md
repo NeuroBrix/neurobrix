@@ -252,25 +252,58 @@ Every network is built from such primitives. A transformer block is linear + nor
 
 ## Project structure
 
+The codebase is organized into a tensor-free shared layer (`core/`, `nbx/`, `kernels/`, `config/`,
+`cli/`, `serving/`) and two independent tensor branches (`pytorch/` using PyTorch, and `triton/`
+using `nbxtensor` with zero PyTorch imports):
+
 ```
 src/neurobrix/
-  cli/                  command-line interface
-    commands/           run, serve, chat, upscale, registry (import, list, hub, remove), ...
-  core/                 runtime engine
-    runtime/            executor, graph engine, CompiledSequence
-    prism/              planner
-    strategies/         placement strategies
-    flow/               execution flows
-    dtype/              mixed-precision engine
-    cfg/                classifier-free guidance
-    module/             tokenizer, scheduler, text and vision processors
-    state/              state kept between steps (KV cache, sessions)
-    io/                 weight loading (PyTorch branch)
-  kernels/              op classification and kernel certification (the kernels are in nbxtensor)
-  triton/               Triton-branch engine (--triton)
-  nbx/                  .nbx container reader
-  serving/              daemon, client, OpenAI-compatible API
-  config/               hardware profiles, vendor files, family configs
+  core/                     tensor-free shared sub-engines
+    config/                 container contract reader (read_fact, strict refusals)
+    dtype/                  shared mixed-precision policy and calibration rules
+    flow/                   flow orchestration base classes and shared step helpers
+    fusion/                 graph-level fusion matching rules
+    memory/                 shared memory accounting helpers
+    module/                 domain bricks (tokenizer, text, audio, vision, scheduler, tiling)
+    optim/                  graph optimization passes (policy-gated, shape-preserving)
+    runtime/                graph executor shell, symbolic shapes, op arguments, liveness
+      graph/                MoE fusion, recurrent state, shared graph helpers
+      resolution/           input/variable resolution, packing and conditioning specs
+    serving/                shared serving request scope and protocol helpers
+    state/                  state engine pricing, policies, invariant frontier, KV tiers
+  pytorch/                  PyTorch compute branch (--compiled, --sequential)
+    prism/                  Prism planner (memory pricing, time score, strategy selection)
+    strategies/             placement and streaming strategies (single_gpu, zero3, expert_store, ...)
+    core/
+      cfg/                  CFG engine (batched and split-branch guidance)
+      dtype/                DtypeEngine (mixed precision and calibration)
+      flow/                 PyTorch flow handlers
+      io/                   weight loading and runtime quantization
+      module/               TilingEngine, OpLevelTilingEngine, vendor tiling, schedulers
+      runtime/              RuntimeExecutor, CompiledSequence, SequentialDispatcher, SequenceGraph
+      state/                paged KV cache, host tier, MPS release fence
+    kernels/                PyTorch fused op wrappers
+    neurotax/               canonical component and weight naming
+  triton/                   Triton zero-Torch compute branch (--triton, --triton-sequential)
+    prism/                  Prism planner (Triton mirror)
+    strategies/             placement and streaming strategies (Triton mirror)
+    cfg/                    TritonCFGEngine
+    core/                   TritonRuntimeExecutor, tiling engine, runtime quantization
+    flow/                   Triton flow handlers
+    kernels/                autotune certification and kernel launch wrappers
+    neurotax/               canonical component and weight naming (Triton mirror)
+    scheduler/              NBXTensor scheduler steppers
+    sequence.py             TritonSequence compiled hot loop
+    sequential.py           TritonSequentialDispatcher
+    replay.py               frozen-plan decode replay
+    kv_cache.py             paged KV cache on NBXTensor
+    dtype.py                TritonDtypeEngine
+    weight_loader.py        safetensors to NBXTensor loader
+  nbx/                      .nbx container reader, completeness and version checks
+  kernels/                  op classification and kernel census
+  config/                   hardware profiles, vendor files, family configs, certified autotune/census
+  cli/                      command-line interface (run, serve, chat, upscale, inspect, ...)
+  serving/                  warm daemon, client, OpenAI-compatible HTTP API, tool-call parsers
 ```
 
 The tensor library is its own project: [nbxtensor](https://github.com/NeuroBrix/nbxtensor).

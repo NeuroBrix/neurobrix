@@ -1,3 +1,4 @@
+"""Dynamic variable resolver: evaluates request, loop, and component variables from variables.json."""
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,3 +1,4 @@
+"""Component input resolver: binds topology connections and flow-staged graph inputs."""
 import os as _os_ir
 _RESOLVE_DEBUG = _os_ir.environ.get("NBX_DEBUG") == "1"
 """

@@ -1,3 +1,4 @@
+"""PyTorch classifier-free guidance (CFG) engine: batched and split-branch guidance passes."""
 import os
 """
 CFGEngine - Unified Classifier-Free Guidance
