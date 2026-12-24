@@ -144,7 +144,8 @@ def _member(owner, owner_name, name):
     else:
         obj = getattr(owner, name)
     public = getattr(owner, "__all__", None) if inspect.ismodule(owner) else None
-    if public is not None and name not in public and not name.startswith("__"):
+    is_submodule = inspect.ismodule(obj) and getattr(obj, "__name__", None) == f"{owner_name}.{name}"
+    if public is not None and name not in public and not name.startswith("__") and not is_submodule:
         faults.append("not in the module's __all__")
     if not name.startswith("__") and not _documented(obj):
         faults.append("no docstring")
