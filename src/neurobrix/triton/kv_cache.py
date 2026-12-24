@@ -64,6 +64,23 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         self._whole_pages = bool(whole_pages)
         self._chunk_masks = {}
 
+    def _require_prefill_mask(self, attn_mask, rows: int, where: str, window, spans, start: int = 0) -> bool:
+        """Validate `attn_mask` against `(window, spans)`, or `(window, ())` when `spans` is non-empty and the graph's
+        language model emitted a causal+window mask without two-way image spans. Returns True when `attn_mask` already
+        carries `spans` (or `spans` is empty), False when `spans` is non-empty and `attn_mask` matched `(window, ())`."""
+        from nbxtensor.memory import paged_kv as PK
+        try:
+            PK.require_causal_mask(attn_mask, rows, where, window=window, spans=spans, start=start)
+            return True
+        except RuntimeError as err:
+            if not spans or any(lo < start < hi or lo < start + rows < hi for lo, hi in spans):
+                raise
+            try:
+                PK.require_causal_mask(attn_mask, rows, where, window=window, spans=(), start=start)
+            except RuntimeError:
+                raise err from None
+            return False
+
     def _prefill_over_pages(self, q, k, v, k_for_cache, v_for_cache, expanded: bool, layer_idx: int,
                             dropout_p, scale, attn_mask=None, contract_half: bool = False):
         """A prefill chunk's attention over the session's keys gathered as WHOLE PAGES (`nbxtensor.memory.paged_kv`:
@@ -71,26 +88,31 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         the cached keys that pattern reads)."""
         from nbxtensor.memory import paged_kv as PK
         start = self.cache.get_cache_len()          # the host length moves at the chunk's last layer
+        rows = int(q.shape[2])
         window, spans = self.mask_of(layer_idx)
-        PK.require_causal_mask(attn_mask, int(q.shape[2]), f"layer {layer_idx}", window=window,
-                               spans=spans, start=start)
+        self._require_prefill_mask(attn_mask, rows, f"layer {layer_idx}", window, spans, start)
         self.cache.prefill(layer_idx, k_for_cache, v_for_cache, real=self._chunk_real)
         heads = int(q.shape[1]) if expanded else self._num_kv_heads
         return PK.chunk_attention(self.cache, layer_idx, q, start, heads, scale, dropout_p, self._chunk_masks,
                                   contract_half=contract_half, window=window, spans=spans)
 
-    def _whole_prefill_mask(self, attn_mask, rows: int, layer_idx: int):
+    def _whole_prefill_mask(self, attn_mask, rows: int, layer_idx: int, device_idx: int = 0):
         """The mask a whole prefill's attention applies: None when the layer reads every key before the row (the causal
-        flag alone), else the graph's own - in both cases once its content is the layer's declared pattern, which the
-        steps after it apply. A mask of another content is refused by name, never dropped."""
+        flag alone), the cached additive `readable_keys` mask with `spans` when two-way image spans apply and the graph
+        mask carried `(window, ())` without them, else the graph's own - in every case once its content is proved. A
+        mask of another content is refused by name, never dropped."""
         window, spans = self.mask_of(layer_idx)
         where = f"KV interceptor (layer {layer_idx}, prefill)"
         every_key = reads_every_key(window, spans, rows)
         if attn_mask is None:
             return None if every_key else refuse_a_missing_mask(where, window, spans, rows)
-        from nbxtensor.memory import paged_kv as PK
-        PK.require_causal_mask(attn_mask, rows, where, window=window, spans=spans)
-        return None if every_key else attn_mask
+        has_spans = self._require_prefill_mask(attn_mask, rows, where, window, spans, 0)
+        if every_key:
+            return None
+        if spans and not has_spans:
+            from nbxtensor.memory import paged_kv as PK
+            return PK.chunk_mask(int(device_idx), 0, rows, rows, self._chunk_masks, window, spans)
+        return attn_mask
 
     def _require_step_mask(self, attn_mask, rows: int, layer_idx: int) -> None:
         """A decode step's own graph mask covers the step's keys only, and is causal over them: what each row reads of
@@ -201,7 +223,7 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
                                                 k_for_cache is not k, layer_idx, dropout_p, scale, attn_mask,
                                                 contract_half=contract_half)
 
-            mask = self._whole_prefill_mask(attn_mask, int(q.shape[2]), layer_idx)
+            mask = self._whole_prefill_mask(attn_mask, int(q.shape[2]), layer_idx, getattr(q, "_device_idx", 0))
             # Store in cache for decode: into the paged cache's pages, granted for the request
             self.cache.prefill(layer_idx, k_for_cache, v_for_cache)
 
