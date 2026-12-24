@@ -175,11 +175,11 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
-    125,
+    122,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
-    171,
+    168,
     4
    ],
    "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
@@ -455,7 +455,7 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [
-    71,
+    67,
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
@@ -539,11 +539,11 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [
-    122,
+    119,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
-    169,
+    166,
     5
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [
