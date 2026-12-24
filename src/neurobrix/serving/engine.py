@@ -164,6 +164,13 @@ class InferenceEngine:
             lm_config=(self._pkg.defaults or {}).get("lm_config"),
         )
 
+    def _attach_kv_tier(self, hw_profile, triton_engines) -> str:
+        """Attach the KV host tier to `self._executor` and sync it to the executor's active RoPE regime."""
+        self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, triton_engines)
+        if self._executor.kv_tier is not None:
+            self._executor.kv_tier.set_rope_regime(getattr(self._executor, "yarn_plan", None))
+        return tier_note
+
     def _build_serving_executor(self, RuntimeExecutor):
         executor = RuntimeExecutor(self._pkg, self._plan, mode=self.mode, keep_host_tier=True)
         executor.kv_quant = self._kv_opts["kv_quant"]
@@ -400,7 +407,7 @@ class InferenceEngine:
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
         self._executor = self._build_serving_executor(
             _branch_door.module("core.runtime", "executor").RuntimeExecutor)
-        self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
+        tier_note = self._attach_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
             reach, source = self.session_reach()
