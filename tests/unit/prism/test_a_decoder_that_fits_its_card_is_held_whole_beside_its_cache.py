@@ -6,12 +6,13 @@ Three text models of the catalogue ran many times slower than their creator on 2
 of the 15 845 a 16 GB card gives and was refused whole. A captured run costs memory too, and spares launches only: the
 plan gives the prefill's up, then the decode step's, before it streams a weight.
 
-What this test does if the code is wrong: the capacity cells fail when the cache is sized against another figure than the
-one a component held whole was accepted against; the held cells when a run prices one component of the several it holds,
-or counts the decoder's cache twice; the 7B cells when its plan is not whole, or its cache leaves the capacity (plan and
-cache equal to the whole 15 845 MB budget ran out of memory on 2026-11-15); the ladder cells when a capture is given up
-that did not have to be, in another order, or for a plan that stays off the card, or when the plan stops saying what it
-keeps.
+What this test does if the code is wrong: the capacity cells fail when the cache is sized against another figure than
+the one a component held whole was accepted against, or when the Triton branch grants the memory its deferred drain
+keeps back; the held cells when a run prices one component of the several it holds, counts the decoder's cache twice, or
+leaves out what its captured runs hold; the 7B cells when its plan is not whole, or its cache leaves the capacity (plan
+and cache equal to the whole 15 845 MB budget ran out of memory on 2026-11-15); the ladder cells when a capture is given
+up that did not have to be, in another order, or for a plan that stays off the card, or when the plan stops saying what
+it keeps.
 """
 from types import SimpleNamespace as NS
 
@@ -77,6 +78,15 @@ def test_a_share_that_stands_for_an_unmeasured_growth_refuses_no_model_the_card_
         assert left == kept
 
 
+@pytest.mark.parametrize("floor,want", [(645, 500), (646, 100)])     # 15 845 - 14 700 held = 1 145 for floor and cache
+def test_what_the_deferred_drain_keeps_back_is_never_granted_to_the_cache(floor, want):
+    s, spec = TritonPrismSolver(), NS(memory_mb=RUNG, has_unified_memory=False)
+    dev = NS(device_string="cuda:0", spec=spec)
+    s._effective_capacity_mb, s._runtime_growth_fact, s._mode = (lambda d: RUNG), (lambda spec: None), "triton"
+    s._kv_min_bytes, s._deferred_drain_floor_mb = (lambda c: 500 * MIB), (lambda d: float(floor))
+    assert s._kv_room_past_the_margin("single_gpu", None, dev, 100 * MIB, 14700 * MIB) == want * MIB
+
+
 # --- what a whole plan holds ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("cls,mem", [(PrismSolver, ComponentMemory), (TritonPrismSolver, TritonComponentMemory)])
@@ -91,6 +101,22 @@ def test_a_whole_plan_holds_every_component_and_the_dearest_activation(cls, mem)
     # the decoder's cache estimate (2) comes out before the dearest is chosen: the head's 4 is dearer than its 3
     assert s._whole_held_bytes("single_gpu_lifecycle", parts, 2 * MIB, None, CARD) == (14 + 4 + 11) * MIB
     assert parts["model"].activation_bytes == 5 * MIB, "the loop's figures stay whole"
+
+
+@pytest.mark.parametrize("strategy", WHOLE)
+@pytest.mark.parametrize("holder", ["model", "vae"])                  # kept for the whole run; loaded for its phase
+def test_a_whole_plan_holds_what_its_captured_runs_hold(strategy, holder):
+    s = PrismSolver()
+    s._lm_component_name = "model"
+    s._live_activation_mb = lambda m, *dev: m.activation_bytes / MIB
+    s._classify_lifecycle = lambda c: (["model"], ["vae"])
+
+    def held(captured):
+        parts = {"model": ComponentMemory("model", 10 * MIB, 5 * MIB, 1 * MIB),
+                 "vae": ComponentMemory("vae", 2 * MIB, 9 * MIB, 0)}
+        parts[holder].sequence_graph_bytes = captured
+        return s._whole_held_bytes(strategy, parts, 2 * MIB, None, CARD)
+    assert held(3 * MIB) - held(0) == 3 * MIB
 
 
 # --- the 7B on the rack's 16 GB card ------------------------------------------------------------------------------------
