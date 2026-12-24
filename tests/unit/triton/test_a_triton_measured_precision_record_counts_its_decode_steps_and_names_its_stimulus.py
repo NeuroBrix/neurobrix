@@ -149,7 +149,7 @@ def _start_request(cache, request=REQUEST):
 
     def stop(inputs):
         raise _StopAfterTheStimulus
-    me = SimpleNamespace(mode="triton", _container_identity=lambda: cache, _prepare_defaults=stop)
+    me = SimpleNamespace(mode="triton", _container_identity=lambda: cache, _prepare_defaults=stop, _arm_user_lora=lambda *_a: None, _disarm_user_lora=lambda: None)
     stimulus = {}
     with pytest.raises(_StopAfterTheStimulus):
         next(RuntimeExecutor._request_units(me, None, dict(request), None, None, stimulus))
@@ -213,7 +213,7 @@ def test_a_cold_request_that_enrolls_at_its_first_compile_names_its_stimulus(tmp
             session.decode_step(_Host(np.zeros((1, 1), dtype=np.int64)))
     rec = cal.CalibrationRecord.load(path)
     assert rec.stimulus == {"prompt": "a stimulus", "max_tokens": 8, "seed": 1} and rec.decode_steps == 2
-    me = SimpleNamespace(executors={}, _container_identity=lambda: cache)
+    me = SimpleNamespace(executors={}, _container_identity=lambda: cache, _disarm_user_lora=lambda: None)
     RuntimeExecutor._end_of_request(me, SimpleNamespace(alone=lambda: True), None)
     assert cal.enroll(cache, "other", _dag()) and cal.active_census("other", cache).stimulus == {}
 

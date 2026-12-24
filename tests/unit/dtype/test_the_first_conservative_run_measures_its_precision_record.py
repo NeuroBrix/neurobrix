@@ -120,7 +120,7 @@ REQUEST = {"global.prompt": "a stimulus", "global.max_tokens": 8, "global.seed":
 
 def _end_request(cache, completed=REQUEST):
     """The PyTorch executor's end of a request that ran to its end (`completed` = its inputs) or failed (None)."""
-    me = SimpleNamespace(executors={}, _nbx_path_str=cache, mode="compiled")
+    me = SimpleNamespace(executors={}, _nbx_path_str=cache, mode="compiled", _disarm_user_lora=lambda: None)
     me._container_identity = lambda: RuntimeExecutor._container_identity(me)
     me._write_measured_records = lambda c: RuntimeExecutor._write_measured_records(me, c)
     RuntimeExecutor._end_of_request(me, SimpleNamespace(alone=lambda: True), completed)

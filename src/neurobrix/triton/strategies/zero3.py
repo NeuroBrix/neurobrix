@@ -843,7 +843,7 @@ class Zero3Strategy(TritonStrategy):
                     f"[Zero3] {component_name}: compiled sequence replaced; "
                     f"rebuilding ratchet and re-priming new sequence"
                 )
-                self._drop_ratchet_state(component_name)
+                self.weights_replaced(component_name)
                 state = None
         if state is None:
             state = self._build_ratchet_state(component_name, executor)
@@ -890,8 +890,12 @@ class Zero3Strategy(TritonStrategy):
         2026-08-08/17). Idempotent; no-op for never-installed
         components."""
         self._uninstall(component_name)
-        self._loaded_components.discard(component_name)
-        self._pinned_components.discard(component_name)
+        loaded = getattr(self, "_loaded_components", None)
+        if loaded is not None:
+            loaded.discard(component_name)
+        pinned = getattr(self, "_pinned_components", None)
+        if pinned is not None:
+            pinned.discard(component_name)
 
     def _uninstall(self, component_name: str) -> None:
         """Reverse of _install. Called on unload_weights / cleanup."""
@@ -900,9 +904,9 @@ class Zero3Strategy(TritonStrategy):
             executor._persistent_pre_op_callback = None
             executor._post_run_hook = None
             executor.__dict__.pop("strategy_uninstall", None)
-        self._drop_ratchet_state(component_name)
+        self.weights_replaced(component_name)
 
-    def _drop_ratchet_state(self, component_name: str) -> None:
+    def weights_replaced(self, component_name: str) -> None:
         """Evict all cached GPU blocks and discard the ratchet state for `component_name`."""
         state = self._ratchet.pop(component_name, None)
         if state is not None:

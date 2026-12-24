@@ -53,7 +53,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
-               "reference_images", "reference_image", "scheduler", "flow_shift", "guidance_type", "apg_mode", "stg_scale", "stg_layers", "step_spacing", "response_format", "output_format", "user"}
+               "reference_images", "reference_image", "scheduler", "flow_shift", "guidance_type", "apg_mode", "stg_scale", "stg_layers", "step_spacing", "motion_score", "lora_path", "lora_scale", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "text_reading", "top_p", "top_k", "min_p",
                 "repetition_penalty", "max_tokens", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
@@ -1252,6 +1252,15 @@ def _parse_video_lot2a_opts(body: Dict[str, Any], params: Dict[str, Any]) -> Opt
             params[key] = str(body[key])
     if body.get("stg_layers") is not None:
         params["stg_layers"] = body["stg_layers"]
+    if body.get("motion_score") is not None:
+        params["motion_score"] = body["motion_score"]
+    if body.get("lora_path") is not None:
+        lp = body["lora_path"]
+        if not (isinstance(lp, str) or (isinstance(lp, list) and all(isinstance(x, str) for x in lp))):
+            raise errors.ApiError(400, "`lora_path` must be a string or list of strings", param="lora_path")
+        params["lora_path"] = lp
+    if body.get("lora_scale") is not None:
+        params["lora_scale"] = _number(body, "lora_scale", float, None)
     raw_refs = body.get("reference_images")
     if raw_refs is None and body.get("reference_image") is not None:
         raw_refs = [body["reference_image"]]
