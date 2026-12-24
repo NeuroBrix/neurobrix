@@ -1,8 +1,8 @@
 """User LoRA loader and weight-delta resolver (`--lora-path`, `--lora-scale`).
 
-Pure Python + NumPy (zero Torch, zero nbxtensor): maps external safetensors LoRA pairs onto container
-NeuroTax keys via `components/<component>/neurotax_map.json`, supporting resident, fused, quantized,
-TP-sharded, and streaming weights, with exact restoration at end of request.
+Pure Python + NumPy (zero Torch, zero nbxtensor): maps external safetensors LoRA pairs (Linear and
+Conv1d/Conv2d/Conv3d) onto container NeuroTax keys via `components/<component>/neurotax_map.json`,
+supporting resident, quantized, TP-sharded, and streaming weights, with exact restoration at end of request.
 """
 from __future__ import annotations
 
@@ -16,8 +16,14 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal
 
 _LORA_PREFIXES = ("base_model.model.", "diffusion_model.", "transformer.", "unet.")
-_A_SUFFIXES = (".lora_A.default.weight", ".lora_A.weight", ".lora.down.weight", ".lora_down.weight")
-_B_SUFFIXES = (".lora_B.default.weight", ".lora_B.weight", ".lora.up.weight", ".lora_up.weight")
+_A_SUFFIXES = (
+    ".lora_A.default.weight", ".lora_A.weight", ".lora.down.weight", ".lora_down.weight",
+    ".lora_linear_layer.down.weight",
+)
+_B_SUFFIXES = (
+    ".lora_B.default.weight", ".lora_B.weight", ".lora.up.weight", ".lora_up.weight",
+    ".lora_linear_layer.up.weight",
+)
 _ST_DTYPES = {
     "F32": np.float32, "F16": np.float16, "F64": np.float64,
     "I8": np.int8, "I16": np.int16, "I32": np.int32, "I64": np.int64, "U8": np.uint8,
@@ -27,7 +33,6 @@ _ST_DTYPES = {
 class LoraDelta(NamedTuple):
     target_key: str
     delta_f32: np.ndarray
-    fused_slice: Optional[Tuple[int, int, int]]  # (axis, start, end) when target is a fused weight
 
 
 def load_safetensors_np(path: Path) -> Dict[str, np.ndarray]:
@@ -102,7 +107,14 @@ def extract_lora_pairs(tensors: Mapping[str, np.ndarray]) -> List[Tuple[str, np.
             raise ValueError(f"ZERO FALLBACK: incomplete LoRA pair for {base!r} (missing A/down or B/up).")
         a_arr = np.asarray(downs[base], dtype=np.float32)
         b_arr = np.asarray(ups[base], dtype=np.float32)
-        if a_arr.ndim != 2 or b_arr.ndim != 2 or b_arr.shape[1] != a_arr.shape[0]:
+        valid_ndim = (
+            a_arr.ndim in (2, 3, 4, 5)
+            and (
+                (b_arr.ndim == a_arr.ndim and all(k == 1 for k in b_arr.shape[2:]))
+                or (a_arr.ndim in (3, 4, 5) and b_arr.ndim == 2)
+            )
+        )
+        if not valid_ndim or b_arr.shape[1] != a_arr.shape[0]:
             raise ValueError(f"ZERO FALLBACK: incompatible LoRA shapes for {base!r}: B={b_arr.shape}, A={a_arr.shape}.")
         rank = int(a_arr.shape[0])
         if rank <= 0:
@@ -114,8 +126,8 @@ def extract_lora_pairs(tensors: Mapping[str, np.ndarray]) -> List[Tuple[str, np.
     return pairs
 
 
-def _load_neurotax_map(cache_path: Path, component: str) -> Tuple[Dict[str, str], Dict[str, Tuple[str, int, int, int]]]:
-    """Load `components/<component>/neurotax_map.json` -> `(forward_map, fused_slices)`."""
+def _load_neurotax_map(cache_path: Path, component: str) -> Dict[str, str]:
+    """Load `components/<component>/neurotax_map.json` -> `forward_map` (`{original_key: neurotax_key}`)."""
     mp = Path(cache_path) / "components" / component / "neurotax_map.json"
     if not mp.is_file():
         raise ContractRefusal(f"ZERO FALLBACK: missing {mp}; cannot map user LoRA weights for component {component!r}.")
@@ -123,19 +135,7 @@ def _load_neurotax_map(cache_path: Path, component: str) -> Tuple[Dict[str, str]
     if not isinstance(raw, Mapping):
         raise ContractRefusal(f"ZERO FALLBACK: {mp} must be a JSON object.")
     mappings = raw.get("mappings") if isinstance(raw.get("mappings"), Mapping) else raw
-    forward: Dict[str, str] = {}
-    fused: Dict[str, Tuple[str, int, int, int]] = {}
-    for orig, dst in mappings.items():
-        if isinstance(dst, str):
-            forward[orig] = dst
-        elif isinstance(dst, Mapping) and "target" in dst and "start" in dst and "end" in dst:
-            fused[orig] = (str(dst["target"]), int(dst.get("axis", 0)), int(dst["start"]), int(dst["end"]))
-    fused_block = raw.get("fused")
-    if isinstance(fused_block, Mapping):
-        for orig, info in fused_block.items():
-            if isinstance(info, Mapping) and "target" in info and "start" in info and "end" in info:
-                fused[orig] = (str(info["target"]), int(info.get("axis", 0)), int(info["start"]), int(info["end"]))
-    return forward, fused
+    return {orig: dst for orig, dst in mappings.items() if isinstance(dst, str)}
 
 
 def parse_lora_request(
@@ -181,31 +181,40 @@ def parse_lora_request(
     return targets
 
 
+def compute_lora_delta_np(
+    a_arr: np.ndarray,
+    b_arr: np.ndarray,
+    alpha: float,
+    lora_scale: float,
+) -> np.ndarray:
+    """Compute exact `float32` LoRA weight delta matching peft/diffusers for Linear (2D) and Conv1d/2d/3d (3D/4D/5D)."""
+    rank = float(a_arr.shape[0])
+    scale = np.float32((float(alpha) / rank) * float(lora_scale))
+    b_2d = b_arr.reshape(b_arr.shape[0], b_arr.shape[1])
+    a_2d = a_arr.reshape(a_arr.shape[0], -1)
+    out_shape = (b_arr.shape[0],) + a_arr.shape[1:]
+    return (b_2d @ a_2d).reshape(out_shape) * scale
+
+
 def resolve_lora_deltas(
     cache_path: Path,
     component: str,
     lora_files: Sequence[Tuple[Path, float]],
 ) -> List[LoraDelta]:
-    """Load LoRA files for `component` and compute exact `float32` deltas `(B @ A) * (alpha / rank) * lora_scale`."""
-    forward, fused = _load_neurotax_map(cache_path, component)
+    """Load LoRA files for `component` and compute exact `float32` deltas for Linear and Conv1d/2d/3d weights."""
+    forward = _load_neurotax_map(cache_path, component)
     deltas: List[LoraDelta] = []
     for path, lora_scale in lora_files:
         tensors = load_safetensors_np(path)
         pairs = extract_lora_pairs(tensors)
         for base, a_arr, b_arr, alpha in pairs:
-            rank = float(a_arr.shape[0])
-            delta = (b_arr @ a_arr) * np.float32((alpha / rank) * float(lora_scale))
+            delta = compute_lora_delta_np(a_arr, b_arr, alpha, lora_scale)
             stripped = _strip_lora_prefix(base)
             candidates = (f"{base}.weight", f"{stripped}.weight", base, stripped)
             found = False
             for cand in candidates:
-                if cand in fused:
-                    tgt, ax, st, en = fused[cand]
-                    deltas.append(LoraDelta(tgt, delta, (ax, st, en)))
-                    found = True
-                    break
                 if cand in forward:
-                    deltas.append(LoraDelta(forward[cand], delta, None))
+                    deltas.append(LoraDelta(forward[cand], delta))
                     found = True
                     break
             if not found:
@@ -220,26 +229,14 @@ def apply_deltas_np(
     base_weight_f32: np.ndarray,
     deltas: Sequence[LoraDelta],
 ) -> np.ndarray:
-    """Apply one or more `LoraDelta`s onto a `float32` copy of `base_weight_f32` (direct or fused-slice)."""
+    """Apply one or more `LoraDelta`s onto a `float32` copy of `base_weight_f32`."""
     eff = np.array(base_weight_f32, dtype=np.float32, copy=True)
     for d in deltas:
-        if d.fused_slice is not None:
-            ax, st, en = d.fused_slice
-            sl = [slice(None)] * eff.ndim
-            sl[ax] = slice(st, en)
-            sub = eff[tuple(sl)]
-            if tuple(sub.shape) != tuple(d.delta_f32.shape):
-                raise ValueError(
-                    f"ZERO FALLBACK: fused LoRA delta shape {tuple(d.delta_f32.shape)} does not match "
-                    f"slice {d.fused_slice} shape {tuple(sub.shape)} of {d.target_key!r}."
-                )
-            eff[tuple(sl)] = sub + d.delta_f32
-        else:
-            if tuple(d.delta_f32.shape) != tuple(eff.shape):
-                raise ValueError(
-                    f"ZERO FALLBACK: LoRA delta shape {tuple(d.delta_f32.shape)} does not match weight shape {tuple(eff.shape)}."
-                )
-            eff = eff + d.delta_f32
+        if tuple(d.delta_f32.shape) != tuple(eff.shape):
+            raise ValueError(
+                f"ZERO FALLBACK: LoRA delta shape {tuple(d.delta_f32.shape)} does not match weight shape {tuple(eff.shape)}."
+            )
+        eff = eff + d.delta_f32
     return eff
 
 

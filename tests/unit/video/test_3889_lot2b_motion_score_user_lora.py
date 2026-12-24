@@ -335,15 +335,14 @@ def test_c16_parse_lora_request_dual_denoiser_and_scale_strict(tmp_path):
         parse_lora_request(topo_single, {}, {"global.lora_path": [f"nope={lora_a}"], "global.lora_scale": 0.5})
 
 
-def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_path):
-    # Setup container neurotax_map.json with direct + fused QKV slice
+def test_c16_resolve_and_apply_direct_quantized_sharded_and_parity(tmp_path):
+    # Setup container neurotax_map.json with direct weight mappings
     cdir = tmp_path / "pkg"
     (cdir / "components" / "transformer").mkdir(parents=True)
     nmap = {
         "mappings": {
             "blocks.0.proj.weight": "w_direct",
-            "blocks.0.to_q.weight": {"target": "w_qkv", "axis": 0, "start": 0, "end": 4},
-            "blocks.0.to_k.weight": {"target": "w_qkv", "axis": 0, "start": 4, "end": 8},
+            "blocks.0.to_q.weight": "w_q",
         }
     }
     (cdir / "components" / "transformer" / "neurotax_map.json").write_text(json.dumps(nmap), encoding="utf-8")
@@ -373,28 +372,26 @@ def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_pat
     exp_q = (B_q @ A_q) * (2.0 / 2.0) * scale
 
     w_direct_np = rng.standard_normal((4, 4)).astype(np.float32)
-    w_qkv_np = rng.standard_normal((12, 4)).astype(np.float32)
+    w_q_np = rng.standard_normal((4, 4)).astype(np.float32)
 
     # 1. Pure NumPy reference
-    np_weights = {"w_direct": w_direct_np.copy(), "w_qkv": w_qkv_np.copy()}
+    np_weights = {"w_direct": w_direct_np.copy(), "w_q": w_q_np.copy()}
     rest_np = apply_lora_to_weights_dict(
         np_weights, deltas,
         to_f32_np=lambda x: x.astype(np.float32),
         from_f32_np=lambda arr, _o: arr.astype(np.float32),
     )
     np.testing.assert_allclose(np_weights["w_direct"], w_direct_np + exp_dir, atol=0.0, rtol=0.0)
-    np.testing.assert_allclose(np_weights["w_qkv"][0:4], w_qkv_np[0:4] + exp_q, atol=0.0, rtol=0.0)
-    # Untouched K and V slices are bit-exact
-    np.testing.assert_array_equal(np_weights["w_qkv"][4:], w_qkv_np[4:])
+    np.testing.assert_allclose(np_weights["w_q"], w_q_np + exp_q, atol=0.0, rtol=0.0)
     # Restore brings back exact original arrays
     np_weights.update(rest_np)
     np.testing.assert_array_equal(np_weights["w_direct"], w_direct_np)
-    np.testing.assert_array_equal(np_weights["w_qkv"], w_qkv_np)
+    np.testing.assert_array_equal(np_weights["w_q"], w_q_np)
 
     # 2. Quantized int8 + _scale
     q_base = np.array([[10, -20, 30, -40], [5, 15, -25, 35], [-10, 20, -30, 40], [1, 2, 3, 4]], dtype=np.int8)
     q_scale = np.full((4, 1), 0.02, dtype=np.float32)
-    q_weights = {"w_direct": q_base, "w_direct_scale": q_scale, "w_qkv": w_qkv_np.copy()}
+    q_weights = {"w_direct": q_base, "w_direct_scale": q_scale, "w_q": w_q_np.copy()}
     rest_q = apply_lora_to_weights_dict(
         q_weights, deltas,
         to_f32_np=lambda x: x.astype(np.float32),
@@ -408,12 +405,11 @@ def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_pat
     q_weights.update(rest_q)
     assert q_weights["w_direct"] is q_base and q_weights["w_direct_scale"] is q_scale
 
-
     # 4. Exact PyTorch == Triton parity (diff == 0.0 in float32!)
     if _HAS_NBXTENSOR:
         tr_w = {
             "w_direct": nbxtensor.Tensor.from_numpy(w_direct_np.copy(), device="cpu"),
-            "w_qkv": nbxtensor.Tensor.from_numpy(w_qkv_np.copy(), device="cpu"),
+            "w_q": nbxtensor.Tensor.from_numpy(w_q_np.copy(), device="cpu"),
         }
         orig_tr_dir = tr_w["w_direct"]
         rest_tr = apply_lora_to_weights_dict(
@@ -422,16 +418,16 @@ def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_pat
             from_f32_np=lambda arr, orig: nbxtensor.Tensor.from_numpy(np.ascontiguousarray(arr), device=str(orig.device)).to(orig.dtype),
         )
         tr_dir_np = np.asarray(tr_w["w_direct"].float().numpy(), dtype=np.float32)
-        tr_qkv_np = np.asarray(tr_w["w_qkv"].float().numpy(), dtype=np.float32)
+        tr_q_np = np.asarray(tr_w["w_q"].float().numpy(), dtype=np.float32)
         assert float(np.max(np.abs(tr_dir_np - (w_direct_np + exp_dir)))) == 0.0
-        assert float(np.max(np.abs(tr_qkv_np[0:4] - (w_qkv_np[0:4] + exp_q)))) == 0.0
+        assert float(np.max(np.abs(tr_q_np - (w_q_np + exp_q)))) == 0.0
         tr_w.update(rest_tr)
         assert tr_w["w_direct"] is orig_tr_dir
 
     if _HAS_TORCH and _HAS_NBXTENSOR:
         pt_w = {
             "w_direct": torch.from_numpy(w_direct_np.copy()),
-            "w_qkv": torch.from_numpy(w_qkv_np.copy()),
+            "w_q": torch.from_numpy(w_q_np.copy()),
         }
         orig_pt_dir = pt_w["w_direct"]
         rest_pt = apply_lora_to_weights_dict(
@@ -440,7 +436,7 @@ def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_pat
             from_f32_np=lambda arr, orig: torch.from_numpy(arr).to(device=orig.device, dtype=orig.dtype),
         )
         assert float(np.max(np.abs(pt_w["w_direct"].numpy() - tr_dir_np))) == 0.0
-        assert float(np.max(np.abs(pt_w["w_qkv"].numpy() - tr_qkv_np))) == 0.0
+        assert float(np.max(np.abs(pt_w["w_q"].numpy() - tr_q_np))) == 0.0
         pt_w.update(rest_pt)
         assert pt_w["w_direct"] is orig_pt_dir
 
@@ -456,7 +452,7 @@ def test_c16_resolve_and_apply_direct_fused_quantized_sharded_and_parity(tmp_pat
         apply_deltas_np(np.zeros((3, 3), dtype=np.float32), [deltas[0]])
 
     # Missing weight refused when not streaming, skipped when streaming
-    with pytest.raises(ValueError, match="w_qkv"):
+    with pytest.raises(ValueError, match="w_q"):
         apply_lora_to_weights_dict(
             {"w_direct": w_direct_np.copy()}, deltas,
             to_f32_np=lambda x: x, from_f32_np=lambda a, _o: a,
