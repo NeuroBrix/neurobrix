@@ -331,3 +331,25 @@ def test_a_norm_that_writes_in_its_copy_holds_one_buffer_and_two_when_its_result
     widths = ExecutedWidths({t: 2 for t in graph["tensors"]} | {"z": 4})
     widths.casts = {}
     assert _peak("triton", graph, widths=widths, handed_inputs=True) == 4 + 4 + 8
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_partitioner_counts_a_converted_operand_as_the_estimate_does(branch):
+    """The softmax's turned operand converted to four bytes. The library's conversion leaves it row-major: no copy beside
+    it. PyTorch's keeps the order of the view (`preserve_format`), and the softmax copies it still."""
+    widths_of = importlib.import_module(f"neurobrix.{branch}.prism.runtime_widths").ExecutedWidths
+    graph = MEASURED[TURNED][1]
+    widths = widths_of({t: 2 for t in graph["tensors"]})
+    for casts, held in (({}, 12), ({"op3": [("g", 4)]}, 16 if branch == "triton" else 20)):
+        widths.casts = casts
+        cutter = _walks(branch)[1].LayerPartitioner(graph, symbol_map={}, compute_dtype_bytes=2, widths=widths)
+        assert max(cutter.op_peak_curve()) / MB == held == _peak(branch, graph, widths=widths, handed_inputs=True)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_an_op_whose_values_are_parked_still_holds_the_copy_it_makes(branch):
+    """Alone in its piece, the softmax holds the 4 MB it reads, the 4 it makes and the 4 it copied."""
+    cutter = _walks(branch)[1].LayerPartitioner(MEASURED[TURNED][1])
+    assert [b / MB for b in cutter._parked_op_curve()] == [8, 4, 8, 12]
+    parked = _walks(branch)[1].LayerPartitioner(MEASURED[TURNED][1], {}, swap_values=True)
+    assert parked._greedy_swapped(12 * MB).fits and not parked._greedy_swapped(12 * MB - 1).fits
