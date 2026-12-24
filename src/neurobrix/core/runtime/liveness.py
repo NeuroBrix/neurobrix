@@ -126,11 +126,11 @@ class ViewStorage:
         if not uid.startswith(STATE_OUT_PREFIX):
             self.layouts.made(uid, op, out, shape_of)
 
-    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int]) -> None:
+    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int], shape_of: Any) -> None:
         """`op` made `view`, counted in `live` at its bytes: remembered when it reads the storage of a live tensor."""
         source = (op.get("input_tensor_ids") or (None,))[0]
         if (op.get("op_type") not in STORAGE_SHARERS or view in self._alias or uid.startswith(STATE_OUT_PREFIX)
-                or self.layouts.is_copied_by(op)):
+                or self.layouts.is_copied_by(op, view, shape_of)):
             return
         while source in self._alias:
             source = self._alias[source]

@@ -1394,7 +1394,7 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op_uid, op, out_tid, live_tensors)
+                storage.made(op_uid, op, out_tid, live_tensors, _shape_of)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 

@@ -74,7 +74,7 @@ class TorchRules:
     def copies_a_row_major_one(self, op_type: str) -> bool:
         return False                                # its reductions and its softmax walk an inner axis where it lies
 
-    def copied(self, op: Mapping[str, Any], operands: Sequence[Laid]) -> Iterable[int]:
+    def copied(self, op: Mapping[str, Any], operands: Sequence[Laid], shape: Numbers) -> Iterable[int]:
         apart = [i for i, one in enumerate(operands) if not _is_row_major(*one)]
         if op["op_type"] in _COPY_FIRST:
             return apart

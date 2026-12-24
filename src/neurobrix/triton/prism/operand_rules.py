@@ -33,14 +33,14 @@ class LibraryRules:
     def copies_a_row_major_one(self, op_type: str) -> bool:
         return op_type in _AXES or op_type in _PRODUCTS
 
-    def copied(self, op: Mapping[str, Any], operands: Sequence[Laid]) -> Iterable[int]:
+    def copied(self, op: Mapping[str, Any], operands: Sequence[Laid], shape: Numbers) -> Iterable[int]:
         op_type, attrs = op["op_type"], op.get("attributes") or {}
         turned = op_type == "aten::convolution" and bool(op_argument(attrs, "transposed", 6, op=op_type, when_none=False))
         axes = optional_argument(attrs, "dim", _AXES[op_type]) if op_type in _AXES else None
         if axes is not None:
             axes = None if isinstance(axes, bool) else [int(d) for d in (axes if isinstance(axes, (list, tuple)) else (axes,))]
         return tuning.copied_operands(_SPELT.get(op_type, op_type), [tuning.OperandSpec(*one, _ANY_WIDTH) for one in operands],
-                                      turned, axes)
+                                      turned, axes, shape)
 
     def writes_in_its_copy(self, op_type: str) -> bool:
         return bool(tuning.writes_in_its_copy(op_type))
