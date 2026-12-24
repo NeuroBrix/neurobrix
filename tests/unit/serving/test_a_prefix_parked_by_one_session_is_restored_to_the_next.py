@@ -441,11 +441,11 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
 
     monkeypatch.setattr(nbx, "zeros", lambda shape, dtype=None, device=None: SimpleNamespace(shape=shape, device=device))
 
-    exec_obj = SimpleNamespace(device="cuda:0")
+    exec_obj = SimpleNamespace(device="cuda:0", cleanup=lambda: None)
     priv_cache = _PrivCache()
     real_session = TritonLMSession(
         executor=exec_obj,
-        kv_wrapper=SimpleNamespace(cache=priv_cache),
+        kv_wrapper=SimpleNamespace(cache=priv_cache, reset=priv_cache.clear),
         hidden_dim=8,
         graph_inputs=["input_ids"],
         uses_embeds=False,
@@ -591,7 +591,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
             return 8
 
     kv_cache = SimpleNamespace(paged=True, default_device=torch.device("cpu"), tier_resume=lambda *a: 0, placement_known=lambda split=False: not split)
-    sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
+    sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None, cleanup=lambda keep_cache=False: None)
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
             topology=PACKAGE.topology,

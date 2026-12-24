@@ -375,13 +375,15 @@ class KVCachePlan:
     # decode overwrites - so every chunk meets the same kernel keys and a turn served from a session's cache gives the
     # bytes of the same turns prefilled together. Chosen by Prism from the certified times of each candidate's census
     # keys (pytorch/prism/prefill_chunk.py), never a constant; None: one chunk of the turn's own rows, the reason stated.
-    # A serving session's turns read it; a one-shot request prefills in one pass.
+    # Served requests (session or stateless) and `run --turns` sessions read it; a one-shot `run` prefills in one pass.
     prefill_chunk: Optional[int] = None
     # Why prefill_chunk is what it is (pytorch/prism/prefill_chunk.py): the candidates' certified costs, or why none was
     # eligible - stated, never silent.
     prefill_chunk_reason: str = ""
     # Explicit context window cap from --max-context (None = uncapped, model's declared window).
     max_context: Optional[int] = None
+    # True when this plan was solved for serving (`_serve_requested`), so stateless served requests also chunk prefill.
+    served: bool = False
 
     @property
     def head_dim(self) -> int:
@@ -4408,8 +4410,7 @@ class PrismSolver:
             memory_bytes=size["memory_bytes"],
             per_token_bytes=per_token_bytes,
             initial_cache_len=size["initial_cache_len"],
-            session_reach=session_reach,
-            max_context=cap,
+            session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
         )
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)
         return plan
@@ -8763,12 +8764,10 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     if plan.kv_cache_plan is not None:
         kv = plan.kv_cache_plan
         rec["kv_cache"] = {"max_cache_len": kv.max_cache_len, "memory_bytes": int(kv.memory_bytes), "dtype": kv.dtype,
-                           "num_layers": getattr(kv, "num_layers", None),
-                           "num_kv_heads": getattr(kv, "num_kv_heads", None),
-                           "k_head_dim": getattr(kv, "k_head_dim", None),
-                           "v_head_dim": getattr(kv, "v_head_dim", None),
+                           "num_layers": getattr(kv, "num_layers", None), "num_kv_heads": getattr(kv, "num_kv_heads", None),
+                           "k_head_dim": getattr(kv, "k_head_dim", None), "v_head_dim": getattr(kv, "v_head_dim", None),
                            "session_reach": getattr(kv, "session_reach", None),
-                           "prefill_chunk": getattr(kv, "prefill_chunk", None),
+                           "prefill_chunk": getattr(kv, "prefill_chunk", None), "served": bool(getattr(kv, "served", False)),
                            "prefill_chunk_reason": getattr(kv, "prefill_chunk_reason", "")}
     if plan.cfg_split_components:
         rec["cfg_split_components"] = list(plan.cfg_split_components)

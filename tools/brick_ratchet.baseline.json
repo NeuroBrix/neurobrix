@@ -431,7 +431,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
-    69,
+    67,
     2
    ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
@@ -735,7 +735,7 @@
     3
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
-    69,
+    67,
     2
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
@@ -794,9 +794,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5128,
+   "src/neurobrix/pytorch/prism/solver.py": 5126,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5652,
+   "src/neurobrix/triton/prism/solver.py": 5650,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [],
