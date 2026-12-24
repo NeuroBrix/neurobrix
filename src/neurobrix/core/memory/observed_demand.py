@@ -199,14 +199,23 @@ def oom_strategy_declined(strategy: str, declined, cfg_split) -> bool:
     return (f"{strategy}:cfg_split" in declined) if cfg_split else (strategy in declined)
 
 
-def single_op_exceeds_budget(observed: Optional[Mapping[str, Any]], usable_mb: float) -> Optional[str]:
+def single_op_exceeds_budget(observed: Optional[Mapping[str, Any]], usable_mb: float,
+                             cfg_split=(), passes: int = 1) -> Optional[str]:
     """Return a refusal reason if any component recorded a single-op OOM allocation (`tried_mb`)
-    exceeding `usable_mb` (streaming weights from disk or RAM cannot shrink a single op's ask)."""
+    exceeding `usable_mb` (streaming weights from disk or RAM cannot shrink a single op's ask).
+    Under a `cfg_split` pass of `passes` branches, a batched-CFG `tried_mb` of a split component
+    is divided by `passes` (matching `observed_for_guidance_split`)."""
     if usable_mb <= 0.0:
         return None
+    split_set = set(cfg_split or ())
+    div = max(1, int(passes or 1))
     for name, entry in (observed or {}).items():
         if isinstance(entry, Mapping):
             tried = float(entry.get("tried_mb", 0.0) or 0.0)
+            if tried <= 0.0:
+                continue
+            if name in split_set and not entry.get("cfg_split"):
+                tried = tried / div
             if tried > usable_mb:
                 return f"{name} asked for {tried:,.0f} MB in a single allocation, over {usable_mb:,.0f} MB usable on the device"
     return None

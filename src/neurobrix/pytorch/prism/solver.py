@@ -7646,7 +7646,7 @@ class PrismSolver:
         """The layer-streaming rung, its segments cut against the usable part of the first device's rung
         (`_usable_mb`, `_try_layer_streaming_against`)."""
         usable = self._usable_mb(devices[0]) if devices else 0.0
-        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), usable)
+        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), usable, getattr(self, "_cfg_split", ()), getattr(getattr(self, "_input_config", None), "guidance_passes", 1) or 1)
         if why:
             self._layer_streaming_declined = why
             return None

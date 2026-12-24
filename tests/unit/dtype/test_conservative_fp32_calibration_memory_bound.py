@@ -422,3 +422,198 @@ def test_cast_preserving_broadcast_keeps_aligned_stride_for_fp32_and_fp16():
         assert out.stride()[1] == 0 and out.stride()[2] == 0
         assert out.untyped_storage().nbytes() <= 2 * 16 * 4
         assert out[1, 3, 10, 3].item() == pytest.approx(-5.0)
+
+
+def test_single_op_exceeds_budget_divides_batched_tried_mb_under_cfg_split():
+    """Under cfg_split with 2 guidance passes, a batched-CFG tried_mb of 20 000 MB is
+    10 000 MB per branch and must NOT decline layer_streaming on a 15 845 MB usable card;
+    a cfg_split=True tried_mb of 20 000 MB is NOT divided and DOES decline."""
+    from neurobrix.core.memory.observed_demand import single_op_exceeds_budget
+
+    batched_obs = {"transformer": {"tried_mb": 20000.0}}
+    assert single_op_exceeds_budget(batched_obs, 15845.0) is not None
+    assert single_op_exceeds_budget(batched_obs, 15845.0, cfg_split=("transformer",), passes=2) is None
+
+    split_obs = {"transformer": {"tried_mb": 20000.0, "cfg_split": True}}
+    assert single_op_exceeds_budget(split_obs, 15845.0, cfg_split=("transformer",), passes=2) is not None
+
+
+def test_triton_observed_oom_figures_reads_driver_total(monkeypatch):
+    """Triton's `_observed_oom_figures_mb` must read `oom.driver_total` (nbxtensor's
+    OutOfDeviceMemory attribute) so `exceeds_card` triggers on the first batched OOM."""
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+
+    class _FakeNbxOOM(RuntimeError):
+        live = 10 * (1024 ** 3)
+        requested = 180 * (1024 ** 3)
+        driver_total = 32 * (1024 ** 3)
+        device_idx = 0
+
+    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: 0)
+    ex = object.__new__(RuntimeExecutor)
+    ex.executors = {"transformer": SimpleNamespace(_held_window=(0, 1), _weights_loaded=True, _weights={})}
+    demand_mb, tried_mb, cap_mb = ex._observed_oom_figures_mb("transformer", _FakeNbxOOM("oom"))
+    assert demand_mb == pytest.approx(190 * 1024.0)
+    assert tried_mb == pytest.approx(180 * 1024.0)
+    assert cap_mb == pytest.approx(32 * 1024.0)
+
+
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("branch_demand", [12500.0, 14000.0, 15500.0])
+def test_two_ooms_batched_then_split_keeps_branch_demand_and_stays_on_gpu(branch, branch_demand, monkeypatch):
+    """QA regression (1): OOM of the full guidance batch (21 060 MB) followed by OOM of a
+    single branch (12 500 / 14 000 / 15 500 MB) must NOT mix the batched demand into the
+    cfg_split entry; both branches stay on GPU (cuda:0) instead of falling to CPU or refusing."""
+    import dataclasses
+    import importlib
+    import tests.unit.prism.test_a_consented_busy_card_ends_on_the_cpu_never_refused as T
+
+    MB = 1 << 20
+    act_batch = {"pytorch": 9000.0, "triton": 5000.0}[branch]
+
+    class _Flow:
+        def __init__(self, split=()):
+            self.cfg_split_components = frozenset(split)
+
+        def split_guidance(self, loop):
+            return _Flow(loop)
+
+        def __getattr__(self, k):
+            if k.startswith("__"):
+                raise AttributeError(k)
+            return lambda *a, **kw: None
+
+    solver, cont, prof, ic, mode, mod = T._solver(branch, monkeypatch, free_mb=T.DECLARED_MB)
+
+    def _mem(c, n, ic_, *a, **kw):
+        sp = bool(getattr(getattr(ic_, "flow", None), "cfg_split_components", None))
+        acts = {"text_encoder": 166.0, "transformer": act_batch / (2 if sp else 1), "vae": 2048.0}
+        return {
+            k: mod.ComponentMemory(
+                component_name=k,
+                weight_bytes=int(T.COMPONENTS[k][0] * MB),
+                activation_bytes=int(acts[k] * MB),
+                overhead_bytes=0,
+            )
+            for k in T.COMPONENTS
+        }
+
+    monkeypatch.setattr(solver, "_compute_memory", _mem)
+    monkeypatch.setattr(solver, "_guidance_loop", lambda *a, **kw: ["transformer"])
+    ic = dataclasses.replace(ic, batch_size=2, guidance_passes=2, flow=_Flow())
+
+    E = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    R = importlib.import_module("neurobrix.core.runtime.replan").Replan
+    ex = object.__new__(E)
+    ex.executors = {n: SimpleNamespace(_weights_loaded=False, _weights={}) for n in T.COMPONENTS}
+    ex._completed = set()
+    ex._oom_strategies = set()
+    ex._oom_observed = {}
+    ex._replanned = set()
+    ex.strategy = None
+    ex._persistent_mode = False
+    ex._flow_ctx = None
+    ex._release_for_a_new_plan = lambda: False
+    ex._take_plan = lambda p, changed, persistent: setattr(ex, "plan", p)
+    ex.hold_components = lambda *a: None
+    ex._held_beside_after_replan = lambda *a: []
+    ex.replan = R(
+        is_device_oom=lambda e: True,
+        record_growth=lambda: 0.0,
+        solve=lambda **kw: solver.solve_smart(cont, prof, ic, mode=mode, **kw),
+        consented=lambda: True,
+    )
+    ex.plan = solver.solve_smart(cont, prof, ic, mode=mode)
+
+    # OOM #1: batched CFG at 21 060 MB -> replans to cfg_split on GPU
+    ex._last_oom_extra = ("transformer", 6000.0, 16151.0)
+    ex._replan_after_oom("transformer", "OOM", 21060.0)
+    assert "transformer" in ex.plan.cfg_split_components
+
+    # OOM #2: single branch at branch_demand -> must record branch_demand (NOT 21 060 MB!) and stay on GPU!
+    ex._last_oom_extra = ("transformer", 3000.0, 16151.0)
+    ex._replan_after_oom("transformer", "OOM", branch_demand)
+    assert ex._oom_observed["transformer"]["demand_mb"] == pytest.approx(branch_demand)
+    assert ex._oom_observed["transformer"]["cfg_split"] is True
+    assert ex.plan.strategy != "cpu_execution"
+    assert all(a.device == "cuda:0" for a in ex.plan.components.values())
+
+
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_other_component_oom_under_cfg_split_plan_declines_failed_plan(branch, monkeypatch):
+    """QA regression (2): when transformer runs under a cfg_split plan and ANOTHER component
+    (vae) OOMs, the failed cfg_split strategy must be declined so Prism moves to a tighter
+    GPU plan instead of refusing with 'same plan'."""
+    import dataclasses
+    import importlib
+    import tests.unit.prism.test_a_consented_busy_card_ends_on_the_cpu_never_refused as T
+
+    MB = 1 << 20
+    act_batch = {"pytorch": 9000.0, "triton": 5000.0}[branch]
+
+    class _Flow:
+        def __init__(self, split=()):
+            self.cfg_split_components = frozenset(split)
+
+        def split_guidance(self, loop):
+            return _Flow(loop)
+
+        def __getattr__(self, k):
+            if k.startswith("__"):
+                raise AttributeError(k)
+            return lambda *a, **kw: None
+
+    solver, cont, prof, ic, mode, mod = T._solver(branch, monkeypatch, free_mb=T.DECLARED_MB)
+
+    def _mem(c, n, ic_, *a, **kw):
+        sp = bool(getattr(getattr(ic_, "flow", None), "cfg_split_components", None))
+        acts = {"text_encoder": 166.0, "transformer": act_batch / (2 if sp else 1), "vae": 2048.0}
+        return {
+            k: mod.ComponentMemory(
+                component_name=k,
+                weight_bytes=int(T.COMPONENTS[k][0] * MB),
+                activation_bytes=int(acts[k] * MB),
+                overhead_bytes=0,
+            )
+            for k in T.COMPONENTS
+        }
+
+    monkeypatch.setattr(solver, "_compute_memory", _mem)
+    monkeypatch.setattr(solver, "_guidance_loop", lambda *a, **kw: ["transformer"])
+    ic = dataclasses.replace(ic, batch_size=2, guidance_passes=2, flow=_Flow())
+
+    E = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    R = importlib.import_module("neurobrix.core.runtime.replan").Replan
+    ex = object.__new__(E)
+    ex.executors = {n: SimpleNamespace(_weights_loaded=False, _weights={}) for n in T.COMPONENTS}
+    ex._completed = set()
+    ex._oom_strategies = set()
+    ex._oom_observed = {}
+    ex._replanned = set()
+    ex.strategy = None
+    ex._persistent_mode = False
+    ex._flow_ctx = None
+    ex._release_for_a_new_plan = lambda: False
+    ex._take_plan = lambda p, changed, persistent: setattr(ex, "plan", p)
+    ex.hold_components = lambda *a: None
+    ex._held_beside_after_replan = lambda *a: []
+    ex.replan = R(
+        is_device_oom=lambda e: True,
+        record_growth=lambda: 0.0,
+        solve=lambda **kw: solver.solve_smart(cont, prof, ic, mode=mode, **kw),
+        consented=lambda: True,
+    )
+    ex.plan = solver.solve_smart(cont, prof, ic, mode=mode)
+
+    ex._last_oom_extra = ("transformer", 6000.0, 16151.0)
+    ex._replan_after_oom("transformer", "OOM", 21060.0)
+    assert "transformer" in ex.plan.cfg_split_components
+
+    ex._completed = {"text_encoder", "transformer"}
+    ex._last_oom_extra = ("vae", 1500.0, 16151.0)
+    ex._replan_after_oom("vae", "OOM", 5000.0)
+    assert ex.plan.strategy != "cpu_execution"
+    assert all(a.device == "cuda:0" for a in ex.plan.components.values())

@@ -1044,7 +1044,7 @@ class RuntimeExecutor:
             return None, None, None
         demand_mb = self._observed_demand_mb(comp_name, exc)
         tried_mb = max(0, int(oom.requested)) / (1024 * 1024)
-        cap = getattr(oom, "capacity", None) or getattr(oom, "total", None)
+        cap = getattr(oom, "driver_total", None) or getattr(oom, "capacity", None) or getattr(oom, "total", None)
         cap_mb = (int(cap) / (1024 * 1024)) if cap else None
         return demand_mb, tried_mb, cap_mb
 
@@ -1094,9 +1094,9 @@ class RuntimeExecutor:
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
-        in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
+        plan_cfg_split = bool(getattr(self.plan, "cfg_split_components", None))
         self._oom_strategies.add(self.plan.strategy)
-        if in_cfg_split:
+        if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
         observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
@@ -1109,7 +1109,8 @@ class RuntimeExecutor:
                          if below else "with it")
                 raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
             moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
-            return plan, moved, comp_name not in moved
+            same = (comp_name not in moved) if self.plan.strategy == "lazy_sequential" else (not any(c in moved for c in left))
+            return plan, moved, same
 
         below = dict(declined=tuple(sorted(self._oom_strategies)))
         new_plan, changed, same = asked(**(below if again else {}))
@@ -1213,22 +1214,24 @@ class RuntimeExecutor:
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
             prev = self._oom_observed.get(comp_name)
             prev_cfg = bool(prev.get("cfg_split", False)) if isinstance(prev, dict) else False
-            prev_tried = float(prev.get("tried_mb", 0.0) or 0.0) if isinstance(prev, dict) else 0.0
+            same_split = (prev is not None) and (prev_cfg == in_cfg_split)
+            prev_tried = (float(prev.get("tried_mb", 0.0) or 0.0) if isinstance(prev, dict) else 0.0) if same_split else 0.0
             best_tried = max(float(tried_mb or 0.0), prev_tried)
             exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
-            if (is_streamed or in_cfg_split or prev_cfg or exceeds_card) and obs_act_mb > 0.0:
-                prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
-                entry = {"activation_mb": max(obs_act_mb, prev_act)}
+            if (is_streamed or in_cfg_split or exceeds_card) and obs_act_mb > 0.0:
+                prev_act = (float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0) if same_split else 0.0
+                act_floor = max(obs_act_mb, prev_act, best_tried if exceeds_card else 0.0)
+                entry = {"activation_mb": act_floor}
                 if not is_streamed:
-                    prev_dm = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
+                    prev_dm = (float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)) if same_split else 0.0
                     entry["demand_mb"] = max(demand_mb, prev_dm)
-                if in_cfg_split or prev_cfg:
+                if in_cfg_split:
                     entry["cfg_split"] = True
                 if best_tried > 0.0:
                     entry["tried_mb"] = best_tried
                 self._oom_observed[comp_name] = entry
             else:
-                prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
+                prev_val = (float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)) if same_split else 0.0
                 self._oom_observed[comp_name] = max(demand_mb, prev_val)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
                 self.replan.record_observed(comp_name, obs_act_mb)

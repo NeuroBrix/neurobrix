@@ -8345,7 +8345,7 @@ class PrismSolver:
         min(profile cliff, part - window), at least the floor, and the plan's why says so. Under it,
         the refusal stands, named. The compiled engine has no queue: one cut, as before."""
         self._layer_stream_cut_against_floor = False
-        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), self._whole_usable_mb(devices[0]) if devices else 0.0)
+        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), self._whole_usable_mb(devices[0]) if devices else 0.0, getattr(self, "_cfg_split", ()), getattr(getattr(self, "_input_config", None), "guidance_passes", 1) or 1)
         if why:
             self._layer_streaming_declined = why
             return None
