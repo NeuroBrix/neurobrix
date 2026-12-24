@@ -190,9 +190,9 @@ def _add_audio_speech_flags(p):
                         'a JSON file (a voice that reads phonemes)')
     p.add_argument('--stream', action='store_true', default=None, dest='as_made',
                    help='Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts)')
-    p.add_argument('--task', default=None, dest='task',
-                   choices=['transcribe', 'translate'],
-                   help='Audio task: transcribe or translate (stt)')
+    p.add_argument('--task', default=None, dest='task', metavar='TASK',
+                   help='What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the '
+                        'ways its creator words a request around a voice (a wrong name gives the list)')
     _add_stt_transcription_flags(p)
 
 

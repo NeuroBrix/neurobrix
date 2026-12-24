@@ -198,8 +198,8 @@ def _bind_draws(args, inputs: dict) -> None:
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
-    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
-    for name in (*SPOKEN, *SPEECH, "speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
+    for name in (*SPOKEN, *SPEECH, *ASKED, "speaker", "no_voice", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = _said_of(name, value)
@@ -308,14 +308,14 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
-    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+    from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
     for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
                       ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
         if val is not None:
             kwargs[key] = [str(Path(one).resolve()) for one in val] if isinstance(val, list) else str(Path(val).resolve())
-    for attr, key in (*((name, name) for name in (*SPOKEN, *SPEECH)), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (*((name, name) for name in dict.fromkeys((*SPOKEN, *SPEECH, *ASKED))), ('speaker', 'speaker'), ('no_voice', 'no_voice'),
                       ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
@@ -986,11 +986,12 @@ def _inputs_carried(args) -> frozenset:
     voice that reads phonemes is asked for, which decides the parts it loads."""
     from neurobrix.core.runtime.prompt_rows import media_asked
     given = {name: getattr(args, name, None) for name in ("input_image", "last_image", "input_video", "audio", "reference_audio",
-                                                          "phonemes", "phonemes_only")}
+                                                          "phonemes", "phonemes_only", "speaker", "task")}
     seen, heard = media_asked(getattr(args, "messages", None), given["input_image"] or given["last_image"],
                               given["input_video"], given["audio"])
     asked = {"audio": heard, "voice": given["reference_audio"], "phonemes": given["phonemes"], "phonemes_only": given["phonemes_only"],
-             "transformer_tagger": getattr(args, "tagger", None) == "transformer"}
+             "transformer_tagger": getattr(args, "tagger", None) == "transformer",
+             "voice_heard": given["task"] and (given["reference_audio"] or given["speaker"])}
     return frozenset([*(sense for sense, _path in seen), *(name for name, there in asked.items() if there)])
 
 

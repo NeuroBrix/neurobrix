@@ -521,7 +521,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
+        sounds = [*([] if voice is None else voice.sounds), *request.sounds]
         heard, counts = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else (None, [])
         if heard is not None:
             aud_src = heard.reshape(-1, heard.shape[-1]).to(dtype)

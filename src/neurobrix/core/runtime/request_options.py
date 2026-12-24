@@ -17,6 +17,7 @@ from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow import spoken_request
 from neurobrix.core.module.vision.heard_video import heard_video_facts
 from neurobrix.core.module.vision.visual_detail import DETAIL, IMAGE, VIDEO, flag_of, takes
+from neurobrix.core.flow.reference_turn import OWN_VOICE, READ_ALOUD, refused_task, voice_tasks
 from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again, text_readings
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
 from neurobrix.core.runtime_values import set_value
@@ -314,6 +315,8 @@ def _is_read_as_a_text(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
+    if voice_tasks(m.defaults):
+        return bool(voice_tasks(m.defaults).get(given.get("task")))
     if m.family == "audio_llm":
         return (not {"prompt", "system", "messages"} & set(given)       # the words of a turn say it themselves
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
@@ -338,8 +341,24 @@ def _speaks_by_codes(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
-    return (m.flow.get("type") == "encoder_decoder"
-            and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
+    return bool(voice_tasks(m.defaults)) or (
+        m.flow.get("type") == "encoder_decoder"
+        and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
+
+
+def _its_own_first_sound(m: Model, kept: Mapping[str, Any], turns: Optional[list], mode: Optional[str]) -> Optional[str]:
+    """The sound a request for speech is spoken in the voice of when it names none: the first its model hears, as the
+    creator of a model that hears its voice speaks it. None where one is named, or for any other model or request."""
+    from neurobrix.core.flow.base import hears_its_voice
+    from neurobrix.core.flow.conversation import media_of
+    speech = m.flow.get("speech") or {}
+    if (not hears_its_voice(speech, mode) or not _imitates_a_voice(m, kept) or speech.get("default_speaker")
+            or kept.get("speaker") or kept.get("reference_audio")):
+        return None
+    if turns is None:
+        return kept.get("audio")
+    first = next(iter(media_of(turns, "audio", "video")), None)
+    return first["path"] if first and first["type"] == "audio" else None
 
 
 def _template_uses_documents(m: Model) -> bool:
@@ -569,7 +588,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     shown = {o: held for sense, o in SENSES.items() if (held := conversation.media_of(kept.get("messages") or (), sense))}
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**{**shown, **kept}))
     if several and mode is not None:
-        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))
+        heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard
                    and not (o == "system" and "system_prompt" in model.defaults)]
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
@@ -595,6 +615,9 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
             said.append(f"--messages states the whole conversation: {', '.join(beside)} beside it "
                         f"{'is' if len(beside) == 1 else 'are'} ignored")
         runs_as.update({**dict.fromkeys(o for o in OF_A_TURN if o in kept), "messages": turns})
+    if own := _its_own_first_sound(model, kept, turns, mode):
+        runs_as.update({"reference_audio": own, OWN_VOICE: True})
+        said.append(f"no voice is named: {model.name} speaks in the voice of the first sound it is given")
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if said_again:
@@ -672,6 +695,11 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
+    if given.get("task") == READ_ALOUD in voice_tasks(model.defaults) and not given.get("prompt"):
+        raise MissingInput("--prompt", f"{model.name}: --task {READ_ALOUD} says one text as it is written: pass it with --prompt, "
+                                       f"and no image, sound or conversation.")
+    if wrong := refused_task(model.defaults, given):
+        raise (RefusedInput if given.get(wrong[0]) else MissingInput)(FLAGS[wrong[0]], f"{model.name}: {wrong[1]}")
     if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
             model.topology, model.cache_path, given):
         raise RefusedInput(FLAGS[wrong[0]], wrong[1])

@@ -132,7 +132,7 @@ neurobrix run [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
@@ -751,7 +751,7 @@ neurobrix calibrate [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
@@ -994,7 +994,7 @@ neurobrix drift [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |

@@ -112,7 +112,7 @@ def _turn(root, resolved, **speech):
 def test_the_creators_sound_is_its_sixteen_bits_as_a_wave(tmp_path):
     _voices(tmp_path)
     turn = _turn(tmp_path, {**SPEAKS, "global.speaker": "ana"})
-    assert (turn.before, turn.after) == ("Clone it.", "Help.")
+    assert turn.parts("V") == ["Clone it.", "V", "Help."]
     assert turn.sound.dtype == F32 and np.array_equal(turn.sound, OWN / np.float32(32768))
     assert _turn(tmp_path, {**SPEAKS, "global.speaker": "ana", "global.reference_audio": "b.wav"}).sound == "b.wav"
 

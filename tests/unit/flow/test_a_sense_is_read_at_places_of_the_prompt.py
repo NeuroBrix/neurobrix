@@ -372,7 +372,7 @@ def test_the_voice_heard_first_takes_the_place_of_the_system_text(tmp_path):
     from neurobrix.core.flow.reference_turn import ReferenceTurn
     turns = [{"role": "system", "content": "be brief"}, {"role": "user", "content": [{"type": "audio", "path": "a"}, {"type": "text", "text": "say"}]}]
     write = lambda turns: "".join(f"({turn['role']}){turn['content']}" for turn in turns)   # noqa: E731
-    given, text = _through(tmp_path, turns, write, voice=ReferenceTurn("as", "v.wav", "be brief"), creator="minicpm", sounds=(2, 1))
+    given, text = _through(tmp_path, turns, write, voice=ReferenceTurn(("as",), "v.wav", ("be brief",)), creator="minicpm", sounds=(2, 1))
     assert [turn["role"] for turn in given[0][0]] == ["system", "user"]
     assert text == "(system)as\n<a>[A][A]</a>\nbe brief(user)<a>[A]</a>\nsay"
 

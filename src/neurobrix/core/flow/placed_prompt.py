@@ -19,7 +19,7 @@ import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.flow.conversation import MESSAGES, SEEN, ConversationRefused, checked, media_of, one_turn, sounds_of, system_text
-from neurobrix.core.flow.reference_turn import ReferenceTurn
+from neurobrix.core.flow.reference_turn import ReferenceTurn, text_to_say
 from neurobrix.core.module.audio.vlm_sound import FRAMES, read_sound, sound_facts
 from neurobrix.core.module.tokenizer.chat_template import (
     refuse_an_unplaced_system, tokenizer_chat_template_text, vlm_thinking_template_kwargs, with_its_json_rewritten,
@@ -148,6 +148,7 @@ def conversation_of(ctx, vlm: Mapping[str, Any], prompt: Optional[str], visuals:
     if not prompt and not media:
         raise RuntimeError("ZERO FALLBACK: a request asks something in words or shows something: pass --prompt, --input-image, "
                            "--input-video, --audio or --messages.")
+    prompt = text_to_say(ctx.pkg.defaults, resolved, prompt)
     return one_turn(*_order_of(ctx, vlm, media), str(prompt or ""), media, system_text(resolved))
 
 
@@ -372,16 +373,16 @@ def placed_prompt(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, A
 def _items(ctx, vlm: Mapping[str, Any], messages, visuals: Sequence[Visual], sounds: Sequence[int],
            voice: Optional[ReferenceTurn]) -> List[Tuple[str, _Written]]:
     """What stands for each image, video and sound, in the order the conversation meets them."""
-    media = media_of(messages)
-    wanted = [1] * (voice is not None) + [1 if part["type"] == "audio" else len(part.get("heard", ())) for part in media]
+    media, spoken = media_of(messages), [] if voice is None else voice.sounds
+    wanted = [1] * len(spoken) + [1 if part["type"] == "audio" else len(part.get("heard", ())) for part in media]
     if sum(wanted) != len(sounds) or len(media_of(messages, *SEEN)) != len(visuals):
         raise RuntimeError(f"ZERO FALLBACK: the conversation holds {len(media_of(messages, *SEEN))} image(s) or video(s) and "
                            f"{sum(wanted)} sound(s); {len(visuals)} and {len(sounds)} were read.")
     tokens = _Tokens(ctx, ctx.modules["tokenizer"])
     facts = {} if _only_hears(vlm) or not sounds else read_member(Path(ctx.pkg.cache_path) / MEMBER)["audio"]
     counts, seen, heard = iter(sounds), enumerate(visuals), heard_video_facts(vlm)
-    met = [] if voice is None else [("audio", _sound_written(tokens, next(counts), facts))]
-    for part, takes in zip(media, wanted[voice is not None:]):
+    met = [("audio", _sound_written(tokens, next(counts), facts)) for _ in spoken]
+    for part, takes in zip(media, wanted[len(spoken):]):
         own = [next(counts) for _ in range(takes)]
         if part["type"] == "audio":
             met.append(("audio", _sound_written(tokens, own[0], facts)))
@@ -440,7 +441,8 @@ def written_conversation(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping
         heard = _own_mark("voice", 0)
         separator = read_fact(member, "part_separator", where=MEMBER, kind=str)
         said = turns[1:] if turns[0]["role"] == "system" else turns
-        turns, marks = [{"role": "system", "content": separator.join((voice.before, heard, voice.after))}, *said], [heard, *marks]
+        turns = [{"role": "system", "content": separator.join(voice.parts(heard))}, *said]
+        marks = [*(heard for _ in voice.sounds), *marks]
     return _through_its_chat_template(ctx, tokenizer, turns), marks
 
 

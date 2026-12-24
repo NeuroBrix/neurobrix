@@ -116,8 +116,8 @@ def speaker_key(sp: Dict[str, Any], resolved: Dict[str, Any], names, text: Optio
     asked = resolved.get("global.speaker") or own
     declared = sorted({k.split(".")[1] for k in names if k.startswith(f"{prefix}.")})
     if asked is None:
-        raise RuntimeError(f"ZERO FALLBACK: this model has no voice of its own: name one with --speaker ({declared}) or "
-                           f"give one to copy with --reference-audio.")
+        raise RuntimeError(f"ZERO FALLBACK: this model has no voice of its own: name one with --speaker ({declared}), "
+                           f"give one to copy with --reference-audio, or ask with a sound: it answers in its voice.")
     speaker = next((name for name in declared if name.lower() == str(asked).lower()), None)
     if speaker is None:
         raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{asked}' - declared speakers: {declared}.")
