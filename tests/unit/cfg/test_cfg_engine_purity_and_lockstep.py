@@ -29,7 +29,7 @@ def _denoiser_cache(tmp_path, guidance_mode):
     comp = tmp_path / "components" / "transformer"
     comp.mkdir(parents=True)
     (comp / "profile.json").write_text(json.dumps({"config": {
-        "guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"}}))
+        "guidance_mode": guidance_mode, "latent_packing": {"packed": True, "patch_size": 2, "packed_rank": 3, "pos_id_layout": "txt_ids_3ch_zero"} if guidance_mode == "embedded" else None, "cfg_formula": "uncond_plus_scale_diff"}}))
     return tmp_path
 
 

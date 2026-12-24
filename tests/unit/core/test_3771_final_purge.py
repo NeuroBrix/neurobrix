@@ -149,8 +149,8 @@ def test_old_container_and_legacy_fields_raise_contract_refusal():
 
     stored = StoredConstants(Path("/nonexistent"), {})
     raw = base64.b64encode(np.ones((2,), dtype=np.float32).tobytes()).decode("ascii")
-    with pytest.raises(RuntimeError, match="t" + "raced_data"):
-        spec_constant({"t" + "raced_data": raw, "shape": [2], "dtype": "float32"}, "w", stored, lambda p, k: {}, lambda d: 4)
+    with pytest.raises(RuntimeError, match="traced_data"):
+        spec_constant({"traced_data": raw, "shape": [2], "dtype": "float32"}, "w", stored, lambda p, k: {}, lambda d: 4)
     with pytest.raises(RuntimeError, match="dtype"):
         spec_constant({"constant_key": "k0", "shape": [2]}, "w", stored, lambda p, k: {}, lambda d: 4)
     with pytest.raises(RuntimeError, match="dtype"):
@@ -177,22 +177,22 @@ def test_vq_image_generator_refuses_missing_janus_defaults():
 #    Compiled PyTorch + Sequential PyTorch + TritonSequence (when GPU visible)
 # ---------------------------------------------------------------------------
 def _sym_mul(sid: str, build_val: int, factor: int) -> dict:
-    return {"type": "mul", "left": {"type": "symbol", "id": sid, "t" + "race": build_val}, "right": factor, "t" + "race": build_val * factor}
+    return {"type": "mul", "left": {"type": "symbol", "id": sid, "trace": build_val}, "right": factor, "trace": build_val * factor}
 
 
 def _sym_scaled(sid: str, build_val: int, num: int, den: int) -> dict:
-    return {"type": "floordiv", "left": _sym_mul(sid, build_val, num), "right": den, "t" + "race": (build_val * num) // den}
+    return {"type": "floordiv", "left": _sym_mul(sid, build_val, num), "right": den, "trace": (build_val * num) // den}
 
 
 def _upsample_dag(op_name: str, align, build_sp, run_sp, sym_out_exprs, scale_factors):
     """Build a real tensor_dag built at build_sp, executed at run_sp != build_sp."""
     ndim = len(build_sp)
-    syms = {f"s{i}": {"source": f"input::x::dim_{2 + i}", "t" + "race_value": build_sp[i]} for i in range(ndim)}
-    in_sym = [1, 2, *[{"type": "symbol", "id": f"s{i}", "t" + "race": build_sp[i]} for i in range(ndim)]]
+    syms = {f"s{i}": {"source": f"input::x::dim_{2 + i}", "trace_value": build_sp[i]} for i in range(ndim)}
+    in_sym = [1, 2, *[{"type": "symbol", "id": f"s{i}", "trace": build_sp[i]} for i in range(ndim)]]
     in_shape = [1, 2, *build_sp]
     if sym_out_exprs is not None:
         out_arg = {"type": "list", "value": sym_out_exprs}
-        out_shape = [1, 2, *[e["t" + "race"] for e in sym_out_exprs]]
+        out_shape = [1, 2, *[e["trace"] for e in sym_out_exprs]]
         out_sym = [1, 2, *sym_out_exprs]
     else:
         out_arg = _s(None)
@@ -465,7 +465,7 @@ def test_qa_3771_blockers_full_reduction_slice_minus_one_and_manifest_family():
 
     # Blocker 1a: full-tensor reduction aten::sum(x) without dim is valid in both branches
     g = {
-        "tensors": {"x": {"shape": [1, {"type": "symbol", "id": "s1", "t" + "race": 8}, 4], "dtype": "float32"},
+        "tensors": {"x": {"shape": [1, {"type": "symbol", "id": "s1", "trace": 8}, 4], "dtype": "float32"},
                     "y": {"shape": [], "dtype": "float32"}},
         "ops": {"s0": {"op_type": "aten::sum", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"],
                        "attributes": {"args": [_t("x")], "kwargs": {}}}},

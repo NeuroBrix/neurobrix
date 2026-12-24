@@ -95,7 +95,7 @@ class Loop:
         for name in experts:
             member = root / "components" / name / "profile.json"
             member.parent.mkdir(parents=True, exist_ok=True)
-            member.write_text(json.dumps({"config": profile}))
+            member.write_text(json.dumps({"config": {"latent_packing": None, **profile}}))
         topology = {
             "components": {name: {"type": "neural", "role": role, "interface": {
                 "inputs": ["x", "t"], "outputs": ["output_0"]}} for name, role in experts.items()},

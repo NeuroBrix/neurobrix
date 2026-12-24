@@ -3,7 +3,7 @@
 Mirror of ``triton/guidance_conditioning.py`` (NBXTensor, zero-Torch).
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import torch
 
@@ -13,6 +13,7 @@ from neurobrix.core.runtime.resolution.guidance_conditioning_spec import (
     resolve_guidance_embedding_spec,
     txt_ids_carry_a_sequence_axis,
 )
+from neurobrix.core.runtime.resolution.packed_latent_spec import latent_packing_spec
 
 __all__ = [
     "prepare_guidance_conditioning",
@@ -21,16 +22,21 @@ __all__ = [
 ]
 
 
-def synthesize_position_ids(ctx: Any, comp_inputs: List[str], comp_shapes: Dict[str, Any]) -> None:
+def synthesize_position_ids(
+    ctx: Any,
+    comp_inputs: List[str],
+    comp_shapes: Dict[str, Any],
+    packing: Optional[Dict[str, Any]] = None,
+) -> None:
     """Synthesize txt_ids and img_ids coordinate grids into ctx.variable_resolver."""
     if "txt_ids" in comp_inputs and "txt_ids" in comp_shapes:
-        arr = build_txt_ids_array(comp_shapes["txt_ids"])
+        arr = build_txt_ids_array(comp_shapes["txt_ids"], packing)
         ctx.variable_resolver.set("global.txt_ids", torch.from_numpy(arr))
 
     if "img_ids" in comp_inputs and "img_ids" in comp_shapes:
         latent_h_rt = ctx.variable_resolver.defaults.get("latent_height")
         latent_w_rt = ctx.variable_resolver.defaults.get("latent_width")
-        ids = build_img_ids_array(comp_shapes["img_ids"], comp_shapes, latent_h_rt, latent_w_rt)
+        ids = build_img_ids_array(comp_shapes["img_ids"], packing, latent_h_rt, latent_w_rt)
         ctx.variable_resolver.set("global.img_ids", torch.from_numpy(ids))
 
 
@@ -43,10 +49,11 @@ def prepare_guidance_conditioning(ctx: Any, guidance_scale: float) -> bool:
     spec = resolve_guidance_embedding_spec(ctx.pkg.topology)
     if spec is None:
         return False
-    _comp_name, comp_inputs, comp_shapes = spec
+    comp_name, comp_inputs, comp_shapes = spec
     ctx.variable_resolver.set(
         "global.guidance",
         torch.tensor([float(guidance_scale)], dtype=torch.float32),
     )
-    synthesize_position_ids(ctx, comp_inputs, comp_shapes)
+    packing = latent_packing_spec(ctx.pkg.cache_path, [comp_name], ctx.pkg.manifest.get("model_name"))
+    synthesize_position_ids(ctx, comp_inputs, comp_shapes, packing=packing)
     return True

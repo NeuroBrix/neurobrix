@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 
 from neurobrix.core.cfg_steps import guidance_embedding_component
-from neurobrix.core.runtime.resolution.flux_video_spec import (
+from neurobrix.core.runtime.resolution.packed_latent_spec import (
     conditioning_shapes,
-    declared_packing,
+    latent_packing_spec,
     packed_4d_shape,
     packed_5d_shape,
 )
@@ -52,17 +52,18 @@ def test_guidance_embedding_component_reads_loop_inputs():
     assert guidance_embedding_component(topo_cfg) is None
 
 
-def test_flux_packing_and_conditioning_shape_helpers():
-    topo = {
-        "flow": {"loop": {"components": ["transformer"]}},
-        "components": {"transformer": {"shapes": {"hidden_states": [1, 1024, 64]}}},
-    }
-    assert declared_packing(topo, ["transformer"]) == [1, 1024, 64]
-    assert declared_packing({"components": {"transformer": {"shapes": {"hidden_states": [1, 16, 64, 64]}}}},
-                            ["transformer"]) is None
-    assert packed_4d_shape([1, 16, 64, 64]) == [1, 1024, 64]
-    assert packed_5d_shape([1, 16, 5, 64, 64]) == [1, 5120, 64]
-    cs = conditioning_shapes(1, 5120, 64, 16, 5, 64, 64, 256)
+def test_latent_packing_and_conditioning_shape_helpers(tmp_path):
+    import json
+    comp_dir = tmp_path / "components" / "transformer"
+    comp_dir.mkdir(parents=True)
+    packing = {"packed": True, "patch_size": 2, "packed_rank": 3, "pos_id_layout": "txt_ids_3ch_zero"}
+    (comp_dir / "profile.json").write_text(json.dumps({"config": {"latent_packing": packing}}), encoding="utf-8")
+    assert latent_packing_spec(tmp_path, ["transformer"]) == packing
+    (comp_dir / "profile.json").write_text(json.dumps({"config": {"latent_packing": None}}), encoding="utf-8")
+    assert latent_packing_spec(tmp_path, ["transformer"]) is None
+    assert packed_4d_shape([1, 16, 64, 64], 2) == [1, 1024, 64]
+    assert packed_5d_shape([1, 16, 5, 64, 64], 2) == [1, 5120, 64]
+    cs = conditioning_shapes(1, 5120, 16, 5, 64, 64, 256, 2)
     assert cs == {
         "img_ids": [1, 5120, 3],
         "txt_ids": [1, 256, 3],
@@ -100,7 +101,7 @@ def test_common_readers_have_no_branch_or_tensor_imports():
     targets = [
         REPO / "src/neurobrix/nbx/weight_presence.py",
         REPO / "src/neurobrix/core/cfg_steps.py",
-        REPO / "src/neurobrix/core/runtime/resolution/flux_video_spec.py",
+        REPO / "src/neurobrix/core/runtime/resolution/packed_latent_spec.py",
     ]
     forbidden = ("torch", "nbxtensor", "triton", "neurobrix.triton", "neurobrix.pytorch", "neurobrix.kernels")
     for path in targets:
@@ -118,7 +119,7 @@ sys.meta_path.insert(0, Blocker())
 for rel in (
     "src/neurobrix/nbx/weight_presence.py",
     "src/neurobrix/core/cfg_steps.py",
-    "src/neurobrix/core/runtime/resolution/flux_video_spec.py",
+    "src/neurobrix/core/runtime/resolution/packed_latent_spec.py",
 ):
     spec = importlib.util.spec_from_file_location("mod", rel)
     mod = importlib.util.module_from_spec(spec)

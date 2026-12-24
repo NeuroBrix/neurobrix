@@ -67,7 +67,7 @@ def test_oracle_sasolver_matches_diffusers_10_steps():
 def test_oracle_consistency_decoder_matches_diffusers():
     torch = _require_or_skip("torch")
     diffusers = _require_or_skip("diffusers")
-    from neurobrix.core.module.vision.pixart_modes import consistency_decode_loop
+    from neurobrix.core.module.vision.masked_start_modes import consistency_decode_loop
 
     from diffusers.schedulers.scheduling_consistency_decoder import ConsistencyDecoderScheduler
     sched = ConsistencyDecoderScheduler(num_train_timesteps=1024)
@@ -92,7 +92,7 @@ def test_oracle_consistency_decoder_matches_diffusers():
     z = torch.nn.functional.interpolate((torch.from_numpy(lat) - mean) / std, scale_factor=2, mode="nearest")
     x = torch.from_numpy(noises[0].astype(np.float32)) * float(sched.init_noise_sigma)
     # Direct formula check on sqrt_alphas_cumprod and sqrt_one_minus_alphas_cumprod vs diffusers
-    from neurobrix.core.module.vision.pixart_modes import squared_cosine_alphas_cumprod
+    from neurobrix.core.module.vision.masked_start_modes import squared_cosine_alphas_cumprod
     our_ac = squared_cosine_alphas_cumprod(1024, 0.008, 0.999)
     np.testing.assert_allclose(np.sqrt(our_ac), sched.sqrt_alphas_cumprod.numpy(), rtol=1e-5, atol=1e-5)
     np.testing.assert_allclose(np.sqrt(1.0 - our_ac), sched.sqrt_one_minus_alphas_cumprod.numpy(), rtol=1e-5, atol=1e-5)

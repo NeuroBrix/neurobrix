@@ -327,13 +327,14 @@ class FlowBindings:
         loop = self.flow.get("loop") or {}
         if comp not in (loop.get("components") or []):
             return None
-        from neurobrix.core.runtime.resolution.flux_video_spec import (
-            conditioning_shapes, declared_packing, packed_4d_shape, packed_5d_shape,
+        from neurobrix.core.runtime.resolution.packed_latent_spec import (
+            conditioning_shapes, latent_packing_spec, packed_4d_shape, packed_5d_shape,
         )
         ins = {sp.get("input_name"): sp for sp in dag["tensors"].values() if sp.get("input_name")}
-        four_d = declared_packing(self.topology, loop.get("components") or []) is not None
-        if "img_ids" not in ins and not four_d:
+        packing = latent_packing_spec(self.cache_path, loop.get("components") or [], self.container_name)
+        if packing is None:
             return None
+        patch_size = int(packing["patch_size"])
         vae = next(iter(self.flow.get("post_loop") or []), None)
         if vae is None:
             return None
@@ -351,18 +352,18 @@ class FlowBindings:
                   else list(zin["shape"]))
         latent = [1, *latent[1:]]
         out: Dict[str, list] = {}
-        if len(latent) == 5 and "img_ids" in ins:
-            packed = packed_5d_shape(latent)
+        if len(latent) == 5:
+            packed = packed_5d_shape(latent, patch_size)
             txt_seq = next((n for (lc, inp), n in text_axes.items() if lc == comp and inp == "txt"),
                            None)
             if txt_seq is None:
                 return None
-            cs = conditioning_shapes(1, packed[1], packed[2], latent[1], latent[2], latent[3],
-                                     latent[4], txt_seq)
+            cs = conditioning_shapes(1, packed[1], latent[1], latent[2], latent[3],
+                                     latent[4], txt_seq, patch_size)
             out = {"img": packed, "img_ids": cs["img_ids"], "txt_ids": cs["txt_ids"],
                    "cond": cs["cond"], "txt": [1, txt_seq, ins["txt"]["shape"][-1]]}
-        elif len(latent) == 4 and four_d:
-            out[loop.get("state_input", "hidden_states")] = packed_4d_shape(latent)
+        elif len(latent) == 4:
+            out[loop.get("state_input", "hidden_states")] = packed_4d_shape(latent, patch_size)
             for (lc, inp), n in text_axes.items():
                 if lc == comp and inp in ins:
                     out[inp] = [1, n, ins[inp]["shape"][-1]]

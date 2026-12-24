@@ -412,6 +412,7 @@ def test_c8_frame_start_and_timestep_axes_contract(tmp_path):
     (cdir / "components" / "transformer").mkdir(parents=True)
     (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
         "config": {
+            "latent_packing": None,
             "timestep_axes": ["batch", "time"],
             "frame_start": {
                 "condition_component": "vae_encoder", "latent_frames": [0],
@@ -745,6 +746,7 @@ def test_c8_frame_start_normal_step_restores_frame0_bit_exact_both_twins(tmp_pat
     (cdir / "components" / "vae_encoder").mkdir(parents=True)
     (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
         "config": {
+            "latent_packing": None,
             "timestep_axes": ["batch", "time"],
             "frame_start": {
                 "condition_component": "vae_encoder", "latent_frames": [0],
@@ -782,8 +784,8 @@ def test_c8_frame_start_normal_step_restores_frame0_bit_exact_both_twins(tmp_pat
                               variable_resolver=vr, modules={})
         h = TritonIterativeProcessHandler.__new__(TritonIterativeProcessHandler)
         h.ctx = ctx
-        h._pixart_mode = None
-        h._pixart_mask = None
+        h._masked_start_mode = None
+        h._masked_start_mask = None
         h._frame_start_clean = None
         put_under_the_triton_stepper(monkeypatch)
         driver = SchedulerDriver(solver_of(config("FlowMatchEulerDiscreteScheduler"), "fe"))
@@ -793,7 +795,7 @@ def test_c8_frame_start_normal_step_restores_frame0_bit_exact_both_twins(tmp_pat
             st, ts_t = h._build_step_timestep("transformer", st, "global.latents", driver, float(t_val), "float32", float(t_val))
             assert ts_t.shape == (1, 3) and float(ts_t.numpy()[0, 0]) == 0.0 and float(ts_t.numpy()[0, 1]) == float(t_val)
             model_out = HostTensor(np.full((1, 4, 3, 2, 2), 1.5, dtype=np.float32), device=_dev)
-            st = h._step_with_pixart_keep(driver, model_out, st, step_idx, 4)
+            st = h._step_with_masked_keep(driver, model_out, st, step_idx, 4)
             assert np.array_equal(st.numpy()[:, :, 0:1, :, :], clean_img_lat)
             assert not np.array_equal(st.numpy()[:, :, 1:, :, :], init_noise[:, :, 1:, :, :])
         vr_bad = _VR({"global.image": np.zeros((1, 3, 1, 8, 8), dtype=np.float32)})
@@ -943,7 +945,7 @@ def test_qa13_real_v02_video_minicontainer_e2e_no_mocks(mode, tmp_path):
         config={
             "guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant",
             "timestep_axes": ["batch", "time"],
-            "timestep_convention": "identity", "timestep_scale": 1.0, "timestep_dtype": "float32", "output_sign": 1, "out_channels": 3,
+            "timestep_convention": "identity", "timestep_scale": 1.0, "timestep_dtype": "float32", "output_sign": 1, "out_channels": 3, "latent_packing": None,
         },
     )
     _write_mini_v02_component(
@@ -1104,6 +1106,7 @@ def test_c8_takes_an_image_and_request_options_accept_input_image_with_frame_sta
     cdir = tmp_path / "fs_i2v"
     (cdir / "components" / "transformer").mkdir(parents=True)
     (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {
+        "latent_packing": None,
         "frame_start": {
             "condition_component": "vae_encoder", "latent_frames": [0],
             "timestep_of_given": 0, "noise_scale": 0.0, "scheduler": "flow_dpm_solver",
@@ -1570,7 +1573,7 @@ def test_qa_e2e_toy_networks_all_modes_pytorch_and_triton(tmp_path, monkeypatch,
     lat = [1, 3, C, 2, 2] if cog else [1, C, 3, 2, 2]
     tc = {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant",
           "timestep_convention": "identity", "timestep_scale": 1.0, "timestep_dtype": "float32",
-          "output_sign": 1, "out_channels": C, "num_layers": 20, "condition_image_fit": fit}
+          "output_sign": 1, "out_channels": C, "latent_packing": None, "num_layers": 20, "condition_image_fit": fit}
     if sana:
         tc.update({"timestep_axes": ["batch", "time"],
                    "frame_start": {"condition_component": "vae_encoder", "latent_frames": [0], "timestep_of_given": 0, "noise_scale": 0.0, "scheduler": "flow_euler"},
@@ -1734,14 +1737,14 @@ def test_qa_e2e_toy_networks_all_modes_triton_cpu(tmp_path, monkeypatch, kind):
     (cdir / "components" / "transformer").mkdir(parents=True)
     (cdir / "components" / "vae_encoder").mkdir(parents=True)
     C = 4
-    tc = {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff", "out_channels": C, "num_layers": 12}
+    tc = {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff", "out_channels": C, "latent_packing": None, "num_layers": 12}
     if kind == "sana":
         tc.update({"timestep_axes": ["batch", "time"],
                    "frame_start": {"condition_component": "vae_encoder", "latent_frames": [0], "timestep_of_given": 0, "noise_scale": 0.0, "scheduler": "flow_euler"},
                    "self_attention_skip": {"input": "skip_self_attention", "gives_back": "its_input"}})
     elif kind == "cog":
         tc.update({"video_start": {"condition_component": "vae_encoder", "first_step": "steps_less_kept", "mix": "scheduler_add_noise", "frames": "all_given"}})
-    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": tc}), encoding="utf-8")
+    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"latent_packing": None, **tc}}), encoding="utf-8")
     (cdir / "components" / "vae_encoder" / "profile.json").write_text(json.dumps({
         "config": {"scaling_factor": 1.0, "shift_factor": 0.0, "scaling_applied_by": "engine", "latents_mean": None, "latents_std": None, "latent_channels": C}
     }), encoding="utf-8")
@@ -1769,7 +1772,7 @@ def test_qa_e2e_toy_networks_all_modes_triton_cpu(tmp_path, monkeypatch, kind):
         pred = HostTensor(rng.standard_normal((1, 3, C, 2, 2)).astype(np.float32))
         kept = h._kept_prediction("transformer", pred, lat)
         assert kept.shape == (1, 3, C, 2, 2)
-        nxt = h._step_with_pixart_keep(driver, kept, lat, 0, 3)
+        nxt = h._step_with_masked_keep(driver, kept, lat, 0, 3)
         assert nxt.shape == (1, 3, C, 2, 2)
     elif kind == "sana":
         # frame_start frame 0 restored bit-exact after scheduler step on Triton HostTensor
@@ -1778,7 +1781,7 @@ def test_qa_e2e_toy_networks_all_modes_triton_cpu(tmp_path, monkeypatch, kind):
         lat_np[:, :, 0:1] = f0
         h._frame_start_clean = (tc["frame_start"], {0: f0.copy()})
         pred = HostTensor(np.ones((1, C, 3, 2, 2), dtype=np.float32) * 0.5)
-        nxt = h._step_with_pixart_keep(driver, pred, HostTensor(lat_np), 0, 3)
+        nxt = h._step_with_masked_keep(driver, pred, HostTensor(lat_np), 0, 3)
         np.testing.assert_array_equal(nxt.numpy()[:, :, 0:1], f0)
         assert not np.allclose(nxt.numpy()[:, :, 1:], lat_np[:, :, 1:])
     elif kind == "vace":
@@ -1787,6 +1790,6 @@ def test_qa_e2e_toy_networks_all_modes_triton_cpu(tmp_path, monkeypatch, kind):
         pred = HostTensor(rng.standard_normal((1, C, 5, 2, 2)).astype(np.float32))
         kept = h._kept_prediction("transformer", pred, HostTensor(lat_np))
         assert kept.shape == (1, C, 5, 2, 2)
-        nxt = h._step_with_pixart_keep(driver, kept, HostTensor(lat_np), 0, 3)
+        nxt = h._step_with_masked_keep(driver, kept, HostTensor(lat_np), 0, 3)
         trimmed = nxt.numpy()[:, :, 2:]
         assert trimmed.shape == (1, C, 3, 2, 2)

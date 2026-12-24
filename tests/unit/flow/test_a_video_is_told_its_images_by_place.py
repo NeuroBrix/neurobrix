@@ -19,13 +19,13 @@ torch = pytest.importorskip("torch")
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.resolution import i2v_spec
-from neurobrix.core.runtime.resolution.flux_video_spec import image_places
+from neurobrix.core.runtime.resolution.packed_latent_spec import image_places
 
 HAS_CARD = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="needs a card")
 FLOWS = {"pytorch": "neurobrix.pytorch.core.flow.iterative_process:IterativeProcessHandler",
          "triton": "neurobrix.triton.flow.iterative_process:TritonIterativeProcessHandler"}
-STEPS = {"pytorch": "neurobrix.pytorch.core.runtime.resolution.flux_video_conditioning",
-         "triton": "neurobrix.triton.flux_video_conditioning"}
+STEPS = {"pytorch": "neurobrix.pytorch.core.runtime.resolution.packed_video_conditioning",
+         "triton": "neurobrix.triton.packed_video_conditioning"}
 BRANCHES = ("pytorch", pytest.param("triton", marks=HAS_CARD))
 C, T, H, W = 2, 3, 4, 6
 FIRST, LAST = "global.image", "global.last_image"
@@ -35,7 +35,7 @@ ONE, TWO = (np.full((1, 3, 1, 4, 4), value, np.float32) for value in (1.0, 2.0))
 def _flow(branch, root, values, *, schedule="opensora_oscillation_10_ramp", defaults=None, clip=None, **changed):
     spec = {"style": "opensora_mask_video", "condition_component": "vae_encoder", "channel_dim": 1,
             "cond_frame_indices": [0, -1], "mask_channels": 1, "image_required": False, "restore_latents": True, **changed}
-    config = {"i2v_latent_conditioning": spec, **({"image_guidance_schedule": schedule} if schedule else {}),
+    config = {"latent_packing": {"packed": True, "patch_size": 2, "packed_rank": 3, "pos_id_layout": "txt_ids_3ch_zero"}, "i2v_latent_conditioning": spec, **({"image_guidance_schedule": schedule} if schedule else {}),
               **({"clip_latent_conditioning": clip} if clip else {})}
     folder = root / "components" / "transformer"
     folder.mkdir(parents=True)
@@ -150,20 +150,19 @@ def test_the_pull_covers_each_position_of_the_packed_latents(tmp_path, branch):
         undeclared._image_pull("transformer", 0, 50)
 
 
-@pytest.mark.parametrize("flux,shape,info,prepared", [
-    (True, (1, C, T, H, W), {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5}, True),
-    (True, (1, C, H, W), {"channels": C, "height": H, "width": W}, False),
-    (False, (1, C, H, W), {"channels": C, "height": H, "width": W}, False),
-    (False, (1, C, T, H, W), None, False)])
+@pytest.mark.parametrize("packed,shape,info,prepared", [
+    ({"packed": True, "patch_size": 2}, (1, C, T, H, W), {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5, "patch_size": 2}, True),
+    ({"packed": True, "patch_size": 2}, (1, C, H, W), {"channels": C, "height": H, "width": W, "patch_size": 2}, False),
+    (None, (1, C, H, W), None, False),
+    (None, (1, C, T, H, W), None, False)])
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_the_latents_are_folded_as_their_denoiser_reads_them(tmp_path, monkeypatch, branch, flux, shape, info, prepared):
+def test_the_latents_are_folded_as_their_denoiser_reads_them(tmp_path, monkeypatch, branch, packed, shape, info, prepared):
     """A folded video is given its positions and its condition once folded; a picture is not; latents no denoiser reads
     as tokens stay whole."""
     flow, calls, images = _flow(branch, tmp_path, {}), [], {0: object()}
-    flow._flux_family, flow._image_latents = flux, images
-    monkeypatch.setattr(flow, "_pack_latents", lambda state: ("picture", state), raising=False)
-    monkeypatch.setattr(flow, "_pack_latents_5d", lambda state: ("video", state), raising=False)
-    monkeypatch.setattr(flow, "_detect_packing", lambda components: [1, 24, 8], raising=False)
+    flow._latent_packing, flow._image_latents = packed, images
+    monkeypatch.setattr(flow, "_pack_latents", lambda state, p=2: ("picture", state), raising=False)
+    monkeypatch.setattr(flow, "_pack_latents_5d", lambda state, p=2: ("video", state), raising=False)
     state = torch.zeros(shape)
     out = flow._pack_loop_state(state, "global.img", ["transformer"], lambda *given: calls.append(given))
     assert flow._packing_info == info
@@ -171,8 +170,12 @@ def test_the_latents_are_folded_as_their_denoiser_reads_them(tmp_path, monkeypat
         assert out is state and "global.img" not in flow.ctx.variable_resolver.resolved and not calls
         return
     assert out == ("video" if "ndim" in info else "picture", state) == flow.ctx.variable_resolver.get("global.img")
-    assert calls == ([(flow.ctx, out, info, images, flow._pack_latents_5d)] if prepared else [])
-    monkeypatch.setattr(flow, "_detect_packing", lambda components: None)
+    if prepared:
+        assert len(calls) == 1 and calls[0][:4] == (flow.ctx, out, info, images)
+        assert calls[0][4](state) == ("video", state)
+    else:
+        assert calls == []
+    flow._latent_packing = None
     whole = torch.zeros(1, C, H, W)
     assert flow._pack_loop_state(whole, "global.img", ["transformer"], None) is whole and flow._packing_info is None
 
@@ -198,8 +201,8 @@ def test_the_condition_is_the_mask_then_the_latents_at_their_places(tmp_path, br
     for place, latents in images.items():
         whole[:, 0, place], whole[:, 1:, place] = 1, latents[:, :, 0]
     state = _place(branch, _packed(_latents(3, T, batch)))
-    info = {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5}
-    module.prepare(flow.ctx, state, info, {k: _place(branch, v) for k, v in images.items()}, flow._pack_latents_5d)
+    info = {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5, "patch_size": 2}
+    module.prepare(flow.ctx, state, info, {k: _place(branch, v) for k, v in images.items()}, lambda x: flow._pack_latents_5d(x, 2))
     cond = flow.ctx.variable_resolver.get("global.cond")
     np.testing.assert_array_equal(_host(cond), _packed(whole))
 
@@ -214,8 +217,8 @@ def test_the_latents_of_a_clip_fill_the_first_or_the_last_ones(tmp_path, branch,
     clip, whole = _latents(9, count), np.zeros((batch, C + 1, T, H, W), np.float32)
     filled = slice(None, count) if place == 0 else slice(-count, None)
     whole[:, 0, filled], whole[:, 1:, filled] = 1, clip
-    info = {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5}
-    module.prepare(flow.ctx, _place(branch, _packed(_latents(3, T, batch))), info, {place: _place(branch, clip)}, flow._pack_latents_5d)
+    info = {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5, "patch_size": 2}
+    module.prepare(flow.ctx, _place(branch, _packed(_latents(3, T, batch))), info, {place: _place(branch, clip)}, lambda x: flow._pack_latents_5d(x, 2))
     np.testing.assert_array_equal(_host(flow.ctx.variable_resolver.get("global.cond")), _packed(whole))
 
 

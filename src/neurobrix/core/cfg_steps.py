@@ -275,7 +275,7 @@ class CFGSteps:
         defaults = getattr(self._ctx.pkg, "defaults", None) or {}
         cfg_norm = self._ctx.variable_resolver.resolved.get("global.cfg_normalization", defaults.get("cfg_normalization"))
         if cfg_norm is not None and float(cfg_norm) > 0.0:
-            pred = self.apply_zimage_norm(pred, cond, float(cfg_norm))
+            pred = self.apply_cfg_norm_clamp(pred, cond, float(cfg_norm))
         return uncond, cond, pred
 
     def _apply_partial_channel_guidance(self, cond, uncond, guidance_scale: float, formula: str, gc: int):
@@ -351,14 +351,14 @@ class CFGSteps:
         return cat_fn(([neg_mask, pos_mask, pos_mask] if pag_scale is not None else [neg_mask] * (n - 1) + [pos_mask]), dim=0)
 
     @staticmethod
-    def apply_zimage_norm(pred, cond, max_norm_ratio: float):
-        """Clamp L2 norm of guided prediction via `image_guidance.apply_zimage_cfg` (C28 Z-Image-Turbo)."""
+    def apply_cfg_norm_clamp(pred, cond, max_norm_ratio: float):
+        """Clamp L2 norm of guided prediction via `image_guidance.apply_truncated_norm_cfg` (C28 Z-Image-Turbo)."""
         import numpy as np
-        from neurobrix.core.module.vision.image_guidance import apply_zimage_cfg
+        from neurobrix.core.module.vision.image_guidance import apply_truncated_norm_cfg
         is_torch = hasattr(pred, "detach")
         p_np = pred.detach().float().cpu().numpy() if is_torch else pred.float().numpy()
         c_np = cond.detach().float().cpu().numpy() if is_torch else cond.float().numpy()
-        normed = apply_zimage_cfg(c_np, p_np, guidance_scale=0.0, cfg_normalization=max_norm_ratio, cfg_truncation=1.0, t_norm=0.0)
+        normed = apply_truncated_norm_cfg(c_np, p_np, guidance_scale=0.0, cfg_normalization=max_norm_ratio, cfg_truncation=1.0, t_norm=0.0)
         ori_n, new_n = float(np.linalg.norm(c_np)), float(np.linalg.norm(p_np))
         limit = ori_n * max_norm_ratio
         return (pred * (limit / new_n)) if (new_n > limit and new_n > 1e-8 and normed is not None) else pred

@@ -25,8 +25,8 @@ from neurobrix.core.flow.iterative_steps import IterativeSteps, _dump_final_late
 from neurobrix.triton.cfg import TritonCFGEngine
 from neurobrix.triton import i2v_conditioning
 from neurobrix.triton import vace_control_conditioning
-from neurobrix.triton import flux_video_conditioning
-from neurobrix.core.runtime.resolution.flux_video_spec import declared_packing
+from neurobrix.triton import packed_video_conditioning
+from neurobrix.core.runtime.resolution.packed_latent_spec import latent_packing_spec
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
 import neurobrix.triton.kernels.torch_interop as _torch_interop
@@ -151,7 +151,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         self._output_extractor = output_extractor
         self._packing_info = None
         self._unload_component_weights = unload_weights_fn
-        self._flux_family = False
+        self._latent_packing = None
 
     def _resolve_as_nbx(self, key: str):
         """Get value from variable_resolver, converting torch.Tensor → Tensor."""
@@ -424,7 +424,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             self._frame_start_clean = (fs, clean_slices)
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
-        if getattr(self, "_pixart_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
+        if getattr(self, "_masked_start_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
                 self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name, req_mode):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
@@ -432,12 +432,12 @@ class TritonIterativeProcessHandler(IterativeSteps):
         vae_enc, vae_latent, first_step, strength = latent_start(self.ctx.pkg, self.ctx.variable_resolver, req_mode,
                                                        len(driver.timesteps))
         if current_state.dim() == 3 and vae_latent.dim() == 4:
-            vae_latent = self._pack_latents(vae_latent)
+            vae_latent = self._pack_latents(vae_latent, int(self._packing_info["patch_size"]))
         elif current_state.dim() == 3 and vae_latent.dim() == 5:
-            vae_latent = self._pack_latents_5d(vae_latent)
+            vae_latent = self._pack_latents_5d(vae_latent, int(self._packing_info["patch_size"]))
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
-        if getattr(self, "_pixart_mode", None) in ("inpaint", "reference"):
-            return self._condition_pixart_masked_latents(vae_latent, current_state, driver, strength, scale, state_key)
+        if getattr(self, "_masked_start_mode", None) in ("inpaint", "reference"):
+            return self._condition_masked_start_latents(vae_latent, current_state, driver, strength, scale, state_key)
         from neurobrix.core.runtime.resolution.axis_alignment import latent_axis_roles_from_variables
         dst_roles = latent_axis_roles_from_variables(getattr(self.ctx.pkg, "variables", None) or {})
         src_roles = ["batch", "channels", "time", "height", "width"]
@@ -527,8 +527,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # the allocated 5D latent so the loop state resolves. Gated on the
         # denoiser taking an img_ids input (FLUX-family only) - inert otherwise.
         # R30 mirror of pytorch/core/flow/iterative_process.py.
-        self._flux_family = flux_video_conditioning.is_flux_family(self.ctx, components)
-        if self._flux_family:
+        self._latent_packing = latent_packing_spec(self.ctx.pkg.cache_path, components, self.ctx.pkg.manifest.get('model_name'))
+        if self._latent_packing:
             vr = self.ctx.variable_resolver
             _st = vr.resolved.get(state_key)
             if _st is None:
@@ -544,7 +544,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         current_state = self._resolve_as_nbx(state_key).to(getattr(DType, driver.latents_dtype))
         self.ctx.variable_resolver.set(state_key, current_state)
 
-        current_state = self._pack_loop_state(current_state, state_key, components, flux_video_conditioning.prepare)
+        current_state = self._pack_loop_state(current_state, state_key, components, packed_video_conditioning.prepare)
 
         # What the scheduler's shift may read: the packed length of the latents, and the latent frame count when the
         # container names the pointer that holds it (`dynamic_shift_length`).
@@ -628,7 +628,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
                     model_output = _sc.prev_pred
-                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
+                    current_state = self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
                     self.ctx.variable_resolver.set(state_key, current_state)
@@ -718,7 +718,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                         _sc.observe(model_output)
 
                     # Driver step - triton scheduler is Tensor-native (zero torch).
-                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
+                    current_state = self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
 
                     # Always-on state-finiteness gate (one isfinite per
                     # step boundary; raises with step context). R30
@@ -993,11 +993,11 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 if pi.get('ndim') == 5:
                     # FLUX-video unpack: [B, T*(H/p)*(W/p), C*p^2] -> [B,C,T,H,W]
                     current_state = self._restored_images(
-                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels']),
-                        flux_video_conditioning.restored)
+                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels'], int(pi['patch_size'])),
+                        packed_video_conditioning.restored)
                 else:
                     current_state = self._unpack_latents(
-                        current_state, pi['height'], pi['width'], pi['channels']
+                        current_state, pi['height'], pi['width'], pi['channels'], int(pi['patch_size'])
                     )
                 self.ctx.variable_resolver.set(state_key, current_state)
 
@@ -1066,8 +1066,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         (R30 mirror of core/flow).
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
         under several names is restored once); none at that extent is refused."""
-        if getattr(self, "_pixart_mode", None) == "reference":
-            self._crop_pixart_reference_if_needed(post_loop)
+        if getattr(self, "_masked_start_mode", None) == "reference":
+            self._crop_reference_if_needed(post_loop)
             return
         br = self.ctx.binned_request
         if br is None or not br.contract.restores or not post_loop:
@@ -1168,45 +1168,24 @@ class TritonIterativeProcessHandler(IterativeSteps):
                    f"output shape={list(model_output.shape)} | "
                    f"state shape={list(current_state.shape)}")
 
-    def _detect_packing(self, loop_components: List[str]) -> Optional[Dict[str, int]]:
-        """
-        Detect if Flux-style latent packing is needed.
-
-        DATA-DRIVEN: Compares topology's hidden_states shape (3D packed)
-        vs the allocated state variable shape (4D spatial).
-
-        Returns packing info dict if needed, None otherwise.
-        The dict contains: {'channels': C, 'height': H, 'width': W}
-        where C, H, W are the original 4D spatial dimensions.
-        """
-        return declared_packing(self.ctx.pkg.topology, loop_components)
-
     @staticmethod
-    def _pack_latents_5d(latents: Tensor) -> Tensor:
-        """Pack a 5D video latent to 3D for FLUX-style video transformers.
-
-        [B, C, T, H, W] -> [B, T*(H/2)*(W/2), C*4]
-
-        Tensor mirror of the compiled `_pack_latents_5d` (Open-Sora-v2 vendor
-        `pack`: rearrange b c t (h ph) (w pw) -> b (t h w) (c ph pw), ph=pw=2).
-        Token order (t h w) matches the FLUX img_ids grid. H,W = latent dims.
-        """
+    def _pack_latents_5d(latents: Tensor, patch_size: int) -> Tensor:
+        """Pack 5D video latents to 3D patch tokens: [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]."""
         b, c, t, h, w = latents.shape
-        latents = latents.view(b, c, t, h // 2, 2, w // 2, 2)
-        latents = latents.permute(0, 2, 3, 5, 1, 4, 6)  # b t (h/2) (w/2) c ph pw
-        latents = latents.contiguous().reshape(b, t * (h // 2) * (w // 2), c * 4)
+        p = int(patch_size)
+        latents = latents.view(b, c, t, h // p, p, w // p, p)
+        latents = latents.permute(0, 2, 3, 5, 1, 4, 6)
+        latents = latents.contiguous().reshape(b, t * (h // p) * (w // p), c * p * p)
         return latents
 
     @staticmethod
     def _unpack_latents_5d(latents: Tensor, frames: int, height: int,
-                           width: int, channels: int) -> Tensor:
-        """Unpack 3D back to 5D video latent (inverse of _pack_latents_5d).
-
-        [B, T*(H/2)*(W/2), C*4] -> [B, C, T, H, W]   (H, W = latent spatial)
-        """
+                           width: int, channels: int, patch_size: int) -> Tensor:
+        """Unpack 3D patch tokens back to 5D video latents: [B, T*(H/p)*(W/p), C*p^2] -> [B, C, T, H, W]."""
         b = latents.shape[0]
-        hh, ww = height // 2, width // 2
-        latents = latents.view(b, frames, hh, ww, channels, 2, 2)
-        latents = latents.permute(0, 4, 1, 2, 5, 3, 6)  # b c t (h/2) ph (w/2) pw
+        p = int(patch_size)
+        hh, ww = height // p, width // p
+        latents = latents.view(b, frames, hh, ww, channels, p, p)
+        latents = latents.permute(0, 4, 1, 2, 5, 3, 6)
         latents = latents.contiguous().reshape(b, channels, frames, height, width)
         return latents
