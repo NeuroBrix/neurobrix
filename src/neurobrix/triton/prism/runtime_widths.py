@@ -407,8 +407,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     `casts`, when given, is filled with each op's operand casts
     ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`); `handed`, when given, with those the engine makes
     BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them.
-    `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
-    one. `shape_of(tid)` answers a tensor's shape at the
+    `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a
+    seam enters in that dtype; absent, its built one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
     whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
     (`triton.dtype.triton_stores_fp64` for the Triton engines, `core.dtype.config.
@@ -490,14 +490,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if each is None:
                 each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
             out[tid] = each[i]
-        if casts is not None:
-            made = rule.operand_casts(uid, op, ins, seen)
-            if made:
-                casts[uid] = made
-        if handed is not None:
-            given = rule.operand_casts(uid, op, ins, seen, own=False)
-            if given:
-                handed[uid] = given
+        rule.record_casts(uid, op, ins, seen, casts, handed)
     if engine in ATEN_ENGINES and not stores_fp64:
         out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
     return out
@@ -557,6 +550,14 @@ class _Rules:
         self-managed wrapper makes of its own operands: what stays is the dtypes the wrapper is CALLED with, from which
         it decides its launch and its store (`launch_keys.bmm_out`)."""
         raise NotImplementedError
+
+    def record_casts(self, uid, op, ins, w, casts, handed) -> None:
+        """Writes this op's `operand_casts` in the tables the caller gave: every copy in `casts`, the ones made before
+        the wrapper is called in `handed`. An op that makes none has no entry."""
+        for table, own in ((casts, True), (handed, False)):
+            made = self.operand_casts(uid, op, ins, w, own=own) if table is not None else None
+            if made:
+                table[uid] = made
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
