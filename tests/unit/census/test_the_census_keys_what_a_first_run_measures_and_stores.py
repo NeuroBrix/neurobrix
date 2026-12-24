@@ -63,6 +63,13 @@ def test_a_first_run_measures_every_floating_output_in_the_dtype_it_is_stored_in
     assert not [k for _u, k, _key in _launches(monkeypatch, cdtype="float32") if k == amax]
 
 
+def test_the_measure_reads_a_value_as_it_is_stored_whatever_the_last_op_casts(monkeypatch):
+    """The last op runs in fp32: the casts of its operands are its own, no other value is measured wider for them."""
+    amax = LK.ROW_REDUCE["amax"]
+    alone, cast = ([row for row in _launches(monkeypatch, islands=there) if row[1] == amax] for there in ((), ("wave",)))
+    assert alone and cast == alone
+
+
 @pytest.mark.parametrize("cut", [2, ("chain", 2, 1, ("conv", "next"))], ids=["in bands", "in a chain of bands"])
 def test_a_convolution_cut_in_bands_stores_as_a_whole_one(monkeypatch, cut):
     monkeypatch.setitem(SHAPES, "x", (1, 8, 64, 64))

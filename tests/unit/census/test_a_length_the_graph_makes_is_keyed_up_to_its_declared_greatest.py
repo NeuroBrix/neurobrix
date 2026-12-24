@@ -217,6 +217,10 @@ def test_a_length_the_request_bounds_is_keyed_up_to_that_bound(synthetic, tl_dot
     synthetic(unbounded)
     got = D.derive_component(MODEL, COMP, "float32", "triton", {"s1": 23}, False, 0, 1, 1, u, bounded={"s9": 200})
     assert got == want and got and not D.unplaced(u), u
+    length = D.BornLength("s9", "op", None, ())
+    assert length.greatest({}, {"s9": 201}) == 201, "the bound itself is a length the request can give"
+    with pytest.raises(D.LengthNotDeclared):
+        length.greatest({}, {})
 
 
 def _written_as_the_build_s_number():
