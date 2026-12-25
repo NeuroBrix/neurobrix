@@ -61,9 +61,9 @@ def test_zero_torch_in_subprocess_and_default_pad_adapter():
     assert state._pad_fn is _default_constant_pad
 
 
-def test_default_pad_passes_constant_mode_through_real_nbxtensor_pad(monkeypatch):
-    """Real ``nbxtensor.pad`` -> ``pad_wrapper`` validates ``mode == \"constant\"``; positional ``0.0`` must fail."""
-    calls = []
+def test_default_pad_binds_constant_mode_to_real_nbxtensor_pad_signature(monkeypatch):
+    """Real ``nbxtensor.pad`` rejects positional ``0.0`` as ``mode``; ``_default_constant_pad`` binds ``mode=\"constant\"``."""
+    import inspect
 
     class _FakeTensor:
         shape = (1, 2, 2)
@@ -80,12 +80,21 @@ def test_default_pad_passes_constant_mode_through_real_nbxtensor_pad(monkeypatch
         def clone(self):
             return self
 
-    def _stub_pad(x, pad_list, mode="constant", value=0.0):
-        assert mode == "constant", f"expected constant mode, got {mode!r}"
-        calls.append((list(pad_list), float(value)))
-        return x
+    # Exercise the real, unpatched nbxtensor.pad validation: positional 0.0 binds to `mode` and fails.
+    with pytest.raises(RuntimeError, match=r"pad mode='0\.0' not implemented"):
+        nbxtensor.pad(_FakeTensor(), [1, 0], 0.0)
 
-    monkeypatch.setattr(nbxtensor, "pad", _stub_pad)
+    real_sig = inspect.signature(nbxtensor.pad)
+    calls = []
+
+    def _spy_pad(*args, **kwargs):
+        bound = real_sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+        assert bound.arguments["mode"] == "constant", f"expected constant mode, got {bound.arguments['mode']!r}"
+        calls.append((list(bound.arguments["pad"]), float(bound.arguments["value"])))
+        return bound.arguments["input"]
+
+    monkeypatch.setattr(nbxtensor, "pad", _spy_pad)
 
     spec = _conv_spec(k_size=4)
     state = TritonHybridRecurrentState(
