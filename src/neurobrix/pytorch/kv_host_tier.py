@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from neurobrix.pytorch.torch_dtypes import itemsize
+from neurobrix.pytorch.kv_pages import KV_STAGE_BYTES, kv_stage_bytes   # the staging rule, re-exported for the tier
 
 _log = logging.getLogger(__name__)
 DEVICE, HOST = "device", "host"
@@ -431,10 +432,12 @@ __all__ = [
     "HostPagePool",
     "HostPages",
     "HostSpill",
+    "KV_STAGE_BYTES",
     "L3PageStore",
     "PrefixIndex",
     "host_tier_pages",
     "itemsize",
+    "kv_stage_bytes",
     "sequence_pages",
     "spill_bytes_per_position",
 ]

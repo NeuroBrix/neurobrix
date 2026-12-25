@@ -1394,7 +1394,7 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op_uid, op, out_tid, live_tensors)
+                storage.made(op_uid, op, out_tid, live_tensors, _shape_of)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 
@@ -1489,7 +1489,7 @@ class ActivationProfiler:
             if check_overflow:
                 ov = self._check_op_overflow(
                     op_uid, op, output_tids, _shape_of, mode, dtype_bytes,
-                    vram_per_gpu_bytes, live_before_op.get(op_uid, 0), overflow_threshold,
+                    vram_per_gpu_bytes, live_before_op.get(op_uid, 0), overflow_threshold, storage.layouts,
                 )
                 if ov is not None:
                     overflow_ops.append(ov)
@@ -1536,8 +1536,11 @@ class ActivationProfiler:
 
     def _check_op_overflow(
         self, op_uid, op, output_tids, shape_of, mode, dtype_bytes,
-        vram_per_gpu_bytes, resident_here, overflow_threshold,
+        vram_per_gpu_bytes, resident_here, overflow_threshold, layouts,
     ):
+        """The overflow record of `op` (its footprint over `overflow_threshold`), or None. A view allocates nothing while
+        it runs, unless the engine copies what it shows (`layouts`, the walk's `OperandLayouts`: `is_copied_by`) - then
+        its output is a buffer of its own, counted."""
         from neurobrix.triton.prism.memory_estimator import estimate_op_workspace_bytes
         op_type = op.get("op_type", "")
         in_tids = op.get("input_tensor_ids", [])
@@ -1548,7 +1551,7 @@ class ActivationProfiler:
         for tid in output_tids:
             sh = shape_of(tid)
             out_shapes.append(sh)
-            if not is_view:
+            if not is_view or layouts.is_copied_by(op, tid, shape_of):
                 out_bytes_total += self._compute_size(sh, self.tensors.get(tid, {}))
         ws_bytes = estimate_op_workspace_bytes(
             mode, op_type, in_shapes, out_shapes, dtype_bytes,

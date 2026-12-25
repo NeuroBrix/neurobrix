@@ -41,8 +41,9 @@ import os
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
-from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
-from neurobrix.core.runtime.liveness import ViewStorage
+from neurobrix.core.aten_names import STORAGE_SHARERS, VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, ViewStorage
+from neurobrix.core.runtime.operand_layout import OperandLayouts
 from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
@@ -251,6 +252,10 @@ def window_peak(segments: Sequence[Segment], depth: int) -> int:
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
+    #: what this branch's engine copies of a value that does not lie row-major (`operand_layout.LayoutRules`), the
+    #: one rule of both walks (`_walk_liveness`, `_value_intervals`)
+    _layout_rules = TorchRules()
+
     def __init__(self, graph: Dict[str, Any],
                  weight_sizes: Optional[Dict[str, int]] = None,
                  symbol_map: Optional[Dict[str, int]] = None,
@@ -423,7 +428,7 @@ class LayerPartitioner:
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
         beside: Dict[str, int] = {}
-        storage = ViewStorage(TorchRules())
+        storage = ViewStorage(self._layout_rules)
         for i, op_uid in enumerate(self.order):
             op = self.ops.get(op_uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
@@ -434,7 +439,7 @@ class LayerPartitioner:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
                     storage.laid(op_uid, op, tid, self._shape)
-                    storage.made(op_uid, op, tid, alive)
+                    storage.made(op_uid, op, tid, alive, self._shape)
             beside[op_uid] = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
                 op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]))
             during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + beside[op_uid])
@@ -619,23 +624,30 @@ class LayerPartitioner:
         prod: Dict[str, int] = {}
         size: Dict[str, int] = {}
         root: Dict[str, str] = {}
+        layouts = OperandLayouts(self._layout_rules)
         for i, uid in enumerate(self.order):
             op = self.ops.get(uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
             ins = op.get("input_tensor_ids") or []
-            base = None
-            if op.get("op_type") in VIEW_OP_TYPES and ins and ins[0] in size:
-                base = root.get(ins[0], ins[0])
+            state_out = uid.startswith(STATE_OUT_PREFIX)
+            # a view or a stride-0 broadcast (`STORAGE_SHARERS`) of a live activation lives in its root's buffer -
+            # `ViewStorage.made`, the walks' rule: an `expand` shares its source's, so a view taken on it extends the
+            # real root's life, not a 0-byte expand's (a view on an expand lost its root, 2026-12-24)
+            shares = op.get("op_type") in STORAGE_SHARERS and bool(ins) and ins[0] in size and not state_out
             for tid in op.get("output_tensor_ids") or []:
                 t = self.tensors.get(tid)
                 if t is None or t.get("is_parameter") or tid in prod:
                     continue
                 prod[tid] = i
-                if base is not None:
-                    root[tid] = base
+                if not state_out:
+                    layouts.made(uid, op, tid, self._shape)
+                # ... unless the engine copies what the view shows: a buffer of its own, at its own bytes
+                copied = shares and layouts.is_copied_by(op, tid, self._shape)
+                if shares and not copied:
+                    root[tid] = root.get(ins[0], ins[0])
                     size[tid] = 0
                 else:
-                    size[tid] = 0 if zero else self._activation_bytes(tid, t)
+                    size[tid] = 0 if zero and not copied else self._activation_bytes(tid, t)
         for tid in self._dag.get("input_tensor_ids") or []:
             t = self.tensors.get(tid)
             if t is not None and not t.get("is_parameter") and tid not in size:

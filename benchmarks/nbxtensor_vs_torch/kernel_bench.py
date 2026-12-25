@@ -201,7 +201,7 @@ class _NbxDevice:
         gc.collect()
         from nbxtensor.memory.allocator import DeviceAllocator
         self.nbx_sync()
-        DeviceAllocator.empty_cache_pool()
+        DeviceAllocator.release_cached()
 
 
 def _time(call, sync, warmup: int, reps: int):
@@ -362,13 +362,13 @@ def engine_dispatcher(inst, stores_fp64: bool):
 
 
 def run_nbx(inst, arrays, dev, res, warmup, reps):
+    from nbxtensor import Tensor
     from nbxtensor.memory.allocator import DeviceAllocator
-    from nbxtensor.tensor import NBXTensor
     disp, facts = engine_dispatcher(inst, _stores_fp64())
     disp.symbol_resolver = _symbols(inst["symbols"])
     store = {}
     for (tid, _s, d), arr in zip(feeds(inst), arrays):
-        t = NBXTensor.from_numpy(np.ascontiguousarray(arr))      # the host array in its own container
+        t = Tensor.from_numpy(np.ascontiguousarray(arr))         # the host array in its own container
         store[tid] = t.to(_nbx_dtype(d)) if "float" in d and d != "float32" else t
     with disp:
         apply_prelude(inst, store, lambda raw, st: res.args(raw, st, disp.symbol_resolver, disp),
@@ -383,12 +383,12 @@ def run_nbx(inst, arrays, dev, res, warmup, reps):
         # the peak of ONE call with the pool emptied first, so every byte it takes reaches the driver counter
         dev_idx = 0
         dev.nbx_sync()
-        DeviceAllocator.empty_cache_pool()
-        base = DeviceAllocator._cuda_live_bytes.get(dev_idx, 0)
-        DeviceAllocator._cuda_peak_bytes[dev_idx] = base
+        DeviceAllocator.release_cached(dev_idx)
+        base = DeviceAllocator.bytes_in_use(dev_idx)
+        DeviceAllocator.reset_bytes_peak(dev_idx)
         call()
         dev.nbx_sync()
-        peak = (DeviceAllocator._cuda_peak_bytes.get(dev_idx, 0) - base) / 2 ** 20
+        peak = (DeviceAllocator.bytes_peak(dev_idx) - base) / 2 ** 20
     return out, first, times, peak, "DeviceAllocator peak, pool emptied"
 
 

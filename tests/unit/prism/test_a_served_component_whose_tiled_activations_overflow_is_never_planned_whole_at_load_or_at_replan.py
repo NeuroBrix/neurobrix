@@ -131,7 +131,7 @@ def test_the_solve_floors_its_own_request_and_the_splits_never():
                 out.append(isinstance(up, ast.Call) and getattr(up.func, "id", "") == "priced_at_observed")
         return out
     assert calls("_solve_at_rung") == [True]
-    assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]
+    assert calls("_split_guidance_batch") == [True] and calls("_split_token_axis") == [False]
 
 
 def _floored(est_mb, seen_mb, weight_mb=1000):

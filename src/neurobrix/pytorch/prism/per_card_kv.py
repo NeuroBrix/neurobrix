@@ -1,6 +1,7 @@
 """Per-card KV cache accounting and block-sharded weight attribution for PrismSolver."""
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Tuple
 
 
@@ -153,14 +154,147 @@ def finalize_rung_kv_room(
     per_card_fn, kv_capacity_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
     kv_already_counted, container, remaining: int,
-) -> int:
-    """The remaining KV room for `_solve_at_rung`, clamped by the per-card KV accounting where the cache spans cards."""
+):
+    """(the per-card KV accounting where the cache spans cards, else None; the remaining KV room for `_solve_at_rung`,
+    clamped by it)."""
     per_card_kv = (
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
     remaining = clamp_remaining_by_card_kv(remaining, kv_only, per_card_kv, kv_capacity_fn)
-    return remaining
+    return per_card_kv, remaining
+
+
+def kv_stage_reserve(remaining: int, cards, kv_share: Optional[Dict[str, float]], room_of, layers: int, page_bytes_of,
+                     stage_fn) -> Tuple[int, Dict[str, int]]:
+    """(the room a served decode cache is sized from once each card it lives on keeps the staging buffer its KV host
+    tier copies go through, each card's buffer). One point before the cache is sized, one card as several:
+
+    * the buffer is the branch's `kv_stage_bytes` (`stage_fn(layers, k_page_bytes, v_page_bytes, pages)`), which stops
+      growing past one buffer: it is given the pages the room holds BEFORE the reserve, never a loop;
+    * of the layers each card holds: the model's on one card (`kv_share` None), `kv_share` of them on each card the
+      decoder's blocks are spread over - never the model's total on every card;
+    * `page_bytes_of(card)`: (K, V) bytes of one layer's page on that card; `room_of(card)`: what its cache may take
+      there before the reserve, the per-card clamp read again with the buffer off it."""
+    remaining = max(int(remaining), 0)
+    if not cards or int(layers) <= 0:
+        return remaining, {}
+    if kv_share is None:
+        on_card = {cards[0].device_string: int(layers)}
+    else:
+        # a share is the card's blocks over the decoder's: its layers rounded UP (a float's last bit never drops one)
+        on_card = {d.device_string: math.ceil(round(kv_share[d.device_string] * int(layers), 6))
+                   for d in cards if kv_share.get(d.device_string, 0.0) > 0}
+    by_card: Dict[str, int] = {}
+    for d in cards:
+        n = on_card.get(d.device_string, 0)
+        if n <= 0:
+            continue
+        kb, vb = page_bytes_of(d)
+        pages = remaining // (int(layers) * (int(kb) + int(vb)))
+        by_card[d.device_string] = int(stage_fn(n, int(kb), int(vb), int(pages)))
+    after = remaining - sum(by_card.values())
+    if kv_share is not None:
+        for d in cards:
+            share = kv_share.get(d.device_string, 0.0)
+            if share > 0:
+                after = min(after, int(max(room_of(d) - by_card.get(d.device_string, 0), 0) / share))
+    return max(after, 0), by_card
+
+
+def served_stage_reserve(serve_mode: bool, kv_declared, kv_dtype_of, strat_name: str, cards, per_card_kv,
+                         room_of, remaining: int) -> Tuple[int, Dict[str, int]]:
+    """(the room the decode cache is sized from, the KV host tier's staging buffer on each card it lives on): the
+    buffer its copies go through (the branch's `kv_stage_bytes`), reserved before the cache is sized in ONE point
+    (`kv_stage_reserve`, one card as several). Only for a served plan (`_serve_mode`) and while
+    `serving.kv_host_tier_mb` is not 0: `neurobrix run` never pays it. The tier is decided after the plan
+    (`kv_tier_for`); one that then holds back leaves the buffer reserved, and the plan line says it. `kv_declared()`
+    gives the solver's declared decode cache (`_kv_declared`), `kv_dtype_of(declared)` its width (`_kv_dtype`)."""
+    if not serve_mode or strat_name in ("cpu_execution", "cpu_streaming") or not cards:
+        return remaining, {}
+    declared = kv_declared()
+    if declared is None or int(remaining) <= 0:
+        return remaining, {}
+    from neurobrix.core.state.kv_tier import host_tier_cap_mb
+    if host_tier_cap_mb() == 0:
+        return remaining, {}
+    from neurobrix.pytorch.kv_pages import kv_stage_bytes
+    entry, kv_dtype = declared[1], kv_dtype_of(declared)
+    return kv_stage_reserve(remaining, cards, None if per_card_kv is None else per_card_kv[1], room_of,
+                            int(entry["layers"]), lambda d: kv_page_bytes(entry, kv_dtype, d, remaining), kv_stage_bytes)
+
+
+def kv_page_bytes(entry, kv_dtype: str, dev, cache_bytes: int) -> Tuple[int, int]:
+    """(K, V) bytes of one layer's page of the decode cache on `dev`, one sequence: the page the cache takes there
+    (`price.paged_cache_params`, the card's vendor file), refused by name when the profile names no vendor file."""
+    from neurobrix.core.state import price as P
+    from neurobrix.core.config.loader import get_vendor_config
+    from neurobrix.pytorch import dtype_rules as _dtypes, tiling_sizes as _tiling
+    from neurobrix.pytorch.prism import prefill_chunk as PC
+    spec = getattr(dev, "spec", None)
+    vendor, arch, _cls = PC.card_tables(spec) if spec is not None else (None, None, None)
+    if not vendor or not arch:
+        raise RuntimeError(f"ZERO FALLBACK: the KV host tier's staging buffer on {dev.device_string} is priced in pages "
+                           f"of its vendor file (memory.state_page_granule_bytes), and the profile names no vendor "
+                           f"file for that card")
+    heads, width = int(entry["kv_heads"]), _dtypes().itemsize(kv_dtype)
+    page, _ = P.paged_cache_params(heads, int(entry["k_dim"]), int(entry["v_dim"]), str(kv_dtype),
+                                   get_vendor_config(vendor, arch).get("memory"), int(cache_bytes),
+                                   _tiling.page_tile_candidates(), _dtypes().itemsize)
+    return page * heads * int(entry["k_dim"]) * width, page * heads * int(entry["v_dim"]) * width
+
+
+def plan_beside_the_stage(plan_kv, remaining: int, stage: Dict[str, int]):
+    """The decode cache in the room the staging buffer leaves (`served_stage_reserve`), the buffer recorded on it
+    (`KVCachePlan.stage_reserve`). The served floor is never lowered for the buffer: where the buffer alone keeps the
+    floor out, the refusal names it and how to give it back. `plan_kv(room)` sizes the cache in `room` (the solver's
+    `_compute_kv_cache_plan`)."""
+    try:
+        kv_plan = plan_kv(remaining)
+    except RuntimeError as exc:
+        if not stage or not _floor_fits(plan_kv, remaining + sum(stage.values())):
+            raise
+        raise RuntimeError(
+            f"{exc} The KV host tier's staging buffer takes the rest: "
+            f"{', '.join(f'{nb / 2 ** 20:.0f} MB on {d}' for d, nb in sorted(stage.items()))} for its copies; "
+            f"serving.kv_host_tier_mb: 0 in system.yml turns the tier and its buffer off") from exc
+    if kv_plan is not None:
+        kv_plan.stage_reserve = dict(stage)
+    return kv_plan
+
+
+def _floor_fits(plan_kv, room: int) -> bool:
+    """Whether the decode cache's floor fits `room` (`_compute_kv_cache_plan` refuses by name below it)."""
+    try:
+        plan_kv(room)
+    except RuntimeError:
+        return False
+    return True
+
+
+def kv_plan_record(kv) -> Dict[str, Any]:
+    """The decode cache's entry of a plan's record (`plan_record`)."""
+    return {"max_cache_len": kv.max_cache_len, "memory_bytes": int(kv.memory_bytes), "dtype": kv.dtype,
+            "num_layers": getattr(kv, "num_layers", None), "num_kv_heads": getattr(kv, "num_kv_heads", None),
+            "k_head_dim": getattr(kv, "k_head_dim", None), "v_head_dim": getattr(kv, "v_head_dim", None),
+            "session_reach": getattr(kv, "session_reach", None),
+            "prefill_chunk": getattr(kv, "prefill_chunk", None), "served": bool(getattr(kv, "served", False)),
+            "prefill_chunk_reason": getattr(kv, "prefill_chunk_reason", ""),
+            "stage_reserve": dict(getattr(kv, "stage_reserve", None) or {})}
+
+
+def kv_plan_lines(kv) -> list:
+    """The decode cache's lines of a plan's explanation (`explain_plan`): its size, its session, and the KV host
+    tier's staging buffer when the plan reserved one."""
+    lines = [f"kv cache        up to {kv.max_cache_len} tokens, {kv.memory_bytes / 2**20:.0f} MB, {kv.dtype}",
+             f"kv session      reach {kv.session_reach if kv.session_reach is not None else 'none stated'}, "
+             f"prefill chunk {kv.prefill_chunk if kv.prefill_chunk else 'one per turn'} - "
+             f"{kv.prefill_chunk_reason or 'no reason recorded'}"]
+    if getattr(kv, "stage_reserve", None):
+        lines.append("kv stage        " + ", ".join(f"{nb / 2**20:.0f} MB on {d}" for d, nb in sorted(kv.stage_reserve.items()))
+                     + " reserved for the KV host tier's copies (served, serving.kv_host_tier_mb not 0; kept when "
+                     "the tier holds back)")
+    return lines
 
 
 def compute_kv_floor_bytes(defaults: dict, max_context: Optional[int], token_bytes: int) -> int:

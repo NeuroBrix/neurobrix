@@ -29,9 +29,8 @@ sys.path.insert(0, "src")
 import numpy as np
 import triton
 import neurobrix  # noqa: F401 - the engine provides nbxtensor's host services
-from nbxtensor.tensor import NBXTensor
+from nbxtensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
-from nbxtensor.ops import wrappers as W
 from neurobrix.kernels.ops import embedding as emb_mod, index_select as isel_mod, index_put_op as iput_mod
 
 
@@ -63,13 +62,13 @@ def bench(fn):
 
 DeviceAllocator.set_device(0)
 H, V = a.hidden, a.vocab
-weight = NBXTensor.from_numpy(np.random.randn(V, H).astype(np.float16)).to_device(0) if hasattr(NBXTensor, "to_device") else NBXTensor.from_numpy(np.random.randn(V, H).astype(np.float16))
-ids = NBXTensor.from_numpy(np.array([[V // 2]], dtype=np.int64))
-x = NBXTensor.from_numpy(np.random.randn(4096, H).astype(np.float16))
-sel = NBXTensor.from_numpy(np.arange(0, 2048, 2, dtype=np.int64))  # 1024 column ids < H (the kernel gathers along the last dim)
-tgt = NBXTensor.from_numpy(np.zeros((4096, H), dtype=np.float16))
-rows = NBXTensor.from_numpy(np.array([7], dtype=np.int64))
-val = NBXTensor.from_numpy(np.random.randn(1, H).astype(np.float16))
+weight = Tensor.from_numpy(np.random.randn(V, H).astype(np.float16)).to_device(0) if hasattr(Tensor, "to_device") else Tensor.from_numpy(np.random.randn(V, H).astype(np.float16))
+ids = Tensor.from_numpy(np.array([[V // 2]], dtype=np.int64))
+x = Tensor.from_numpy(np.random.randn(4096, H).astype(np.float16))
+sel = Tensor.from_numpy(np.arange(0, 2048, 2, dtype=np.int64))  # 1024 column ids < H (the kernel gathers along the last dim)
+tgt = Tensor.from_numpy(np.zeros((4096, H), dtype=np.float16))
+rows = Tensor.from_numpy(np.array([7], dtype=np.int64))
+val = Tensor.from_numpy(np.random.randn(1, H).astype(np.float16))
 
 # move to device if from_numpy lands on host
 def dev(t):
@@ -86,9 +85,9 @@ N_emb = stripped(emb_mod).embedding_kernel
 N_isel = stripped(isel_mod).index_select_kernel
 N_iput = stripped(iput_mod).index_put_kernel
 
-emb_out = NBXTensor.empty((1, H), dtype=weight.nbx_dtype, device="cuda")
+emb_out = Tensor.empty((1, H), dtype=weight.nbx_dtype, device="cuda")
 BLOCK = triton.next_power_of_2(H)
-isel_out = NBXTensor.empty((4096, 1024), dtype=x.nbx_dtype, device="cuda")
+isel_out = Tensor.empty((4096, 1024), dtype=x.nbx_dtype, device="cuda")
 # the wrapper's own formula (kernels/wrappers.py index_select_wrapper):
 BM = min(64, triton.next_power_of_2(4096))
 BN = min(64, triton.next_power_of_2(1024))

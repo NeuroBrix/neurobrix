@@ -1017,7 +1017,7 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                demand_mb = self._observed_demand_mb(comp_name, exc)
+                demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1027,12 +1027,26 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def _observed_oom_figures_mb(self, comp_name: str, exc: BaseException) -> tuple:
+        """(demand_mb, tried_mb, cap_mb) at a device out-of-memory, or (None, None, None)."""
+        from neurobrix.core.runtime.replan import first_in_chain
+        oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
+                             and getattr(e, "requested", None) is not None)
+        if oom is None:
+            return None, None, None
+        demand_mb = self._observed_demand_mb(comp_name, exc)
+        tried_mb = max(0, int(oom.requested)) / (1024 * 1024)
+        cap = getattr(oom, "driver_total", None) or getattr(oom, "capacity", None) or getattr(oom, "total", None)
+        cap_mb = (int(cap) / (1024 * 1024)) if cap else None
+        return demand_mb, tried_mb, cap_mb
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the card and the ask
@@ -1080,7 +1094,10 @@ class RuntimeExecutor:
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
+        plan_cfg_split = bool(getattr(self.plan, "cfg_split_components", None))
         self._oom_strategies.add(self.plan.strategy)
+        if plan_cfg_split:
+            self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
         observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
 
@@ -1092,7 +1109,8 @@ class RuntimeExecutor:
                          if below else "with it")
                 raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
             moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
-            return plan, moved, not any(c in moved for c in left)
+            same = (comp_name not in moved) if self.plan.strategy == "lazy_sequential" else (not any(c in moved for c in left))
+            return plan, moved, same
 
         below = dict(declined=tuple(sorted(self._oom_strategies)))
         new_plan, changed, same = asked(**(below if again else {}))
@@ -1189,18 +1207,17 @@ class RuntimeExecutor:
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
         from neurobrix.triton import replay as _triton_replay
+        extra = self.__dict__.pop("_last_oom_extra", None)
+        tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
+        in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
+            from neurobrix.core.memory.observed_demand import record_runtime_observed
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
-            if is_streamed and obs_act_mb > 0.0:
-                prev = self._oom_observed.get(comp_name)
-                prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
-                self._oom_observed[comp_name] = {"activation_mb": max(obs_act_mb, prev_act)}
-            else:
-                prev = self._oom_observed.get(comp_name)
-                prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
-                self._oom_observed[comp_name] = max(demand_mb, prev_val)
+            record_runtime_observed(
+                self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
+                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                self.replan.record_observed(comp_name, obs_act_mb)
+                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
         _triton_replay.retire_component_size_cache(comp_name)
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)

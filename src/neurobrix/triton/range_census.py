@@ -27,6 +27,14 @@ def observe(census, op_uid: str, result: Any) -> None:
     x = result
     if x.numel() == 0 or 0 in list(x.shape):
         return
+    # Collapse zero-stride broadcast axes (e.g. expanded [B, H, N, N] masks) before any copy/abs.
+    if getattr(x, "is_expanded", False):
+        shape = list(x.shape)
+        strides = list(x.stride()) if callable(getattr(x, "stride", None)) else list(getattr(x, "_strides", ()))
+        if len(strides) == len(shape):
+            for dim, (sz, st) in enumerate(zip(shape, strides)):
+                if st == 0 and sz > 1:
+                    x = x.narrow(dim, 0, 1)
     if getattr(x, "is_complex", lambda: False)():
         x = x.view_as_real()
     if x.nbx_dtype not in _FLOATING:

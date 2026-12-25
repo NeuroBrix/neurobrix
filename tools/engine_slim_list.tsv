@@ -2,9 +2,9 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: b6b001bc1a508b283920f600a890f78dfe2a62c5
-# engine_lines: 134410
-# findings: 121
+# nbxtensor: 2a5e66bb817407d32846c4a0ebd8d8acd3c2b4fe
+# engine_lines: 134677
+# findings: 120
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -78,7 +78,6 @@ wrapper	src/neurobrix/pytorch/core/module/autoregressive/factory.py	Autoregressi
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/generator.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/text/processor.py	_prompt_facts	three steps of the processor read the same facts under the same refusal, written once
-wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	get_cache_len	the KV cache wrapper's protocol shared with the Triton cache, called by name on either
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	intercept_attention(enable_gqa)	the graph's own SDPA kwarg, handed in by the op dispatch from the graph op's kwargs (chatterbox t3) - the scan sees no Python caller
 wrapper	src/neurobrix/pytorch/core/runtime/graph/sequence_graph.py	new_pool	in pytorch/core/runtime/graph/sequence_graph.py, which the quantized twin translation branch rewrites (its one shared pool): cured there

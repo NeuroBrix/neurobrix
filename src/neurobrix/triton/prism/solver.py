@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, priced_at_observed, tiled_peak_at_observed
+from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads, triton_loads_unified, unified_load
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
@@ -40,7 +40,7 @@ from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, kv_card_room_map, make_pages_policy_decision, per_card_kv_accounting, plan_bounded_cards,
+    finalize_rung_kv_room, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -82,6 +82,7 @@ from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
+from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, param_weight_name, read_by_the_flow
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
@@ -95,17 +96,26 @@ if TYPE_CHECKING:
 # DATACLASSES
 # =============================================================================
 
-def _consumed_weights(comp):
+def _consumed_weights(comp, flow_reads: bool = True):
     """[(name, stored bytes, shape, stored dtype)] of the weights the engines load for this component, or None.
 
     Two sources, both already in hand at plan time: the graph names which
     parameters ops consume, and `weights_index.json` gives each one's size.
     Neither is re-read from disk here -- the container carries them.
 
-    None means the question could not be answered from what is present, and
-    the caller then sizes by the file, which over-estimates. Under-estimating
+    None means the question could not be answered from what is present (no
+    valid graph, an empty order, a consumed parameter without the name the
+    index knows it by, a symbolic extent the index does not size), and the
+    caller then sizes by the file, which over-estimates. Under-estimating
     would plan a model into a budget it does not fit, so the asymmetry is
-    deliberate.
+    deliberate. A valid graph none of whose ops reads a weight answers [] -
+    nothing loaded, never "unknown" (CogVideoX-2b's `vae_encoder_tail`: 9 ops,
+    no parameter read, priced at the 822 MB of the VAE index it shares).
+
+    `flow_reads`: whether a flow reads this component's non-block weights by
+    name outside the graph (`flow_reads.components_read_by_the_flow`, the
+    executor's `GraphExecutor._consumed_in_loader_space` rule): those join the
+    consumed set only then.
     """
     graph = getattr(comp, "graph", None)
     index = getattr(comp, "weights_index", None) or getattr(comp, "weight_index", None)
@@ -124,12 +134,13 @@ def _consumed_weights(comp):
         sizes = index.get("tensors") if isinstance(index.get("tensors"), dict) else None
 
     for op_uid in order:
-        op = ops.get(op_uid) or {}
-        for tid in (op.get("input_tensor_ids") or []):
+        for tid in ((ops.get(op_uid) or {}).get("input_tensor_ids") or []):
             t = tensors.get(tid)
-            if t is None or not t.get("is_parameter"):
+            if (name := param_weight_name(tid, t)) is None:
                 continue
-            name = t.get("weight_name") or tid
+            if not name and sizes:
+                return None                  # the index names its weights, this parameter is not named: no join
+            name = name or tid
             if name in seen:
                 continue
             seen.add(name)
@@ -146,14 +157,12 @@ def _consumed_weights(comp):
                     n *= d
                 entries.append((name, n * _itemsize.itemsize(t.get("dtype")),   # an unknown dtype is refused by name
                                 shape, t.get("dtype")))
-    if not seen:
-        return None
-    # What the engines LOAD is the consumed set plus every non-block weight
-    # (the token embedding, the head, the norms a flow reads by name outside
-    # the graph - GraphExecutor.consumed_in_loader_space). Budget the same
-    # set, or the plan under-estimates in the direction the docstring calls
-    # unsafe (review of 2026-09-13).
-    if sizes is not None:
+    # What the engines LOAD is the consumed set plus, for a component a flow
+    # reads by name (the token embedding, the head, the norms outside the
+    # graph), every non-block weight - GraphExecutor.consumed_in_loader_space.
+    # Budget the same set, or the plan under-estimates in the direction the
+    # docstring calls unsafe (review of 2026-09-13).
+    if sizes is not None and flow_reads:
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         for name, meta in sizes.items():
             if name in seen or is_block_key(name):
@@ -164,24 +173,26 @@ def _consumed_weights(comp):
     return entries
 
 
-def _consumed_weight_bytes(comp, dtype_mult: float, quant=None):
+def _consumed_weight_bytes(comp, dtype_mult: float, quant=None, flow_reads: bool = True):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
     stored bytes, or None. `quant` (`quant_price.weight_quant`): a request that quantizes its weights; each weight the
-    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`)."""
-    entries = _consumed_weights(comp)
+    cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`). `flow_reads`: as
+    `_consumed_weights`."""
+    entries = _consumed_weights(comp, flow_reads)
     if entries is None:
         return None
     return QP.priced_weight_bytes(entries, dtype_mult, quant)
 
 
-def _held_weight_sizes(comp, compute_dtype, exclude=frozenset(), quant=None) -> Optional[List[int]]:
+def _held_weight_sizes(comp, compute_dtype, exclude=frozenset(), quant=None, flow_reads: bool = True) -> Optional[List[int]]:
     """The bytes of each weight the Triton loader places on a device for this component (`_consumed_weights`), at the
     dtype it holds it in under `compute_dtype` (`expert_files.held_dtype(..., "triton")`, its loader's one rule), or
     None where `_consumed_weights` cannot say. `exclude`: weights that are not placed there (an expert store's routed
     experts); `quant` (`quant_price.weight_quant`): a request's weight cast, whose weights are held apart (their own
     quantized buffers) and left out. The arena they take is the library's layout of these sizes
-    (`nbxtensor.memory.layout.arena_layout`, what `ComponentArena(total)` asks the device for). Triton engines only: it reads the Triton loader's rule."""
-    entries = _consumed_weights(comp)
+    (`nbxtensor.memory.layout.arena_layout`, what `ComponentArena(total)` asks the device for). Triton engines only: it reads the Triton loader's rule.
+    `flow_reads`: as `_consumed_weights`."""
+    entries = _consumed_weights(comp, flow_reads)
     if entries is None:
         return None
     from neurobrix.core.runtime.expert_files import held_dtype
@@ -409,6 +420,10 @@ class KVCachePlan:
     max_context: Optional[int] = None
     # True when this plan was solved for serving (`_serve_requested`), so stateless served requests also chunk prefill.
     served: bool = False
+    # The KV host tier's staging buffer Prism reserved beside the cache on each card it lives on, {card: bytes}
+    # (`per_card_kv.kv_stage_reserve`): served plans only, while `serving.kv_host_tier_mb` is not 0. It stays reserved
+    # when the tier then holds back (`kv_tier_for` says so); empty for a run, which never pays it.
+    stage_reserve: Dict[str, int] = field(default_factory=dict)
 
     @property
     def head_dim(self) -> int:
@@ -1069,8 +1084,8 @@ class PrismSolver:
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
             remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
         try:
-            kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
-                kv_devices=kv_cards)
+            remaining, stage = served_stage_reserve(getattr(self, "_serve_mode", False), lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d, _bounded) - _per_card_kv[0][d.device_string], remaining)
+            kv_plan = plan_beside_the_stage(lambda room: self._compute_kv_cache_plan(container, room, profile=profile, kv_devices=kv_cards), remaining, stage)
         except RuntimeError as exc:
             # The whole-precision cache does not fit this rung: the state engine's policies are scored
             # (step 5, core/state/policy.py). An output-changing policy is taken only with a measured cost;
@@ -4006,10 +4021,13 @@ class PrismSolver:
         self._expert_topology, self._executed_graphs, self._lora_target_keys = {}, {}, _plan_lora_targets(container, self._flow_topology(container), input_config)
         # A component the request never loads (`_unloaded_by_request`) runs no activation: its walk would bind symbols
         # the request does not state (a VLM's vision tower on a text request: no height) and price nothing that runs.
-        unloaded = self._unloaded_by_request(container)
+        # ... and the components a flow reads non-block weights of by name, the executor's own answer (`flow_reads.
+        # read_by_the_flow`, None: no flow declared, every component keeps them)
+        unloaded, read = self._unloaded_by_request(container), read_by_the_flow(self._flow_topology(container), index_of(getattr(container, "cache_path", None)))
         for comp in components:
-            # the dtype this component computes in, and what its stored weights weigh at it
-            comp_dtype_str = component_dtypes[comp.name]
+            # the dtype this component computes in, and whether its non-block weights are loaded beside the graph's
+            # (only when a flow reads them, `_consumed_weights`)
+            comp_dtype_str, flow_reads = component_dtypes[comp.name], read is None or comp.name in read
             dtype_mult = held_weight_factor(comp.weights_index, comp_dtype_str, comp.name)
             # the same stored -> executed factor sizes this component's streamed pieces (`_try_layer_streaming_against`)
             self.__dict__.setdefault("_weight_dtype_mult", {})[comp.name] = dtype_mult
@@ -4033,7 +4051,7 @@ class PrismSolver:
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
             # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, _quant := QP.weight_quant(_executed, input_config, comp_dtype_str))
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, flow_reads=flow_reads, quant=(_quant := QP.weight_quant(_executed, input_config, comp_dtype_str)))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
@@ -4051,7 +4069,7 @@ class PrismSolver:
             if weight_bytes is None:
                 weight_bytes = sum(int(s * dtype_mult)
                                    for s in shard_sizes.get(comp.name, {}).values())
-            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed), dtype_mult, _quant))
+            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed, flow_reads), dtype_mult, _quant))
             # The arena the Triton loader allocates for it whole, and for an expert store's dense part: the library's
             # layout at the loader's held dtypes (COST.md section 2), never the weights times a multiplier.
             arena_bytes = dense_arena_bytes = None
@@ -4059,11 +4077,11 @@ class PrismSolver:
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
                 from nbxtensor.memory import arena_layout
                 # a quantized weight is held apart from the arena (its own NBXQ1 buffers), so the arena lays out the rest
-                _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant)
+                _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads)
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)
                 if _topo is not None:
-                    _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, exclude=frozenset(
+                    _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads, exclude=frozenset(
                         n for l in _topo.layers for n in l.expert_weight_names))
                     dense_arena_bytes = None if _held is None else arena_layout(_held).total_bytes
 
@@ -7356,7 +7374,7 @@ class PrismSolver:
         rung (`_host_declined`), or it ran out of device memory in this run (`solve_smart(declined=)`)."""
         if strategy in self._host_declined:
             return "its host side overshot the pool the profile declares (installed RAM less the engine's measured base), at this rung"
-        return "it ran out of device memory in this run" if strategy in getattr(self, "_oom_declined", ()) else None
+        return "it ran out of device memory in this run" if oom_strategy_declined(strategy, getattr(self, "_oom_declined", ()), getattr(self, "_cfg_split", None)) else None
 
     def _plan_class(self, candidates) -> int:
         """The residency class of the candidate the cascade would choose (the highest score among those it does not
@@ -7423,28 +7441,21 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
-        memory = self._compute_memory(
-            container, neural_components, split_ic,
-            profile=profile, component_dtypes=component_dtypes)
+        memory = priced_at_observed(observed_for_guidance_split(getattr(self, "_oom_observed", None), loop, passes, max((self._usable_mb(d) for d in devices), default=0.0)), self._compute_memory(container, neural_components, split_ic, profile=profile, component_dtypes=component_dtypes))
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
         # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)
         self._declared_streams(container, memory, profile)
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         split_devices = self._prepare_devices(profile)
-        split = self._evaluate_all_strategies(
-            strategies, ranked, memory, split_devices, shard_sizes, profile, container)
-        if self._plan_class(split) > batch_class:
-            self._cfg_split = sorted(loop)
-            self._cfg_split_reason = (
-                f"at the guidance batch the plan {self._CLASS_WORDS[batch_class]}, one branch per "
-                f"pass {self._CLASS_WORDS[self._plan_class(split)]}")
-            logging.getLogger(__name__).debug(
-                "Prism: one pass per guidance branch holds %s %s; its %d guidance branches run one "
-                "pass each", ", ".join(self._cfg_split),
-                ("resident on the accelerator" if self._plan_class(split) == 2
-                 else "on the accelerator"), int(passes))
+        self._cfg_split = sorted(loop)
+        split = self._evaluate_all_strategies(strategies, ranked, memory, split_devices, shard_sizes, profile, container)
+        split_class = self._plan_class(split)
+        if split_class > batch_class:
+            self._cfg_split_reason = f"at the guidance batch the plan {self._CLASS_WORDS[batch_class]}, one branch per pass {self._CLASS_WORDS[split_class]}"
+            logging.getLogger(__name__).debug("Prism: one pass per guidance branch holds %s %s; its %d guidance branches run one pass each", ", ".join(self._cfg_split), ("resident on the accelerator" if split_class == 2 else "on the accelerator"), int(passes))
             return split, memory, split_ic, split_devices
+        self._cfg_split = []
         self.__dict__.update(saved)
         for k in absent:
             self.__dict__.pop(k, None)
@@ -8352,6 +8363,10 @@ class PrismSolver:
         min(profile cliff, part - window), at least the floor, and the plan's why says so. Under it,
         the refusal stands, named. The compiled engine has no queue: one cut, as before."""
         self._layer_stream_cut_against_floor = False
+        why = single_op_exceeds_budget(getattr(self, "_oom_observed", None), self._whole_usable_mb(devices[0]) if devices else 0.0, getattr(self, "_cfg_split", ()), getattr(getattr(self, "_input_config", None), "guidance_passes", 1) or 1)
+        if why:
+            self._layer_streaming_declined = why
+            return None
         got = self._try_layer_streaming_against(
             sorted_comps, comp_mem, devices, shard_sizes, profile, container,
             self._usable_mb(devices[0]) if devices else 0.0)
@@ -8618,7 +8633,6 @@ class PrismSolver:
             # components_read_by_the_flow`: its table, tied weight, head or stage weights) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
-            from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
             from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _held = components_read_by_the_flow(self._flow_topology(container), lambda name: sizes_by_comp.get(name) or {})
             _read = [name for name in streamed if name in _held]
@@ -9547,13 +9561,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
               for name in ("tiling_exactness", "component_stream", "component_tails")},
            "stream_declined": dict(getattr(plan, "stream_declined", None) or {})}
     if plan.kv_cache_plan is not None:
-        kv = plan.kv_cache_plan
-        rec["kv_cache"] = {"max_cache_len": kv.max_cache_len, "memory_bytes": int(kv.memory_bytes), "dtype": kv.dtype,
-                           "num_layers": getattr(kv, "num_layers", None), "num_kv_heads": getattr(kv, "num_kv_heads", None),
-                           "k_head_dim": getattr(kv, "k_head_dim", None), "v_head_dim": getattr(kv, "v_head_dim", None),
-                           "session_reach": getattr(kv, "session_reach", None),
-                           "prefill_chunk": getattr(kv, "prefill_chunk", None), "served": bool(getattr(kv, "served", False)),
-                           "prefill_chunk_reason": getattr(kv, "prefill_chunk_reason", "")}
+        rec["kv_cache"] = kv_plan_record(plan.kv_cache_plan)
     if plan.cfg_split_components:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
@@ -9651,11 +9659,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                      f"expert cache {_ews['expert_cache_mb']:.0f} ({_ews['cached_experts_per_layer']} more per "
                      f"layer, on {_ews['rung_source']}) - stated, not used to place")
     if plan.kv_cache_plan is not None:
-        kv = plan.kv_cache_plan
-        lines.append(f"kv cache        up to {kv.max_cache_len} tokens, {kv.memory_bytes / 2**20:.0f} MB, {kv.dtype}")
-        lines.append(f"kv session      reach {kv.session_reach if kv.session_reach is not None else 'none stated'}, "
-                     f"prefill chunk {kv.prefill_chunk if kv.prefill_chunk else 'one per turn'} - "
-                     f"{kv.prefill_chunk_reason or 'no reason recorded'}")
+        lines.extend(kv_plan_lines(plan.kv_cache_plan))
     for _dev, _cliff in sorted((getattr(plan, "deferred_drain_cliffs", None) or {}).items()):
         lines.append(f"drain cliff     {_dev}: the Triton hot loop drains its dead tensors at "
                      f"{_cliff / 2**20:.0f} MB queued")

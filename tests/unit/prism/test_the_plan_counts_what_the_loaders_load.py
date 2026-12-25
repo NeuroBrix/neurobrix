@@ -19,3 +19,5 @@ def test_non_block_weights_are_budgeted_and_unrouted_experts_are_not():
     index = {"tensors": {n: {"size_bytes": b} for n, b in params.items()}}
     comp = SimpleNamespace(graph=graph, weights_index=index)
     assert _consumed_weight_bytes(comp, 1.0) == 100 + 500 + 10
+    # a component no flow reads by name (`flow_reads.components_read_by_the_flow`): its graph's weights alone
+    assert _consumed_weight_bytes(comp, 1.0, flow_reads=False) == 100

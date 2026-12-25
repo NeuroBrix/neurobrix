@@ -44,7 +44,7 @@ class Replan:
     # needs none or the user gave it, else asks or raises the named question (None: not asked)
     consent: Optional[Callable[[Any], None]] = None
     # persists a component's observed activation floor (MB) at a device OOM so the next run plans with the record
-    record_observed: Optional[Callable[[str, float], Optional[float]]] = None
+    record_observed: Optional[Callable[..., Optional[float]]] = None
 
 
 def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> bool:

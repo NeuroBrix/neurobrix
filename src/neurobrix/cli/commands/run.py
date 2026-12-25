@@ -1225,14 +1225,14 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
             raise RuntimeError(plan.execution_door)
         return plan
 
-    def record_observed(comp_name: str, activation_mb: float):
+    def record_observed(comp_name: str, activation_mb: float, split: bool = False):
         if not getattr(hw_profile, "devices", None):
             return None
         from neurobrix.core.memory import observed_demand as _od
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
         engine = _branch_door.engine_of(execution_mode)     # the entry the branch's Prism reads (`engine_of(mode)`)
         return _od.record_persisted(_rmn(cache_path), engine, hw_profile.devices[0].architecture,
-                                    comp_name, activation_mb)
+                                    comp_name, activation_mb, split=split)
 
     executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
                              persistent=persistent, consented=consented, consent=consent,

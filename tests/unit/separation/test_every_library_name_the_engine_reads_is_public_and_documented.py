@@ -144,7 +144,8 @@ def _member(owner, owner_name, name):
     else:
         obj = getattr(owner, name)
     public = getattr(owner, "__all__", None) if inspect.ismodule(owner) else None
-    if public is not None and name not in public and not name.startswith("__"):
+    is_submodule = inspect.ismodule(obj) and getattr(obj, "__name__", None) == f"{owner_name}.{name}"
+    if public is not None and name not in public and not name.startswith("__") and not is_submodule:
         faults.append("not in the module's __all__")
     if not name.startswith("__") and not _documented(obj):
         faults.append("no docstring")
@@ -183,3 +184,48 @@ def test_every_library_name_the_engine_reads_is_public_and_documented():
             bad.append(f"{module_name}{'.' + dotted if dotted else ''} ({where}): {', '.join(faults)}")
     assert not bad, (f"{len(bad)} library name(s) the engine reads are not public and documented: a library gap "
                      "(add the public door) or an engine fault (call the door that exists):\n  " + "\n  ".join(bad))
+
+
+def test_member_allows_public_submodule_and_refuses_foreign_private_and_unexported():
+    import types
+
+    pkg = types.ModuleType("fake_pkg")
+    pkg.__doc__ = "Fake package."
+    pkg.__all__ = []
+
+    pub_sub = types.ModuleType("fake_pkg.sub")
+    pub_sub.__doc__ = "Public submodule."
+    pub_sub.__all__ = ["exported"]
+    pub_sub.exported = lambda: None
+    pub_sub.exported.__doc__ = "Exported."
+    pub_sub.hidden = lambda: None
+    pub_sub.hidden.__doc__ = "Not in __all__."
+    pkg.sub = pub_sub
+
+    priv_sub = types.ModuleType("fake_pkg._priv")
+    priv_sub.__doc__ = "Private submodule."
+    pkg._priv = priv_sub
+
+    foreign = types.ModuleType("other_pkg.mod")
+    foreign.__doc__ = "Foreign module."
+    pkg.foreign = foreign
+
+    # 1. Public child submodule passes even when parent package declares __all__ = []
+    sub_obj, faults = _member(pkg, "fake_pkg", "sub")
+    assert sub_obj is pub_sub and not faults, faults
+
+    # 2. Foreign module imported by the package (different __name__) is refused
+    _, faults = _member(pkg, "fake_pkg", "foreign")
+    assert "not in the module's __all__" in faults, faults
+
+    # 3. Private child submodule is refused
+    _, faults = _member(pkg, "fake_pkg", "_priv")
+    assert "private name" in faults, faults
+
+    # 4. Name absent from the public submodule's __all__ is still refused
+    _, faults = _member(pub_sub, "fake_pkg.sub", "hidden")
+    assert "not in the module's __all__" in faults, faults
+
+    # 5. Name present in the public submodule's __all__ passes
+    _, faults = _member(pub_sub, "fake_pkg.sub", "exported")
+    assert not faults, faults
