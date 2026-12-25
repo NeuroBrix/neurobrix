@@ -94,7 +94,7 @@ def test_the_tower_and_the_projection_are_derived_under_the_profile(creator, nat
 @ALL
 def test_the_tower_is_fed_the_picture_the_flow_feeds_it(creator, tmp_path, monkeypatch):
     census = Census(creator, tmp_path, monkeypatch)
-    ((label, _, _, steps), (head, *_)) = census.sites()
+    (label, _, _, steps), *_sizes, (head, *_) = census.sites()
     assert (label, head) == ("vision tower and projection" if census.projects else "vision tower", "head last position")
     for inputs in (inputs for comp, inputs, *_ in census.seen if comp == PROJ):         # as many axes as its graph declares
         assert {name: np.ndim(np.empty(one) if isinstance(one, list) else one) for name, one in inputs.items()} == {
@@ -163,7 +163,7 @@ def test_places_that_do_not_share_out_among_the_passes_are_refused(tmp_path, mon
     (one,) = census.visual.passes
     two = census.visual._replace(passes=(one, one), groups=(census.visual.groups[0]._replace(runs=(5,)),))
     assert two.count == 5
-    with pytest.raises(SystemExit, match="2 pass.es. are to fill the 5 places"):
+    with pytest.raises(SystemExit, match="2 passes are to fill the 5 places the image takes"):
         D._visual_steps("M", census.topology, census.plan, two)
 
 

@@ -23,6 +23,7 @@ op kind or phase not yet derived is COUNTED and named, never skipped in silence.
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import contextlib
 import functools
@@ -419,6 +420,56 @@ def _sdpa_uids(g: dict) -> frozenset:
     return _SDPA_UIDS[id(g)][1]
 
 
+def _with_islands(contract, uids: frozenset):
+    """`contract` with the ops `uids` computed and stored in fp32."""
+    import dataclasses
+    return contract if not uids else dataclasses.replace(
+        contract, fp32_op_uids=frozenset(contract.fp32_op_uids) | uids,
+        narrow_op_uids=frozenset(contract.narrow_op_uids) - uids)
+
+
+#: An op with more floating operands than this launches at their one promoted width (a `cat`): half, or fp32.
+_OPERANDS_APART = 5
+
+
+def _island_forms(g: dict, contract, reads: dict, widths) -> dict:
+    """{op uid: [({tensor: its width}, {operand: the width the engine casts it to}, whether the op is an island)]}: the
+    forms a float16 component's op takes around the fp32 islands of its calibration record.
+
+    The record is written by the user's own first run: which ops it pins (`calibration.islands_from_calibration`: a
+    magnitude over the bound) follows the request, so no list of islands is a fact of the model. What is one: an island
+    stores fp32, any other op at the width the pass says. An operand therefore arrives at one of two widths, and an op
+    launches as an island or not. One width pass (`widths(contract, reads)`) gives every op one choice of its operands'
+    widths, under the contract as it is and under the one that pins every op a record may pin."""
+    import itertools
+    from neurobrix.core.dtype.calibration import has_floating_output, pinnable
+    ops = g["ops"]
+    pinned = frozenset(u for u, o in ops.items() if pinnable(o.get("op_type", ""))
+                       and has_floating_output(o.get("output_tensor_ids"), g["tensors"]))
+    islands = _with_islands(contract, pinned)
+    half, wide = widths(contract, reads)[0], widths(islands, reads)[0]
+    produced = {t for o in ops.values() for t in o.get("output_tensor_ids") or ()}
+    choices = {}
+    for uid in g["execution_order"]:
+        read = reads.get(uid) or {}
+        at = {t: read.get(t, half[t]) for t in ops[uid].get("input_tensor_ids") or ()}
+        two = [t for t in at if t in produced and t not in read and half[t] != wide[t]]
+        picks = (itertools.product((False, True), repeat=len(two)) if len(two) <= _OPERANDS_APART
+                 else [(False,) * len(two), (True,) * len(two)])
+        choices[uid] = [{**at, **{t: wide[t] for t, w in zip(two, pick) if w}} for pick in picks]
+    forms = {}
+    for i in range(max(map(len, choices.values()), default=0)):
+        reading = {u: c[min(i, len(c) - 1)] for u, c in choices.items()}
+        for contract_, may in ((contract, choices), (islands, pinned)):
+            stored, casts = widths(contract_, reading)
+            for uid, read in reading.items():
+                if i >= len(choices[uid]) or uid not in may:
+                    continue
+                at = {**{t: stored[t] for t in ops[uid].get("output_tensor_ids") or ()}, **read}
+                forms.setdefault(uid, []).append((at, dict(casts.get(uid, ())), contract_ is islands))
+    return forms
+
+
 def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
                sdpa_max_chunks, unhandled, tiling=None, tiled_tf=None, decode_kv=None, pins=frozenset(),
                only=None, out_dtypes=None):
@@ -438,12 +489,24 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         from nbxtensor.dtype.operands import attention_operand_alignment
         reads = _cache_reads(ops, decode_kv)
         align, fp64 = attention_operand_alignment(tuning.hardware_file()), _triton_fp64()
-        rt, op_casts = _widths_at(
-            (model, comp, str(cdtype), engine, bool(has_native_bf16), str(align), bool(fp64), _tiling_key(tiling),
-             _reads_key(reads)), shape,
-            lambda shape_of, handed: RW.runtime_dtypes(
-                g, cdtype, engine, has_native_bf16=has_native_bf16, attention_operands=align, contract=contract,
-                stores_fp64=fp64, tiling=tiling, shape_of=shape_of, handed=handed, operand_reads=reads), g)
+        place = (model, comp, str(cdtype), engine, bool(has_native_bf16), str(align), bool(fp64), _tiling_key(tiling),
+                 _reads_key(reads))
+
+        def widths(shape_of, contract_, reads_, handed):
+            return RW.runtime_dtypes(
+                g, cdtype, engine, has_native_bf16=has_native_bf16, attention_operands=align, contract=contract_,
+                stores_fp64=fp64, tiling=tiling, shape_of=shape_of, handed=handed, operand_reads=reads_)
+
+        def around_islands(shape_of, _handed):
+            def one(contract_, reads_):
+                handed = {}
+                return widths(shape_of, contract_, reads_, handed), handed
+            return _island_forms(g, contract, reads, one)
+
+        rt, op_casts = _widths_at(place, shape, lambda shape_of, handed: widths(shape_of, contract, reads, handed), g)
+        forms = {}
+        if str(cdtype) == "float16" and contract.safe:
+            forms = _widths_at((*place, "islands"), shape, around_islands, g)[0]
     except AnnotationContradiction as e:
         # The width pass reads the shapes too (the matmul store rule reads M): a component whose
         # annotation contradicts itself is not derivable as a whole - named, never guessed.
@@ -457,10 +520,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     # Pinned only where the partial comes half, as the stitch pins (narrower than its accumulator).
     pins = frozenset(u for u in pins if any(rt.get(t) in ("float16", "bfloat16")
                                            for t in ops[u].get("output_tensor_ids") or ()))
-    if pins:
-        import dataclasses as _dc
-        contract = _dc.replace(contract, fp32_op_uids=frozenset(contract.fp32_op_uids) | pins,
-                               narrow_op_uids=frozenset(contract.narrow_op_uids) - pins)
+    contract = _with_islands(contract, pins)
     # The build's own fp32 islands: the same wrap as a contract island, read by the key derivation through the same
     # set (the width pass above already states their widths and casts by the engines' rule; it is not re-run).
     # one answer per graph and compute dtype (the graph's ops are its own): read again at every binding it was a third of
@@ -468,20 +528,20 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     _tk = (id(g), str(cdtype))
     if _BUILT.get(_tk, (None,))[0] is not g:
         _BUILT[_tk] = (g, built_island_uids(ops, g.get("torch_dtype"), str(cdtype)))
-    built_islands = _BUILT[_tk][1]
-    if built_islands:
-        import dataclasses as _dc
-        contract = _dc.replace(contract, fp32_op_uids=frozenset(contract.fp32_op_uids) | built_islands,
-                               narrow_op_uids=frozenset(contract.narrow_op_uids) - built_islands)
-    def dt0(tid):
+    contract = _with_islands(contract, _BUILT[_tk][1])
+    islands = _with_islands(contract, frozenset(u for u, f in forms.items() if any(k for _w, _c, k in f)))
+
+    def named(n, tid):
         # a runtime dtype name as DType spells it: `bool` is `bool_` (a Python keyword) - read once a keyed op could
         # take a mask (a sum of a bool mask: chatterbox, 2026-10-23); any other name not a DType is refused by name
-        n = rt[tid]
         if n in DType.__members__:
             return DType[n]
         if n + "_" in DType.__members__:
             return DType[n + "_"]
         raise KeyError(f"runtime dtype {n!r} of {tid} is no DType")
+
+    def dt0(tid):
+        return named(rt[tid], tid)
     from nbxtensor.ops import tiling_sizes as _TS
     conv_band_bytes = _TS.conv2d_band_bytes()
     out = []
@@ -493,38 +553,44 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         o = ops[uid]
         kind = o["op_type"]
         ins = [t for t in o["input_tensor_ids"]]
-        # A contract island (half compute): `TritonDtypeEngine._wrap_fp32` casts every float
-        # operand to fp32 before the wrapper - weights included - whatever the op's class.
-        dt = (lambda tid: DType.float32 if dt0(tid).name in ("float16", "bfloat16") else dt0(tid)) \
-            if (half and uid in contract.fp32_op_uids) else dt0
         tf_u = (tiled_tf or {}).get(uid)
         if isinstance(tf_u, tuple) and tf_u[0] == "chain" and kind in ("custom::rms_norm", "aten::rms_norm"):
             tf_u = ("chain_rows", _chain_band_rows(ops, tf_u, shape))
-        if op_casts.get(uid):
-            # an op the dtype engine wraps (an AMP fp32 op: a norm, a softmax...): its half operands cast to fp32 before
-            # the wrapper (and the triton-sequential one leaves custom::rms_norm alone) - the operands as the KERNEL
-            # receives them, `runtime_widths`' own casts, the rule the engine runs; never the copy a wrapper makes itself
-            # (`bmm` widens its fp16 operand for the launch and stores by the one it was given). Read for the norms only, a softmax
-            # was keyed at its stored bf16 where the run hands it fp32 (canary-qwen-2.5b on Apple, 2026-10-23)
-            _c = dict(op_casts.get(uid, ()))
-            dt = (lambda tid, _c=_c, _d=dt: DType[_c[tid]] if tid in _c else _d(tid))
-        try:
-            launches = _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_bf16,
-                                    sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes,
-                                    unhandled, tf_u, decode_kv, loaded_dt=dt0, graph_d=graph_d)
-        except AnnotationContradiction as e:
-            unhandled[f"annotation contradicts its build - {str(e).split(' dim ')[0]}"] += 1
-            continue
-        if launches is None:
-            continue
-        if not launches:
-            # A kernel-bearing op placed with no key (its launcher key function returned none): the proof
-            # that lets a model forming no key replace its rows by none (`census_table.replace_model`).
-            unhandled[f"{KEYLESS}{kind}"] += 1
-        for q_, key in launches:
-            out.append((uid, q_, key))
+        met = set()
+        for stored, casts, contract_u in [(rt, dict(op_casts.get(uid, ())), contract)] + [
+                (w, c, islands if k else contract) for w, c, k in forms.get(uid, ())]:
+            loaded = lambda tid, _w=stored: named(_w.get(tid) or rt[tid], tid)
+            # A contract island (half compute): `TritonDtypeEngine._wrap_fp32` casts every float
+            # operand to fp32 before the wrapper - weights included - whatever the op's class.
+            dt = (lambda tid, _d=loaded: DType.float32 if _d(tid).name in ("float16", "bfloat16") else _d(tid)) \
+                if (half and uid in contract_u.fp32_op_uids) else loaded
+            if casts:
+                # an op the dtype engine wraps (an AMP fp32 op: a norm, a softmax...): its half operands cast to fp32 before
+                # the wrapper (and the triton-sequential one leaves custom::rms_norm alone) - the operands as the KERNEL
+                # receives them, `runtime_widths`' own casts, the rule the engine runs; never the copy a wrapper makes itself
+                # (`bmm` widens its fp16 operand for the launch and stores by the one it was given). Read for the norms only, a softmax
+                # was keyed at its stored bf16 where the run hands it fp32 (canary-qwen-2.5b on Apple, 2026-10-23)
+                dt = (lambda tid, _c=casts, _d=dt: DType[_c[tid]] if tid in _c else _d(tid))
+            try:
+                launches = _op_launches(kind, uid, o, ins, shape, dt, LK, contract_u, cdtype, has_native_bf16,
+                                        sdpa_budget_bytes, sdpa_min_rows, sdpa_max_chunks, conv_band_bytes,
+                                        unhandled, tf_u, decode_kv, loaded_dt=loaded, graph_d=graph_d)
+            except AnnotationContradiction as e:
+                unhandled[f"annotation contradicts its build - {str(e).split(' dim ')[0]}"] += 1
+                break
+            if launches is None:
+                break
+            if not launches and stored is rt:
+                # A kernel-bearing op placed with no key (its launcher key function returned none): the proof
+                # that lets a model forming no key replace its rows by none (`census_table.replace_model`).
+                unhandled[f"{KEYLESS}{kind}"] += 1
+            if stored is rt:
+                out.extend((uid, q_, key) for q_, key in launches)
+            else:           # a form around an island: what it launches that no form of this op did
+                out.extend((uid, q_, key) for q_, key in dict.fromkeys(launches) if (q_, key) not in met)
+            met.update(launches)
     out += _elementwise_rows(g, ops, shape, only, LK)
-    out += _widening_check_rows(g, ops, shape, dt, only, LK)
+    out += _widening_check_rows(g, ops, shape, dt0, only, LK)
     if cdtype == "float16" and not contract.safe:
         out += _range_measure_rows(g, ops, shape, dt0, only, LK)
     return out
@@ -709,8 +775,8 @@ def raw_graph(model: str, comp: str) -> dict:
 def runtime_graph(model: str, comp: str) -> dict:
     """The component's graph as the executor RUNS it - its own load-time passes, in its order
     (GraphExecutor.__init__): the SDPA scaling normalised, the K/V layout marked, the MoE experts
-    fused then the gated delta rule (`run_moe_and_gdr_fusion`, every mode; the MoE declared for a MoE LM packaged
-    under another family, `set_moe_config`). The calibration record is signed on this graph (DeepSeek-Coder's record
+    fused then the gated delta rule (`run_moe_and_gdr_fusion`, every mode; the MoE a flow declares on its LM and on
+    the backbone of its voice, `set_moe_config`). The calibration record is signed on this graph (DeepSeek-Coder's record
     matches it and not the raw one), and a fused expert launches no autotuned matmul."""
     key = (model, comp)
     if key not in _RUNTIME_GRAPHS:
@@ -726,17 +792,15 @@ def runtime_graph(model: str, comp: str) -> dict:
         GraphExecutor._mark_sdpa_k_layout(stub)
         manifest = json.loads((CACHE / model / "manifest.json").read_text())
         g = run_moe_and_gdr_fusion(stub._dag, manifest.get("family"), True, moe_tokens())
-        if comp == declared_moe_lm(model) and unfused_routers(g):
-            # the flow's `set_moe_config` on its LM (lm_config.num_experts > 1): the declared pass
-            # over every router still unfused, with the registry's norm_topk_prob - as it runs
-            dp = CACHE / model / "runtime" / "defaults.json"
-            lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
-            if lmc.get("norm_topk_prob") is None:
-                raise SystemExit(f"{model}: lm_config declares a MoE without norm_topk_prob - "
+        declared = declared_moe(model) if unfused_routers(g) else {}
+        if comp in declared:
+            # the flow's `set_moe_config`: the declared pass over every router still unfused, with
+            # the declaration's norm_topk_prob - as it runs
+            if declared[comp] is None:
+                raise SystemExit(f"{model}: {comp} is declared a MoE without norm_topk_prob - "
                                  "the flows refuse it, so the derivation does")
-            g = detect_and_fuse_moe(g, manifest.get("family"),
-                                    norm_topk_prob=bool(lmc["norm_topk_prob"]), declared=True,
-                                    tokens=moe_tokens())
+            g = detect_and_fuse_moe(g, manifest.get("family"), norm_topk_prob=bool(declared[comp]),
+                                    declared=True, tokens=moe_tokens())
         _RUNTIME_GRAPHS[key] = g
     return _RUNTIME_GRAPHS[key]
 
@@ -775,19 +839,24 @@ def sequence_graph(model: str, comp: str, cdtype: str, mode: str) -> dict:
     return _SEQUENCE_GRAPHS[key]
 
 
-def declared_moe_lm(model: str):
-    """The component a flow declares a MoE LM (`set_moe_config`, when the package's lm_config
-    names num_experts > 1): the decoder its flow declares (`lm_facts.lm_component`)."""
+def declared_moe(model: str) -> dict:
+    """{component: its declared norm_topk_prob} of every MoE a flow declares (`set_moe_config`,
+    more than one expert): the decoder of its LM (`lm_config`) and the backbone of its voice
+    (`flow.speech.talker_moe`)."""
     root = CACHE / model
     dp = root / "runtime" / "defaults.json"
     lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
-    if not (lmc.get("num_experts") or 0) > 1:
-        return None
     topo = json.loads((root / "topology.json").read_text())
-    if (topo.get("flow") or {}).get("type") not in ("vlm", "autoregressive_generation"):
-        return None
-    from neurobrix.core.runtime.lm_facts import lm_component
-    return lm_component(topo)
+    flow = topo.get("flow") or {}
+    declared = {}
+    if (lmc.get("num_experts") or 0) > 1 and flow.get("type") in ("vlm", "autoregressive_generation"):
+        from neurobrix.core.runtime.lm_facts import lm_component
+        declared[lm_component(topo)] = lmc.get("norm_topk_prob")
+    speech = flow.get("speech") or {}
+    talker = speech.get("talker_moe") or {}
+    if (talker.get("num_experts") or 0) > 1:
+        declared[speech["components"]["backbone"]] = talker.get("norm_topk_prob")
+    return declared
 
 
 class AnnotationContradiction(ValueError):
@@ -1861,8 +1930,11 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "vlm" and (image_path or video_path or audio_path):
         from neurobrix.core.runtime.prompt_rows import media_asked
         sites.extend(_vlm_sites(model, topo, defaults, plan, *media_asked(None, image_path, video_path, audio_path), prompt,
-                                has_native_bf16, sdpa))
+                                has_native_bf16, sdpa, asked))
+        senses = [sense for sense, path in (("image", image_path), ("video", video_path)) if path]
+        sites.extend(_visual_size_sites(model, topo, plan, senses, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
+        sites.extend(_spoken_answer_sites(model, topo, defaults, plan, asked, has_native_bf16, sdpa))
     # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
     # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
     # per step - its self-attentions through the KV cache, its cross-attentions native
@@ -1903,8 +1975,8 @@ def _named(model, comp, *shapes) -> dict:
 
 
 def voice_asked(args) -> dict:
-    """The request's variables that name the voice it speaks in, as the flows read them."""
-    return {f"global.{name}": getattr(args, name, None) for name in ("speaker", "no_voice", "reference_audio", "reference_text")}
+    """The request's variables that say whether it is answered aloud and in which voice, as the flows read them."""
+    return {f"global.{name}": getattr(args, name, None) for name in ("mode", "speaker", "no_voice", "reference_audio", "reference_text")}
 
 
 def _next_token_speech_sites(model, topo, script):
@@ -1952,7 +2024,7 @@ def _speech_leg_sites(model, topo, max_tokens):
     reads of it, the source sound another voice says again (`--audio`) up to `max_tokens` codes, the conditioning over
     the codes the speech LM keeps, then 1 to `max_tokens` codes through the flow, the vocoder and the watermark."""
     from neurobrix.core.config.container_contract import read_fact
-    from neurobrix.core.flow.speech_cfm import constant_shapes, encoder_trim
+    from neurobrix.core.flow.speech_cfm import constant_shapes
     from neurobrix.core.runtime.speech_model import COND_ENCODER, of_many_languages, tts_llm_stages
     where = "topology.json flow.speech"
     sp = read_fact(topo["flow"], "speech", where="topology.json flow", kind=dict)
@@ -1988,19 +2060,118 @@ def _speech_leg_sites(model, topo, max_tokens):
     spoken = {name: shape for name, shape in constant_shapes(CACHE / model).items() if name.endswith(".prompt_tokens")}
     longest = max([seconds * codes_per_s, *(shape[1] for shape in spoken.values())])
 
+    said = _said(model, slots, voc, longest, voc["spk_embed_dim"])
+
+    def marked(n):
+        return [*said(n), (slots["watermark"], lambda outs: _named(
+            model, slots["watermark"], [1, -(-outs["output_0"][-1] * mark // voc["sample_rate"])]))]
+    sites.append(("speech codes", 2, longest + max_tokens, marked))
+    return sites
+
+
+def _said(model, slots, voc, longest, print_width):
+    """What turns `n` speech codes into sound, whichever model drew them: the flow's encoder on the voice's codes (at most
+    `longest`) then at least one to say, its decoder on their frames, the vocoder on the frames said."""
+    from neurobrix.core.flow.speech_cfm import ENCODER_PROMPT_INPUT, encoder_trim
+    up, bins = voc["up_rate"], voc["mel_bins"]
+    declared = {t.get("input_name") for t in raw_graph(model, slots["flow_encoder"])["tensors"].values()}
+
     def said(n):
-        # `n` codes in all, the voice's then at least one to say
         voice = min(n - 1, longest)
         frames = up * n - encoder_trim(voc)
-        both = [[2, bins, frames], [2, 1, frames], [2, bins, frames], [2], [2, bins],
-                [2, bins, frames]]
-        return [(slots["flow_encoder"], _named(model, slots["flow_encoder"], [1, n], [1, voc["spk_embed_dim"]],
-                                               [1, up * voice, bins])),
+        both = [[2, bins, frames], [2, 1, frames], [2, bins, frames], [2], [2, bins], [2, bins, frames]]
+        prompt = [[1, up * voice, bins]] if ENCODER_PROMPT_INPUT in declared else []
+        return [(slots["flow_encoder"], _named(model, slots["flow_encoder"], [1, n], [1, print_width], *prompt)),
                 (slots["flow_decoder"], dict(zip(("x", "mask", "mu", "t", "spks", "cond"), both))),
-                (slots["vocoder"], _named(model, slots["vocoder"], [1, bins, frames - up * voice])),
-                (slots["watermark"], lambda outs: _named(
-                    model, slots["watermark"], [1, -(-outs["output_0"][-1] * mark // voc["sample_rate"])]))]
-    sites.append(("speech codes", 2, longest + max_tokens, said))
+                (slots["vocoder"], _named(model, slots["vocoder"], [1, bins, frames - up * voice]))]
+    return said
+
+
+def _voice_seconds(model, topo, plan, defaults, reach, sdpa, has_native_bf16):
+    """The longest reference sound a request can give: what the container's tokenizer of speech reads at most, else, for a
+    model that hears the voice it speaks in, the sound whose vectors fill the `reach` of its context."""
+    import numpy as np
+    from neurobrix.core.module.audio.vlm_sound import loading_of
+    from neurobrix.core.runtime.lm_facts import lm_component
+    whisper = topo["flow"]["speech"]["speech_tokenizer_dsp"]
+    if "max_seconds" in whisper:
+        return whisper["max_seconds"]
+    window = whisper["window_frames"] * whisper["hop_length"] // whisper["sample_rate"]
+    sound = np.zeros(window * loading_of(CACHE / model)[1], np.float32)
+    _steps, (made,), _shape = _sound_steps(model, topo, plan, _vlm_context_stub(model, defaults), lm_component(topo), [sound],
+                                           has_native_bf16, sdpa)
+    return -(-reach * window // made)
+
+
+def _spoken_answer_sites(model, topo, defaults, plan, asked, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """The voice of a vlm that answers aloud (`flow.speech`), by the leg the flow picks: triton/flow/speech.py for a decoder
+    of several codebooks, speech_cfm.py for one that says the span it wrote, speech_talker.py for one conditioned on the
+    whole prompt. At every length: the text through its projections up to the context the plan's cache holds, the codec
+    decoder over its whole context at each step up to the most codes the container lets it draw, one row through its
+    head, then the codes as sound; a reference sound, when the plan holds its encoders, up to `_voice_seconds`."""
+    from neurobrix.core.flow.base import requests_speech
+    from neurobrix.core.runtime.lm_facts import lm_component
+    speech = topo["flow"].get("speech")
+    if not speech or not requests_speech(asked.get("global.mode")):
+        return []
+    slots, kind, voc = speech["components"], speech.get("condition_type"), speech["vocoder"]
+    reach = _cache_reach(model, lm_component(topo), plan, 1)
+    sites = []
+
+    def rows(slot, lo, hi):
+        """`slot` over `n` rows of one context: ids on their last axis, vectors on the one before their width."""
+        given = [(t["input_name"], t["shape"], "int" in str(t["dtype"]))
+                 for t in raw_graph(model, slots[slot])["tensors"].values() if t.get("input_name")]
+
+        def chain(n):
+            return [(slots[slot], {
+                name: shape if len(shape) == 1 else [*shape[:-2], 1, n] if ids else [*[1] * (len(shape) - 2), n, shape[-1]]
+                for name, shape, ids in given})]
+        chain.row_axis = True
+        sites.append((f"{slots[slot]} rows", lo, hi, chain))
+
+    rows("hidden_projection", 1, reach)
+    rows("codec_head", 1, 1)
+    if kind is None:
+        groups = speech["num_code_groups"]
+        rows("text_projection", 1, reach)
+        rows("codec_embedding", 1, len(speech["assistant_layout"]["codec_specials_order"]))
+        rows("backbone", 1, reach + speech["talker_sampling"]["max_new_tokens"])
+        rows("predictor", 2, groups)
+        rows("predictor_embedding", 1, 1)
+        sites.append((f"{slots['vocoder']} code frames", 1, voc["chunk_size"] + voc["left_context_size"],
+                      lambda n: [(slots["vocoder"], {"codes": [1, groups, n]})]))
+        return sites
+
+    from neurobrix.core.flow.speech_cfm import backbone_rows, constant_shapes
+    fbank, whisper, most = speech["speaker_encoder_dsp"], speech["speech_tokenizer_dsp"], speech["max_new_token"]
+    longest = max(shape[1] for name, shape in constant_shapes(CACHE / model).items() if name.endswith(".prompt_tokens"))
+    if slots["speech_tokenizer"] in {c["name"] for c in plan["components"]}:
+        seconds = _voice_seconds(model, topo, plan, defaults, reach, sdpa, has_native_bf16)
+        frames = seconds * whisper["sample_rate"] // whisper["hop_length"]
+        window = min(frames, whisper.get("window_frames", frames))
+        encoder = lambda n: [(slots["speech_tokenizer"], _named(model, slots["speech_tokenizer"], [1, whisper["n_mels"], n], [1]))]
+        rows("speaker_encoder", 1, int(seconds * 1000 / fbank["frame_shift"]))
+        sites.append((f"{slots['speech_tokenizer']} sound frames", 1, window, encoder))
+        codes = int(run_at_inputs(model, slots["speech_tokenizer"], "float32", "triton", encoder(window)[0][1], has_native_bf16, sdpa,
+                                  collections.Counter())[1]["output_0"][-1])
+        longest = max(longest, -(-frames * codes // window))
+    if "text_embedding" in slots:                  # the span it wrote, then the two marks that end it
+        rows("text_embedding", 1, reach)
+        rows("codec_embedding", 1, 1)
+        prefix = reach + 2
+    else:                                          # the marks of the layout around the condition, the print and the voice
+        layout = speech["prompt_layout"]
+        prefix = reach + longest + 2 + sum(len(layout[k]) for k in ("before_condition", "after_condition", "after_speaker"))
+        rows("codec_embedding", 1, prefix)
+        rows("speaker_projection", 1, 1)
+    width = next(t["shape"][-1] for t in raw_graph(model, slots["flow_encoder"])["tensors"].values()
+                 if t.get("input_name") == "embedding")
+    dag = runtime_graph(model, slots["backbone"])
+    rows("backbone", 1, backbone_rows(dag, prefix + most))
+    said = _said(model, slots, voc, longest, width)
+    said.row_axis = True
+    sites.append(("speech codes", 1, longest + most, said))
     return sites
 
 
@@ -2117,12 +2288,12 @@ def vlm_runs(topo: dict, seen: bool = True, heard: bool = False) -> set:
 
 
 def vlm_legs_not_derived(args) -> list:
-    """The legs of a vlm request the sites do not derive: the image-generation / speech leg selected by `global.mode`, a
+    """The legs of a vlm request the sites do not derive: the image-generation leg selected by `global.mode`, a
     video read at a rate the request states, a request that gives nothing to see or hear. Each is counted by name by
     `derive_keys`."""
     legs = []
-    if getattr(args, "mode", None) in ("image", "audio"):
-        legs.append(f"the '{args.mode}' leg")
+    if getattr(args, "mode", None) == "image":
+        legs.append("the 'image' leg")
     if getattr(args, "input_video", None) and getattr(args, "fps", None):
         legs.append("a video at the request's own frame rate")
     if not any(getattr(args, name, None) for name in ("input_image", "input_video", "audio")):
@@ -2138,53 +2309,165 @@ def _vlm_context_stub(model: str, defaults: dict, heard=()):
                                          get=lambda name, default=None: default))
 
 
-def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 1)):
-    """(the runs of the vision tower and of its projection for `visual`, as the flow feeds them - `visual.named_inputs`
-    by the names each graph gives - , the shapes of the vectors the language model reads, the tower's output shapes, its
-    runs end to end). A chain that gives another number of vectors than the image's places is refused by name."""
+def _visual_pass(model, topo, plan, one, count, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """(the runs of the vision tower and of its projection for the pass `one`, as the flow feeds them -
+    `visual.named_inputs` by the names each graph gives - , the shape of the vectors they make, the tower's output
+    shapes). `count`: the places of the prompt the pass fills, which the number of vectors is held to."""
     import numpy as np
     from neurobrix.core.module.vision.visual import graph_inputs, input_kinds, named_inputs
     v = topo["flow"]["vlm"]
     vis, proj = v["vision_component"], v.get("vision_projection_component")
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
+    steps = []
 
-    def run(comp, shape, one):
-        """The output shapes of `comp` on vectors of `shape` and the places and mask of the pass `one`."""
+    def run(comp, shape):
+        """The output shapes of `comp` on vectors of `shape` and the places and mask of the pass."""
         ins = named_inputs(raw_graph(model, comp), comp, np.broadcast_to(np.float32(0), shape), one.places, one.mask)
         fed = input_kinds(raw_graph(model, comp), comp)["vectors"]
         steps.append((comp, {n: list(a.shape) if n == fed else a for n, a in ins.items()}))
         return run_at_inputs(model, comp, dtypes[comp], "triton", steps[-1][1], has_native_bf16, sdpa,
                              collections.Counter())[1]
 
-    def kept(outs):
-        """The vectors one pass gives: the tower's rows, or - a tower that keeps the rows its mask names learns their
-        number as it runs - an equal share of the image's places (one image, or frames prepared at one size)."""
-        out = [int(d) for d in outs["output_0"]]
-        if "output_0" not in outs.made:
-            return out
-        share, left = divmod(visual.count, len(visual.passes))
-        if left or share > rows(out):
-            raise SystemExit(f"{model}: {vis} keeps at most {rows(out)} vectors a pass, and {len(visual.passes)} pass(es) "
-                             f"are to fill the {visual.count} places of the prompt")
-        return [share, out[-1]]
-
     rows = lambda shape: int(np.prod([int(d) for d in shape[:-1]]))
-    steps, made, towers = [], [], []
-    for one in visual.passes:
-        outs = run(vis, one.pixels.shape, one)
-        towers.append(outs)
-        out = kept(outs)
-        if proj:
-            fed = input_kinds(raw_graph(model, proj), proj)["vectors"]
-            flat = len(graph_inputs(raw_graph(model, proj))[fed]["shape"]) == 2
-            out = [int(d) for d in run(proj, (rows(out), out[-1]) if flat else (1, rows(out), out[-1]), one)["output_0"]]
-        elif rows(out) != visual.count and "output_1" in outs and rows(outs["output_1"]) == visual.count:
-            out = [int(d) for d in outs["output_1"]]           # a tower that gives its patches, then the merged ones
-        made.append((rows(out), out[-1]))
-    if sum(n for n, _ in made) != visual.count:
-        raise SystemExit(f"{model}: the visual chain gives {sum(n for n, _ in made)} vectors for the {visual.count} "
-                         f"places the {visual.sense} takes in the prompt")
-    return steps, (visual.count, made[0][1]), _end_to_end(towers)
+    outs = run(vis, one.pixels.shape)
+    out = [int(d) for d in outs["output_0"]]
+    if "output_0" in outs.made:              # a tower that keeps the rows its mask names learns their number as it runs
+        if count > rows(out):
+            raise SystemExit(f"{model}: {vis} keeps at most {rows(out)} vectors a pass, which is to fill {count} places "
+                             f"of the prompt")
+        out = [count, out[-1]]
+    if proj:
+        fed = input_kinds(raw_graph(model, proj), proj)["vectors"]
+        flat = len(graph_inputs(raw_graph(model, proj))[fed]["shape"]) == 2
+        out = [int(d) for d in run(proj, (rows(out), out[-1]) if flat else (1, rows(out), out[-1]))["output_0"]]
+    elif rows(out) != count and "output_1" in outs and rows(outs["output_1"]) == count:
+        out = [int(d) for d in outs["output_1"]]               # a tower that gives its patches, then the merged ones
+    if rows(out) != count:
+        raise SystemExit(f"{model}: the visual chain gives {rows(out)} vectors for the {count} places the pass takes in "
+                         f"the prompt")
+    return steps, (count, out[-1]), outs
+
+
+def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """(the runs of the vision tower and of its projection for `visual`, the shape of the vectors the language model reads,
+    the tower's output shapes, its runs end to end): one image, or frames prepared at one size."""
+    share, left = divmod(visual.count, len(visual.passes))
+    if left:
+        raise SystemExit(f"{model}: {len(visual.passes)} passes are to fill the {visual.count} places the {visual.sense} "
+                         f"takes in the prompt")
+    done = [_visual_pass(model, topo, plan, one, share, has_native_bf16, sdpa) for one in visual.passes]
+    return ([step for steps, _, _ in done for step in steps], (visual.count, done[0][1][1]),
+            _end_to_end([outs for _, _, outs in done]))
+
+
+#: The shapes a picture is taken at to list the sizes a preparation makes of it: 1 to 200 times longer than wide, the
+#: most `visual.fitted_size` takes, then the areas between its smallest and its largest.
+RATIOS = tuple(200.0 ** (k / 160) for k in range(161))
+AREAS = 40
+
+
+def _prepared_grids(facts, sense):
+    """{(time, height, width) in patches: the places of the prompt it fills} the preparation of a container makes of a
+    picture or of a video of any size and length, by its own sizing functions (`core/module/vision/visual.py`) and its
+    own choice of frames (`video_frames.sampled_frames`): nothing is decoded nor resized. A kind that hands its tower one
+    frame a pass has a time of 1."""
+    from neurobrix.core.module.vision import visual as V
+    from neurobrix.core.module.vision.video_frames import VideoFacts, sampled_frames
+    patch, kind = facts.get("patch_size"), facts["type"]
+    pictures = lambda area: ((max(1, round(side)), max(1, round(other))) for ratio in RATIOS
+                             for long, short in [((area * ratio) ** 0.5, (area / ratio) ** 0.5)]
+                             for side, other in ((long, short), (short, long)))
+    if not facts.get("do_resize", True):
+        raise SystemExit(f"{kind}: the preparation resizes no {sense} (do_resize false): its sizes have no bound to key")
+    if kind == "fixed_square_vlm":
+        return {}                                              # one size, the request's own
+    if kind == "longest_edge_patch_grid":                      # every whole number of squares up to the longest edge
+        merge = facts["merge_size"]
+        most = -(-facts["longest_edge"] // (patch * merge))
+        return {(1, h * merge, w * merge): h * w for h in range(1, most + 1) for w in range(1, most + 1)}
+    if kind == "minicpm_adaptive_slice":
+        sizes = {V._slice_size(w, h, facts, True) for h, w in pictures(facts["scale_resolution"] ** 2)}
+        return {(1, h // patch, w // patch): facts["image_seq_length"] for w, h in sizes}
+    if kind == "patch_pos_grid":
+        pool = facts["pooling_kernel_size"]
+        unit, per_token = (patch * pool, 1) if facts["merge_pooled_patches"] else (patch, pool * pool)
+        sizes = {V._pooled_size(h, w, facts) for h, w in pictures(1 << 40)
+                 if max(h, w) <= facts["max_soft_tokens"] * min(h, w)}
+        return {(1, h // unit, w // unit): h * w // unit ** 2 // per_token for h, w in sizes}
+    if not kind.startswith("native_patch_grid"):
+        raise SystemExit(f"'{kind}': the sizes this preparation makes of a {sense} are not listed")
+    merge, group = facts["merge_size"], facts["temporal_patch_size"]
+    lengths = [1]
+    if sense == "video":
+        # a film of one frame, one longer than any bound of the creator's, and each doubling between the two
+        most = len(sampled_frames(VideoFacts(10 ** 7, 25.0, 4e5), facts))
+        fewest = len(sampled_frames(VideoFacts(facts["min_frames"] if facts.get("min_frames") else 1, 25.0, None), facts))
+        lengths = sorted({fewest, most, *(1 << k for k in range(most.bit_length()) if 1 << k > fewest)})
+    grids, first = {}, facts["pre_resize"]
+    for frames in lengths:
+        cells = -(-frames // group)
+        counted = (group if sense == "image" else frames, cells * group) if facts["pixel_budget_counts_frames"] else ()
+        # what `visual.fitted_size` refuses, as the creator does
+        refused = lambda h, w: max(h, w) > 200 * min(h, w) or bool(counted) and min(h, w) < patch * merge
+        least, most = facts["min_pixels"] / (counted or (1,))[0], facts["max_pixels"] / (counted or (1,))[0]
+        for step in range(AREAS + 1):
+            for h, w in pictures(max(least, 1) * (most / max(least, 1)) ** (step / AREAS)):
+                if refused(h, w):
+                    continue
+                if first:
+                    h, w = V._pre_resized_size(h, w, first, sense, frames)
+                    if refused(h, w):
+                        continue
+                h, w = V.fitted_size(h, w, patch * merge, facts["min_pixels"], facts["max_pixels"], *counted)
+                h, w = h // patch, w // patch
+                grids[cells, h, w] = cells * h * w // merge ** 2
+    return grids
+
+
+def _grid_pass(facts, grid):
+    """The pass (`visual.VisualPass`) the preparation hands its vision tower at `grid`: the shape of its pixels, never read,
+    its places and its mask."""
+    import numpy as np
+    from neurobrix.core.module.vision.visual import VisualPass
+    (t, h, w), patch, mask = grid, facts["patch_size"], None
+    if facts["type"] == "longest_edge_patch_grid":
+        shape, places = (1, 3, h * patch, w * patch), [[h * patch, w * patch]]
+    elif facts["type"] == "minicpm_adaptive_slice":
+        shape, places, mask = (1, h * w, 3 * patch ** 2), [[h, w]], np.ones((1, 1, h * w), dtype=bool)
+    elif facts["type"] == "patch_pos_grid":
+        side = patch * (facts["pooling_kernel_size"] if facts["merge_pooled_patches"] else 1)
+        x, y = np.meshgrid(np.arange(w), np.arange(h))
+        shape, places = (1, h * w, 3 * side ** 2), np.stack([x, y], -1).reshape(1, h * w, 2)
+    else:
+        shape, places = (t * h * w, 3 * facts["temporal_patch_size"] * patch ** 2), [[t, h, w]]
+    return VisualPass(np.broadcast_to(np.float32(0), shape), np.asarray(places, dtype=np.int64), mask)
+
+
+def _visual_size_sites(model, topo, plan, senses, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """The sites of the vision tower and of its projection over every size a picture or a video of a request comes to: the
+    patches one pass holds, then the longer side of a frame and the frames of a pass, which size the tower's tables of
+    positions. The request's own picture is one point of each."""
+    from neurobrix.core.module.vision.visual_facts import visual_facts
+    sites = []
+    for sense in senses:
+        facts = visual_facts(CACHE / model, sense)
+        grids = _prepared_grids(facts, sense)
+        for name, extent in (("patches of a pass", lambda g: g[0] * g[1] * g[2]), ("longer side", lambda g: max(g[1:])),
+                             ("frames of a pass", lambda g: g[0])):
+            # one grid a value: the most patches it goes with, the squarest of these
+            at = {}
+            for grid in sorted(grids, key=lambda g: (g[0] * g[1] * g[2], -max(g[1:]), g)):
+                at[extent(grid)] = grid
+            if len(at) < 2:
+                continue
+            values = sorted(at)
+
+            def chain(n, at=at, values=values, facts=facts, grids=grids):
+                grid = at[values[bisect.bisect_right(values, n) - 1]]
+                return _visual_pass(model, topo, plan, _grid_pass(facts, grid), grids[grid], has_native_bf16, sdpa)[0]
+            chain.row_axis = True
+            sites.append((f"{sense}: {name}", values[0], values[-1], chain))
+    return sites
 
 
 def _end_to_end(runs):
@@ -2228,26 +2511,29 @@ def _sound_steps(model, topo, plan, ctx, lm, heard, has_native_bf16=False, sdpa=
     return steps, counts, (sum(counts), width)
 
 
-def _vlm_sites(model, topo, defaults, plan, seen, heard, prompt, has_native_bf16=False, sdpa=(0, 1, 1)):
+def _vlm_sites(model, topo, defaults, plan, seen, heard, prompt, has_native_bf16=False, sdpa=(0, 1, 1), asked=None):
     """The sites of a request that shows (`seen`, each a sense and a path) or lets hear (`heard`) on each of the flow's
     contracts: the towers and their projections on the media as the container's preparation makes them
     (`visual.read_visuals`, `sound_passes`), then the LM over the prompt with its places for the vectors
     (`placed_prompt`), fed as the contract's graph declares: the spliced graphs take the two [1, S, H] masks and the rows
     of each sense, a one-row zero stub for the one the request lacks; the others the context itself, with the levels of
     the tower (deepstack; none without an image) and the rows every layer reads (`per_layer_inputs`) where the graph asks
-    for them."""
+    for them. A request for speech (`asked`, its variables) opens with the voice it speaks in, the first sound heard."""
     contract = vlm_contract(model, topo)
     if contract is None:
         return []
     from neurobrix.core.flow.placed_prompt import conversation_of, placed_prompt
+    from neurobrix.core.flow.reference_turn import reference_turn
     from neurobrix.core.module.vision.visual import read_visuals
     from neurobrix.core.runtime.lm_facts import lm_component
     v, lm = topo["flow"]["vlm"], lm_component(topo)
     ctx = _vlm_context_stub(model, defaults, heard)
     visuals = read_visuals(CACHE / model, seen)
     towers = [_visual_steps(model, topo, plan, one, has_native_bf16, sdpa) for one in visuals]
+    voice = reference_turn(topo, CACHE / model, asked or {})
+    heard = [*([] if voice is None else [voice.sound]), *heard]
     ears, counts, sound = _sound_steps(model, topo, plan, ctx, lm, heard, has_native_bf16, sdpa) if heard else ([], [], None)
-    L0 = len(placed_prompt(ctx, v, conversation_of(ctx, v, str(prompt), visuals), visuals, counts).ids)
+    L0 = len(placed_prompt(ctx, v, conversation_of(ctx, v, str(prompt), visuals), visuals, counts, voice).ids)
     gl = raw_graph(model, lm)["tensors"]
     H = gl["input::inputs_embeds"]["shape"][-1]
     planes = len(gl["input::position_ids"]["shape"]) == 3
