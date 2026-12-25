@@ -1390,11 +1390,18 @@ def restrict_num_stages(configs: list, depths: Optional[Tuple[int, ...]]) -> lis
 
 
 def _tolerance(vendor: str, profile: str, dtype: str) -> float:
-    tol = C._tolerance_for(vendor, profile, dtype)
+    from nbxtensor.backend import device_files
+    try:
+        cfg = device_files.merged((vendor, profile))
+    except FileNotFoundError:
+        cfg = {}
+    table = cfg.get("autotune_screen_rtol") or {}
+    canon = {"fp16": "float16", "bf16": "bfloat16", "fp32": "float32", "fp64": "float64"}.get(dtype, dtype)
+    tol = table.get(canon, table.get(dtype))
     if tol is None:
         raise RuntimeError(f"the profile {vendor}/{profile} declares no `autotune_screen_rtol` for {dtype}: "
                            f"certification will not invent a tolerance")
-    return tol
+    return float(tol)
 
 
 def _write_file(path: Path, vendor: str, profile: str, qual: str, dtype: str, fresh: Dict[str, Dict],
@@ -1703,9 +1710,8 @@ def census_tuners(shapes) -> Dict[str, Any]:
     wrappers import lazily (inside the call that launches it) is not in the process until a launch, and
     `autotune_cache._autotuners` only sees what is loaded - every key of `gemv_vec_kernel` read "not an autotuner"
     and was skipped (2026-10-22)."""
-    atc = _tuning.autotune_cache()
     kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
-    return {qual: t for qual, t in atc._autotuners() if qual in shapes}
+    return {qual: t for qual, t in _tuning.autotuners().items() if qual in shapes}
 
 
 def _vendor_in_force(vendor: Optional[str], profile: str) -> str:
@@ -1787,8 +1793,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     shipped_root = shipped_coverage_root(root, only_missing, recertify_shipped)
     hw_id = _bind_hardware_profile()
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} - the wrappers' dtype policy in force")
-    atc = _tuning.autotune_cache()
-    tuners = {qual: t for qual, t in atc._autotuners()}
+    tuners = dict(_tuning.autotuners())
     # The card this run certifies on, read once: every proof names the class
     # it was made on, `--only-missing` asks the library (a proof on either
     # class of the profile covers the key), and a card the

@@ -780,51 +780,177 @@ def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
     return "torch" in roots and "nbxtensor" not in roots
 
 
-def _library_door_targets(mod: str, library: Path, cache: Dict[str, Set[str]]) -> Set[str]:
-    """The `nbxtensor.*` implementation modules a public library door `mod` re-exports or delegates to."""
+def _resolve_relative_import(mod: str, is_pkg: bool, level: int, target: Optional[str]) -> Optional[str]:
+    """Resolve a relative import inside `mod` to an absolute `nbxtensor.*` module path."""
+    parts = mod.split(".")
+    pkg_parts = parts if is_pkg else parts[:-1]
+    if level > len(pkg_parts):
+        return None
+    base = pkg_parts[: len(pkg_parts) - (level - 1)]
+    if target:
+        base = base + target.split(".")
+    resolved = ".".join(base)
+    return resolved if resolved.startswith("nbxtensor.") else None
+
+
+def _door_symbol_targets(mod: str, library: Path, cache: Dict[str, Dict[str, Set[str]]]) -> Dict[str, Set[str]]:
+    """Map each symbol name defined or re-exported by library door `mod` to the exact `nbxtensor.*`
+    implementation module(s) that define or implement that symbol (never all imports of `mod`)."""
     if mod in cache:
         return cache[mod]
     parts = mod.split(".")[1:]
     if not parts:
-        cache[mod] = set()
-        return cache[mod]
+        cache[mod] = {}
+        return {}
     rel = Path(*parts)
     src = library / f"{rel}.py"
+    is_pkg = False
     if not src.is_file():
         src = library / rel / "__init__.py"
-    found: Set[str] = set()
+        is_pkg = True
+    mapping: Dict[str, Set[str]] = {}
     t = _parse(src) if src.is_file() else None
-    if t is not None:
-        for n in ast.walk(t):
-            if isinstance(n, ast.Import):
-                found |= {a.name for a in n.names if a.name.startswith("nbxtensor.")}
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level and n.module.startswith("nbxtensor."):
-                found.add(n.module)
-    cache[mod] = found
+    if t is None:
+        cache[mod] = mapping
+        return mapping
+
+    top_alias_mod: Dict[str, str] = {}
+    for stmt in t.body:
+        if isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                if a.name.startswith("nbxtensor."):
+                    bound = a.asname or a.name.split(".")[0]
+                    top_alias_mod[bound] = a.name
+                    if a.asname:
+                        mapping.setdefault(a.asname, set()).add(a.name)
+        elif isinstance(stmt, ast.ImportFrom):
+            target_mod = (
+                _resolve_relative_import(mod, is_pkg, stmt.level, stmt.module)
+                if stmt.level else (stmt.module if (stmt.module or "").startswith("nbxtensor.") else None)
+            )
+            if not target_mod:
+                continue
+            for a in stmt.names:
+                if a.name == "*":
+                    continue
+                bound = a.asname or a.name
+                top_alias_mod[bound] = target_mod
+                mapping.setdefault(bound, set()).add(target_mod)
+        elif isinstance(stmt, ast.FunctionDef) and stmt.name == "__getattr__":
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Dict):
+                    for k, v in zip(sub.keys, sub.values):
+                        if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                            continue
+                        if isinstance(v, ast.Constant) and isinstance(v.value, str) and v.value.startswith("nbxtensor."):
+                            mapping.setdefault(k.value, set()).add(v.value)
+                        elif (
+                            isinstance(v, (ast.Tuple, ast.List))
+                            and v.elts
+                            and isinstance(v.elts[0], ast.Constant)
+                            and isinstance(v.elts[0].value, str)
+                            and v.elts[0].value.startswith("nbxtensor.")
+                        ):
+                            mapping.setdefault(k.value, set()).add(v.elts[0].value)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            own_mods: Set[str] = set()
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Import):
+                    own_mods |= {a.name for a in sub.names if a.name.startswith("nbxtensor.")}
+                elif isinstance(sub, ast.ImportFrom):
+                    sub_mod = (
+                        _resolve_relative_import(mod, is_pkg, sub.level, sub.module)
+                        if sub.level else (sub.module if (sub.module or "").startswith("nbxtensor.") else None)
+                    )
+                    if sub_mod:
+                        own_mods.add(sub_mod)
+                elif isinstance(sub, ast.Name) and sub.id in top_alias_mod:
+                    own_mods.add(top_alias_mod[sub.id])
+            if own_mods:
+                mapping.setdefault(stmt.name, set()).update(own_mods)
+        elif isinstance(stmt, ast.Assign):
+            rhs_mods: Set[str] = set()
+            for sub in ast.walk(stmt.value):
+                if isinstance(sub, ast.Name) and sub.id in top_alias_mod:
+                    rhs_mods.add(top_alias_mod[sub.id])
+            if rhs_mods:
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        mapping.setdefault(tgt.id, set()).update(rhs_mods)
+
+    cache[mod] = mapping
+    return mapping
+
+
+def _expand_symbol_targets(
+    door_mod: str,
+    sym: str,
+    library: Path,
+    cache: Dict[str, Dict[str, Set[str]]],
+) -> Set[str]:
+    """Resolve `(door_mod, sym)` to its defining `nbxtensor.*` module(s), following direct re-export chains."""
+    found: Set[str] = set()
+    frontier = [(door_mod, sym)]
+    seen = set(frontier)
+    while frontier:
+        cur_mod, cur_sym = frontier.pop()
+        targets = _door_symbol_targets(cur_mod, library, cache).get(cur_sym, set())
+        for tgt in targets:
+            found.add(tgt)
+            if (tgt, cur_sym) not in seen:
+                seen.add((tgt, cur_sym))
+                frontier.append((tgt, cur_sym))
     return found
 
 
 def _drift_pairs(repo: Path, library: Optional[Path] = None) -> Set[Tuple[str, str]]:
     """{(neurobrix module, nbxtensor module)} that one test file under `repo/tests` imports together: the drift tests
     an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`, and a public library door
-    expanded to the library modules it re-exports)."""
+    expanded ONLY to the library modules that define the symbols actually read through that door)."""
     pairs: Set[Tuple[str, str]] = set()
     root = repo / "tests"
-    door_cache: Dict[str, Set[str]] = {}
+    door_cache: Dict[str, Dict[str, Set[str]]] = {}
     for p in (_py_files(root) if root.is_dir() else []):
         t = _parse(p)
         if t is None:
             continue
         mods: Set[str] = set()
+        alias_to_mod: Dict[str, str] = {}
+        symbol_reads: Set[Tuple[str, str]] = set()
         for n in ast.walk(t):
             if isinstance(n, ast.Import):
-                mods |= {a.name for a in n.names}
+                for a in n.names:
+                    mods.add(a.name)
+                    if a.name == "nbxtensor" or a.name.startswith("nbxtensor."):
+                        alias_to_mod[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
             elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-                mods |= {n.module} | {f"{n.module}.{a.name}" for a in n.names}
+                mods.add(n.module)
+                for a in n.names:
+                    if a.name == "*":
+                        continue
+                    mods.add(f"{n.module}.{a.name}")
+                    if n.module == "nbxtensor" or n.module.startswith("nbxtensor."):
+                        symbol_reads.add((n.module, a.name))
+                        alias_to_mod[a.asname or a.name] = f"{n.module}.{a.name}"
+        for n in ast.walk(t):
+            if isinstance(n, ast.Attribute):
+                chain: List[str] = []
+                cur: ast.AST = n
+                while isinstance(cur, ast.Attribute):
+                    chain.append(cur.attr)
+                    cur = cur.value
+                if isinstance(cur, ast.Name) and cur.id in alias_to_mod:
+                    chain.reverse()
+                    base = alias_to_mod[cur.id]
+                    # Record every prefix (door_mod, attr) along the attribute chain
+                    for idx, attr in enumerate(chain):
+                        prefix = ".".join([base, *chain[:idx]])
+                        if prefix == "nbxtensor" or prefix.startswith("nbxtensor."):
+                            symbol_reads.add((prefix, attr))
         lib_mods = {l for l in mods if l.startswith("nbxtensor.")}
         if library is not None:
-            for l in list(lib_mods):
-                lib_mods |= _library_door_targets(l, library, door_cache)
+            for door_mod, sym in symbol_reads:
+                lib_mods |= _expand_symbol_targets(door_mod, sym, library, door_cache)
         pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in lib_mods}
     return pairs
 

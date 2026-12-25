@@ -46,7 +46,9 @@ def _is_library_path(path: str) -> bool:
 
 
 def _is_private_name(name: str) -> bool:
-    return name.startswith("_") and name not in ALLOWED_DUNDERS and name not in NAMEDTUPLE_METHODS
+    if name.startswith("__") and name.endswith("__"):
+        return False
+    return name.startswith("_") and name not in NAMEDTUPLE_METHODS
 
 
 def _is_private_module_part(part: str) -> bool:
@@ -132,12 +134,65 @@ def _check_module_path(rel: str, line: int, path: str, violations: List[str]) ->
     return _ModuleRef(path, mod)
 
 
+_SELF_NAMES = ("self", "cls")
+
+
 class _EngineFileChecker:
-    """Scope-aware AST checker for `src/`, `tools/`, and `benchmarks/`."""
+    """Scope-aware AST checker for `src/`, `tools/`, and `benchmarks/`.
+
+    Tracks imports, local aliases, `self.x` / `cls.x` attributes, instances returned by
+    library constructors/factories (`t = Tensor.empty(...); t._x`), and `branch_door.library(...)`.
+    """
 
     def __init__(self, rel: str, violations: List[str]):
         self.rel = rel
         self.violations = violations
+        self.attributes: Dict[str, object] = {}
+
+    def _bind_target(self, target: ast.AST, ref: object, seen: Dict[str, object]) -> None:
+        if isinstance(target, ast.Name):
+            seen[target.id] = ref
+        elif (
+            isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id in _SELF_NAMES
+        ):
+            self.attributes[f"{target.value.id}.{target.attr}"] = ref
+
+    def _bind_assign_value(self, target: ast.AST, value: ast.AST, seen: Dict[str, object]) -> None:
+        if (
+            isinstance(value, ast.Call)
+            and _called_name(value) == "library"
+            and len(value.args) >= 2
+            and isinstance(value.args[0], ast.Constant)
+            and isinstance(value.args[0].value, str)
+            and _is_library_path(value.args[0].value)
+        ):
+            mod = _import_module(value.args[0].value)
+            if mod is not None and not any(_is_private_module_part(part) for part in value.args[0].value.split(".")):
+                owner = _ModuleRef(value.args[0].value, mod)
+                refs = []
+                for arg in value.args[1:]:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and not _is_private_name(arg.value):
+                        val = getattr(mod, arg.value, None) or _import_module(f"{mod.__name__}.{arg.value}")
+                        if isinstance(val, types.ModuleType):
+                            refs.append(_ModuleRef(f"{owner.path}.{arg.value}", val))
+                        elif val is not None:
+                            refs.append(_SymbolRef(owner.path, arg.value))
+                        else:
+                            refs.append(None)
+                    else:
+                        refs.append(None)
+                if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == len(refs):
+                    for elt, r in zip(target.elts, refs):
+                        if r is not None:
+                            self._bind_target(elt, r, seen)
+                elif len(refs) == 1 and refs[0] is not None:
+                    self._bind_target(target, refs[0], seen)
+            return
+        ref = self._resolve_expr(value, seen)
+        if ref is not None:
+            self._bind_target(target, ref, seen)
 
     def check_scope(self, scope: ast.AST, outer: Dict[str, object]) -> None:
         bound: Dict[str, object] = {}
@@ -150,15 +205,10 @@ class _EngineFileChecker:
         seen = {**outer, **bound}
         for n in nodes:
             if isinstance(n, ast.Assign):
-                ref = self._resolve_expr(n.value, seen)
-                if ref is not None:
-                    for target in n.targets:
-                        if isinstance(target, ast.Name):
-                            seen[target.id] = ref
-            elif isinstance(n, ast.AnnAssign) and n.value is not None and isinstance(n.target, ast.Name):
-                ref = self._resolve_expr(n.value, seen)
-                if ref is not None:
-                    seen[n.target.id] = ref
+                for target in n.targets:
+                    self._bind_assign_value(target, n.value, seen)
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                self._bind_assign_value(n.target, n.value, seen)
 
         checked_attr_ids = set()
         for n in nodes:
@@ -170,7 +220,7 @@ class _EngineFileChecker:
         inner = (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)
         for n in nodes:
             if isinstance(n, inner):
-                self.check_scope(n, outer if isinstance(n, ast.ClassDef) else seen)
+                self.check_scope(n, seen)
 
     def _bind_import(self, node: ast.Import, bound: Dict[str, object]) -> None:
         for alias in node.names:
@@ -203,14 +253,38 @@ class _EngineFileChecker:
     def _resolve_expr(self, node: ast.AST, seen: Dict[str, object]) -> Optional[object]:
         if isinstance(node, ast.Name):
             return seen.get(node.id)
-        if isinstance(node, ast.Call) and _called_name(node) == "import_module" and node.args:
-            arg = node.args[0]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
-                mod = _import_module(arg.value)
-                if mod is not None and not any(_is_private_module_part(p) for p in arg.value.split(".")):
-                    return _ModuleRef(arg.value, mod)
+        if isinstance(node, ast.Call):
+            called = _called_name(node)
+            if called == "import_module" and node.args:
+                arg = node.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
+                    mod = _import_module(arg.value)
+                    if mod is not None and not any(_is_private_module_part(p) for p in arg.value.split(".")):
+                        return _ModuleRef(arg.value, mod)
+                return None
+            if called == "library" and len(node.args) == 2:
+                m_arg, s_arg = node.args
+                if (
+                    isinstance(m_arg, ast.Constant) and isinstance(m_arg.value, str) and _is_library_path(m_arg.value)
+                    and isinstance(s_arg, ast.Constant) and isinstance(s_arg.value, str) and not _is_private_name(s_arg.value)
+                ):
+                    mod = _import_module(m_arg.value)
+                    if mod is not None and not any(_is_private_module_part(p) for p in m_arg.value.split(".")):
+                        val = getattr(mod, s_arg.value, None) or _import_module(f"{mod.__name__}.{s_arg.value}")
+                        if isinstance(val, types.ModuleType):
+                            return _ModuleRef(f"{m_arg.value}.{s_arg.value}", val)
+                        if val is not None:
+                            return _SymbolRef(m_arg.value, s_arg.value)
+                return None
+            fn_ref = self._resolve_expr(node.func, seen)
+            if isinstance(fn_ref, _SymbolRef):
+                return fn_ref
             return None
         if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id in _SELF_NAMES:
+                attr_ref = self.attributes.get(f"{node.value.id}.{node.attr}")
+                if attr_ref is not None:
+                    return attr_ref
             base = self._resolve_expr(node.value, seen)
             if isinstance(base, _ModuleRef):
                 if _is_private_name(node.attr):
@@ -223,6 +297,8 @@ class _EngineFileChecker:
                     return _ModuleRef(f"{base.path}.{node.attr}", val)
                 if val is not None:
                     return _SymbolRef(base.path, node.attr)
+            elif isinstance(base, _SymbolRef) and not _is_private_name(node.attr):
+                return _SymbolRef(base.path, f"{base.name}.{node.attr}")
         return None
 
     def _unwind_chain(
@@ -232,16 +308,23 @@ class _EngineFileChecker:
         cur: ast.AST = node
         while isinstance(cur, ast.Attribute):
             checked_ids.add(id(cur))
+            if isinstance(cur.value, ast.Name) and cur.value.id in _SELF_NAMES:
+                attr_ref = self.attributes.get(f"{cur.value.id}.{cur.attr}")
+                if attr_ref is not None:
+                    names.reverse()
+                    return attr_ref, names
             names.append(cur.attr)
             cur = cur.value
         names.reverse()
         if isinstance(cur, ast.Name):
             return seen.get(cur.id), names
-        if isinstance(cur, ast.Call) and _called_name(cur) == "import_module" and cur.args:
-            arg = cur.args[0]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
-                ref = _check_module_path(self.rel, cur.lineno, arg.value, self.violations)
-                return ref, names
+        if isinstance(cur, ast.Call):
+            if _called_name(cur) == "import_module" and cur.args:
+                arg = cur.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
+                    ref = _check_module_path(self.rel, cur.lineno, arg.value, self.violations)
+                    return ref, names
+            return self._resolve_expr(cur, seen), names
         return None, names
 
     def _check_attribute_chain(self, node: ast.Attribute, seen: Dict[str, object], checked_ids: set) -> None:
@@ -269,6 +352,15 @@ class _EngineFileChecker:
             arg = node.args[0]
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
                 _check_module_path(self.rel, node.lineno, arg.value, self.violations)
+            return
+        if called == "library" and node.args:
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
+                owner = _check_module_path(self.rel, node.lineno, arg.value, self.violations)
+                if owner is not None:
+                    for sym_arg in node.args[1:]:
+                        if isinstance(sym_arg, ast.Constant) and isinstance(sym_arg.value, str):
+                            _check_module_member(self.rel, node.lineno, owner, sym_arg.value, self.violations)
             return
         if called in _STRING_ATTR_CALLS and len(node.args) >= 2:
             name_arg = node.args[1]
@@ -380,3 +472,74 @@ def test_guard_rejects_private_imports_private_attributes_and_non_all_names(tmp_
     )
     assert scan_engine_roots((good,)) == []
     assert scan_test_imports(good) == []
+
+
+def test_guard_rejects_self_attr_instance_private_and_branch_door_library(tmp_path):
+    """QA #3980 due 3: guard catches self.d._x, instance t._x, and branch_door.library(..., _nom)."""
+    bad_self = tmp_path / "src_self"
+    bad_self.mkdir()
+    (bad_self / "s.py").write_text(
+        "from nbxtensor.memory.allocator import DeviceAllocator\n"
+        "class Holder:\n"
+        "    def __init__(self):\n"
+        "        self.d = DeviceAllocator\n"
+        "    def f(self):\n"
+        "        return self.d._cuda_live_bytes\n",
+        encoding="utf-8",
+    )
+    self_v = scan_engine_roots((bad_self,))
+    assert any("_cuda_live_bytes" in v for v in self_v), f"Expected self.d._x violation, got {self_v}"
+
+    bad_inst = tmp_path / "src_inst"
+    bad_inst.mkdir()
+    (bad_inst / "i.py").write_text(
+        "from nbxtensor import Tensor\n"
+        "def f():\n"
+        "    t = Tensor.empty((1,))\n"
+        "    return t._storage\n",
+        encoding="utf-8",
+    )
+    inst_v = scan_engine_roots((bad_inst,))
+    assert any("_storage" in v for v in inst_v), f"Expected instance t._x violation, got {inst_v}"
+
+    bad_door = tmp_path / "benchmarks_door"
+    bad_door.mkdir()
+    (bad_door / "b.py").write_text(
+        "from neurobrix import branch_door\n"
+        "x = branch_door.library(\"nbxtensor.backend.launcher\", \"_TARGET\")\n"
+        "y = branch_door.library(\"nbxtensor._impl.ops.tiles\", \"TileBlend\")\n",
+        encoding="utf-8",
+    )
+    door_v = scan_engine_roots((bad_door,))
+    assert any("_TARGET" in v for v in door_v), f"Expected branch_door.library private attr violation, got {door_v}"
+    assert any("private module path" in v for v in door_v), f"Expected branch_door.library private module violation, got {door_v}"
+
+
+def test_engine_slim_scan_drift_pairs_only_expands_symbols_actually_read(tmp_path):
+    """QA #3980 due 2: importing one symbol from a wide public door must not mark sibling internal modules as drift-tested."""
+    import sys
+    sys.path.insert(0, str(REPO / "tools"))
+    import engine_slim_scan as ess
+
+    lib = tmp_path / "nbxtensor"
+    (lib / "_impl" / "ops").mkdir(parents=True)
+    (lib / "_impl" / "ops" / "tiles.py").write_text("class TileBlend: pass\n", encoding="utf-8")
+    (lib / "_impl" / "ops" / "conv_contract.py").write_text("def causal_conv1d_contract(): return 1\n", encoding="utf-8")
+    (lib / "tuning.py").write_text(
+        "from nbxtensor._impl.ops.tiles import TileBlend\n"
+        "def conv_helper():\n"
+        "    from nbxtensor._impl.ops.conv_contract import causal_conv1d_contract\n"
+        "    return causal_conv1d_contract()\n",
+        encoding="utf-8",
+    )
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "tests").mkdir(parents=True)
+    (fake_repo / "tests" / "test_tiles_drift.py").write_text(
+        "from neurobrix.pytorch.core.dtype import engine\n"
+        "from nbxtensor.tuning import TileBlend\n",
+        encoding="utf-8",
+    )
+
+    pairs = ess._drift_pairs(fake_repo, library=lib)
+    assert ("neurobrix.pytorch.core.dtype.engine", "nbxtensor._impl.ops.tiles") in pairs
+    assert ("neurobrix.pytorch.core.dtype.engine", "nbxtensor._impl.ops.conv_contract") not in pairs
