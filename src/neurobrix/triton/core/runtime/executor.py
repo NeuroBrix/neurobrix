@@ -108,8 +108,13 @@ def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
         for u, fn in (mapping or {}).items():
             if getattr(fn, "__self__", None) is owner and u not in uids:
                 uids.append(u)
-    if uids and hasattr(ex, "drop_op_uid_interceptors"):
-        ex.drop_op_uid_interceptors(uids)
+    if uids:
+        drop_fn = getattr(ex, "drop_op_uid_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: executor {type(ex).__name__} holds op_uid interceptor(s) "
+                f"{uids[:4]} for {type(owner).__name__} but lacks drop_op_uid_interceptors")
+        drop_fn(uids)
 
 
 def _release_triton_recurrent_states(ex, ex_dict: dict) -> bool:
