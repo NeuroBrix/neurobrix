@@ -412,14 +412,30 @@ class _SpillGroup:
         holder: list = []
 
         def _budget() -> int:
-            me = holder[0] if holder else None
+            me = holder[0]() if holder else None
             others = sum(s.nbytes() for s in list(self._spills) if s is not me)
             return max(0, int(self._base_budget()) - others)
 
         spill = self._cls(num_layers, kv_heads, k_dim, v_dim, _budget)
-        holder.append(spill)
+        holder.append(weakref.ref(spill))
         self.track(spill)
         return spill
+
+
+def spill_binding_key(kv_plan, tier: Optional[KVTier], window: int) -> tuple:
+    """Value key identifying a cache'''s host-spill binding (never `id(kv_plan)`, which Python can reuse after a re-plan)."""
+    return (
+        int(kv_plan.max_cache_len),
+        int(getattr(kv_plan, "session_reach", 0) or 0),
+        getattr(kv_plan, "max_context", None),
+        getattr(kv_plan, "prefill_chunk", None),
+        int(kv_plan.num_layers), int(kv_plan.num_kv_heads),
+        int(kv_plan.k_head_dim), int(kv_plan.v_head_dim),
+        str(getattr(kv_plan, "dtype", "")),
+        bool(getattr(kv_plan, "served", False)),
+        weakref.ref(tier) if tier is not None else None,
+        int(window),
+    )
 
 
 def clone_spill_policy(src_cache, dst_cache) -> None:

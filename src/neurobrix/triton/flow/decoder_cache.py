@@ -51,7 +51,7 @@ def _make_triton_interceptor(ctx, executor, plan: dict, dec_name: str, kv, kv_pl
     cache = paged_kv_cache(dict(num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
                                 k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
                                 max_cache_len=cache_max, dtype=ctx.compute_dtype(dec_name),
-                                window_ceiling=eff_window, decode_budget=int(max_tokens),
+                                window_ceiling=eff_window, decode_budget=(int(max_tokens) if eff_window else 0),
                                 initial_cache_len=initial,
                                 kv_quant=getattr(ctx, "kv_quant", "none") or "none"),
                            kv_plan, hardware=hw)
@@ -66,7 +66,7 @@ def _refresh_triton_interceptor(interceptor, kv, kv_tier, window: int, max_token
                                 eff_window: int, cache_max: int, spill_binding: tuple) -> None:
     """Refresh budget, ceiling, and host spill on a warm Triton decoder interceptor."""
     from neurobrix.core.state.kv_tier import attach_spill
-    interceptor.cache.decode_budget = int(max_tokens)
+    interceptor.cache.decode_budget = int(max_tokens) if eff_window else 0
     interceptor.cache.window_ceiling = eff_window
     if cache_max > int(interceptor.cache.max_cache_len):
         interceptor.cache.max_cache_len = cache_max
@@ -109,7 +109,9 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
               if reach is None else
               decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name, reach=reach))
         eff_window, cache_max, initial = _triton_cache_bounds(kv, reach, window)
-        kv_tier, spill_binding = getattr(ctx, "kv_tier", None), (id(kv), getattr(ctx, "kv_tier", None), int(window))
+        from neurobrix.core.state.kv_tier import spill_binding_key
+        kv_tier = getattr(ctx, "kv_tier", None)
+        spill_binding = spill_binding_key(kv, kv_tier, window)
     if interceptor is None:
         interceptor = _make_triton_interceptor(ctx, executor, plan, dec_name, kv, kv_plan, eff_window, cache_max,
                                                initial, max_tokens, kv_tier, window, spill_binding)

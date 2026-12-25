@@ -148,7 +148,9 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
               if reach is None else
               decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name, reach=reach))
         ceiling, initial, ceiling_is_window = _compiled_cache_bounds(kv, reach, window)
-        kv_tier, spill_binding = getattr(ctx, "kv_tier", None), (id(kv), getattr(ctx, "kv_tier", None), int(window))
+        from neurobrix.core.state.kv_tier import spill_binding_key
+        kv_tier = getattr(ctx, "kv_tier", None)
+        spill_binding = spill_binding_key(kv, kv_tier, window)
     if wrapper is None:
         wrapper = _make_compiled_wrapper(ctx, executor, plan, dec_name, kv, kv_plan, ceiling, initial, ceiling_is_window)
         _bind_compiled_spill(wrapper, kv_tier, kv, window, spill_binding)

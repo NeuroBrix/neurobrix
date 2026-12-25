@@ -599,3 +599,133 @@ def test_pytorch_guided_branches_and_beam_clone_past_card_bound():
         ref_out = ref_cache.decode(l, q_step, ks[l][:, :, 11:12, :], vs[l][:, :, 11:12, :], scale)
         clone_out = cloned.cache.decode(l, q_step, ks[l][:, :, 11:12, :], vs[l][:, :, 11:12, :], scale)
         assert torch.allclose(clone_out, ref_out, rtol=1e-5, atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# 5. QA #3551 regressions: zero reference cycle on dropped branches (no gc.collect)
+#    + encoder_decoder decode_budget=0 on Triton + value-based spill_binding
+# ---------------------------------------------------------------------------
+
+def test_triton_consecutive_spills_and_guided_branches_release_budget_without_gc():
+    from neurobrix.triton.kv_cache import TritonAttentionInterceptor
+    from neurobrix.triton import kv_host_tier as triton_backend
+
+    # Budget for 40 spilled positions; each branch spills 12 (2 branches = 24 <= 40).
+    # Without weakref in _SpillGroup.new_spill, dropped branches leak into the budget and request 2 fails.
+    bpp = triton_backend.spill_bytes_per_position(2, 4, 32, 32)
+    tier = _triton_tier(budget_mb=40 * bpp / (2 ** 20), slice_positions=8)
+    kv = _kv_plan(num_layers=2, num_kv_heads=4, k_head_dim=32, v_head_dim=32, max_cache_len=8, served=True)
+
+    # Direct consecutive HostSpill allocations dropped without gc.collect()
+    pages = np.ones((4, 4, 4, 32), dtype=np.float32)  # 16 positions per spill
+    for _ in range(5):
+        sp = tier.new_spill(2, 4, 32, 32)
+        for l in range(2):
+            sp.append(l, pages, pages)
+        del sp
+
+    # Consecutive guided requests + beam reorders on TritonAttentionInterceptor without gc.collect()
+    base = _CpuTritonPagedCache(2, 4, 32, 32, page_tokens=4)
+    attach_spill(base, tier, kv, window=64)
+    inter = TritonAttentionInterceptor(cache=base, num_heads=4)
+    rng = np.random.default_rng(7)
+    ks = [rng.standard_normal((1, 4, 20, 32)).astype(np.float32) for _ in range(2)]
+    vs = [rng.standard_normal((1, 4, 20, 32)).astype(np.float32) for _ in range(2)]
+    q = rng.standard_normal((1, 4, 1, 32)).astype(np.float32)
+    scale = 1.0 / math.sqrt(32.0)
+
+    for _ in range(4):
+        inter.reset()
+        c = inter.branch_state()
+        u = inter.new_branch()
+        for br in (c, u):
+            for l in range(2):
+                br.cache.prefill(l, _CpuArray(ks[l][:, :, :8, :]), _CpuArray(vs[l][:, :, :8, :]))
+            for s in range(8, 20):
+                for l in range(2):
+                    br.cache.decode(l, q, ks[l][:, :, s:s + 1, :], vs[l][:, :, s:s + 1, :], scale)
+        inter.use_branch(c)
+        del u
+
+    # Beam search reorders (12 rounds, budget=140: without weakref, leaks past 140 on round 5) without gc.collect()
+    tier_beam = _triton_tier(budget_mb=140 * bpp / (2 ** 20), slice_positions=8)
+    base_beam = _CpuTritonPagedCache(2, 4, 32, 32, page_tokens=4)
+    attach_spill(base_beam, tier_beam, kv, window=64)
+    inter = TritonAttentionInterceptor(cache=base_beam, num_heads=4)
+    src = inter.branch_state()
+    for l in range(2):
+        src.cache.prefill(l, _CpuArray(ks[l][:, :, :8, :]), _CpuArray(vs[l][:, :, :8, :]))
+    for s in range(8, 18):
+        for l in range(2):
+            src.cache.decode(l, q, ks[l][:, :, s:s + 1, :], vs[l][:, :, s:s + 1, :], scale)
+    beams = [src]
+    for _ in range(12):
+        beams = [inter.clone_branch(beams[0]), inter.clone_branch(beams[-1])]
+
+
+def test_triton_encoder_decoder_without_window_sets_decode_budget_zero(monkeypatch):
+    from nbxtensor import DType
+    from neurobrix.triton.flow.decoder_cache import open_decoder_cache
+
+    monkeypatch.setattr("neurobrix.branch_door.chosen", lambda: "triton")
+    monkeypatch.setattr("neurobrix.triton.recurrent_state.attach_triton_recurrent_state", lambda _ex, _dag: None)
+
+    dag = _minimal_dag()
+    ex = _FakeExecutor(dag)
+    kv = _kv_plan(max_cache_len=448, served=True)
+    ctx = _make_ctx(ex, kv, defaults={}, kv_tier=None, compute_dtype=DType.float16, flow_type="encoder_decoder")
+    inter = open_decoder_cache(ctx, "language_model", max_tokens=448)
+    assert inter.cache.window_ceiling == 0
+    assert inter.cache.decode_budget == 0
+
+
+def test_pytorch_consecutive_guided_requests_and_beam_reorders_without_gc():
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig
+    from neurobrix.pytorch import kv_host_tier as pt_backend
+
+    # Budget for 40 spilled positions; each guided request spills 12 per branch (24 <= 40).
+    bpp = pt_backend.spill_bytes_per_position(2, 4, 32, 32)
+    tier = _pytorch_tier(budget_mb=40 * bpp / (2 ** 20), slice_positions=8)
+    cfg = KVCacheConfig(
+        num_layers=2, num_kv_heads=4, k_head_dim=32, v_head_dim=32,
+        max_cache_len=64, initial_cache_len=8, ceiling_is_window=True,
+        dtype="float32", page_tokens=4, async_release=False,
+    )
+    kv = _kv_plan(num_layers=2, num_kv_heads=4, k_head_dim=32, v_head_dim=32, max_cache_len=8, dtype="float32", served=True)
+    w = KVCacheAttentionWrapper(cfg, num_heads=4)
+    attach_spill(w.cache, tier, kv, window=64)
+
+    gen = torch.Generator().manual_seed(99)
+    ks = [torch.randn(1, 4, 20, 32, generator=gen, dtype=torch.float32) for _ in range(2)]
+    vs = [torch.randn(1, 4, 20, 32, generator=gen, dtype=torch.float32) for _ in range(2)]
+    q = torch.randn(1, 4, 1, 32, generator=gen, dtype=torch.float32)
+    scale = 1.0 / math.sqrt(32.0)
+
+    # 4 consecutive guided requests without gc.collect()
+    for _ in range(4):
+        w.reset_for_new_sequence()
+        c = w.branch_state()
+        u = w.new_branch()
+        for br in (c, u):
+            for l in range(2):
+                br.cache.update(l, ks[l][:, :, :8, :], vs[l][:, :, :8, :])
+            for s in range(8, 20):
+                for l in range(2):
+                    br.cache.decode(l, q, ks[l][:, :, s:s + 1, :], vs[l][:, :, s:s + 1, :], scale)
+        w.use_branch(c)
+        del u
+
+    # 12 beam reorders (budget=140: without weakref, leaks past 140 on round 5) without gc.collect()
+    tier_beam = _pytorch_tier(budget_mb=140 * bpp / (2 ** 20), slice_positions=8)
+    w = KVCacheAttentionWrapper(cfg, num_heads=4)
+    attach_spill(w.cache, tier_beam, kv, window=64)
+    src = w.branch_state()
+    for l in range(2):
+        src.cache.update(l, ks[l][:, :, :8, :], vs[l][:, :, :8, :])
+    for s in range(8, 18):
+        for l in range(2):
+            src.cache.decode(l, q, ks[l][:, :, s:s + 1, :], vs[l][:, :, s:s + 1, :], scale)
+    beams = [src]
+    for _ in range(12):
+        beams = [w.clone_branch(beams[0]), w.clone_branch(beams[-1])]
