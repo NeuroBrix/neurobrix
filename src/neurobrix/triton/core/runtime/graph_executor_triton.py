@@ -146,6 +146,26 @@ def release_triton_store(self) -> None:
         _nbx_memory.release_store(seq.slot_store)
 
 
+def release_triton_weights(self) -> None:
+    """Evict a compiled Triton sequence's arena slots and frozen replay plans while keeping the compiled sequence.
+
+    Synchronizes the device via `release_store` before dropping NBXTensor references so `__del__` -> `free_device`
+    cannot race an async kernel still reading the memory, retires all recorded replay plans (slabs + captured graphs)
+    so `would_replay` cannot skip `bind_weights` on freed GPU pointers at the next run, and clears any parked
+    `_deferred_weight_bind` reference and weight-bind signatures.
+    """
+    seq = getattr(self, "_triton_seq", None)
+    if seq is None:
+        return
+    from neurobrix.triton.replay import retire_sequence_plans
+    if seq.slot_store is not None:
+        _nbx_memory.release_store(seq.slot_store)
+    retire_sequence_plans(seq)
+    for _attr in ("_deferred_weight_bind", "_const_fold_sig", "_bound_sig"):
+        if _attr in seq.__dict__:
+            seq.__dict__[_attr] = None
+
+
 def drop_triton_sequence(self) -> None:
     from neurobrix.triton.replay import retire_sequence_plans
     _nbx_memory.release_store(self._triton_seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
@@ -556,6 +576,12 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
         _first_bound = getattr(self, "_fp32_bound_names", None)
         if _first_bound is not None:
             self._bind_fp32_constants(names=_first_bound)
+        else:
+            _eng = getattr(self._triton_seq, "_dtype_engine", None)
+            self._bind_fp32_constants(
+                narrow=getattr(_eng, "_narrow_op_uids", None),
+                islands=getattr(_eng, "_fp32_op_uids", None),
+            )
     # Re-bind weights EVERY run - exact mirror of
     # _execute_compiled_graph, which rebuilds its weight_map and calls
     # bind_weights per execution (R30). The triton bind previously

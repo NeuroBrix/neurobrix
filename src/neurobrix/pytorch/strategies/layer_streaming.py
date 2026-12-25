@@ -825,7 +825,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
         finds it (`install_for_executor` is idempotent) and the held pieces load again at their first run."""
         for seg_exec in [*(self._segment_executors.get(component_name) or ()),
                          *(self._installed_pieces.get(component_name) or ())]:
-            if getattr(seg_exec, "_weights_loaded", False):
+            if (getattr(seg_exec, "_weights_loaded", False)
+                    or getattr(seg_exec, "_compiled_seq", None) is not None
+                    or getattr(seg_exec, "_triton_seq", None) is not None):
                 seg_exec.unload_weights()
         if not getattr(self.context, "keep_host_tier", False):
             self.release_host_tier(component_name)
@@ -1074,7 +1076,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             if i in held:
                 pieces[i].release_run_tensors()
             else:
-                pieces[i].unload_weights()
+                _evict_piece_weights(pieces[i])
 
         transfer = _TransferStream.on(getattr(pieces[0], "device", None)) if depth > 1 and pieces else None
         return _PieceWindow(lambda i: self._load_piece(component_name, i, pieces[i], nbx_path), free, needs,
@@ -1188,3 +1190,12 @@ class LayerStreamingStrategy(ExecutionStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
+
+
+def _evict_piece_weights(seg_exec: Any) -> None:
+    """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    if isinstance(seg_exec, GraphExecutor):
+        seg_exec.unload_weights(keep_compiled=True)
+    else:
+        seg_exec.unload_weights()
