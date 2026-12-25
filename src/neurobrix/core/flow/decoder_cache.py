@@ -44,6 +44,22 @@ def _interceptor_of_each_op(wrapper, plan: dict, dag: dict) -> dict:
     return per_uid
 
 
+
+def _reset_recurrent_state(executor, dag: dict) -> None:
+    """Attach (once per executor) and reset the hybrid recurrent state on `executor`, if the graph carries one."""
+    rec = getattr(executor, "_decoder_recurrent_state", None)
+    if rec is None:
+        from neurobrix import branch_door
+        attach_torch_recurrent_state = branch_door.names(
+            "core.runtime.graph.recurrent_state_torch", "", "attach_torch_recurrent_state", mode="compiled"
+        )[0]
+        rec = attach_torch_recurrent_state(executor, dag)
+        if rec is not None:
+            executor._decoder_recurrent_state = rec
+    if rec is not None:
+        rec.reset()
+
+
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     """Build (once per executor) and reset the decoder's KV cache, interceptors registered on its
     self-attentions and positional ops; None when the recompute oracle is requested, when the graph
@@ -52,6 +68,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     if os.environ.get("NBX_KV_RECOMPUTE") == "1":
         return None
     executor = ctx.executors.get(dec_name)
+    if executor is not None:
+        executor.decode_step = False
     dag = getattr(executor, "_dag", None) if executor is not None else None
     if not dag:
         return None
@@ -94,18 +112,10 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
         _log.debug(f"   [{dec_name}] KV cache: {plan['num_layers']} self-attention layers cached, "
                    f"{len(plan['cross_attn_uids'])} cross-attentions native, "
                    f"heads={plan['num_heads']} d={plan['head_dim']} max={kv.max_cache_len}, {how}")
-    rec = getattr(executor, "_decoder_recurrent_state", None)
-    if rec is None:
-        attach_torch_recurrent_state = branch_door.names(
-            "core.runtime.graph.recurrent_state_torch", "", "attach_torch_recurrent_state", mode="compiled"
-        )[0]
-        rec = attach_torch_recurrent_state(executor, dag)
-        if rec is not None:
-            executor._decoder_recurrent_state = rec
-    if rec is not None:
-        rec.reset()
+    _reset_recurrent_state(executor, dag)
     wrapper.reset_for_new_sequence()
     wrapper.image_spans = tuple(image_spans)
+    wrapper.decode_executor = executor
     from neurobrix.core.runtime.held_interceptors import KV_TAKEN
     executor.__dict__[KV_TAKEN] = wrapper
     return wrapper
@@ -161,6 +171,12 @@ class DecodeSteps:
     def feed(self, whole, last):
         return last if self.one_token else whole
 
+    def disarm(self) -> None:
+        """Reset the executor's decode_step flag to False (safe cleanup after an interrupted run)."""
+        ex = getattr(self.wrapper, "decode_executor", None)
+        if ex is not None:
+            ex.decode_step = False
+
     def before_run(self) -> None:
         if self.wrapper is None:
             return
@@ -173,8 +189,12 @@ class DecodeSteps:
             # openaudio's first cached token was rotated at position 0 on the Triton engine (4 % off the oracle at
             # its first step, 2026-10-19 02:46; the compiled step was bit-identical).
             self.wrapper.update_position_offset()
+        ex = getattr(self.wrapper, "decode_executor", None)
+        if ex is not None:
+            ex.decode_step = 1 if self.one_token else False
 
     def after_run(self) -> None:
+        self.disarm()
         self.runs += 1
         if self.wrapper is not None and self.runs == 1:
             self.wrapper.set_decode_mode(actual_seq_len=1)
