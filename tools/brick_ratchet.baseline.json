@@ -106,10 +106,6 @@
     68,
     4
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.set_moe_config": [
-    38,
-    5
-   ],
    "src/neurobrix/core/runtime/loader.py::NBXRuntimeLoader.load": [
     94,
     4

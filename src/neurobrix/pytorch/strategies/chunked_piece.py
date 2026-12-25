@@ -169,9 +169,14 @@ class ChunkedPiece:
         """Drop per-op_uid interceptors from this piece's holder (mirroring `register_op_uid_interceptors`)."""
         inside = set(self._axis.order[self._first:self._last + 1])
         outside = [u for u in op_uids if u not in inside]
-        if not outside or not hasattr(self._holder, "drop_op_uid_interceptors"):
+        if not outside:
             return 0
-        return self._holder.drop_op_uid_interceptors(outside)
+        drop_fn = getattr(self._holder, "drop_op_uid_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"holds op_uid interceptor(s) {outside[:4]} but lacks drop_op_uid_interceptors")
+        return drop_fn(outside)
 
     def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
         self._nbx = (nbx_path, component)

@@ -753,3 +753,76 @@ def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: 
         ("adopt", True, comp),
     ], f"Expected pieces unloaded before solve and new plan adopted, got {events}"
     assert reloaded_in_place == []
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_pieces_keep_their_own_graph(tmp_path: Path, monkeypatch, branch: str):
+    """Repeated reload_from_source_graph() on a streamed base keeps every piece's own slice graph
+    and preserves base.run (QA #4002 follow-up)."""
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    import importlib
+    from neurobrix import branch_door
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+
+    branch_door.choose("compiled" if branch == "pytorch" else "triton")
+    mode = "compiled" if branch == "pytorch" else "triton"
+    norm_mod = importlib.import_module(f"neurobrix.{branch}.core.optim.passes.normalize")
+    ls_mod = importlib.import_module(f"neurobrix.{branch}.strategies.layer_streaming")
+
+    comp, cdir, g, pkg, make_ex = _setup_streamed_fixture(tmp_path, monkeypatch, mode)
+    base = make_ex()
+    order = list(g["ops"])
+    planned = graph_fingerprint(norm_mod.normalize_for_container(g, mode, "diffusion", pkg, comp, "float16"))
+    ctx = SimpleNamespace(
+        component_executors={comp: base},
+        layer_segments={comp: [(order[0], order[1]), (order[2], order[3])]},
+        layer_graphs={comp: planned},
+        layer_moe={},
+        layer_chunks={},
+        layer_resident={},
+        layer_swapped=frozenset(),
+        layer_host_held={},
+        topology={},
+        cache_path=str(cdir),
+        nbx_path=str(cdir),
+    )
+    strat = ls_mod.LayerStreamingStrategy(ctx, "layer_streaming")
+    monkeypatch.setattr(strat, "_nbx_path", lambda _n: str(cdir))
+    monkeypatch.setattr(strat, "_ensure_flow_reads", lambda *a: None)
+    assert strat.install_for_executor(comp, base) is True
+    pieces = strat._installed_pieces[comp]
+    before = [
+        (list(piece._dag["ops"]), piece._dag["input_tensor_ids"], piece._dag["output_tensor_ids"], piece._component_name)
+        for piece in pieces
+    ]
+    run_fn = base.run
+    for _ in range(3):
+        base.reload_from_source_graph()
+    after = [
+        (list(piece._dag["ops"]), piece._dag["input_tensor_ids"], piece._dag["output_tensor_ids"], piece._component_name)
+        for piece in pieces
+    ]
+    assert before == after
+    assert [len(b[0]) for b in before] == [2, 2]
+    assert base.run is run_fn
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_chunked_drops_passes(branch: str):
+    """ChunkedPiece.reload_from_source_graph() unloads its passes, drops _passes/_plan, and reloads _holder
+    (QA #4002 follow-up)."""
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    import importlib
+
+    chunked_cls = importlib.import_module(f"neurobrix.{branch}.strategies.chunked_piece").ChunkedPiece
+    piece = chunked_cls.__new__(chunked_cls)
+    calls = []
+    piece._passes = [SimpleNamespace(unload_weights=lambda: calls.append("pass"))]
+    piece._plan = object()
+    piece._holder = SimpleNamespace(reload_from_source_graph=lambda: calls.append("holder"))
+    piece.reload_from_source_graph()
+    assert calls == ["pass", "holder"]
+    assert piece._passes is None
+    assert piece._plan is None

@@ -223,6 +223,7 @@ class GraphExecutor(_GraphReloadMixin):
     #: Ops a plan pins at the accumulator width (`pin_fp32_ops`): computed in fp32 with an fp32
     #: output in every mode, merged into the contract `precision_contract` hands every engine.
     _plan_fp32_pins: frozenset = frozenset()
+    _enrolled_measurement: bool = False
     #: The executor whose COMPONENT state this one loads under: the runtime resolution the
     #: runtime sets per request (`set_runtime_resolution`, on the component's executor only) and
     #: the component handler the factory attaches to it. A `layer_streaming` piece is built by the
@@ -543,11 +544,9 @@ class GraphExecutor(_GraphReloadMixin):
                     f"ZERO FALLBACK: [MoE Fusion] the component this piece was cut from holds "
                     f"{len(left)} unfused router(s) ({', '.join(left[:3])}) under a MoE declaration "
                     f"- its own declaration must fuse or refuse them before a piece takes it.")
-        elif self._dag and unfused_routers(self._dag):
-            def _n_fused():
-                return sum(1 for op in self._dag.get("ops", {}).values()
-                           if op.get("op_type") == "custom::moe_fused")
-            n_before = _n_fused()
+        fused = False
+        if src is None and self._dag and unfused_routers(self._dag):
+            n_before = sum(1 for op in self._dag.get("ops", {}).values() if op.get("op_type") == "custom::moe_fused")
             self._dag = detect_and_fuse_moe(
                 self._dag, self.family,
                 norm_topk_prob=norm_topk_prob,
@@ -558,7 +557,8 @@ class GraphExecutor(_GraphReloadMixin):
             # consumes the experts the build never routed to; the fused
             # kernel reads them all (2026-09-13, Ming-Lite-Omni triton:
             # `moe_fused::block.0` met None - register 54).
-            if _n_fused() > n_before:
+            if sum(1 for op in self._dag.get("ops", {}).values() if op.get("op_type") == "custom::moe_fused") > n_before:
+                fused = True
                 self._load_what_the_rewrite_added()
 
         # Patch fused op attributes in the DAG (fusion already ran with default=True)
@@ -569,28 +569,10 @@ class GraphExecutor(_GraphReloadMixin):
         # blend, so re-normalizing at dispatch would double-normalize. The
         # patch is still written for uniformity; the runtime dispatchers gate
         # on the presence of the blended tids.
-        if self._dag:
-            for _uid, op in self._dag.get("ops", {}).items():
-                if op.get("op_type") == "custom::moe_fused":
-                    _a = op.setdefault("attributes", {})
-                    if _a.get("routing_from_graph"):
-                        # The renormalisation was READ off the built graph (the dense
-                        # stacked block: sum + div present or not) - the vendor code's
-                        # own answer. A registry flag that contradicts it is a defect
-                        # of the data, named here, never patched over either way.
-                        if bool(_a.get("norm_topk_prob")) != bool(norm_topk_prob):
-                            raise RuntimeError(
-                                f"ZERO FALLBACK: {_uid}: the registry declares "
-                                f"norm_topk_prob={bool(norm_topk_prob)} but the container's graph "
-                                f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} - "
-                                "fix the data at its source.")
-                        continue
-                    if _a.get("routing_rewritten"):
-                        # A fused op whose rewrite moved the softmax past the top-k
-                        # (softmax-after-topk block shape) OWNS its renormalisation:
-                        # the registry's flag would change the math it proved.
-                        continue
-                    _a["norm_topk_prob"] = norm_topk_prob
+        self._patch_fused_moe_norm_topk(norm_topk_prob)
+
+        if fused:
+            self._refresh_contract_after_moe_fusion()
 
     def _take_the_component_moe_declaration(self) -> None:
         """A `layer_streaming` piece routes its experts under its COMPONENT's declaration.
@@ -1143,6 +1125,11 @@ class GraphExecutor(_GraphReloadMixin):
     def _plan_aliased_ops(self) -> None:
         """Annotate the graph with the ops whose output another tensor already holds: identities (`algebraic`), then
         repeated computations (`cse`), each behind its own switch."""
+        from neurobrix.core.optim.passes.algebraic import PLAN_KEY as _ALG_KEY, plan_algebraic
+        from neurobrix.core.optim.passes.cse import PLAN_KEY as _CSE_KEY, plan_cse
+        if isinstance(self._dag, dict):
+            self._dag.pop(_ALG_KEY, None)
+            self._dag.pop(_CSE_KEY, None)
         # algebraic (Phase 3, rung 3): OPT-IN (NBX_OPTIM_ALGEBRAIC=1)
         # until its full-zoo byte gate passes. Removes operations whose
         # output IS their input - full-range slices, views/expands to
@@ -1151,8 +1138,6 @@ class GraphExecutor(_GraphReloadMixin):
         # "identities" (x*1, x/1, x+0) are counted and deliberately NOT
         # removed: they belong to `cancellation` under a drift gate.
         if os.environ.get("NBX_OPTIM_ALGEBRAIC") == "1":
-            from neurobrix.core.optim.passes.algebraic import (
-                PLAN_KEY as _ALG_KEY, plan_algebraic)
             _alg_plan = plan_algebraic(self._dag)
             if _alg_plan:
                 self._dag[_ALG_KEY] = _alg_plan
@@ -1171,8 +1156,6 @@ class GraphExecutor(_GraphReloadMixin):
         # per-bucket graph capture crushed that floor - a removed op is
         # now removed work AND one fewer captured node.
         if os.environ.get("NBX_OPTIM_CSE") == "1":
-            from neurobrix.core.optim.passes.cse import (
-                PLAN_KEY as _CSE_KEY, plan_cse)
             _cse_plan = plan_cse(self._dag)
             if _cse_plan:
                 self._dag[_CSE_KEY] = _cse_plan
@@ -1225,16 +1208,21 @@ class GraphExecutor(_GraphReloadMixin):
         if self._contract_from is not None:
             safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, measure=measure)
         else:
+            from neurobrix.core.dtype import calibration as _cal
             from neurobrix.core.runtime.precision_contract import is_short_record, resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
             key = str(compute_dtype)
             if kept is not None and key in kept:
                 safe, pins, narrow = kept[key]
             else:
-                safe, pins, narrow = resolve(getattr(self, "_cache_path", None), self._component_name,
+                cache_path = getattr(self, "_cache_path", None)
+                had_census = _cal.census_exists(self._component_name, cache_path)
+                safe, pins, narrow = resolve(cache_path, self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
                                              measure=measure)
-                self._contract_is_short = bool(safe) and is_short_record(getattr(self, "_cache_path", None), self._component_name, getattr(self, "_dag", None), compute_dtype)
+                if not had_census and _cal.census_exists(self._component_name, cache_path):
+                    self._enrolled_measurement = True
+                self._contract_is_short = bool(safe) and is_short_record(cache_path, self._component_name, getattr(self, "_dag", None), compute_dtype)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)
         plan = self._plan_fp32_pins

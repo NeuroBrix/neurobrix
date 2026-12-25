@@ -318,6 +318,9 @@ class LayerStreamingStrategy(TritonStrategy):
         if base is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: no executor for '{component_name}'")
+        declared_moe = (getattr(self.context, "layer_moe", None) or {}).get(component_name)
+        if declared_moe is not None:
+            base.set_moe_config(bool(declared_moe))
         dag = self._graph_prism_cut(component_name, base)
 
         bounds = self._segments_for(component_name)
@@ -417,8 +420,14 @@ class LayerStreamingStrategy(TritonStrategy):
             uid_set = set(op_uids)
             for piece, ops in zip(pieces, held):
                 mine = [u for u in uid_set if u in ops]
-                if mine and hasattr(piece, "drop_op_uid_interceptors"):
-                    piece.drop_op_uid_interceptors(mine)
+                if mine:
+                    drop_fn = getattr(piece, "drop_op_uid_interceptors", None)
+                    if drop_fn is None:
+                        raise RuntimeError(
+                            f"ZERO FALLBACK: layer_streaming: '{component_name}' piece "
+                            f"{type(piece).__name__} holds op_uid interceptor(s) {mine[:4]} "
+                            f"but lacks drop_op_uid_interceptors")
+                    drop_fn(mine)
 
         forward(dict(getattr(base, "_op_uid_interceptors", None) or {}),
                 list(getattr(base, "_op_uid_groups", None) or []),
