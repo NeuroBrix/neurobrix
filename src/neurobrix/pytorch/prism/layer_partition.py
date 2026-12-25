@@ -249,6 +249,15 @@ def window_peak(segments: Sequence[Segment], depth: int) -> int:
     return max((sum(sizes[i:i + depth]) for i in range(max(1, len(sizes) - depth + 1))), default=0)
 
 
+def allocator_expandable_for(spec: Any) -> Optional[bool]:
+    """Whether `spec`'s CUDA caching allocator uses expandable segments (None on non-CUDA devices)."""
+    if spec is None or not str(spec.get_device_string()).startswith("cuda"):
+        return None
+    from neurobrix.pytorch.prism.attention_scratch import vendor_memory
+    from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments
+    from neurobrix.pytorch.prism.sequence_graph_reserve import allocator_settings
+    return expandable_segments(allocator_settings(vendor_memory(spec)))
+
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
@@ -265,8 +274,12 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False, prefetch_depth: int = 1):
+                 cached_keys: bool = False, prefetch_depth: int = 1,
+                 allocator_expandable: Optional[bool] = None):
         self._dag = graph
+        self._allocator_expandable: Optional[bool] = (
+            None if allocator_expandable is None else bool(allocator_expandable)
+        )
         # How many pieces the device holds at once (`prefetch_depth`, the device's vendor file): a plain cut prices
         # each piece at its share of what the activations leave; 1 prices one piece at a time.
         if int(prefetch_depth) < 1:
@@ -520,7 +533,97 @@ class LayerPartitioner:
                 part.resident, part.peak_resident_bytes = sorted(held), peak
                 best, best_streamed = part, streamed
         self._regions_used = None
+        if best.resident and self._allocator_expandable is not None:
+            self._fit_held_to_allocator(best, budget_bytes, self._allocator_expandable)
+            if not best.resident:
+                return plain
         return best
+
+    def _segment_op_events(self, segs: List[Segment]) -> List[List[Tuple]]:
+        """Per-segment activation alloc/free events matching `_walk_liveness`."""
+        last_use = self._last_use()
+        outputs = set(self._dag.get("output_tensor_ids") or [])
+        op_to_idx = {uid: i for i, uid in enumerate(self.order)}
+        alive: Dict[str, int] = {}
+        storage = ViewStorage(self._layout_rules)
+        out: List[List[Tuple]] = []
+        for seg in segs:
+            evs: List[Tuple] = []
+            for i in range(op_to_idx[seg.first_op], op_to_idx[seg.last_op] + 1):
+                self._op_alloc_events(i, alive, storage, outputs, last_use, evs)
+            out.append(evs)
+        return out
+
+    def _op_alloc_events(self, idx: int, alive: Dict[str, int], storage: ViewStorage,
+                         outputs: Set[str], last_use: Dict[str, int], evs: List[Tuple]) -> None:
+        """Append alloc/free events for op `idx` in `self.order`."""
+        op_uid = self.order[idx]
+        op = self.ops.get(op_uid) or {}
+        zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
+        for tid in op.get("output_tensor_ids") or []:
+            t = self.tensors.get(tid)
+            if t is None or t.get("is_parameter") or tid in alive:
+                continue
+            alive[tid] = 0 if zero else self._activation_bytes(tid, t)
+            storage.laid(op_uid, op, tid, self._shape)
+            storage.made(op_uid, op, tid, alive, self._shape)
+            if alive[tid] > 0:
+                evs.append(("alloc", ("a", tid), alive[tid]))
+        extra = self._op_extra.get(op_uid, 0)
+        if extra > 0:
+            evs.extend((("alloc", ("x", op_uid), extra), ("free", ("x", op_uid))))
+        for tid in list(alive):
+            if tid not in outputs and last_use.get(tid, -1) <= idx:
+                sz = alive.pop(tid)
+                if sz > 0:
+                    evs.append(("free", ("a", tid)))
+
+    @staticmethod
+    def _replay_held_reserved(seg_weights: List[List[Tuple[str, int]]], seg_op_events: List[List[Tuple]],
+                              held_set: Set[int], depth: int, expandable: bool) -> int:
+        """Replay one full pass of weights + op activations through torch's caching allocator."""
+        from neurobrix.pytorch.prism.caching_pool_replay import reserved_bytes
+
+        n = len(seg_weights)
+        events: List[Tuple] = []
+        loaded: Set[int] = set()
+
+        def _load(j: int) -> None:
+            if 0 <= j < n and j not in loaded:
+                events.extend(("alloc", ("w", j, wn), sz) for wn, sz in seg_weights[j])
+                loaded.add(j)
+
+        for j in range(min(depth, n)):
+            _load(j)
+        for idx in range(n):
+            _load(idx)
+            if depth > 1:
+                _load(idx + depth - 1)
+            events.extend(seg_op_events[idx])
+            if idx not in held_set:
+                events.extend(("free", ("w", idx, wn)) for wn, _sz in seg_weights[idx])
+                loaded.discard(idx)
+        return reserved_bytes(events, expandable)
+
+    def _fit_held_to_allocator(self, part: Partition, budget_bytes: int, expandable: bool) -> None:
+        """Drop held pieces until torch's caching allocator replay (`caching_pool_replay.reserved_bytes`) fits
+        `budget_bytes` over the real segment-by-segment allocation sequence (weights, op activations, seams)."""
+        segs = part.segments
+        seg_op_events = self._segment_op_events(segs)
+        seg_weights = [[(wn, sz) for wn in s.weight_names if (sz := self._bytes_for(wn)) > 0] for s in segs]
+        depth = max(1, int(part.prefetch_depth))
+        held: Set[int] = set(part.resident)
+        while held:
+            res = self._replay_held_reserved(seg_weights, seg_op_events, held, depth, expandable)
+            if res <= budget_bytes:
+                streamed = sorted((s.weight_bytes for i, s in enumerate(segs) if i not in held), reverse=True)
+                alloc_peak = sum(segs[i].weight_bytes for i in held) + sum(streamed[:depth]) + part.peak_live_bytes
+                part.resident = sorted(held)
+                part.peak_resident_bytes = max(alloc_peak, res)
+                return
+            held.remove(min(held, key=lambda i: (segs[i].weight_bytes, -i)))
+        part.resident = []
+        part.peak_resident_bytes = 0
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
         """The pieces of `part` held between runs - the largest first, each while the device still holds the held

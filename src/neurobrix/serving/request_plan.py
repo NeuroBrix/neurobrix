@@ -145,15 +145,13 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
     read, rows = orig_read, orig_rows
     req_decode = params.get("max_tokens")
     eff_decode = int(req_decode or getattr(planned, "decode_tokens", None) or defaults.get("max_tokens") or 0)
-    exceeds_cache = (
-        is_conversing
-        and max_cache_len is not None
-        and int(max_cache_len) > 0
-        and (int(orig_rows or 0) + eff_decode) > int(max_cache_len)
-    )
+    has_cache = is_conversing and max_cache_len is not None and int(max_cache_len) > 0
+    exceeds_cache = has_cache and (int(orig_rows or 0) + eff_decode) > int(max_cache_len)
     if read is not None and not (read.seen or read.heard or read.messages) and not exceeds_cache:
         read = rows = None                                                 # a text alone is prefilled as the plan has it
     one_pass = kind in ONE_PASS and params.get("prompt")
+    if has_cache and not exceeds_cache and not one_pass:
+        rows = None                                                        # decoder prefills in planned chunks within the cache
     # an answer said aloud is as long as its tokens and the voice named make it
     if not (read or one_pass or exceeds_cache or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None

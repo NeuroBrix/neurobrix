@@ -752,3 +752,155 @@ def test_real_solver_declines_crushed_whole_gpu_for_zero3_and_pads_stage_reserve
     plan = s2._solve_at_rung(cont2, prof2, ic, serve_mode=True, mode="compiled" if branch == "pytorch" else "triton")
     assert plan.strategy == "zero3", f"expected real _solve_at_rung to decline crushed single_gpu for zero3, got {plan.strategy}"
     assert any(r[0] == "single_gpu" and "served KV window too small" in r[2] for r in s2._rejected)
+
+
+def test_request_plan_preserves_served_prefill_chunk_for_multimodal_within_cache(tmp_path):
+    """#4018 Point 1: multimodal conversing requests (vlm / audio_llm) that fit in max_cache_len
+    keep planned.seq_len (prefill chunk) instead of bumping it to causal_ar_bucket(orig_rows),
+    while non-conversing kinds, max_cache_len=None, and exceeding requests keep existing behavior."""
+    from neurobrix.serving import request_plan as rp
+    InputConfig = _twin(_avail_branches()[0], "profiler").InputConfig
+
+    def _lm_graph(comp_name: str):
+        return {
+            "component_name": comp_name,
+            "input_tensor_ids": ["x"],
+            "output_tensor_ids": ["y"],
+            "tensors": {
+                "x": {"shape": [1, "s0", 16], "dtype": "float16", "symbolic_shape": [1, "s0", 16]},
+                "y": {"shape": [1, "s0", 16], "dtype": "float16", "symbolic_shape": [1, "s0", 16]},
+            },
+            "ops": {},
+            "execution_order": [],
+            "symbolic_context": {"symbols": {"s0": {"name": "seq_len", "trace_value": 128}}},
+        }
+
+    def _media_graph(comp_name: str, sym_name: str, default_len: int):
+        return {
+            "component_name": comp_name,
+            "input_tensor_ids": ["m"],
+            "output_tensor_ids": ["o"],
+            "tensors": {
+                "m": {"shape": [1, default_len, 8], "dtype": "float16", "symbolic_shape": [1, sym_name, 8]},
+                "o": {"shape": [1, default_len, 8], "dtype": "float16", "symbolic_shape": [1, sym_name, 8]},
+            },
+            "ops": {},
+            "execution_order": [],
+            "symbolic_context": {"symbols": {sym_name: {"name": "media", "trace_value": default_len}}},
+        }
+
+    class _FakeFlow:
+        def __init__(self, topology, *, seen=False, heard=False, media_len=64):
+            self.topology = topology
+            self.seen = seen
+            self.heard = heard
+            self.messages = None
+            self.container_name = "fake-mm"
+            self._media_len = media_len
+            self._graphs = {
+                "language_model": _lm_graph("language_model"),
+                "encoder": _media_graph("encoder", "s_med", media_len),
+            }
+
+        def graph(self, comp):
+            return self._graphs[comp]
+
+        def overrides(self, dag, ic):
+            if dag.get("component_name") == "encoder":
+                return {"s_med": self._media_len}
+            return {}
+
+        def freeze_media(self, ic=None):
+            return None
+
+    for kind, flag_kw in (("vlm", {"seen": True}), ("audio_llm", {"heard": True})):
+        topo = {
+            "flow": {"type": kind, "generation": {"lm_component": "language_model", "head_component": None}},
+            "components": {"language_model": {}, "encoder": {}},
+        }
+        planned_flow = _FakeFlow(topo, media_len=64)
+        planned = InputConfig(batch_size=1, seq_len=128, prefill_keys=3456, decode_tokens=128, flow=planned_flow)
+        defaults = {"max_tokens": 128}
+
+        # (a) Fits within max_cache_len AND media fits planned -> no replan at all (None)
+        req_flow_fit = _FakeFlow(topo, media_len=64, **flag_kw)
+        got_fit = rp._spoken_config({rp.READ: (req_flow_fit, 644)}, planned, defaults, topo, tmp_path, max_cache_len=3456)
+        assert got_fit is None, f"{kind}: expected no replan when media and prompt fit cache, got {got_fit}"
+
+        # (b) Fits within max_cache_len, media tower outgrows planned -> replans but preserves planned.seq_len=128
+        req_flow_big = _FakeFlow(topo, media_len=550, **flag_kw)
+        got_big = rp._spoken_config({rp.READ: (req_flow_big, 644)}, planned, defaults, topo, tmp_path, max_cache_len=3456)
+        assert got_big is not None
+        assert got_big.seq_len == 128, f"{kind}: expected planned.seq_len=128 preserved, got {got_big.seq_len}"
+
+        # (c) Exceeds max_cache_len -> seq_len grows to causal_ar_bucket(4000) = 4096
+        got_over = rp._spoken_config({rp.READ: (req_flow_fit, 4000)}, planned, defaults, topo, tmp_path, max_cache_len=3456)
+        assert got_over is not None and got_over.seq_len >= 4096
+
+        # (d) max_cache_len=None -> existing behavior preserved (seq_len grows to causal_ar_bucket(644)=1024)
+        got_none = rp._spoken_config({rp.READ: (req_flow_fit, 644)}, planned, defaults, topo, tmp_path, max_cache_len=None)
+        assert got_none is not None and got_none.seq_len == 1024
+
+    # (e) Non-conversing kind with media -> existing behavior preserved even with max_cache_len > 0
+    topo_nc = {
+        "flow": {"type": "asr", "generation": {"lm_component": "language_model", "head_component": None}},
+        "components": {"language_model": {}, "encoder": {}},
+    }
+    planned_nc = InputConfig(batch_size=1, seq_len=128, prefill_keys=3456, decode_tokens=128, flow=_FakeFlow(topo_nc, media_len=64))
+    req_nc = _FakeFlow(topo_nc, media_len=64, heard=True)
+    got_nc = rp._spoken_config({rp.READ: (req_nc, 644)}, planned_nc, {"max_tokens": 128}, topo_nc, tmp_path, max_cache_len=3456)
+    assert got_nc is not None and got_nc.seq_len == 1024
+
+
+@BRANCHES
+def test_qa4003_window_cap_freeze_born_and_media_cache_reset(branch, monkeypatch, tmp_path):
+    """#4018 Point 3: kill the 5 surviving QA mutants from #4003:
+    - {pytorch,triton} Q window cap off (crushed_served_cache caps min_reach by eff window)
+    - {pytorch,triton} Q freeze no born (FlowBindings.freeze_media populates born_lengths)
+    - Q cache not reset (use_media_cache resets _MEDIA_CACHE on exit)."""
+    from neurobrix.core.runtime import spoken_lengths as sl
+
+    # 1. Q cache not reset
+    assert sl._MEDIA_CACHE.get() is None
+    outer_cache = {"k": 1}
+    inner_cache = {"k": 2}
+    with sl.use_media_cache(outer_cache):
+        assert sl._MEDIA_CACHE.get() is outer_cache
+        with sl.use_media_cache(inner_cache):
+            assert sl._MEDIA_CACHE.get() is inner_cache
+        assert sl._MEDIA_CACHE.get() is outer_cache
+    assert sl._MEDIA_CACHE.get() is None
+
+    # 2. {branch} Q window cap off: effective window (300) < prompt_margin (128) + UNNAMED_ANSWER_TOKENS // 4 (1024)
+    pck = _twin(branch, "per_card_kv")
+    kv_at_window = SimpleNamespace(max_cache_len=300)
+    other_kv = SimpleNamespace(max_cache_len=1500)
+    ranked = [
+        (500.0, "single_gpu", {}, []),
+        (300.0, "zero3", {}, []),
+    ]
+    why = pck.crushed_served_cache(
+        True, "single_gpu", kv_at_window, ranked, SimpleNamespace(), {}, SimpleNamespace(),
+        read_defaults_fn=lambda c: {"max_tokens": None, "prompt_margin": 128},
+        request_max_tokens_fn=lambda d: False,
+        kv_declared_fn=lambda c: ("lm", {"window": 300}),
+        max_context_fn=lambda: None,
+        declined_why_fn=lambda name: None,
+        candidate_cache_fn=lambda name, *a: (other_kv, None),
+    )
+    assert why is None, f"{branch}: expected window cap eff=300 to prevent declining kv_plan=300, got {why!r}"
+
+    # 3. {branch} Q freeze no born: freeze_media must call born_lengths(self.graph(comp)) and cache self._born[comp]
+    fb_mod = _twin(branch, "flow_bindings")
+    topo = {
+        "flow": {"type": "tts", "generation": {"lm_component": "talker"}},
+        "components": {"talker": {}},
+    }
+    fb = fb_mod.FlowBindings(topo, tmp_path, "fake-tts")
+    fb.graph = lambda comp: {"component_name": comp, "ops": {}, "tensors": {}, "execution_order": []}
+    calls = []
+    monkeypatch.setattr(sl, "spoken_frames", lambda t, c, d, v: calls.append(d.get("component_name")) or {"s_frames": 42})
+    fb.freeze_media()
+    assert calls == ["talker"], f"{branch}: freeze_media did not populate born_lengths (calls={calls})"
+    assert fb.born_lengths({"component_name": "talker"}) == {"s_frames": 42}
+    assert calls == ["talker"], f"{branch}: born_lengths re-computed after freeze_media"
