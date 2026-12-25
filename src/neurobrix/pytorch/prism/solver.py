@@ -7689,7 +7689,7 @@ class PrismSolver:
         refusal stands, with the partitioner's own arithmetic available to say
         why.
         """
-        from neurobrix.pytorch.prism.layer_partition import LayerPartitioner, expandable_segments_for, prefetch_depth
+        from neurobrix.pytorch.prism.layer_partition import LayerPartitioner, prefetch_depth
 
         # WHY this rung declined, in numbers, for the refusal to print. It returned None at eight
         # places and said nothing: 62 of Apple silicon's 242 refusals (4a3658d7) listed every strategy
@@ -8021,7 +8021,7 @@ class PrismSolver:
                                            token_split=bool(getattr(self, "_token_split", False)),
                                            swap_values=bool(getattr(self, "_swap_values", False)),
                                            # and how many pieces the card holds at once, its vendor file's fact
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=expandable_segments_for(getattr(target, "spec", None)))
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=LayerPartitioner.expandable_segments_for(getattr(target, "spec", None)))
                 part = _cutter.partition(segment_budget)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it

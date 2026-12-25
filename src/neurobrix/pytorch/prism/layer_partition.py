@@ -249,15 +249,6 @@ def window_peak(segments: Sequence[Segment], depth: int) -> int:
     return max((sum(sizes[i:i + depth]) for i in range(max(1, len(sizes) - depth + 1))), default=0)
 
 
-def expandable_segments_for(spec: Any) -> Optional[bool]:
-    """Whether `spec`'s CUDA caching allocator uses expandable segments (None on non-CUDA devices)."""
-    if spec is None or not str(spec.get_device_string()).startswith("cuda"):
-        return None
-    from neurobrix.pytorch.prism.attention_scratch import vendor_memory
-    from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments
-    from neurobrix.pytorch.prism.sequence_graph_reserve import allocator_settings
-    return expandable_segments(allocator_settings(vendor_memory(spec)))
-
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
@@ -538,6 +529,20 @@ class LayerPartitioner:
             if not best.resident:
                 return plain
         return best
+
+    @staticmethod
+    def expandable_segments_for(spec: Any) -> Optional[bool]:
+        """Whether `spec`'s caching pool uses expandable segments (None where the vendor file declares none)."""
+        if spec is None:
+            return None
+        from neurobrix.pytorch.core.runtime.torch_allocator import PROFILE_KEY
+        from neurobrix.pytorch.prism.attention_scratch import vendor_memory
+        from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments
+        from neurobrix.pytorch.prism.sequence_graph_reserve import allocator_settings
+        memory = vendor_memory(spec)
+        if not memory.get(PROFILE_KEY):
+            return None
+        return expandable_segments(allocator_settings(memory))
 
     def _segment_op_events(self, segs: List[Segment]) -> List[List[Tuple]]:
         """Per-segment activation alloc/free events matching `_walk_liveness`."""

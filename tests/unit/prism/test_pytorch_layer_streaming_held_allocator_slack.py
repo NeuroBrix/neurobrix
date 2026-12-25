@@ -130,7 +130,7 @@ def test_solver_passes_allocator_expandable_from_vendor_profile_and_env(monkeypa
     )
     monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
     monkeypatch.delenv("PYTORCH_ALLOC_CONF", raising=False)
-    from neurobrix.pytorch.prism.layer_partition import expandable_segments_for
+    expandable_segments_for = LayerPartitioner.expandable_segments_for
 
     assert expandable_segments_for(volta) is True
     assert expandable_segments_for(None) is None
@@ -149,4 +149,4 @@ def test_solver_passes_allocator_expandable_from_vendor_profile_and_env(monkeypa
     import inspect
     from neurobrix.pytorch.prism.solver import PrismSolver
     src = inspect.getsource(PrismSolver._try_layer_streaming_against)
-    assert "allocator_expandable=expandable_segments_for(" in src
+    assert "allocator_expandable=LayerPartitioner.expandable_segments_for(" in src
