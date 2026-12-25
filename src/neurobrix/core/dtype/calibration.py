@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
-from neurobrix.core.aten_names import is_metadata_op
+from neurobrix.core.aten_names import canonical_aten, is_metadata_op
 from neurobrix.core.dtype.weight_free import weight_free_op_uids
 from neurobrix import branch_door
 
@@ -275,7 +275,7 @@ def _bare_op_name(op_type: str) -> str:
         if op_type.startswith(prefix):
             op_type = op_type[len(prefix):]
             break
-    return op_type.split(".", 1)[0]
+    return canonical_aten(op_type.split(".", 1)[0])
 
 
 def _leaf_degree(tid: str, tensors: Dict[str, Any]) -> float:

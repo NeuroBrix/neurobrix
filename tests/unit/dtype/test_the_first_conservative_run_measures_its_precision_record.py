@@ -186,12 +186,15 @@ def test_a_refused_store_record_is_measured_again_and_overwritten(tmp_path, engi
     else:
         old = cal.CalibrationRecord.build(MODEL, "text_encoder", dag, {}, stimulus={}, passes=0,
                                           reference="conservative")
+    from neurobrix.core.runtime.precision_contract import measured_by_this_run
     old.save(cal.store_path(MODEL, "text_encoder"))
+    assert measured_by_this_run(cache, "text_encoder", dag, "float16") is True
     triples, _ = _first_run(cache, [dag])
     assert triples == [(False, frozenset(), frozenset())]               # never trusted on this run
     assert "measures it again" in engine_log()
     rec = cal.CalibrationRecord.load(cal.store_path(MODEL, "text_encoder"))
     assert rec.graph_signature == cal.graph_signature(dag) and rec.passes == 1 and rec.max_abs
+    assert measured_by_this_run(cache, "text_encoder", dag, "float16") is False
     assert _executor(cache, dag)._resolve_fp16_activation_policy(torch.float16)[0] is True
 
 
