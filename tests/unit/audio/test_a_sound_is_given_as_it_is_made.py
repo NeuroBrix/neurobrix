@@ -16,7 +16,8 @@ from neurobrix import decode_progress
 from neurobrix.cli import create_parser
 from neurobrix.cli.commands import run
 from neurobrix.core.flow.spoken_request import makes_its_sound_in_pieces
-from neurobrix.core.module.audio.sound_as_made import SoundAsMade, written_as_made
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.audio.sound_as_made import SoundAsMade, sound_sample_rate, written_as_made
 from tests.unit.flow.test_a_text_is_spoken_segment_by_segment import flow  # noqa: F401 (a fixture)
 from tests.unit.flow.test_the_audio_tokens_are_read_as_their_creator_reads_them import (  # noqa: F401 (branch: a fixture)
     branch, creator_windows, handler, speaking_package, stream)
@@ -69,7 +70,7 @@ def test_a_sound_of_two_channels_is_refused():
 def test_a_file_grows_with_its_sound_and_a_listener_hears_inside_its_own_request_alone(tmp_path):
     path, outer = tmp_path / "new" / "a.wav", []
     with decode_progress.hearing(outer.append):
-        with written_as_made(path, {"sample_rate": RATE}):
+        with written_as_made(path, {}, {"sample_rate": RATE}):
             assert decode_progress.sound_is_heard()
             decode_progress.emit_sound(_sound(5))
             assert path.stat().st_size == 44 + 10
@@ -163,7 +164,7 @@ def test_the_command_writes_its_file_as_the_sound_is_made(tmp_path):
             decode_progress.emit_sound(_sound(n))
             sizes.append((tmp_path / "a.wav").stat().st_size)
         return "out"
-    pkg = SimpleNamespace(manifest={"family": "tts"}, defaults={"sample_rate": RATE})
+    pkg = SimpleNamespace(manifest={"family": "tts", "model_name": "m"}, topology={}, defaults={"sample_rate": RATE})
     assert run._execute(SimpleNamespace(execute=execute, pkg=pkg), {}, args) == "out" and sizes == [44 + 8, 44 + 20]
     warm = {}
     run._attach_optional_warm_kwargs(args, warm)
@@ -299,3 +300,124 @@ def test_a_request_for_two_answers_is_the_client_s_error(make, said, param):  # 
     _, base = make(Voice())
     answer = _speak(base, **said)
     assert answer.status == 400 and json.loads(answer.read())["error"]["param"] == param
+
+
+# ---- one sample rate key per model (contract, Amendment 85) ----
+
+DISPATCH_BRANCHES = [
+    "neurobrix.pytorch.core.runtime.output_dispatch",
+    "neurobrix.triton.core.runtime.output_dispatch",
+]
+
+
+def test_sound_sample_rate_reads_flow_speech_vocoder_or_defaults_without_fallback():
+    vocoder_topo = {"flow": {"speech": {"vocoder": {"sample_rate": 24000}}}}
+    assert sound_sample_rate(vocoder_topo, {}) == 24000
+    # container carrying both keys (e.g. chatterbox until rebuild): flow.speech.vocoder wins without error
+    assert sound_sample_rate(vocoder_topo, {"sample_rate": 24000}) == 24000
+    assert sound_sample_rate(vocoder_topo, {"sample_rate": 16000}) == 24000
+    # no flow.speech.vocoder: runtime/defaults.json :: sample_rate
+    for topo in ({}, {"flow": {"type": "tts_llm"}}, {"flow": {"audio": {"sample_rate": 16000}}},
+                 {"flow": {"speech": {}}}, {"flow": {"speech": {"vocoder": None}}}):
+        assert sound_sample_rate(topo, {"sample_rate": 22050}) == 22050
+    # missing at expected place: refused naming both key and file, never falling back
+    with pytest.raises(ContractRefusal, match=r"m topology\.json flow\.speech\.vocoder.*sample_rate"):
+        sound_sample_rate({"flow": {"speech": {"vocoder": {}}}}, {"sample_rate": 24000}, model="m")
+    with pytest.raises(ContractRefusal, match=r"m runtime/defaults\.json.*sample_rate"):
+        sound_sample_rate({"flow": {"type": "tts_llm"}}, {}, model="m")
+    # non-positive or wrong type refused by name
+    for bad in (0, -24000, "24000", True, None):
+        with pytest.raises(ContractRefusal, match=r"topology\.json flow\.speech\.vocoder.*sample_rate"):
+            sound_sample_rate({"flow": {"speech": {"vocoder": {"sample_rate": bad}}}}, {"sample_rate": 24000})
+        with pytest.raises(ContractRefusal, match=r"runtime/defaults\.json.*sample_rate"):
+            sound_sample_rate({}, {"sample_rate": bad})
+
+
+@pytest.mark.parametrize("branch_mod", DISPATCH_BRANCHES)
+def test_save_audio_writes_real_wav_for_flow_speech_and_defaults_on_both_branches(branch_mod, tmp_path):
+    import importlib
+    if "pytorch" in branch_mod:
+        pytest.importorskip("torch")
+    dispatch = importlib.import_module(branch_mod)
+    samples = _sound(240)
+    # 1. model with flow.speech.vocoder and NO sample_rate in defaults (MiniCPM-o, Ming, Qwen3-Omni)
+    out_speech = str(tmp_path / "speech.wav")
+    pkg_speech = SimpleNamespace(
+        topology={"flow": {"speech": {"vocoder": {"sample_rate": 24000}}}},
+        defaults={},
+        manifest={"model_name": "omni-voice"},
+    )
+    assert dispatch.save_audio({"global.output_audio": samples}, out_speech, pkg_speech) == out_speech
+    with wave.open(out_speech) as r:
+        assert r.getframerate() == 24000 and r.getnframes() == 240
+    # 2. model with both keys (chatterbox) -> reads flow.speech.vocoder without error
+    out_both = str(tmp_path / "both.wav")
+    pkg_both = SimpleNamespace(
+        topology={"flow": {"speech": {"vocoder": {"sample_rate": 24000}}}},
+        defaults={"sample_rate": 24000},
+        manifest={"model_name": "chatterbox-like"},
+    )
+    assert dispatch.save_audio({"global.output_audio": samples}, out_both, pkg_both) == out_both
+    with wave.open(out_both) as r:
+        assert r.getframerate() == 24000
+    # 3. model without flow.speech -> reads runtime/defaults.json
+    out_def = str(tmp_path / "defaults.wav")
+    pkg_def = SimpleNamespace(
+        topology={"flow": {"type": "tts_llm"}},
+        defaults={"sample_rate": 22050},
+        manifest={"model_name": "plain-tts"},
+    )
+    assert dispatch.save_audio({"global.output_audio": samples}, out_def, pkg_def) == out_def
+    with wave.open(out_def) as r:
+        assert r.getframerate() == 22050
+    # 4. missing key in each case -> refused naming key and file
+    with pytest.raises(ContractRefusal, match=r"omni-voice topology\.json flow\.speech\.vocoder.*sample_rate"):
+        dispatch.save_audio({"global.output_audio": samples}, str(tmp_path / "fail1.wav"), SimpleNamespace(
+            topology={"flow": {"speech": {"vocoder": {}}}}, defaults={"sample_rate": 24000},
+            manifest={"model_name": "omni-voice"},
+        ))
+    with pytest.raises(ContractRefusal, match=r"plain-tts runtime/defaults\.json.*sample_rate"):
+        dispatch.save_audio({"global.output_audio": samples}, str(tmp_path / "fail2.wav"), SimpleNamespace(
+            topology={"flow": {"type": "tts_llm"}}, defaults={}, manifest={"model_name": "plain-tts"},
+        ))
+
+
+def test_streamed_sound_reads_flow_speech_vocoder_rate_in_cli_daemon_and_http(make, tmp_path):  # noqa: F811
+    from neurobrix.serving.server import ServingDaemon
+    vocoder_topo = {"flow": {"speech": {"vocoder": {"sample_rate": 24000}}}}
+    # 1. written_as_made directly
+    direct = tmp_path / "direct.wav"
+    with written_as_made(direct, vocoder_topo, {}):
+        decode_progress.emit_sound(_sound(12))
+    with wave.open(str(direct)) as r:
+        assert r.getframerate() == 24000
+    # 2. CLI _execute
+    cli_out = tmp_path / "cli.wav"
+    args = create_parser(show_dev=True).parse_args(["run", "--model", "m", "--prompt", "a", "--stream", "--output", str(cli_out)])
+    pkg = SimpleNamespace(manifest={"family": "tts", "model_name": "omni"}, topology=vocoder_topo, defaults={})
+    run._execute(SimpleNamespace(execute=lambda inputs: decode_progress.emit_sound(_sound(10)), pkg=pkg), {}, args)
+    with wave.open(str(cli_out)) as r:
+        assert r.getframerate() == 24000
+    # 3. ServingDaemon._call_engine (warm path with as_made=True)
+    daemon_out = tmp_path / "daemon.wav"
+    daemon = ServingDaemon.__new__(ServingDaemon)
+    daemon._engine = SimpleNamespace(
+        family="tts",
+        package=pkg,
+        generate=lambda **kw: (decode_progress.emit_sound(_sound(8)), {"text": "ok"})[1],
+    )
+    daemon._call_engine("generate", {"output_path": str(daemon_out), "as_made": True})
+    with wave.open(str(daemon_out)) as r:
+        assert r.getframerate() == 24000
+    # 4. HTTP /v1/audio/speech stream=True
+    engine = Voice()
+    engine.package.defaults.pop("sample_rate", None)
+    engine.package.topology = {**engine.package.topology, "flow": {**engine.package.topology["flow"], "speech": {"vocoder": {"sample_rate": 24000}}}}
+    _, base = make(engine)
+    answer = _speak(base, stream=True)
+    assert answer.status == 200
+    first = answer.read(44 + 100)
+    engine.read.set()
+    given = first + answer.read()
+    with wave.open(io.BytesIO(given)) as r:
+        assert r.getframerate() == 24000
