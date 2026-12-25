@@ -1779,18 +1779,18 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             return [(lm, {"__decode__": {"len": n, "dtype": kv.get("dtype"), "batch": B,
                                          "heads": kv.get("num_kv_heads")}})]
         reach = _cache_reach(model, lm, plan, P)
+        # every prompt length the planned cache can hold, the LM's inputs at n and at the batch the flow runs it on (the
+        # bisection finds every key class - the matmul M buckets of the prefill among them); the request derivation
+        # keeps the gate prompt's own binding
+        _feed = _lm_prompt_feed(model, lm, B)
+        def prefill(n, lm=lm, feed=_feed, kv=kv):
+            return [(lm, dict(feed(n), __kv_prefill__={"dtype": kv.get("dtype")}))]
+        prefill.row_axis = True
         if not image_ar:
-            # every prompt length the planned cache can hold, the LM's inputs at n (the bisection finds every
-            # key class - the matmul M buckets of the prefill among them); the request derivation keeps the
-            # gate prompt's own binding
-            _feed = _lm_prompt_feed(model, lm)
-            def prefill(n, lm=lm, feed=_feed, kv=kv):
-                return [(lm, dict(feed(n), __kv_prefill__={"dtype": kv.get("dtype")}))]
-            prefill.row_axis = True
             # a serving session's turns on this cache (`_session_chunks`): its chunks' graph is this site's at the
             # chunk's rows, their attention over the cache derived after it
             prefill.session = {"lm": lm, "feed": _feed, "reach": reach}
-            sites.append((f"{lm} prefill (prompt lengths)", 1, max(1, reach - 1), prefill))
+        sites.append((f"{lm} prefill (prompt lengths)", 1, max(1, reach - 1), prefill))
         sites.append(("decode KV length", 2, max(P + int(mt), reach), decode))
         if image_ar:
             def one(comp, lead):
@@ -2099,6 +2099,13 @@ def vlm_contract(model: str, topo: dict):
     return "splice" if vis else None
 
 
+def topology_of_the_request(topo: dict, mode) -> dict:
+    """The container's topology, its flow the one that answers a request of `mode`: a model that creates images answers a
+    text request through its `flow.vlm` (`lm_facts.answers_in_words`, the run's own rule), its own flow otherwise."""
+    from neurobrix.core.runtime.lm_facts import answers_in_words
+    return {**topo, "flow": {**topo["flow"], "type": "vlm"}} if answers_in_words(topo, mode) else topo
+
+
 def vlm_runs(topo: dict, seen: bool = True, heard: bool = False) -> set:
     """The components a vlm request runs: the vision tower and its projection when it shows an image or a video (`seen`), the
     component that hears and its projection when it gives a sound (`heard`), the LM and the head of its text answers; the
@@ -2319,18 +2326,18 @@ def _decoder_sites(model, lm, plan, L0, feed, batch=1):
     return sites
 
 
-def _lm_prompt_feed(model, lm):
-    """{input name: shape at n prompt tokens} of a text LM: every declared graph input at the request's batch
-    of one - a 2-D input [1, n] (ids, positions), a 3-D one [1, n, hidden]. Read from the graph, no name."""
+def _lm_prompt_feed(model, lm, batch=1):
+    """{input name: shape at n prompt tokens} of a decoder: every declared graph input at the `batch` of contexts the flow
+    runs it on - a 2-D input [batch, n] (ids, positions), a 3-D one [batch, n, hidden]. Read from the graph, no name."""
     tensors = raw_graph(model, lm).get("tensors") or {}
     spec = {k[len("input::"):]: list((v or {}).get("shape") or []) for k, v in tensors.items() if k.startswith("input::")}
     def feed(n):
         out = {}
         for name, shape in spec.items():
             if len(shape) == 2:
-                out[name] = [1, n]
+                out[name] = [batch, n]
             elif len(shape) == 3:
-                out[name] = [1, n, int(shape[2])]
+                out[name] = [batch, n, int(shape[2])]
             else:
                 out[name] = shape
         return out
@@ -2669,7 +2676,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from nbxtensor.ops import autotune_certified as C
     from neurobrix.triton import census as _triton_census
     from types import SimpleNamespace
-    from neurobrix.core.runtime.lm_facts import head_component
+    from neurobrix.core.runtime.lm_facts import answers_in_words, defaults_of_the_request, head_component
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
     prof = load_profile(a.hardware)
@@ -2683,7 +2690,9 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     _budget = tuning.sdpa_math_budget(0)
     budget = _budget.scores_budget_bytes or 0
     min_rows, max_chunks = _budget.min_chunk_rows, _budget.max_chunks
-    topo = json.loads((CACHE / a.model / "topology.json").read_text())
+    manifest = json.loads((CACHE / a.model / "manifest.json").read_text())
+    args = settled_args(a.model, manifest, request, a.mode, a.hardware)
+    topo = topology_of_the_request(json.loads((CACHE / a.model / "topology.json").read_text()), getattr(args, "mode", None))
     flow = topo.get("flow") or {}
     gen = flow.get("generation") or {}
     # The autoregressive text flow (triton/flow/autoregressive.py): the LM component runs the
@@ -2715,8 +2724,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")
-    manifest = json.loads((CACHE / a.model / "manifest.json").read_text())
-    args = settled_args(a.model, manifest, request, a.mode, a.hardware)
     ic = request_input_config(args, manifest, manifest.get("family"), CACHE / a.model)
     segment = longest_segment(topo, CACHE / a.model)
     if plan.get("cfg_split_components"):
@@ -2733,6 +2740,8 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     _prompt = args.prompt or ""                              # the parser's answer: the LAST --prompt
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
         if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}
+    if answers_in_words(topo, getattr(args, "mode", None)):
+        _defaults = defaults_of_the_request(_defaults, topo, {"global.mode": args.mode})
     # A component an extent site drives is derived at every class of that extent, not at the
     # plan's one binding.
     _audio = (REPO / request[request.index("--audio") + 1]) if "--audio" in request else None
@@ -2800,9 +2809,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                         bounded=ic.flow.born_lengths(g), spoken=spoken if whole else None)
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in launched_whole_or_sliced(
                 launches, comp, comp_v, b, sliced_bindings(a.model, comp, b, plan, unhandled)))
-    defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
-        if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}
-    for uid, q_, key in derive_extents(a.model, a.mode, topo, defaults, plan, prof.has_native_bf16,
+    for uid, q_, key in derive_extents(a.model, a.mode, topo, _defaults, plan, prof.has_native_bf16,
                                        (budget, min_rows, max_chunks), unhandled, prompt=_prompt,
                                        audio_path=_audio, max_tokens_req=_mt_req,
                                        image_path=_image, voice=voice_asked(args), video_path=_video):

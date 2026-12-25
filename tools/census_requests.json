@@ -435,6 +435,16 @@
    "A red lighthouse on a rocky cliff at sunset, oil painting",
    "--seed",
    "42"
+  ],
+  [
+   "--mode",
+   "text",
+   "--input-image",
+   "image:384x384",
+   "--prompt",
+   "Convert the formula into latex code.",
+   "--temperature",
+   "0"
   ]
  ],
  "Kokoro-82M": [

@@ -69,7 +69,7 @@ def test_a_text_models_decode_is_keyed_from_a_one_token_prompt(monkeypatch):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D
     monkeypatch.setattr(D, "prompt_tokens", lambda model, prompt: 25)
-    monkeypatch.setattr(D, "_lm_prompt_feed", lambda model, lm: lambda n: {})
+    monkeypatch.setattr(D, "_lm_prompt_feed", lambda model, lm, batch: lambda n: {})
     monkeypatch.setattr(D, "_word_tagger_sites", lambda *a: [])
     plan = {"components": [{"name": "lm"}],
             "kv_cache": {"max_cache_len": 640, "session_reach": 2048, "dtype": "float16", "num_kv_heads": 4}}
