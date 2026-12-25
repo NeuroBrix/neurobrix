@@ -311,6 +311,7 @@ class GraphExecutor(_GraphReloadMixin):
         # strategy whose executors run this executor's ops (layer_streaming's pieces) is told
         # every later registration through this explicit hook.
         self._op_uid_followers: Dict[str, Callable] = {}
+        self._op_uid_drop_followers: Dict[str, Callable] = {}
         self._op_followers: Dict[str, Callable] = {}
         self._triton_followers: Dict[str, Callable] = {}
         self._component_name = "unknown"
@@ -466,7 +467,7 @@ class GraphExecutor(_GraphReloadMixin):
             follow(interceptors, groups=groups, planned=planned)
 
     def drop_op_uid_interceptors(self, op_uids) -> int:
-        """Remove per-op_uid interceptors (preserving `_op_uid_planned`) and invalidate sequences."""
+        """Remove per-op_uid interceptors (preserving `_op_uid_planned`), invalidate sequences, and notify drop followers."""
         return _held_interceptors.drop_uid_interceptors(self, op_uids)
 
 
@@ -2157,24 +2158,22 @@ class GraphExecutor(_GraphReloadMixin):
             follow(interceptors)
 
     def follow_interceptor_registrations(self, key: str, *, op_uid: Optional[Callable] = None,
+                                         op_uid_drop: Optional[Callable] = None,
                                          op: Optional[Callable] = None,
                                          triton: Optional[Callable] = None) -> None:
         """The explicit hook a strategy whose executors run this executor's ops subscribes to:
         `op_uid(interceptors, groups=, planned=)` after every later
-        `register_op_uid_interceptors`, `op(interceptors)` after every later
+        `register_op_uid_interceptors`, `op_uid_drop(op_uids)` after every later
+        `drop_op_uid_interceptors`, `op(interceptors)` after every later
         `register_op_interceptors` / `register_op_interceptor` (the compiled engine's KV cache,
         keyed by op type), `triton(interceptors)` after every later
         `register_triton_interceptors`, in subscription order. A follower is held under its
         `key`: subscribing again under the same key replaces it (a strategy re-installed on the
         same executor forwards once, to its current executors). Registrations made before the
         subscription are read by the follower itself (`_op_uid_interceptors`, `_op_interceptors`,
-        `_pending_triton_interceptors`). `LayerStreamingStrategy` forwards all three to its pieces."""
-        if op_uid is not None:
-            self._op_uid_followers[key] = op_uid
-        if op is not None:
-            self._op_followers[key] = op
-        if triton is not None:
-            self._triton_followers[key] = triton
+        `_pending_triton_interceptors`). `LayerStreamingStrategy` forwards all of them to its pieces."""
+        _held_interceptors.follow_registrations(
+            self, key, op_uid=op_uid, op_uid_drop=op_uid_drop, op=op, triton=triton)
 
     def _triton_device_index(self) -> int:
         """The card index the Triton engine runs this executor's sequence on (its `device`)."""

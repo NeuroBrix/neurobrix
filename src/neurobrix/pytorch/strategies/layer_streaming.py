@@ -522,12 +522,21 @@ class LayerStreamingStrategy(ExecutionStrategy):
                         mine, groups=[g for g in groups if g[0] in ops],
                         planned=[u for u in planned if u in mine])
 
+        def drop(op_uids) -> None:
+            uid_set = set(op_uids)
+            for piece, ops in zip(pieces, held):
+                mine = [u for u in uid_set if u in ops]
+                if mine and hasattr(piece, "drop_op_uid_interceptors"):
+                    piece.drop_op_uid_interceptors(mine)
+
         forward(dict(getattr(base, "_op_uid_interceptors", None) or {}),
                 list(getattr(base, "_op_uid_groups", None) or []),
                 set(getattr(base, "_op_uid_planned", None) or ()))
         LayerStreamingStrategy._follow(
-            base, component_name, op_uid=lambda interceptors, groups=(), planned=(): forward(
-                interceptors, groups, set(planned)))
+            base, component_name,
+            op_uid=lambda interceptors, groups=(), planned=(): forward(
+                interceptors, groups, set(planned)),
+            op_uid_drop=drop)
 
     @staticmethod
     def _follow(executor: Any, component_name: str, **followers: Callable) -> None:
