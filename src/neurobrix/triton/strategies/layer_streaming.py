@@ -546,6 +546,10 @@ class LayerStreamingStrategy(TritonStrategy):
         if component_name not in self._segment_executors:
             self._segment_executors[component_name] = \
                 self._build_segment_executors(component_name)
+            _base = self.context.component_executors.get(component_name)
+            if _base is not None:
+                _base.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
+                _base.strategy_reload_contract = lambda: self.reload_contract_for_executor(component_name, _base)
         self._ensure_flow_reads(component_name,
                                 self.context.component_executors.get(component_name))
         if component_name not in self._cut_verified:
@@ -706,6 +710,24 @@ class LayerStreamingStrategy(TritonStrategy):
         if not getattr(self.context, "keep_host_tier", False):
             self.release_host_tier(component_name)
 
+    def reload_contract_for_executor(self, component_name: str, executor: Any) -> None:
+        """Reload every built piece executor of `component_name` under `executor`'s new precision contract."""
+        seen: set = set()
+        pieces: List[Any] = []
+        for seg in [*(self._segment_executors.get(component_name) or ()),
+                    *(self._installed_pieces.get(component_name) or ())]:
+            if id(seg) not in seen:
+                seen.add(id(seg))
+                pieces.append(seg)
+        for seg in pieces:
+            seg.reload_from_source_graph()
+        base_weights = getattr(executor, "_weights", None)
+        if isinstance(base_weights, dict) and base_weights and pieces:
+            held = {n for seg in pieces for n in (getattr(seg, "_weights", None) or {})}
+            for name in [n for n in base_weights if n in held]:
+                base_weights.pop(name, None)
+        self._ensure_flow_reads(component_name, executor)
+
     def release_host_tier(self, component_name: str) -> None:
         """The host memory of the component's pieces held in host RAM (`layer_stream_host_held`) given back: the next
         run reads them from the container again. In a one-shot run, when the component is released
@@ -771,6 +793,7 @@ class LayerStreamingStrategy(TritonStrategy):
             return self._install_disk_stream_head(component_name, executor)
         # The executor's own `cleanup()` releases the held pieces too, before it frees the base they borrow from.
         executor.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
+        executor.strategy_reload_contract = lambda: self.reload_contract_for_executor(component_name, executor)
         if component_name in self._installed:
             self._ensure_flow_reads(component_name, executor)   # a base unloaded between phases
             return True

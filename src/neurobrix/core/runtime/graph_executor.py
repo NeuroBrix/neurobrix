@@ -175,7 +175,10 @@ def _cuda_peak_since_load(device, mode, window=None) -> str:
     return f", peak allocated since its load {f['peak_allocated_mb']:.0f} MB" if "peak_allocated_mb" in f else ""
 
 
-class GraphExecutor:
+from neurobrix.core.runtime.replan import GraphReloadMixin as _GraphReloadMixin
+
+
+class GraphExecutor(_GraphReloadMixin):
     """
     Execute TensorDAG directly.
 
@@ -1221,7 +1224,7 @@ class GraphExecutor:
         if self._contract_from is not None:
             safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, measure=measure)
         else:
-            from neurobrix.core.runtime.precision_contract import resolve
+            from neurobrix.core.runtime.precision_contract import is_short_record, resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
             key = str(compute_dtype)
             if kept is not None and key in kept:
@@ -1230,6 +1233,7 @@ class GraphExecutor:
                 safe, pins, narrow = resolve(getattr(self, "_cache_path", None), self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
                                              measure=measure)
+                self._contract_is_short = bool(safe) and is_short_record(getattr(self, "_cache_path", None), self._component_name, getattr(self, "_dag", None), compute_dtype)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)
         plan = self._plan_fp32_pins
@@ -1486,15 +1490,7 @@ class GraphExecutor:
         self._weights_bound = False
         self._devices_computed = False
 
-    def load_graph_from_dict(self, dag: Dict[str, Any]) -> None:
-        """
-        Load TensorDAG from dict (already parsed).
-
-        Supports symbolic shapes.
-        Useful when DAG is already loaded by caller.
-        """
-        self._dag = dag
-        self._init_from_dag()
+    # load_graph_from_dict & reload_from_source_graph inherited from GraphReloadMixin
 
 
     # =========================================================================

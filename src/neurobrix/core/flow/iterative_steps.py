@@ -805,6 +805,222 @@ class IterativeSteps:
             self._unload_component(comp_name)
         return True
 
+    @staticmethod
+    def _short_calibration_probe_steps(comp_steps: List[int]) -> List[int]:
+        """Probe step indices for short fp16 diffusion calibration within `comp_steps`."""
+        return [comp_steps[0], comp_steps[-1]]
+
+    @staticmethod
+    def _snapshot_driver_state(driver: Any) -> Dict[str, Any]:
+        """Snapshot mutable scheduler/stepper state without copying device tensors."""
+        return driver.snapshot_state() if hasattr(driver, "snapshot_state") else {}
+
+    @staticmethod
+    def _restore_driver_state(driver: Any, snap: Dict[str, Any]) -> None:
+        """Restore mutable scheduler/stepper state captured by `_snapshot_driver_state`."""
+        if snap and hasattr(driver, "restore_state_snapshot"):
+            driver.restore_state_snapshot(snap)
+
+    def _snapshot_apg_state(self) -> Dict[str, Any]:
+        """Snapshot APG/STG per-step mutable state."""
+        apg = getattr(self, "_apg_state", None)
+        apg_copy = None
+        if apg is not None:
+            apg_copy = type(apg).__new__(type(apg))
+            for k, v in apg.__dict__.items():
+                if hasattr(v, "clone"):
+                    setattr(apg_copy, k, v.clone())
+                elif hasattr(v, "copy"):
+                    setattr(apg_copy, k, v.copy())
+                else:
+                    setattr(apg_copy, k, v)
+        return {
+            "apg_state": apg_copy,
+            "step_apg_ctx": getattr(self, "_step_apg_ctx", None),
+            "step_stg_spec": getattr(self, "_step_stg_spec", None),
+        }
+
+    def _restore_apg_state(self, snap: Dict[str, Any]) -> None:
+        """Restore APG/STG per-step mutable state captured by `_snapshot_apg_state`."""
+        self._apg_state = snap["apg_state"]
+        self._step_apg_ctx = snap["step_apg_ctx"]
+        self._step_stg_spec = snap["step_stg_spec"]
+
+    def _reload_component_contract(self, comp_name: str) -> None:
+        """Reload `comp_name` from its source graph under its current precision contract."""
+        reloader = getattr(self.ctx, "reload_component_contract", None)
+        if callable(reloader):
+            reloader(comp_name)
+            return
+        executor = self.ctx.executors.get(comp_name)
+        if executor is not None and hasattr(executor, "reload_from_source_graph"):
+            executor.reload_from_source_graph()
+
+    def _component_uses_short_calibration(self, comp_name: str) -> bool:
+        """Whether `comp_name` is currently running under a `short=True` calibration contract."""
+        executor = self.ctx.executors.get(comp_name)
+        if executor is None or not hasattr(executor, "uses_short_calibration"):
+            return False
+        return bool(executor.uses_short_calibration())
+
+    def _short_calibration_plan(self, comp_name: str, step_idx: int, driver: Any, dual: Optional[dict]) -> Optional[List[int]]:
+        """Probe step indices for `comp_name` if short fp16 calibration applies at `step_idx`, else None."""
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime import precision_contract as _pc
+        if not (_cal.request_measures() and not _cal.calibrating()):
+            return None
+        timesteps = driver.timesteps
+        if dual is None:
+            comp_steps = list(range(step_idx, len(timesteps)))
+        else:
+            comp_steps = [
+                i for i in range(step_idx, len(timesteps))
+                if (dual["high"] if timesteps[i] >= dual["boundary"] else dual["low"]) == comp_name
+            ]
+        if len(comp_steps) <= 2:
+            return None
+        executor = self.ctx.executors.get(comp_name)
+        if executor is None:
+            return None
+        cache_path = getattr(self.ctx.pkg, "cache_path", None)
+        cdtype = executor.compute_dtype_name() if hasattr(executor, "compute_dtype_name") else str(getattr(executor, "dtype", "") or "")
+        if not _pc.measured_by_this_run(cache_path, comp_name, getattr(executor, "dag", None), cdtype):
+            return None
+        return self._short_calibration_probe_steps(comp_steps)
+
+    def _maybe_short_calibrate_loop_component(
+        self, comp_name: str, step_idx: int, num_steps: int, driver: Any, dual: Optional[dict],
+        state_key: str, current_state: Any, do_cfg: bool, guidance_scale: float,
+        i2v_apply_fn: Any, checked: set,
+    ) -> None:
+        """Measure a loop component on a short set of timesteps at its first activation when running
+        in float16 without a usable calibration record and with more than 2 remaining active steps."""
+        if comp_name in checked or not self._is_loop_component(comp_name):
+            return
+        checked.add(comp_name)
+        probe_steps = self._short_calibration_plan(comp_name, step_idx, driver, dual)
+        if not probe_steps:
+            return
+        vr = self.ctx.variable_resolver
+        saved_resolved = dict(vr.resolved)
+        has_loop_ts, saved_loop_ts = self.ctx.loop_id in vr.loop_state, vr.loop_state.get(self.ctx.loop_id)
+        saved_driver, saved_apg = self._snapshot_driver_state(driver), self._snapshot_apg_state()
+        try:
+            for probe_idx in probe_steps:
+                probe_ts = driver.timesteps[probe_idx]
+                solver = getattr(driver, "solver", None)
+                if solver is not None and hasattr(solver, "set_probe_offset"):
+                    solver.set_probe_offset(probe_idx)
+                probe_state = current_state.clone() if hasattr(current_state, "clone") else current_state
+                scaled_state = driver.scale_model_input(probe_state)
+                vr.set(state_key, scaled_state)
+                (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, probe_ts)
+                scaled_state, scaled_timestep = self._build_step_timestep(
+                    comp_name, scaled_state, state_key, driver, _t, _t_dtype, probe_ts)
+                vr.loop_state[self.ctx.loop_id] = scaled_timestep
+                probe_cfg_scale = self._step_cfg_scale(dual, probe_ts, guidance_scale)
+                self._run_loop_step_component(
+                    comp_name, state_key, scaled_state, scaled_timestep,
+                    self._step_uses_cfg(do_cfg, dual, comp_name, probe_cfg_scale),
+                    self._step_guidance(_flow_conv, probe_cfg_scale, probe_idx, probe_ts, num_steps),
+                    _list_spec, _flow_conv, i2v_apply_fn, self._image_pull(comp_name, probe_idx, num_steps),
+                )
+        finally:
+            vr.resolved.clear(); vr.resolved.update(saved_resolved)
+            if has_loop_ts:
+                vr.loop_state[self.ctx.loop_id] = saved_loop_ts
+            else:
+                vr.loop_state.pop(self.ctx.loop_id, None)
+            self._restore_driver_state(driver, saved_driver)
+            self._restore_apg_state(saved_apg)
+        from neurobrix.core.dtype import calibration as _cal
+        if _cal.end_component_measurement(getattr(self.ctx.pkg, "cache_path", None), comp_name, self.ctx.mode, short=True) is not None:
+            self._reload_component_contract(comp_name)
+
+    def _retry_non_finite_short_step(
+        self,
+        comp_name: str,
+        step_idx: int,
+        timestep: Any,
+        state_key: str,
+        driver: Any,
+        prev_state: Any,
+        driver_snap: Dict[str, Any],
+        apg_snap: Dict[str, Any],
+        model_output: Any,
+        next_state: Any,
+        is_finite_fn: Any,
+        run_step_fn: Any,
+        gate_fn: Any,
+    ):
+        """Safety net for a step run under a `short=True` calibration contract: if `model_output` or
+        `next_state` is non-finite, replay the step ONCE on the conservative path under census from
+        `prev_state` and restored `driver` state. If finite, merge into the stored record, log an INFO
+        line, and reload calibrated; if still non-finite, raise via `gate_fn` unchanged."""
+        if is_finite_fn(model_output) and (next_state is None or is_finite_fn(next_state)):
+            return model_output, next_state
+
+        from neurobrix.core.dtype import calibration as _cal
+        cache_path = getattr(self.ctx.pkg, "cache_path", None)
+        executor = self.ctx.executors.get(comp_name)
+        raw_dag = executor.source_graph() if (executor is not None and hasattr(executor, "source_graph")) else (getattr(executor, "dag", None) or {})
+
+        self.ctx.variable_resolver.set(state_key, prev_state)
+        self._restore_driver_state(driver, driver_snap)
+        self._restore_apg_state(apg_snap)
+
+        _cal.enroll(cache_path, comp_name, raw_dag)
+        self._reload_component_contract(comp_name)
+
+        retry_output, retry_state = run_step_fn(prev_state)
+        if not (is_finite_fn(retry_output) and is_finite_fn(retry_state)):
+            _cal.discard_component_measurement(cache_path, comp_name)
+            gate_fn(retry_state, step_idx, timestep, comp_name)
+            gate_fn(retry_output, step_idx, timestep, comp_name)
+
+        merged = _cal.merge_component_measurement(cache_path, comp_name, self.ctx.mode)
+        ts_val = timestep.item() if hasattr(timestep, "item") else timestep
+        passes_txt = merged.passes if merged is not None else "?"
+        _log.info(
+            f"[DtypeEngine] {comp_name}: non-finite step {step_idx + 1} (t={float(ts_val):g}) under short "
+            f"calibration recovered on conservative retry; calibration record updated (passes={passes_txt}) "
+            f"-> reloading calibrated contract (output may differ from a subsequent warm request)"
+        )
+        self._reload_component_contract(comp_name)
+        return retry_output, retry_state
+
+    def _run_one_loop_component(
+        self, comp_name: str, state_key: str, state_in: Any, driver: Any, dual: Optional[dict],
+        do_cfg: bool, step_cfg_scale: float, step_idx: int, timestep: Any, num_steps: int,
+        i2v_apply_fn: Any,
+    ):
+        """Scale state, build step timestep, and run one loop component (shared across both branches)."""
+        sc_state = driver.scale_model_input(state_in)
+        self.ctx.variable_resolver.set(state_key, sc_state)
+        (_t, _t_dtype), _ls, _fc = self._step_timestep_and_convention(comp_name, timestep)
+        sc_state, sc_ts = self._build_step_timestep(comp_name, sc_state, state_key, driver, _t, _t_dtype, timestep)
+        self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = sc_ts
+        out = self._run_loop_step_component(
+            comp_name, state_key, sc_state, sc_ts, self._step_uses_cfg(do_cfg, dual, comp_name, step_cfg_scale),
+            self._step_guidance(_fc, step_cfg_scale, step_idx, timestep, num_steps),
+            _ls, _fc, i2v_apply_fn, self._image_pull(comp_name, step_idx, num_steps))
+        return out, sc_ts, _fc
+
+    def _prepare_and_run_loop_component(
+        self, comp_name: str, state_key: str, current_state: Any, driver: Any, dual: Optional[dict],
+        do_cfg: bool, guidance_scale: float, step_cfg_scale: float, step_idx: int, timestep: Any,
+        num_steps: int, i2v_apply_fn: Any, checked: set,
+    ):
+        """Trigger short fp16 calibration on first activation, snapshot if short-armed, and run the component."""
+        self._maybe_short_calibrate_loop_component(
+            comp_name, step_idx, num_steps, driver, dual, state_key, current_state,
+            do_cfg, guidance_scale, i2v_apply_fn, checked)
+        armed = self._is_loop_component(comp_name) and self._component_uses_short_calibration(comp_name)
+        snaps = (current_state, self._snapshot_driver_state(driver), self._snapshot_apg_state()) if armed else None
+        out, sc_ts, fc = self._run_one_loop_component(
+            comp_name, state_key, current_state, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_apply_fn)
+        return snaps, out, sc_ts, fc
+
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
         do_cfg: bool, guidance_scale: float, list_spec, flow_conv,

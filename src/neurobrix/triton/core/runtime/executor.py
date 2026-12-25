@@ -473,6 +473,7 @@ class RuntimeExecutor:
             mode=self.mode,
             primary_device=self._get_primary_device(),
             open_stream=self.open_stream,
+            reload_component_contract=self.reload_component_contract,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -1269,6 +1270,23 @@ class RuntimeExecutor:
             self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    def adopt_component_plan(self, new_plan, comp_name: str) -> None:
+        persist = self.replan.persistent(new_plan) if (self.replan and self.replan.persistent is not None) else self._persistent_mode
+        self._take_plan(new_plan, [comp_name], persist)
+
+    def refresh_component_tiling(self, comp_name: str) -> None:
+        self._apply_plan_tiling(components={comp_name})
+
+    def reload_component_contract(self, comp_name: str) -> None:
+        from neurobrix.core.runtime.replan import reload_component_contract as _reload
+        from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+        from neurobrix.triton import replay as _triton_replay
+        _reload(self, comp_name, normalize_for_container, _triton_replay.retire_component_size_cache)
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another

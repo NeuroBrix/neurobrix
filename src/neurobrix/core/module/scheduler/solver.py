@@ -179,6 +179,9 @@ class Solver:
     def advance(self) -> None:
         self._index += 1
 
+    def set_probe_offset(self, offset: int) -> None:
+        self._index = self._begin + int(offset)
+
     @property
     def init_noise_sigma(self) -> float:
         """What a standard normal draw is multiplied by to be this schedule's first latents."""

@@ -246,6 +246,8 @@ def resolve(cache_path: Optional[str], component_name: str,
     forced = _env_force()
     if forced is False:
         return False, contract_pins, frozenset()
+    if _cal.census_exists(component_name, cache_path) and forced is not True:
+        return False, contract_pins, frozenset()
     record = load_calibration(cache_path, component_name, dag)
     if record is None:
         if forced is True:
@@ -298,6 +300,25 @@ def resolve(cache_path: Optional[str], component_name: str,
                f"without an observation (pinned conservative fp32)")
     _dump_islands(component_name, dag or {}, record, pinned)
     return True, pinned_set, narrow
+
+
+def is_short_record(cache_path: Optional[str], component_name: str, dag: Optional[Dict[str, Any]],
+                    compute_dtype) -> bool:
+    """Whether the active calibrated contract for `component_name` comes from a `short=True` record."""
+    if str(compute_dtype).replace("torch.", "") != "float16" or _env_force() is not None:
+        return False
+    if _cal.census_exists(component_name, cache_path):
+        return False
+    record = load_calibration(cache_path, component_name, dag)
+    if record is None or not record.short:
+        return False
+    try:
+        arch = _cal.hardware_arch_key()
+    except (ImportError, RuntimeError, OSError):
+        arch = None
+    if arch and record.prefer.get(arch) == "conservative":
+        return False
+    return True
 
 
 def measured_by_this_run(cache_path: Optional[str], component_name: str, dag: Optional[Dict[str, Any]],
