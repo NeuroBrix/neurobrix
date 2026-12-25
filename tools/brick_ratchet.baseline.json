@@ -811,7 +811,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 302,
+  "reach": 299,
   "sep_c_copy": {
    "functions": {}
   },
