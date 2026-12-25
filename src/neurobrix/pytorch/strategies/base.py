@@ -269,7 +269,7 @@ class ExecutionStrategy(ABC):
         # Already loaded - the runtime usually gets there first
         # (`_ensure_weights_loaded`), and re-loading would be waste, not a
         # correction. This is the ONLY case where doing nothing is right.
-        weights_loaded = hasattr(executor, '_weights') and bool(executor._weights)
+        weights_loaded = bool(getattr(executor, '_weights_loaded', False)) or (hasattr(executor, '_weights') and bool(executor._weights))
         if weights_loaded:
             return
 
@@ -306,7 +306,7 @@ class ExecutionStrategy(ABC):
         executor = self.context.component_executors.get(component_name)
         if executor is not None:
             # Check if weights loaded
-            weights_loaded = hasattr(executor, '_weights') and bool(executor._weights)
+            weights_loaded = bool(getattr(executor, '_weights_loaded', False)) or (hasattr(executor, '_weights') and bool(executor._weights))
             if weights_loaded:
                 executor.unload_weights()
                 executor.__dict__.pop("_pinned_host_block", None)   # the registered block goes with its weights

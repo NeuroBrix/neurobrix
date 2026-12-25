@@ -373,3 +373,120 @@ def test_the_overflow_scan_counts_the_bytes_of_a_view_the_library_copies():
     kept = ActivationProfiler(SHARED).estimate_peak_memory(dtype_bytes=4, widths={k: 4 for k in SHARED["tensors"]},
                                                            vram_per_gpu_bytes=40 * MB, resident_bytes=0)
     assert all(ov[0] != "aten.view::0" or ov[2] == 0 for ov in kept.overflow_ops), kept.overflow_ops
+
+
+# ── ORCH QA dues from #3987 (line 3508) ──────────────────────────────────────
+
+RESHAPE_FLAT = _view_graph("aten::reshape", [{"type": "list", "value": [3 * N]}], [3 * N])
+
+
+def test_pytorch_overflow_scan_counts_copied_view():
+    """PyTorch profiler.py:1489 counts a view's output bytes when torch copies it (reshape of broadcast)."""
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+    prof = ActivationProfiler(RESHAPE_FLAT).estimate_peak_memory(
+        dtype_bytes=4, widths={k: 4 for k in RESHAPE_FLAT["tensors"]},
+        vram_per_gpu_bytes=40 * MB, resident_bytes=0,
+    )
+    flagged = {ov[0]: ov[2] for ov in prof.overflow_ops}
+    assert flagged.get("aten.view::0") == 24 * MB, prof.overflow_ops
+    kept = ActivationProfiler(SHARED).estimate_peak_memory(
+        dtype_bytes=4, widths={k: 4 for k in SHARED["tensors"]},
+        vram_per_gpu_bytes=40 * MB, resident_bytes=0,
+    )
+    assert all(ov[0] != "aten.view::0" or ov[2] == 0 for ov in kept.overflow_ops), kept.overflow_ops
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_copied_view_vs_zero_alloc_and_state_out_in_value_intervals(branch):
+    """Both branches: a copied view gets its own buffer size (not 0), while a non-copied view
+    shares its root (size 0); a state_out op is never aliased as zero-alloc."""
+    p_flat = _partitioner(branch, RESHAPE_FLAT)
+    _, _, size_flat, root_flat = p_flat._value_intervals()
+    assert "v" not in root_flat and size_flat["v"] == 24 * MB
+    assert root_flat["e"] == "n" and size_flat["e"] == 0
+
+    import copy
+    from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX
+    g_state = copy.deepcopy(SHARED)
+    state_uid = f"{STATE_OUT_PREFIX}view"
+    op_obj = g_state["ops"].pop("aten.view::0")
+    op_obj["op_uid"] = state_uid
+    g_state["ops"][state_uid] = op_obj
+    g_state["execution_order"] = [state_uid if u == "aten.view::0" else u for u in g_state["execution_order"]]
+    p_state = _partitioner(branch, g_state)
+    _, _, size_state, root_state = p_state._value_intervals()
+    assert "v" not in root_state
+
+
+def test_missing_topology_json_falls_back_to_whole_executor_rule(tmp_path):
+    """When topology.json is absent, flow_reads falls back to keeping all non-block weights."""
+    from neurobrix.core.runtime.flow_reads import reads_beside_the_graph
+    assert reads_beside_the_graph(tmp_path, "vae_encoder_tail") is True
+
+
+def test_tied_weight_between_components_stays_counted(tmp_path):
+    """A weight tied between components (topology.tied_weights) is kept in components_read_by_the_flow."""
+    from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
+    topo = {
+        "flow": {
+            "type": "autoregressive_generation",
+            "generation": {"lm_component": "language_model", "head_component": "lm_head"},
+        },
+        "components": {
+            "embed_tokens": {},
+            "language_model": {},
+            "lm_head": {"tied_weights": [{"param": "lm_head.weight", "source_component": "embed_tokens", "source_weight": "embed.weight"}]},
+        },
+    }
+    stored = lambda c: {"embed.weight"} if c == "embed_tokens" else set()
+    comps = components_read_by_the_flow(topo, stored)
+    assert "embed_tokens" in comps and "lm_head" in comps
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_strategy_does_not_reload_zero_weight_component_when_weights_loaded_true(branch):
+    """strategies/base.py and shared_steps.py read _weights_loaded so a zero-weight component
+    (_weights_loaded=True, _weights={}) is not reloaded on every call."""
+    import importlib
+    base_mod = importlib.import_module(f"neurobrix.{branch}.strategies.base")
+    shared_mod = importlib.import_module(f"neurobrix.{branch}.strategies.shared_steps")
+
+    load_calls = []
+    unload_calls = []
+
+    class _ZeroWeightExec:
+        def __init__(self):
+            self._weights = {}
+            self._weights_loaded = True
+
+        def load_weights(self, *a, **kw):
+            load_calls.append(a)
+
+        def unload_weights(self):
+            unload_calls.append(1)
+            self._weights_loaded = False
+
+    class _ConcreteStrategy(base_mod.ExecutionStrategy):
+        def execute_component(self, *a, **kw):
+            pass
+
+        def prepare_inputs(self, *a, **kw):
+            return {}
+
+    ex = _ZeroWeightExec()
+    ctx = SimpleNamespace(component_executors={"tail": ex}, _active_component=None)
+    strat = _ConcreteStrategy.__new__(_ConcreteStrategy)
+    strat.context = ctx
+    strat.resolve_artifact_path = lambda name: "/fake"
+    strat.get_shard_map = lambda name: None
+    strat.get_component_devices = lambda name: []
+    strat._loaded_components = {"tail"}
+    strat.synchronize_device = lambda d: None
+    strat._release_device_cache = lambda d: None
+
+    strat.load_weights("tail")
+    shared_mod._load_sharded_weights(strat, "tail")
+    assert load_calls == [], "zero-weight component with _weights_loaded=True must not reload"
+
+    strat.unload_weights("tail")
+    assert len(unload_calls) == 1 and ex._weights_loaded is False

@@ -579,8 +579,11 @@ class InferenceEngine:
         from neurobrix.serving import request_plan
         cache_path, topology = self._container._cache_path, self._pkg.topology
         decodes = self.holds_decode_session()
+        kv_plan = getattr(self._plan, "kv_cache_plan", None) if self._plan is not None else None
+        raw_mcl = getattr(kv_plan, "max_cache_len", None)
+        max_cache_len = int(raw_mcl) if raw_mcl is not None else None
         asked = request_plan.input_config_of(params, self._input_config, self._pkg.defaults or {}, topology, cache_path,
-                                             decodes)
+                                             decodes, max_cache_len=max_cache_len)
         if asked is None and self._executor is not None:
             return
         asked = asked or self._input_config

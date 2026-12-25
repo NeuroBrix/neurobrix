@@ -297,13 +297,115 @@ def kv_plan_lines(kv) -> list:
     return lines
 
 
-def compute_kv_floor_bytes(defaults: dict, max_context: Optional[int], token_bytes: int) -> int:
-    """Compute served KV floor bytes bounded by optional `--max-context`."""
-    from neurobrix.core.state.price import kv_min_tokens, DEFAULT_PROMPT_MARGIN
-    floor_tokens = kv_min_tokens(defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN), True)
-    if max_context is not None:
-        floor_tokens = min(floor_tokens, max_context)
-    return floor_tokens * token_bytes
+def compute_kv_floor_bytes(
+    defaults: dict,
+    max_context: Optional[int],
+    token_bytes: int,
+    prompt_margin: Optional[int] = None,
+    request_max_tokens: int = 0,
+    prompt_rows: int = 0,
+    declared_window: int = 0,
+) -> int:
+    """Compute served KV floor bytes bounded by effective KV window (`min(declared_window, --max-context)`)."""
+    from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN, effective_kv_window, kv_min_tokens
+    margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN)) if prompt_margin is None else int(prompt_margin)
+    max_tokens = int(request_max_tokens or 0) or int(defaults.get("max_tokens") or 0)
+    rows = int(prompt_rows or 0)
+    floor_tokens = kv_min_tokens(max_tokens, margin, True, prompt_rows=rows)
+    if max_tokens and rows > 0:
+        floor_tokens = max(floor_tokens, rows + max_tokens)
+    eff = effective_kv_window(int(declared_window or 0), max_context)
+    if eff:
+        floor_tokens = min(floor_tokens, eff)
+    return floor_tokens * int(token_bytes)
+
+
+def served_zero3_residency_on_card(
+    usable_bytes: int,
+    allocated_bytes: int,
+    reserved_so_far: int,
+    weights_bytes: int,
+    floor_bytes: int,
+    wanted_bytes: int,
+    has_max_tokens: bool,
+) -> int:
+    """Zero3 weight residency kept on a served KV card: reserves the request floor first, and when neither
+    the container nor the request fixes `max_tokens`, keeps the graduated `UNNAMED_ANSWER_TOKENS` preference
+    (`wanted`, `/2`, `/4`) whenever it leaves room for zero3 blocks, never dropping below `floor_bytes`."""
+    room_for_both = int(usable_bytes) - int(allocated_bytes) - int(reserved_so_far)
+    kv_keep = int(floor_bytes)
+    if not has_max_tokens and int(wanted_bytes) > kv_keep:
+        for left in (int(wanted_bytes), int(wanted_bytes) // 2, int(wanted_bytes) // 4):
+            if kv_keep <= left < room_for_both:
+                kv_keep = left
+                break
+    return max(0, min(int(weights_bytes), room_for_both - kv_keep))
+
+def served_zero3_residency_bytes(
+    container,
+    strat_allocs: Dict,
+    component_memory: Dict,
+    strat_devices,
+    profile,
+    allocated_bytes: int,
+    *,
+    declared,
+    defaults: dict,
+    token_bytes: int,
+    req_max: int,
+    req_rows: int,
+    max_context: Optional[int],
+    kv_cards,
+    cost_multiplier_fn,
+    usable_mb_fn,
+    loads_on_demand: bool,
+    phase_peak_fn,
+) -> int:
+    """What the zero3 components on the cards a SERVED cache lives on keep resident before the window is sized:
+    only the phase peak of zero3 weights cohabiting with the KV decoder when zero3 loads on demand, leaving at
+    least the request's KV floor and, when neither container nor request fixes max_tokens, the graduated
+    UNNAMED_ANSWER_TOKENS preference."""
+    from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS, effective_kv_window, prompt_margin_of
+    if declared is None:
+        return 0
+    prompt_margin = prompt_margin_of(container, defaults)
+    declared_window = int((declared[1] or {}).get("window") or 0)
+    floor_bytes = compute_kv_floor_bytes(
+        defaults, max_context, token_bytes,
+        prompt_margin=prompt_margin, request_max_tokens=req_max,
+        prompt_rows=req_rows, declared_window=declared_window,
+    )
+    eff = effective_kv_window(declared_window, max_context)
+    wanted_tokens = UNNAMED_ANSWER_TOKENS + prompt_margin
+    if eff:
+        wanted_tokens = min(wanted_tokens, eff)
+    wanted_bytes = max(floor_bytes, wanted_tokens * int(token_bytes))
+    by_card: Dict[str, Dict[str, int]] = {}
+    card_objs: Dict[str, Any] = {}
+    for name, a in strat_allocs.items():
+        dev = a[0] if isinstance(a, tuple) else a
+        if not (isinstance(dev, str) and dev.startswith("zero3:")) or name not in component_memory:
+            continue
+        card = dev.split(":", 1)[1]
+        if kv_cards is not None and card not in kv_cards:
+            continue
+        d = next((x for x in strat_devices if x.device_string == card), None)
+        if d is None or d.spec is None or getattr(d.spec, "has_unified_memory", False):
+            continue
+        by_card.setdefault(card, {})[name] = int(
+            component_memory[name].weight_bytes * cost_multiplier_fn(card, name, container, profile)
+        )
+        card_objs[card] = d
+    mib = 1024 * 1024
+    reserved = 0
+    for card, costs in by_card.items():
+        weights = phase_peak_fn(container, costs, holding=declared[0]) if loads_on_demand else sum(costs.values())
+        reserved += served_zero3_residency_on_card(
+            int(usable_mb_fn(card_objs[card]) * mib), int(allocated_bytes), reserved,
+            weights, floor_bytes, wanted_bytes, bool(req_max),
+        )
+    return reserved
+
 
 
 def extract_max_context(input_config) -> Optional[int]:
