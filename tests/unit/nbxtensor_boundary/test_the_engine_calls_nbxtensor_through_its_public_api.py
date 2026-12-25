@@ -168,12 +168,18 @@ class _EngineFileChecker:
         ref: Optional[object],
         seen: Dict[str, object],
         class_attrs: Optional[Dict[str, object]],
+        *,
+        allow_forget: bool = True,
+        ever_seen: Optional[Dict[str, object]] = None,
     ) -> None:
         if isinstance(target, ast.Name):
             if ref is None:
-                seen.pop(target.id, None)
+                if allow_forget:
+                    seen.pop(target.id, None)
             else:
                 seen[target.id] = ref
+                if ever_seen is not None:
+                    ever_seen[target.id] = ref
         elif (
             class_attrs is not None
             and ref is not None
@@ -190,6 +196,9 @@ class _EngineFileChecker:
         value: ast.AST,
         seen: Dict[str, object],
         class_attrs: Optional[Dict[str, object]],
+        *,
+        allow_forget: bool = True,
+        ever_seen: Optional[Dict[str, object]] = None,
     ) -> None:
         if isinstance(value, ast.Call) and self._is_library_call(value):
             mod_path, syms = self._library_call_args(value)
@@ -211,12 +220,12 @@ class _EngineFileChecker:
                             refs.append(None)
                     if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == len(refs):
                         for elt, r in zip(target.elts, refs):
-                            self._bind_target(elt, r, seen, class_attrs)
+                            self._bind_target(elt, r, seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
                     elif len(refs) == 1:
-                        self._bind_target(target, refs[0], seen, class_attrs)
+                        self._bind_target(target, refs[0], seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
                 return
         ref = self._resolve_expr(value, seen, class_attrs)
-        self._bind_target(target, ref, seen, class_attrs)
+        self._bind_target(target, ref, seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
 
     def _collect_class_attrs(self, cls_node: ast.ClassDef, outer_seen: Dict[str, object]) -> Dict[str, object]:
         """Pre-collect class-body attributes and `self.x` / `cls.x` assignments across all methods of `cls_node`."""
@@ -293,31 +302,46 @@ class _EngineFileChecker:
                     if isinstance(ann_ref, _SymbolRef):
                         seen[arg.arg] = ann_ref
 
+        ever_seen = dict(seen)
+        raw_body = getattr(scope, "body", ())
+        direct_stmts = {id(stmt) for stmt in raw_body} if isinstance(raw_body, list) else set()
         checked_attr_ids = set()
+        events = []
+
+        def _end_key(node: ast.AST):
+            return (node.end_lineno or node.lineno, node.end_col_offset or node.col_offset, 1, 0, 0)
+
         for n in nodes:
             if isinstance(n, ast.Assign):
+                is_direct = id(n) in direct_stmts
                 for target in n.targets:
-                    self._bind_assign_value(target, n.value, seen, class_attrs)
-            elif isinstance(n, ast.AnnAssign) and n.value is not None:
-                self._bind_assign_value(n.target, n.value, seen, class_attrs)
-            elif isinstance(n, ast.NamedExpr):
-                self._bind_assign_value(n.target, n.value, seen, class_attrs)
+                    events.append((_end_key(n), "b", target, n.value, is_direct))
+            elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                events.append((_end_key(n), "b", n.target, n.value, id(n) in direct_stmts))
             elif isinstance(n, (ast.With, ast.AsyncWith)):
                 for item in n.items:
                     if item.optional_vars is not None:
-                        self._bind_assign_value(item.optional_vars, item.context_expr, seen, class_attrs)
-            if isinstance(n, ast.Attribute) and id(n) not in checked_attr_ids:
-                self._check_attribute_chain(n, seen, checked_attr_ids, class_attrs)
-            elif isinstance(n, ast.Call):
+                        events.append((_end_key(item.optional_vars), "b", item.optional_vars, item.context_expr, False))
+            if isinstance(n, (ast.Attribute, ast.Call)):
+                events.append(((n.lineno, n.col_offset, 0, -(n.end_lineno or 0), -(n.end_col_offset or 0)), "c", n, None, False))
+
+        for _, kind, n, val, allow_forget in sorted(events, key=lambda e: e[0]):
+            if kind == "b":
+                self._bind_assign_value(n, val, seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
+            elif isinstance(n, ast.Attribute):
+                if id(n) not in checked_attr_ids:
+                    self._check_attribute_chain(n, seen, checked_attr_ids, class_attrs)
+            else:
                 self._check_call(n, seen, class_attrs)
 
+        nested_seen = {**ever_seen, **seen}
         inner = (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)
         for n in nodes:
             if isinstance(n, ast.ClassDef):
-                attrs = self._collect_class_attrs(n, seen)
-                self.check_scope(n, seen, class_attrs=attrs)
+                attrs = self._collect_class_attrs(n, nested_seen)
+                self.check_scope(n, nested_seen, class_attrs=attrs)
             elif isinstance(n, inner):
-                self.check_scope(n, seen, class_attrs=class_attrs)
+                self.check_scope(n, nested_seen, class_attrs=class_attrs)
 
     def _bind_import(self, node: ast.Import, bound: Dict[str, object]) -> None:
         for alias in node.names:
@@ -781,3 +805,26 @@ def test_engine_slim_scan_class_defined_in_door_does_not_leak_method_imports(tmp
     )
     pairs2 = ess._drift_pairs(fake_repo, library=lib)
     assert ("neurobrix.pytorch", "nbxtensor.memory.pool") in pairs2
+
+
+def test_guard_source_order_nested_functions_and_branches(tmp_path):
+    """Decision 3990 tour 3: all 8 QA source-order forms + 3 nested/branch forms are caught."""
+    cases = {
+        "qa1_m_then_none.py": "import nbxtensor\nm = nbxtensor\ny = m._x\nm = None\n",
+        "qa2_m_self_assign.py": "import nbxtensor\nm = nbxtensor\nm = m._x\n",
+        "qa3_t_self_assign.py": "from nbxtensor import Tensor\ndef f():\n    t = Tensor.empty((1,))\n    t = t._x()\n",
+        "qa4_y_then_rebind.py": "from nbxtensor import Tensor\ndef f(o):\n    t = Tensor.empty((1,))\n    y = t._x\n    t = o\n",
+        "qa5_if_then_rebind.py": "from nbxtensor import Tensor\ndef f(c, g, o):\n    t = Tensor.empty((1,))\n    if c:\n        g(t._x)\n    t = o\n",
+        "qa6_free_then_none.py": "from nbxtensor import Tensor\ndef f():\n    t = Tensor.empty((1,))\n    t._free()\n    t = None\n",
+        "qa7_loop_self_assign.py": "from nbxtensor import Tensor\ndef f(x):\n    t = Tensor.empty((1,))\n    for _ in range(2):\n        t = t._add(x)\n",
+        "qa8_ann_self_assign.py": "from nbxtensor import Tensor\ndef f(t: Tensor):\n    t = t._x()\n",
+        "d1_nested_fn_before_none.py": "import nbxtensor\nm = nbxtensor\ndef g():\n    return m._x\nm = None\n",
+        "d2_if_else_branch.py": "import nbxtensor\nm = nbxtensor\ndef f(c):\n    if c:\n        m = None\n    else:\n        return m._x\n",
+        "d3_if_then_after.py": "import nbxtensor\ndef f(c):\n    m = nbxtensor\n    if c:\n        m = None\n    return m._x\n",
+    }
+    for fname, code in cases.items():
+        d = tmp_path / fname.replace(".py", "")
+        d.mkdir()
+        (d / fname).write_text(code, encoding="utf-8")
+        v = scan_engine_roots((d,))
+        assert v, f"{fname}: expected violation, got []"
