@@ -13,6 +13,7 @@ if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the libra
     import nbxtensor
 import copy
 import dataclasses
+import gc
 import json
 from pathlib import Path
 from contextlib import contextmanager
@@ -86,10 +87,42 @@ def _kv_table(caches, card=None) -> dict:
 
 
 def _kv_on_card(executor, card) -> dict:
-    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`) and its live requests' own
-    (`private_cache.live_caches`)."""
+    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`), its decoder's
+    (`_decoder_kv_interceptor`), and its live requests' own (`private_cache.live_caches`)."""
     from neurobrix.triton.flow.private_cache import live_caches
-    return _kv_table(live_caches(executor, getattr(executor, KV_MEMO, None) or {}), card)
+    caches = list(live_caches(executor, getattr(executor, KV_MEMO, None) or {}))
+    dec_cache = getattr(getattr(executor, "_decoder_kv_interceptor", None), "cache", None)
+    if dec_cache is not None and not any(c is dec_cache for c in caches):
+        caches.append(dec_cache)
+    return _kv_table(caches, card)
+
+
+def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
+    uids = list(extra_uids)
+    for mapping in (
+        ex_dict.get("_op_uid_interceptors"),
+        ex_dict.get("_pending_triton_uid_interceptors"),
+        getattr(ex_dict.get("_triton_seq"), "_op_uid_interceptors", None),
+    ):
+        for u, fn in (mapping or {}).items():
+            if getattr(fn, "__self__", None) is owner and u not in uids:
+                uids.append(u)
+    if uids and hasattr(ex, "drop_op_uid_interceptors"):
+        ex.drop_op_uid_interceptors(uids)
+
+
+def _release_triton_recurrent_states(ex, ex_dict: dict) -> bool:
+    dropped = False
+    for rec_attr in ("_decoder_recurrent_state", "_recurrent_state"):
+        rec = ex_dict.pop(rec_attr, None)
+        if rec is None:
+            continue
+        dropped = True
+        if hasattr(rec, "reset"):
+            rec.reset()
+        extra = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
+        _drop_triton_uid_owner(ex, ex_dict, rec, extra)
+    return dropped
 
 
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
@@ -98,6 +131,52 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request",
                 "_loop_id")
 
+
+
+def _release_kept_kv_caches_of(runtime) -> int:
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.triton import replay as _replay
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    released, dropped_any = 0, False
+    for ex in (runtime.executors or {}).values():
+        ex_dict = getattr(ex, "__dict__", None)
+        if ex_dict is None:
+            continue
+        memo = ex_dict.get(KV_MEMO) or {}
+        for key, cache in list(memo.items()):
+            if getattr(cache, "holder", None) is not None:
+                continue
+            released += int(nbx_memory.weight_bytes(_kv_table([cache])))
+            _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
+            held = ex_dict.get("_pending_triton_interceptors") or {}
+            for op_type in [o for o, f in held.items() if getattr(getattr(f, "__self__", None), "cache", None) is cache]:
+                del held[op_type]
+            del memo[key]
+            dropped_any = True
+        dec_itc = ex_dict.get("_decoder_kv_interceptor")
+        dec_cache = getattr(dec_itc, "cache", None) if dec_itc is not None else None
+        if dec_itc is not None and getattr(dec_cache, "holder", None) is None:
+            ex_dict.pop("_decoder_kv_interceptor", None)
+            dropped_any = True
+            if dec_cache is not None:
+                released += int(nbx_memory.weight_bytes(_kv_table([dec_cache])))
+                if getattr(dec_cache, "uid", None) is not None:
+                    _replay.drop_plans_by_contribution(retire_predicate(dec_cache.uid))
+            _drop_triton_uid_owner(ex, ex_dict, dec_itc)
+        has_held = (
+            any(getattr(c, "holder", None) is not None for c in memo.values())
+            or getattr(getattr(ex_dict.get("_decoder_kv_interceptor"), "cache", None), "holder", None) is not None
+        )
+        if not has_held and _release_triton_recurrent_states(ex, ex_dict):
+            dropped_any = True
+    if released or dropped_any:
+        gc.collect()
+        mode, get_dev = getattr(runtime, "mode", None), getattr(runtime, "_get_primary_device", None)
+        if mode is not None and callable(get_dev):
+            _release_device_memory(mode, get_dev(), component_released=True)
+    if released:
+        logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
+    return released
 
 class RuntimeExecutor:
     """
@@ -1153,9 +1232,14 @@ class RuntimeExecutor:
         was_warm = self._persistent_mode
         # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold
         self.hold_components(False)
+        stream_rt = self.__dict__.get("_stream_runtime")
+        if isinstance(stream_rt, dict):
+            stream_rt.clear()
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
+        _release_kept_kv_caches_of(self)
+        gc.collect()
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         return was_warm
 
@@ -1805,30 +1889,16 @@ class RuntimeExecutor:
             _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
 
     def release_kept_kv_caches(self) -> int:
-        """Between requests (a serving daemon's unload, serving/engine.py): the KV caches the component executors keep
-        (`KV_MEMO`) that hold no serving session's conversation let go - the replay plans recorded against them retired
-        (`private_cache.retire_predicate`, as a private cache's end does), the interceptors registered for them dropped
-        from the executor (the next request registers its own) - so the unload's collection frees their pools. Returns
-        the bytes their pools held. Not while a request runs: a compiled sequence of the live request holds its
-        interceptors, and only the library's paged cache can give its pools back under it."""
-        from nbxtensor import memory as nbx_memory
-        from neurobrix.triton import replay as _replay
-        from neurobrix.triton.flow.private_cache import retire_predicate
-        released = 0
-        for ex in (self.executors or {}).values():
-            memo = getattr(ex, KV_MEMO, None) or {}
-            for key, cache in list(memo.items()):
-                if getattr(cache, "holder", None) is not None:
-                    continue
-                released += int(nbx_memory.weight_bytes(_kv_table([cache])))
-                _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
-                held = getattr(ex, "_pending_triton_interceptors", None) or {}
-                for op_type in [o for o, f in held.items() if getattr(getattr(f, "__self__", None), "cache", None) is cache]:
-                    del held[op_type]
-                del memo[key]
-        if released:
-            logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
-        return released
+        """Between requests (a serving daemon's unload, serving/engine.py, or `_release_for_a_new_plan`): the KV
+        caches the component executors keep (`KV_MEMO`), decoder caches (`_decoder_kv_interceptor`), and recurrent
+        states (`_decoder_recurrent_state`, `_recurrent_state`) that hold no serving session's conversation let go -
+        the replay plans recorded against them retired (`private_cache.retire_predicate`, as a private cache's end
+        does), the interceptors registered for them dropped from the executor (the next request registers its own) -
+        so collection frees their pools. Returns the bytes their pools held. Not while a request runs: a compiled
+        sequence of the live request holds its interceptors, and only the library's paged cache can give its pools
+        back under it."""
+        return _release_kept_kv_caches_of(self)
+
 
     def release_host_tiers(self) -> None:
         """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a

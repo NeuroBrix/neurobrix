@@ -25,3 +25,39 @@ def hold(graph_executor: Any, state: Held) -> None:
         graph_executor.register_op_interceptors(ops)
     if triton:
         graph_executor.register_triton_interceptors(triton)
+
+
+def drop_uid_interceptors(graph_executor: Any, op_uids) -> int:
+    """Remove per-op_uid interceptors (preserving OpLevelTilingEngine's `_op_uid_planned`) from
+    `_op_uid_interceptors` and `_pending_triton_uid_interceptors`, and invalidate any compiled or
+    Triton sequence that held them so no `CompiledOp.func` closure or `SequenceGraph` retains the
+    released interceptor or its device pools."""
+    planned = getattr(graph_executor, "_op_uid_planned", None) or ()
+    targets = [u for u in op_uids if u not in planned]
+    if not targets:
+        return 0
+    ex_dict = getattr(graph_executor, "__dict__", None) or {}
+    uid_map = ex_dict.get("_op_uid_interceptors")
+    pending = ex_dict.get("_pending_triton_uid_interceptors")
+    cseq = getattr(graph_executor, "_compiled_seq", None)
+    tseq = getattr(graph_executor, "_triton_seq", None)
+    cuids = getattr(cseq, "_op_uid_interceptors", None) or ()
+    tuids = getattr(tseq, "_op_uid_interceptors", None) or ()
+    dropped = 0
+    for uid in targets:
+        hit = isinstance(uid_map, dict) and uid_map.pop(uid, None) is not None
+        hit = (isinstance(pending, dict) and pending.pop(uid, None) is not None) or hit
+        if hit or uid in cuids or uid in tuids:
+            dropped += 1
+    if dropped:
+        if cseq is not None:
+            drop_slots = getattr(cseq, "drop_slots", None)
+            if callable(drop_slots):
+                drop_slots(weights=True)
+            ex_dict["_compiled_seq"] = None
+        ex_dict["_interceptors_dirty"] = True
+        if tseq is not None:
+            drop_triton = getattr(graph_executor, "_drop_triton_sequence", None)
+            if callable(drop_triton):
+                drop_triton()
+    return dropped

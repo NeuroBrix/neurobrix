@@ -13,6 +13,7 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
     import torch
 import copy
 import dataclasses
+import gc
 import json
 from pathlib import Path
 from contextlib import contextmanager
@@ -78,6 +79,107 @@ def _kv_tensors(executor) -> list:
             for name in ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
             for t in (getattr(cache, name, None) or {}).values()]
 
+
+def _wrapper_holder(wrapper):
+    h = getattr(wrapper, "holder", None)
+    return h if h is not None else getattr(getattr(wrapper, "cache", None), "holder", None)
+
+
+def _cache_devices(cache) -> set:
+    out = set()
+    for name in ("k_pools", "v_pools"):
+        pools = getattr(cache, name, None)
+        if isinstance(pools, dict):
+            out.update(str(t.device) for t in pools.values() if getattr(t, "device", None) is not None)
+    return out
+
+
+def _drop_wrapper_interceptors(ex, ex_dict: dict, wrapper) -> None:
+    uids = [u for u, fn in (ex_dict.get("_op_uid_interceptors") or {}).items()
+            if getattr(fn, "__self__", None) is wrapper]
+    cseq = ex_dict.get("_compiled_seq")
+    for u, fn in (getattr(cseq, "_op_uid_interceptors", None) or {}).items():
+        if getattr(fn, "__self__", None) is wrapper and u not in uids:
+            uids.append(u)
+    if uids and hasattr(ex, "drop_op_uid_interceptors"):
+        ex.drop_op_uid_interceptors(uids)
+    op_itc = ex_dict.get("_op_interceptors")
+    if not isinstance(op_itc, dict):
+        return
+    rm_types = [t for t, fn in op_itc.items() if getattr(fn, "__self__", None) is wrapper]
+    for t in rm_types:
+        del op_itc[t]
+    if rm_types:
+        cseq = ex_dict.get("_compiled_seq")
+        if cseq is not None:
+            getattr(cseq, "drop_slots", lambda **_: None)(weights=True)
+            ex_dict["_compiled_seq"] = None
+        ex_dict["_interceptors_dirty"] = True
+
+
+def _release_executor_recurrent_states(ex, ex_dict: dict, devices: set) -> bool:
+    dropped = False
+    for rec_attr in ("_decoder_recurrent_state", "_recurrent_state"):
+        rec = ex_dict.pop(rec_attr, None)
+        if rec is None:
+            continue
+        dropped = True
+        if hasattr(rec, "reset"):
+            rec.reset()
+        uids = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
+        for u, fn in (ex_dict.get("_op_uid_interceptors") or {}).items():
+            if getattr(fn, "__self__", None) is rec and u not in uids:
+                uids.append(u)
+        if uids and hasattr(ex, "drop_op_uid_interceptors"):
+            ex.drop_op_uid_interceptors(uids)
+        dev = getattr(ex, "device", None)
+        if dev is not None:
+            devices.add(str(dev))
+    return dropped
+
+
+
+def _release_kept_kv_caches_of(runtime) -> int:
+    released, devices, dropped_any = 0, set(), False
+    for ex in (runtime.executors or {}).values():
+        ex_dict = getattr(ex, "__dict__", None)
+        if ex_dict is None:
+            continue
+        taken = ex_dict.get(KV_TAKEN)
+        for wrapper in (ex_dict.get(KV_MEMO) or {}).values():
+            if wrapper is taken or _wrapper_holder(wrapper) is not None:
+                continue
+            cache = getattr(wrapper, "cache", None)
+            if cache is not None:
+                devices.update(_cache_devices(cache))
+                released += int(cache.release())
+        for attr in ("_decoder_kv_wrapper", "_kv_served_wrapper"):
+            wrapper = ex_dict.get(attr)
+            if wrapper is None or wrapper is taken or _wrapper_holder(wrapper) is not None:
+                continue
+            ex_dict.pop(attr, None)
+            dropped_any = True
+            cache = getattr(wrapper, "cache", None)
+            if cache is not None:
+                devices.update(_cache_devices(cache))
+                if hasattr(cache, "release"):
+                    released += int(cache.release())
+            _drop_wrapper_interceptors(ex, ex_dict, wrapper)
+        has_held = (
+            taken is not None
+            or any(_wrapper_holder(w) is not None for w in (ex_dict.get(KV_MEMO) or {}).values())
+            or any(_wrapper_holder(ex_dict.get(a)) is not None for a in ("_decoder_kv_wrapper", "_kv_served_wrapper"))
+        )
+        if not has_held and _release_executor_recurrent_states(ex, ex_dict, devices):
+            dropped_any = True
+    if released or dropped_any:
+        gc.collect()
+        for device in sorted(devices):
+            _release_device_memory(device)
+    if released:
+        logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests "
+                    f"({', '.join(sorted(devices))})")
+    return released
 
 class RuntimeExecutor:
     """
@@ -1123,9 +1225,14 @@ class RuntimeExecutor:
         was_warm = self._persistent_mode
         # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold
         self.hold_components(False)
+        stream_rt = self.__dict__.get("_stream_runtime")
+        if isinstance(stream_rt, dict):
+            stream_rt.clear()
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
+        _release_kept_kv_caches_of(self)
+        gc.collect()
         _release_device_memory(self._get_primary_device())
         return was_warm
 
@@ -1766,25 +1873,15 @@ class RuntimeExecutor:
             _release_device_memory(getattr(executor, "device", None))
 
     def release_kept_kv_caches(self) -> int:
-        """The KV caches the component executors keep between requests (`KV_MEMO`) that no live request took
-        (`KV_TAKEN`), their device memory given back (`PagedKVCache.release`; each stays usable, its next prefill
-        allocates again) and the device's cache returned to the driver. Called first where the device has no room: a
-        device out-of-memory at a component (`_execute_component`, before any re-plan) and a serving daemon's unload
-        (serving/engine.py). Returns the bytes released (0: none kept, or all held)."""
-        released, devices = 0, set()
-        for ex in (self.executors or {}).values():
-            taken = getattr(ex, KV_TAKEN, None)
-            for wrapper in (getattr(ex, KV_MEMO, None) or {}).values():
-                if wrapper is taken:
-                    continue
-                devices.update(str(t.device) for t in wrapper.cache.k_pools.values())
-                released += int(wrapper.cache.release())
-        for device in sorted(devices):
-            _release_device_memory(device)
-        if released:
-            logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests "
-                        f"({', '.join(sorted(devices))})")
-        return released
+        """The KV caches the component executors keep between requests (`KV_MEMO`), decoder caches
+        (`_decoder_kv_wrapper`), unheld served wrappers (`_kv_served_wrapper`), and recurrent states
+        (`_decoder_recurrent_state`, `_recurrent_state`) that no live request or session holds: their device memory
+        given back (`PagedKVCache.release`), their op_uid / op interceptors dropped, and the device's cache returned
+        to the driver. Called first where the device has no room: a device out-of-memory at a component
+        (`_execute_component`, before any re-plan), a re-plan (`_release_for_a_new_plan`), and a serving daemon's
+        unload (serving/engine.py). Returns the bytes released (0: none kept, or all held)."""
+        return _release_kept_kv_caches_of(self)
+
 
     def release_host_tiers(self) -> None:
         """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a
