@@ -1082,23 +1082,32 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if br is None or not br.contract.restores or not post_loop:
             return
         import torch.nn.functional as F
-        from neurobrix.core.runtime.resolution.resolution_binning import restore_fold, restore_plan
+        from neurobrix.core.runtime.resolution.resolution_binning import (
+            output_layout_for_manifest, restore_fold, restore_plan,
+        )
         comp = post_loop[-1]
         resolved = self.ctx.variable_resolver.resolved
+        output_layout = output_layout_for_manifest(self.ctx.pkg.manifest)
         restored: Dict[int, Any] = {}
         for key in [k for k in resolved if k.startswith(f"{comp}.")]:
             v = resolved[key]
-            fold = restore_fold(tuple(v.shape), br.binned) if isinstance(v, torch.Tensor) else None
+            fold = restore_fold(tuple(v.shape), br.binned, output_layout) if isinstance(v, torch.Tensor) else None
             if fold is None:
                 continue
             if id(v) not in restored:
                 plan = restore_plan(v.shape[-2], v.shape[-1], br.requested[0], br.requested[1], br.contract)
                 out = v
                 if plan is not None:
-                    out = F.interpolate(v.reshape(fold), size=(plan.resized_h, plan.resized_w), mode=plan.mode,
-                                        align_corners=plan.align_corners)
-                    out = out[:, :, plan.top:plan.bottom, plan.left:plan.right].contiguous()
-                    out = out.reshape(tuple(v.shape[:-2]) + tuple(out.shape[-2:]))
+                    folded = (v.permute(*fold.to_planes).contiguous() if fold.to_planes is not None else v).reshape(fold.folded)
+                    resized = F.interpolate(folded, size=(plan.resized_h, plan.resized_w), mode=plan.mode,
+                                            align_corners=plan.align_corners)
+                    del folded
+                    cropped = resized[:, :, plan.top:plan.bottom, plan.left:plan.right].contiguous()
+                    del resized
+                    out = cropped.reshape(fold.unfold_prefix + tuple(cropped.shape[-2:]))
+                    del cropped
+                    if fold.from_planes is not None:
+                        out = out.permute(*fold.from_planes).contiguous()
                 restored[id(v)] = out
             resolved[key] = restored[id(v)]
         if not restored:
