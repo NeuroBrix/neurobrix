@@ -28,6 +28,8 @@ Families covered:
                                 assignments, aliases, and subscripts; known out-of-scope limits:
                                 interprocedural dicts passed to helper functions, dicts stored in
                                 containers/attributes, and dynamic `getattr(cfg, "get")`),
+                              - `read_fact(...) if ... else <non-None constant>` (silent fallback
+                                rewritten without `.get`),
                               - `except` handlers catching `ContractRefusal`, or broad `except
                                 RuntimeError` / `except Exception` / `except BaseException` / bare
                                 `except:` around a container reader, without unconditionally
@@ -517,6 +519,27 @@ def _bind_tainted_target(target: ast.expr, value: ast.expr, tainted: Set[str]) -
     return len(tainted) > before
 
 
+def _read_fact_key(expr: ast.AST) -> Optional[str]:
+    """Return the key expression of a `read_fact(...)` call inside `expr`, else None."""
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Call) and _call_name(sub) == "read_fact":
+            if len(sub.args) >= 2:
+                return ast.unparse(sub.args[1])
+            for kw in sub.keywords:
+                if kw.arg == "key":
+                    return ast.unparse(kw.value)
+            return "?"
+    return None
+
+
+def _is_non_none_constant(expr: ast.AST) -> bool:
+    if isinstance(expr, ast.Constant) and expr.value is not None:
+        return True
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.UAdd, ast.USub)):
+        return isinstance(expr.operand, ast.Constant) and expr.operand.value is not None
+    return False
+
+
 def check_container_gets(pkg_root: Path = PKG, repo_root: Path = REPO) -> Occurrences:
     """Return `{rel::qualname::key: [(line, reason), ...]}` for `.get(...)` on container dicts outside `read_fact`.
 
@@ -558,6 +581,17 @@ def check_container_gets(pkg_root: Path = PKG, repo_root: Path = REPO) -> Occurr
                         sem_key = f"{rel_path}::{qualname}::{key_expr}"
                         findings.setdefault(sem_key, []).append(
                             (node.lineno, f"{recv_expr}.get({key_expr}) on container dict outside read_fact")
+                        )
+                elif isinstance(node, ast.IfExp):
+                    rf_key = _read_fact_key(node.body)
+                    fallback = node.orelse
+                    if rf_key is None:
+                        rf_key = _read_fact_key(node.orelse)
+                        fallback = node.body
+                    if rf_key is not None and _is_non_none_constant(fallback):
+                        sem_key = f"{rel_path}::{qualname}::{rf_key}"
+                        findings.setdefault(sem_key, []).append(
+                            (node.lineno, f"read_fact({rf_key}) with non-None constant fallback {ast.unparse(fallback)} (red line 23)")
                         )
     return findings
 

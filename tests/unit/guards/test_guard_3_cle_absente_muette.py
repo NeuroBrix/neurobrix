@@ -431,3 +431,83 @@ def test_contract_refusal_on_ar_strategy_cold_yarn_and_iterative_steps(tmp_path)
             with patch(f"{mod_path}.guidance_cascade", return_value=(1.0, False)):
                 with pytest.raises(ContractRefusal, match=missing_key):
                     h._create_strategy({"type": "autoregressive_image", "head_component": "gen_head", "embed_component": "gen_embed", "aligner_component": "gen_aligner", "decoder_component": "gen_dec"}, object())
+
+
+def test_masked_start_refuses_missing_or_null_mask_threshold_reference_and_canvas_color(tmp_path):
+    """QA #3939 blocker: masked_start requires mask, mask.threshold, and in reference mode reference and reference.canvas_color."""
+    import json
+    from types import SimpleNamespace
+    import numpy as np
+    import pytest
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.flow.iterative_steps import IterativeSteps
+    from neurobrix.core.module.vision.masked_start_modes import prepare_inpaint_mask, prepare_reference_canvas
+
+    cdir = tmp_path / "ms_strict"
+    (cdir / "components" / "denoiser").mkdir(parents=True)
+
+    def _run_init(ms_cfg, mode="reference"):
+        (cdir / "components" / "denoiser" / "profile.json").write_text(
+            json.dumps({"config": {"masked_start": ms_cfg}}), encoding="utf-8",
+        )
+        steps = IterativeSteps.__new__(IterativeSteps)
+        resolved = {"global.requested_height": 64, "global.requested_width": 64}
+        if mode == "reference":
+            resolved["global.reference_image"] = str(tmp_path / "ref.png")
+        else:
+            resolved["global.input_image"] = str(tmp_path / "in.png")
+            resolved["global.mask_image"] = str(tmp_path / "m.png")
+        steps.ctx = SimpleNamespace(
+            pkg=SimpleNamespace(
+                cache_path=str(cdir),
+                topology={"flow": {"loop": {"components": ["denoiser"]}}},
+                defaults={},
+            ),
+            variable_resolver=SimpleNamespace(resolved=resolved),
+            binned_request=None,
+        )
+        steps._masked_start_bucket_fn = lambda: (lambda h, w: (h, w))
+        steps._init_masked_start()
+
+    for bad_cfg, key in (
+        ({}, "mask"),
+        ({"mask": None}, "mask"),
+        ({"mask": {}}, "threshold"),
+        ({"mask": {"threshold": None}}, "threshold"),
+        ({"mask": {"threshold": 0.5}}, "reference"),
+        ({"mask": {"threshold": 0.5}, "reference": None}, "reference"),
+        ({"mask": {"threshold": 0.5}, "reference": {}}, "canvas_color"),
+        ({"mask": {"threshold": 0.5}, "reference": {"canvas_color": None}}, "canvas_color"),
+    ):
+        with pytest.raises(ContractRefusal, match=key):
+            _run_init(bad_cfg, mode="reference")
+
+    # Signatures of masked_start_modes helpers carry no silent fallback defaults
+    with pytest.raises(TypeError):
+        prepare_inpaint_mask(np.zeros((8, 8), dtype=np.uint8), bucket_hw=(8, 8), latent_hw=(1, 1))
+    with pytest.raises(TypeError):
+        prepare_reference_canvas(np.zeros((8, 8, 3), dtype=np.uint8), requested_hw=(8, 8), bucket_fn=lambda h, w: (h, w))
+
+
+def test_mutation_read_fact_with_constant_fallback_is_caught(tmp_path):
+    """QA #3939 lesson: read_fact(...) if ... else <non-None constant> must be flagged by check_container_gets."""
+    pkg = tmp_path / "src" / "neurobrix"
+    pkg.mkdir(parents=True)
+    sample = pkg / "const_fallback.py"
+    sample.write_text(
+        "from neurobrix.core.config.container_contract import read_fact\n"
+        "def bad_else_const(d):\n"
+        "    return float(read_fact(d, 'threshold', where='w', kind=float)) if 'threshold' in d else 0.5\n"
+        "def bad_then_const(d):\n"
+        "    return 255 if 'canvas_color' not in d else read_fact(d, 'canvas_color', where='w', kind=int)\n"
+        "def ok_none(d):\n"
+        "    return read_fact(d, 'opt', where='w', kind=int) if 'opt' in d else None\n"
+        "def ok_empty_dict(d):\n"
+        "    return read_fact(d, 'sub', where='w', kind=dict) if 'sub' in d else {}\n",
+        encoding="utf-8",
+    )
+    findings = lesson_guards.check_container_gets(pkg_root=pkg, repo_root=tmp_path)
+    assert set(findings.keys()) == {
+        "src/neurobrix/const_fallback.py::bad_else_const::'threshold'",
+        "src/neurobrix/const_fallback.py::bad_then_const::'canvas_color'",
+    }

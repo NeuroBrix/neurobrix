@@ -284,8 +284,9 @@ def _instant(seconds: Optional[float]) -> Dict[str, Any]:
 def _sound_written(tokens: _Tokens, count: int, block: Mapping[str, Any]) -> _Written:
     """A sound of `count` vectors: one run between the tokens its creator opens and closes it with, then the text it adds."""
     opening, closing = tokens.text_or_none("audio_start"), tokens.text_or_none("audio_end")
-    after = read_fact(block, "text_after", where=f"{MEMBER} audio", kind=str) if "text_after" in block else ""
-    return _Written(opening + tokens.text("audio") * count + closing + after, tokens.id("audio"), ((count, None),),
+    after = read_fact(block, "text_after", where=f"{MEMBER} audio", kind=str) if "text_after" in block else None
+    suffix = after if after is not None else ""
+    return _Written(opening + tokens.text("audio") * count + closing + suffix, tokens.id("audio"), ((count, None),),
                     (opening, closing))
 
 

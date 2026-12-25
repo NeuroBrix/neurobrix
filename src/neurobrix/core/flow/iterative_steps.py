@@ -547,11 +547,11 @@ class IterativeSteps:
             w = int(vr.resolved.get("global.width") or defaults.get("width") or 1024)
         self._masked_start_req_hw = (h, w)
         bucket_fn = self._masked_start_bucket_fn()
-        mask_cfg = read_fact(ms_cfg, "mask", where=ms_where, kind=dict, nullable=True) if "mask" in ms_cfg else None
-        thr = float(read_fact(mask_cfg, "threshold", where=f"{ms_where}.mask", kind=(int, float))) if (mask_cfg is not None and "threshold" in mask_cfg) else 0.5
+        mask_cfg = read_fact(ms_cfg, "mask", where=ms_where, kind=dict)
+        thr = float(read_fact(mask_cfg, "threshold", where=f"{ms_where}.mask", kind=(int, float)))
         if self._masked_start_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
-            ref_cfg = read_fact(ms_cfg, "reference", where=ms_where, kind=dict, nullable=True) if "reference" in ms_cfg else None
-            c_col = int(read_fact(ref_cfg, "canvas_color", where=f"{ms_where}.reference", kind=int)) if (ref_cfg is not None and "canvas_color" in ref_cfg) else 255
+            ref_cfg = read_fact(ms_cfg, "reference", where=ms_where, kind=dict)
+            c_col = int(read_fact(ref_cfg, "canvas_color", where=f"{ms_where}.reference", kind=int))
             ref_im = Image.open(vr.resolved["global.reference_image"]).convert("RGB")
             canvas, mask_pil, bhw = prepare_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
             self._masked_start_mask = prepare_inpaint_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)

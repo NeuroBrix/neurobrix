@@ -41,7 +41,7 @@ def prepare_inpaint_mask(
     *,
     bucket_hw: Tuple[int, int],
     latent_hw: Tuple[int, int],
-    threshold: float = 0.5,
+    threshold: float,
 ) -> np.ndarray:
     """Fit mask to BUCKET (`lanczos`) -> grayscale -> threshold `0.5` -> `nearest` to latent size (Amendment 59 C #3).
 
@@ -64,7 +64,7 @@ def prepare_reference_canvas(
     *,
     requested_hw: Tuple[int, int],
     bucket_fn: Callable[[int, int], Tuple[int, int]],
-    canvas_color: int = 255,
+    canvas_color: int,
 ) -> Tuple[Any, Any, Tuple[int, int]]:
     """Build double-width reference canvas FIRST, then bucket `(H, 2*W)` (Amendment 59 C #1, pipeline_pixart_reference.py:893-907).
 
