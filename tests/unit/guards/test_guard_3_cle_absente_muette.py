@@ -149,3 +149,285 @@ def test_mutation_swallowed_contract_refusal_is_caught(tmp_path):
         "src/neurobrix/refusal_sample.py::bad_tuple::(ContractRefusal, KeyError)",
         "src/neurobrix/refusal_sample.py::bad_direct::ContractRefusal",
     }
+
+
+def test_lesson_guards_baseline_is_empty():
+    """Card #3939 goal: zero entries remain in all three ratchet sections."""
+    base = lesson_guards.load_baseline()
+    assert base == {
+        "container_gets": {},
+        "internal_imports": {},
+        "swallowed_contract_refusal": {},
+    }
+
+
+def test_mutation_broad_except_around_container_reader_is_caught(tmp_path):
+    """ORCH 29390: broad except RuntimeError / Exception / bare except around a container reader is flagged."""
+    pkg = tmp_path / "src" / "neurobrix"
+    pkg.mkdir(parents=True)
+    sample = pkg / "broad_swallow.py"
+    sample.write_text(
+        "from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact\n"
+        "def bad_runtime(p, c):\n"
+        "    try:\n"
+        "        return component_config(p, c)\n"
+        "    except RuntimeError:\n"
+        "        return None\n"
+        "def bad_exc(p, c):\n"
+        "    try:\n"
+        "        return component_config(p, c)\n"
+        "    except Exception:\n"
+        "        return None\n"
+        "def bad_bare(d):\n"
+        "    try:\n"
+        "        return read_fact(d, 'k', where='x', kind=int)\n"
+        "    except:\n"
+        "        return None\n"
+        "def ok_reraise_first(p, c):\n"
+        "    try:\n"
+        "        return component_config(p, c)\n"
+        "    except ContractRefusal:\n"
+        "        raise\n"
+        "    except Exception:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    findings = lesson_guards.check_swallowed_contract_refusal(pkg_root=pkg, repo_root=tmp_path)
+    assert set(findings.keys()) == {
+        "src/neurobrix/broad_swallow.py::bad_runtime::RuntimeError",
+        "src/neurobrix/broad_swallow.py::bad_exc::Exception",
+        "src/neurobrix/broad_swallow.py::bad_bare::<bare>",
+    }
+
+
+def test_save_baseline_preserves_key_order(tmp_path):
+    """ORCH 29390: --update / save_baseline must preserve existing key order rather than re-sorting."""
+    target = tmp_path / "baseline.json"
+    ordered = {
+        "swallowed_contract_refusal": {"z_key": {"count": 1}, "a_key": {"count": 1}},
+        "container_gets": {"m_key": {"count": 2}, "b_key": {"count": 1}},
+        "internal_imports": {},
+    }
+    lesson_guards.save_baseline(ordered, path=target)
+    raw = target.read_text(encoding="utf-8")
+    assert raw.index("swallowed_contract_refusal") < raw.index("container_gets") < raw.index("internal_imports")
+    assert raw.index("z_key") < raw.index("a_key")
+    assert raw.index("m_key") < raw.index("b_key")
+
+
+def test_contract_refusal_on_core_and_cli_and_serving_readers(tmp_path):
+    """Named ContractRefusal on missing mandatory key or wrong type across core, CLI, and serving."""
+    import json
+    from types import SimpleNamespace
+    import pytest
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.flow.placed_prompt import sole_input
+    from neurobrix.core.runtime.precision_contract import registry_model_name
+    from neurobrix.core.flow.step_cache import StepCache
+    from neurobrix.core.runtime.output_dispatch import say_frames_delivered
+    from neurobrix.core.runtime.long_context import clamp_turn_max_tokens
+    from neurobrix.core.runtime.request_options import _has_masked_start
+    from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale
+    from neurobrix.serving.engine import InferenceEngine
+
+    # 1. sole_input: missing tensors & wrong type
+    comp_dir = tmp_path / "c1" / "components" / "vision"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "graph.json").write_text(json.dumps({}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="tensors"):
+        sole_input(tmp_path / "c1", "vision")
+    (comp_dir / "graph.json").write_text(json.dumps({"tensors": "bad"}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="tensors"):
+        sole_input(tmp_path / "c1", "vision")
+
+    # 2. registry_model_name: real manifest missing model_name or wrong type refuses
+    m_dir = tmp_path / "m1"
+    m_dir.mkdir()
+    assert registry_model_name(str(m_dir)) == "m1"
+    (m_dir / "manifest.json").write_text(json.dumps({}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="model_name"):
+        registry_model_name(str(m_dir))
+    (m_dir / "manifest.json").write_text(json.dumps({"model_name": 123}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="model_name"):
+        registry_model_name(str(m_dir))
+    (m_dir / "manifest.json").write_text(json.dumps({"model_name": "   "}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="model_name"):
+        registry_model_name(str(m_dir))
+    (m_dir / "manifest.json").write_text(json.dumps({"model_name": "RealModel"}), encoding="utf-8")
+    assert registry_model_name(str(m_dir)) == "RealModel"
+
+    # 3. StepCache.setup: wrong type refuses & does not mutate pkg.defaults["step_cache"]
+    bad_ctx = SimpleNamespace(
+        pkg=SimpleNamespace(defaults={"step_cache": "not_a_dict"}),
+        variable_resolver=SimpleNamespace(resolved={}),
+    )
+    with pytest.raises(ContractRefusal, match="step_cache"):
+        StepCache.setup(bad_ctx, 10)
+    orig_sc = {"threshold": 0.1, "max_consecutive_skips": 2}
+    good_ctx = SimpleNamespace(
+        pkg=SimpleNamespace(defaults={"step_cache": orig_sc}),
+        variable_resolver=SimpleNamespace(resolved={"global.step_cache_threshold": 0.25}),
+    )
+    sc = StepCache.setup(good_ctx, 10)
+    assert sc is not None and sc.threshold == 0.25 and orig_sc["threshold"] == 0.1
+
+    # 4. say_frames_delivered: wrong type on defaults.num_frames refuses
+    with pytest.raises(ContractRefusal, match="num_frames"):
+        say_frames_delivered(SimpleNamespace(defaults={"num_frames": "8"}), SimpleNamespace(variable_resolver=None), 5)
+
+    # 5. clamp_turn_max_tokens: wrong type refuses
+    with pytest.raises(ContractRefusal, match="max_tokens"):
+        clamp_turn_max_tokens({"max_tokens": "64"}, 10, None, 128)
+
+    # 6. InferenceEngine.batchable: wrong type on defaults.temperature refuses
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._is_loaded = True
+    eng._warm_serving = True
+    eng._family = "llm"
+    eng._speculative = "none"
+    eng._quantize_weights = "none"
+    eng._pkg = SimpleNamespace(defaults={"temperature": "zero"})
+    with pytest.raises(ContractRefusal, match="temperature"):
+        eng.batchable("complete", {})
+
+    # 7. _has_masked_start: wrong type refuses; missing profile.json returns False
+    ms_dir = tmp_path / "ms1"
+    (ms_dir / "components" / "denoiser").mkdir(parents=True)
+    m_missing = SimpleNamespace(name="M", family="image_generation", defaults={}, flow={"loop": {"components": ["denoiser"]}}, topology={}, cache_path=str(ms_dir))
+    assert _has_masked_start(m_missing) is False
+    (ms_dir / "components" / "denoiser" / "profile.json").write_text(json.dumps({"config": {"masked_start": "bad"}}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="masked_start"):
+        _has_masked_start(m_missing)
+
+    # 8. container_upscale_scale: broken profile.json refuses rather than swallowing Exception
+    up_dir = tmp_path / "up1"
+    (up_dir / "components" / "sr").mkdir(parents=True)
+    (up_dir / "components" / "sr" / "profile.json").write_text(json.dumps({"config": "not_a_dict"}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="config"):
+        container_upscale_scale(up_dir, {"components": {"sr": {}}})
+
+
+def test_contract_refusal_on_both_branches_audio_vlm_and_ar(tmp_path):
+    """Named ContractRefusal on wrong type / missing mandatory key in both PyTorch and Triton branches."""
+    from types import SimpleNamespace
+    import pytest
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_preprocess
+    from neurobrix.triton.core.flow.audio_utils import preprocess_text_input as tr_preprocess
+    from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    from neurobrix.triton.flow.vlm import TritonVLMEngine
+
+    # 1. audio_utils.preprocess_text_input (both branches)
+    for fn in (pt_preprocess, tr_preprocess):
+        ctx = SimpleNamespace(
+            pkg=SimpleNamespace(defaults={"tts_prompt_template": 123}),
+            variable_resolver=SimpleNamespace(resolved={"global.prompt": "hello"}),
+            modules={},
+            primary_device="cpu",
+        )
+        with pytest.raises(ContractRefusal, match="tts_prompt_template"):
+            fn(ctx)
+
+    # 2. VLMEngine._configure_moe & TritonVLMEngine._configure_moe (both branches)
+    for cls in (VLMEngine, TritonVLMEngine):
+        inst = cls.__new__(cls)
+        seen = []
+        fake_exec = SimpleNamespace(set_moe_config=lambda **kw: seen.append(kw))
+        with pytest.raises(ContractRefusal, match="lm_config"):
+            inst._configure_moe({"lm_config": "bad"}, fake_exec)
+        with pytest.raises(ContractRefusal, match="num_experts"):
+            inst._configure_moe({"lm_config": {"num_experts": "8"}}, fake_exec)
+        with pytest.raises(ContractRefusal, match="norm_topk_prob"):
+            inst._configure_moe({"lm_config": {"num_experts": 8}}, fake_exec)
+        with pytest.raises(ContractRefusal, match="norm_topk_prob"):
+            inst._configure_moe({"lm_config": {"num_experts": 8, "norm_topk_prob": "yes"}}, fake_exec)
+        cfg = inst._configure_moe({"lm_config": {"num_experts": 8, "norm_topk_prob": True}}, fake_exec)
+        assert cfg["num_experts"] == 8 and seen == [{"norm_topk_prob": True}]
+
+
+def test_contract_refusal_on_ar_strategy_cold_yarn_and_iterative_steps(tmp_path):
+    """Cover remaining modified sites: _apply_cold_yarn, iterative_steps, and AR _create_strategy in both branches."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import numpy as np
+    import pytest
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.cli.commands.run import _apply_cold_yarn
+    from neurobrix.core.flow.iterative_steps import IterativeSteps
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    # 1. _apply_cold_yarn: wrong type for defaults.max_tokens refuses
+    pkg_yarn = SimpleNamespace(defaults={"max_tokens": "bad"})
+    with patch("neurobrix.core.runtime.long_context.parse_long_context", return_value=object()), \
+         patch("neurobrix.core.runtime.long_context.resolve_yarn_turn", return_value=(None, 2048)):
+        with pytest.raises(ContractRefusal, match="max_tokens"):
+            _apply_cold_yarn(SimpleNamespace(), pkg_yarn, 512, SimpleNamespace(max_tokens=None, rope_factor=None, max_context=None), {})
+
+    # 1b. core/flow/speech.py::mm_token_ids (shared by both branches)
+    from neurobrix.core.flow.speech import mm_token_ids
+    with pytest.raises(ContractRefusal, match="lm_config"):
+        mm_token_ids({"lm_config": "bad"})
+    with pytest.raises(ContractRefusal, match="audio_token_id"):
+        mm_token_ids({"lm_config": {"audio_token_id": "bad"}})
+    assert mm_token_ids({"lm_config": {"audio_token_id": 10, "image_token_id": None}}) == {10}
+
+    # 2. IterativeSteps._init_masked_start & _run_consistency_if_selected
+    cdir = tmp_path / "iter1"
+    (cdir / "components" / "denoiser").mkdir(parents=True)
+    (cdir / "components" / "denoiser" / "profile.json").write_text(
+        json.dumps({"config": {"masked_start": "bad"}}), encoding="utf-8",
+    )
+    steps = IterativeSteps.__new__(IterativeSteps)
+    steps.ctx = SimpleNamespace(
+        pkg=SimpleNamespace(cache_path=str(cdir), topology={"flow": {"loop": {"components": ["denoiser"]}}, "components": {"denoiser": {}, "consistency_decoder": {}}}, defaults={"decoders": {"default": "consistency_decoder", "choices": ["vae", "consistency_decoder"]}}),
+        variable_resolver=SimpleNamespace(resolved={"global.input_image": "x.png", "global.decoder": "consistency_decoder"}),
+    )
+    with pytest.raises(ContractRefusal, match="masked_start"):
+        steps._init_masked_start()
+
+    (cdir / "components" / "consistency_decoder").mkdir(parents=True)
+    (cdir / "components" / "consistency_decoder" / "profile.json").write_text(
+        json.dumps({"config": {}}), encoding="utf-8",
+    )
+    with pytest.raises(ContractRefusal, match="consistency_decode"):
+        steps._run_consistency_if_selected(["consistency_decoder"], "state")
+
+    # 3. AutoregressiveHandler._create_strategy & TritonAutoregressiveHandler._create_strategy (both branches)
+    for cls, mod_path in (
+        (AutoregressiveHandler, "neurobrix.pytorch.core.flow.autoregressive"),
+        (TritonAutoregressiveHandler, "neurobrix.triton.flow.autoregressive"),
+    ):
+        for bad_defaults, missing_key in (
+            ({"codebook_size": 16384}, "lm_vocab_size"),
+            ({"lm_vocab_size": "102400", "codebook_size": 16384}, "lm_vocab_size"),
+            ({"lm_vocab_size": 102400}, "codebook_size"),
+            ({"lm_vocab_size": 102400, "codebook_size": True}, "codebook_size"),
+        ):
+            h = cls.__new__(cls)
+            h.ctx = SimpleNamespace(
+                pkg=SimpleNamespace(
+                    cache_path=str(tmp_path),
+                    defaults=bad_defaults,
+                    topology={
+                        "flow": {
+                            "type": "autoregressive_generation",
+                            "generation": {
+                                "type": "autoregressive_image",
+                                "head_component": "gen_head",
+                                "embed_component": "gen_embed",
+                                "aligner_component": "gen_aligner",
+                                "decoder_component": "gen_dec",
+                            },
+                        },
+                    },
+                ),
+                executors={"gen_head": object(), "gen_embed": object(), "gen_aligner": object(), "gen_dec": object()},
+                variable_resolver=SimpleNamespace(resolved={}),
+                primary_device="cpu",
+            )
+            h._ensure_weights_loaded = lambda name: None
+            with patch(f"{mod_path}.guidance_cascade", return_value=(1.0, False)):
+                with pytest.raises(ContractRefusal, match=missing_key):
+                    h._create_strategy({"type": "autoregressive_image", "head_component": "gen_head", "embed_component": "gen_embed", "aligner_component": "gen_aligner", "decoder_component": "gen_dec"}, object())

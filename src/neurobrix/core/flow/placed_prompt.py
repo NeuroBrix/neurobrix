@@ -528,10 +528,12 @@ def _apart(found: Sequence[Tuple[int, int, int]], wanted: Sequence[Tuple[int, in
 
 def sole_input(cache_path, component: str) -> str:
     """The name of the one input of `component`'s graph; a graph with another number of them is refused."""
-    tensors = read_member(Path(cache_path) / "components" / component / "graph.json").get("tensors") or {}
-    names = [spec.get("input_name") for spec in tensors.values() if spec.get("is_input")]
+    where = f"components/{component}/graph.json"
+    graph = read_member(Path(cache_path) / where)
+    tensors = read_fact(graph, "tensors", where=where, kind=dict)
+    names = [spec.get("input_name") for spec in tensors.values() if isinstance(spec, Mapping) and spec.get("is_input")]
     if len(names) != 1:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): components/{component}/graph.json takes {names}; the "
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} takes {names}; the "
                               f"vectors handed to it are one tensor.")
     return names[0]
 

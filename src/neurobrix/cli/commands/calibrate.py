@@ -5,8 +5,6 @@ on fp16 hardware - the engine's default for an uncalibrated component) with
 the DtypeEngine's per-op magnitude census installed; at the end, one record
 per component (core/dtype/calibration.py) in the engine store, from which
 every later run derives its fp32 islands for the compute dtype at hand.
-How a record travels with a distributed artifact is the owner's format
-decision (DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT); the store serves.
 
 The stimulus is the request itself: the arguments of `run`, completed for a
 family that needs no media input by `calibration:` in

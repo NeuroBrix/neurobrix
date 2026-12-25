@@ -998,12 +998,9 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
             cfg_weight, guided = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
                                                   self.ctx.pkg.cache_path)
 
-            lm_vocab_size = defaults.get("lm_vocab_size")
-            codebook_size = defaults.get("codebook_size")
-            if lm_vocab_size is None or codebook_size is None:
-                raise RuntimeError(
-                    "lm_vocab_size or codebook_size missing from defaults.json "
-                    "for autoregressive_image.")
+            from neurobrix.core.config.container_contract import read_fact
+            lm_vocab_size = read_fact(defaults, "lm_vocab_size", where="runtime/defaults.json", kind=int)
+            codebook_size = read_fact(defaults, "codebook_size", where="runtime/defaults.json", kind=int)
             vq_token_offset = lm_vocab_size - codebook_size
 
             return TritonImageStrategy(

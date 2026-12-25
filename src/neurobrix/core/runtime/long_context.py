@@ -211,9 +211,10 @@ def clamp_turn_max_tokens(
     left = int(active_window) - int(prompt_tokens)
     if left < 1:
         return None
-    container_mt = (defaults or {}).get("max_tokens")
-    if isinstance(container_mt, int) and not isinstance(container_mt, bool) and container_mt > 0:
-        return min(container_mt, left)
+    if defaults is not None and "max_tokens" in defaults:
+        container_mt = read_fact(defaults, "max_tokens", where="runtime/defaults.json", kind=int, nullable=True)
+        if container_mt is not None and container_mt > 0:
+            return min(container_mt, left)
     return left
 
 

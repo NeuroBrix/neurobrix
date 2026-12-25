@@ -40,3 +40,18 @@ log = logging.getLogger(__name__)
 
 
 require = functools.partial(require_contract, "speech")   # this leg's contract block
+
+
+def mm_token_ids(defaults: dict) -> set:
+    """Multimodal placeholder token ids declared in `defaults.lm_config` via `read_fact`."""
+    from neurobrix.core.config.container_contract import read_fact
+    lm_cfg = (
+        read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict, nullable=True) or {}
+        if "lm_config" in defaults else {}
+    )
+    return {
+        tok for k in ("audio_token_id", "image_token_id", "video_token_id")
+        if k in lm_cfg
+        for tok in (read_fact(lm_cfg, k, where="runtime/defaults.json lm_config", kind=int, nullable=True),)
+        if tok is not None
+    }
