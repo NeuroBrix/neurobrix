@@ -603,8 +603,13 @@ def request_measures() -> bool:
     return not _UNMEASURED.get()
 
 
+def _norm_container(container: Any) -> Optional[str]:
+    return str(container) if container is not None else None
+
+
 def _key(component_name: str, container: Optional[str]) -> Tuple[Optional[str], str]:
-    return (container if container is not None else _CONTAINER.get(), component_name)
+    c = container if container is not None else _CONTAINER.get()
+    return (_norm_container(c), component_name)
 
 
 def begin_calibration() -> Dict[Tuple[Optional[str], str], RangeCensus]:
@@ -688,11 +693,12 @@ def take_enrolled(container: Optional[str]) -> Dict[str, RangeCensus]:
     taken: the censuses are emptied of what that request observed and stay enrolled."""
     if _EVERY or _ACTIVE is None:
         return {}
-    mine = {key: census for key, census in _ACTIVE.items() if key[0] == container}
+    norm = _norm_container(container)
+    mine = {key: census for key, census in _ACTIVE.items() if key[0] == norm}
     if not request_measures():
         for census in mine.values():
             census.discard()
-        _DECODING.discard(container)
+        _DECODING.discard(norm)
         return {}
     _release(mine)
     return {component: census for (_, component), census in mine.items()}
@@ -703,8 +709,9 @@ def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
     their records will name."""
     if _EVERY or _ACTIVE is None:
         return
+    norm = _norm_container(container)
     for key, census in _ACTIVE.items():
-        if key[0] == container:
+        if key[0] == norm:
             census.stimulus = dict(stimulus)
 
 
@@ -791,31 +798,109 @@ def end_measurement(before: Dict[str, int], engine: str) -> None:
         write_measured(owner, component, census, engine)
 
 
-def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str) -> None:
+def end_component_measurement(container: Optional[str], component_name: str, engine: str, *,
+                              short: bool = False) -> Optional["CalibrationRecord"]:
+    """Close measurement for one enrolled component (`component_name` of `container`), remove it from the
+    active session, and write its record (`short=True` marks a short diffusion measurement). Returns the
+    written CalibrationRecord, or None when nothing was enrolled or observed."""
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return None
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
+    if census is None:
+        return None
+    _release([key])
+    return write_measured(key[0], component_name, census, engine, short=short)
+
+
+def discard_component_measurement(container: Optional[str], component_name: str) -> None:
+    """Remove one enrolled component census from the active session without writing a record."""
+    if _EVERY or _ACTIVE is None:
+        return
+    key = _key(component_name, container)
+    if key in _ACTIVE:
+        _release([key])
+
+
+def merge_component_measurement(container: Optional[str], component_name: str, engine: str) -> Optional["CalibrationRecord"]:
+    """Close a conservative retry census for `component_name` and merge it into the stored record by per-op
+    max(`max_abs`), union(`non_finite`), and summed `passes`/`decode_steps`. Writes atomically and returns
+    the updated record."""
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return None
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
+    if census is None:
+        return None
+    _release([key])
+    from neurobrix.core.runtime.precision_contract import registry_model_name
+    model_name = registry_model_name(key[0])
+    new_rec = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine, short=True)
+    if new_rec is None or new_rec.observed_nothing():
+        return None
+    side = branch_door.side_of(engine)
+    path = store_path(model_name, component_name, side)
+    old_rec = CalibrationRecord.load(path) if path.exists() else None
+    if old_rec is not None and old_rec.graph_signature == new_rec.graph_signature:
+        merged_max = dict(old_rec.max_abs)
+        for uid, val in new_rec.max_abs.items():
+            prev = merged_max.get(uid)
+            merged_max[uid] = val if prev is None else max(prev, val)
+        merged = CalibrationRecord(
+            model_name=old_rec.model_name,
+            component=old_rec.component,
+            graph_signature=old_rec.graph_signature,
+            max_abs=merged_max,
+            stimulus=dict(old_rec.stimulus or new_rec.stimulus),
+            passes=old_rec.passes + new_rec.passes,
+            decode_steps=old_rec.decode_steps + new_rec.decode_steps,
+            reference=old_rec.reference or new_rec.reference,
+            engine_version=new_rec.engine_version or old_rec.engine_version,
+            created_at=new_rec.created_at,
+            non_finite=sorted(set(old_rec.non_finite) | set(new_rec.non_finite)),
+            timing=dict(old_rec.timing),
+            prefer=dict(old_rec.prefer),
+            short=bool(old_rec.short),
+        )
+    else:
+        merged = new_rec
+    try:
+        merged.save(path)
+    except OSError as exc:
+        _log.warning(f"[DtypeEngine] {component_name}: merged precision record could not be written to "
+                     f"{path} ({type(exc).__name__}: {exc})")
+        return None
+    return merged
+
+
+def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str, *,
+                   short: bool = False) -> Optional["CalibrationRecord"]:
     """A model run's measured record of `component_name`, written to the `engine` branch's part of the engine store by the builder
     `neurobrix calibrate` uses (`record_of`), its request's fields as the stimulus; the next load reads it.
     A census that observed no op is a gap of the census: said by name, nothing written, the next run
     measures again. A store that cannot be written is said by name and the run goes on."""
     from neurobrix.core.runtime.precision_contract import registry_model_name
     model_name = registry_model_name(container)
-    record = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine)
+    record = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine, short=short)
     if record is None:
-        return
+        return None
     if record.observed_nothing():
         _log.warning(f"[DtypeEngine] {model_name}/{component_name}: the census could not see this component's "
                      f"run ({record.passes} pass(es), no op observed) - no precision record written; the next run "
                      f"measures it again")
-        return
+        return None
     path = store_path(model_name, component_name, branch_door.side_of(engine))
     try:
         record.save(path)
     except OSError as exc:
         _log.warning(f"[DtypeEngine] {component_name}: the precision record this run measured could not be "
                      f"written to {path} ({type(exc).__name__}: {exc}) - the next run measures again")
-        return
+        return None
     _log.info(f"[DtypeEngine] {component_name}: precision record measured ({len(record.max_abs)} op(s), "
               f"{record.passes} pass(es), {census.decode_steps} decode step(s)"
+              f"{', short' if short else ''}"
               f"{', settled' if census.settled else ''}) and written -> {path}; the next load reads it")
+    return record
 
 
 # The request fields that describe the stimulus in a record; file inputs by
@@ -855,7 +940,7 @@ def stimulus_of_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulus: Dict[str, Any],
-              engine: str) -> Optional["CalibrationRecord"]:
+              engine: str, short: bool = False) -> Optional["CalibrationRecord"]:
     """The record a census measured on the `engine` reference path, None when the census never
     bound to a graph. The one builder `neurobrix calibrate` and a measuring model run share."""
     if census.dag is None:
@@ -865,7 +950,8 @@ def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulu
     return CalibrationRecord.build(model_name, component, census.dag, census.finalize(),
                                    stimulus=stimulus, passes=census.passes, decode_steps=census.decode_steps,
                                    reference=reference,
-                                   non_finite=census.non_finite_ops(), graph_signature=census.signature)
+                                   non_finite=census.non_finite_ops(), graph_signature=census.signature,
+                                   short=short)
 
 
 # ---------------------------------------------------------------------------
@@ -887,12 +973,13 @@ class CalibrationRecord:
     non_finite: list = field(default_factory=list)   # ops that produced ±inf / NaN on the reference
     timing: Dict[str, Any] = field(default_factory=dict)   # per arch: {conservative_s, calibrated_s, identical}
     prefer: Dict[str, str] = field(default_factory=dict)   # per arch: "conservative" when the record only costs
+    short: bool = False                                    # measured via short diffusion activation probe
 
     @classmethod
     def build(cls, model_name: str, component: str, dag: Dict[str, Any],
               max_abs: Dict[str, float], *, stimulus: Dict[str, Any], passes: int,
               reference: str, decode_steps: int = 0, non_finite: Optional[list] = None,
-              graph_signature: Optional[str] = None) -> "CalibrationRecord":
+              graph_signature: Optional[str] = None, short: bool = False) -> "CalibrationRecord":
         try:
             from neurobrix import __version__ as engine_version
         except Exception:  # pragma: no cover - version module absent in a bare checkout
@@ -903,7 +990,7 @@ class CalibrationRecord:
                    stimulus=dict(stimulus), passes=int(passes), decode_steps=int(decode_steps),
                    reference=reference, engine_version=str(engine_version),
                    created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                   non_finite=sorted(non_finite or []))
+                   non_finite=sorted(non_finite or []), short=bool(short))
 
     def observed_nothing(self) -> bool:
         """The census saw no op of the component (it ran on a path the census does not see, or did
@@ -919,7 +1006,7 @@ class CalibrationRecord:
                 "passes": self.passes, "decode_steps": self.decode_steps, "reference": self.reference,
                 "engine_version": self.engine_version, "created_at": self.created_at,
                 "non_finite": list(self.non_finite), "timing": dict(self.timing),
-                "prefer": dict(self.prefer), "max_abs": self.max_abs}
+                "prefer": dict(self.prefer), "short": bool(self.short), "max_abs": self.max_abs}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "CalibrationRecord":
@@ -933,7 +1020,8 @@ class CalibrationRecord:
                    engine_version=str(d.get("engine_version") or ""),
                    created_at=str(d.get("created_at") or ""),
                    non_finite=list(d.get("non_finite") or []),
-                   timing=dict(d.get("timing") or {}), prefer=dict(d.get("prefer") or {}))
+                   timing=dict(d.get("timing") or {}), prefer=dict(d.get("prefer") or {}),
+                   short=bool(d.get("short", False)))
 
     def save(self, path: Path) -> None:
         """Written whole or not at all (`write_whole`)."""

@@ -96,3 +96,131 @@ def held_state(executor, plan, component: str) -> list:
     g = getattr(executor, "graph_executor", None) or executor
     own = "_op_uid_interceptors" if (getattr(plan, "runtime_op_tiling", None) or {}).get(component) else None
     return [k for k in _HELD if k != own and getattr(g, k, None)]
+
+
+def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any],
+                              retire_cache_fn: Optional[Callable[[str], None]] = None) -> None:
+    """Reload `comp_name` from its source graph under the current precision contract. Replans `comp_name`
+    alone when its planned normalized graph (`layer_stream_graph`) or `runtime_op_tiling` differs and
+    `runtime_exec.replan` is armed; otherwise reloads in place keeping weights in VRAM."""
+    executor = runtime_exec.executors.get(comp_name)
+    if executor is None:
+        return
+    needs_replan = False
+    if runtime_exec.replan is not None:
+        planned_graphs = getattr(runtime_exec.plan, "layer_stream_graph", None) or {}
+        if comp_name in planned_graphs:
+            from neurobrix.core.optim.passes.normalize import graph_fingerprint
+            norm = normalize_fn(
+                executor.source_graph(), runtime_exec.mode, runtime_exec.family,
+                runtime_exec.pkg, comp_name, executor.compute_dtype_name(),
+            )
+            if planned_graphs[comp_name] != graph_fingerprint(norm):
+                needs_replan = True
+        elif comp_name in (getattr(runtime_exec.plan, "runtime_op_tiling", None) or {}):
+            needs_replan = True
+    if needs_replan and runtime_exec.replan is not None:
+        import gc
+        executor.unload_for_replan()
+        if retire_cache_fn is not None:
+            retire_cache_fn(comp_name)
+        gc.collect()
+        new_plan = runtime_exec.replan.solve()
+        if signature(runtime_exec.plan, comp_name) != signature(new_plan, comp_name):
+            runtime_exec.adopt_component_plan(new_plan, comp_name)
+            return
+    executor.reload_from_source_graph()
+    runtime_exec.refresh_component_tiling(comp_name)
+
+
+def read_source_graph(cache_path: Optional[str], component_name: Optional[str], saved_dag: Optional[dict]) -> dict:
+    """Return a fresh copy of the unrewritten source DAG (from disk `graph.json`, or the saved initial copy)."""
+    import copy, json
+    from pathlib import Path
+    if cache_path and component_name:
+        p = Path(cache_path) / "components" / component_name / "graph.json"
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+    if saved_dag is not None:
+        return copy.deepcopy(saved_dag)
+    raise RuntimeError(f"reload_from_source_graph: no source graph for {component_name!r}")
+
+
+def maybe_keep_source_dag(cache_path: Optional[str], dag: dict, existing: Optional[dict]) -> Optional[dict]:
+    """Keep an initial deep copy of `dag` only when no on-disk `graph.json` exists for it."""
+    if existing is not None:
+        return existing
+    import copy
+    from pathlib import Path
+    comp = dag.get("component_name")
+    if cache_path and comp and (Path(cache_path) / "components" / comp / "graph.json").exists():
+        return None
+    return copy.deepcopy(dag)
+
+
+class GraphReloadMixin:
+    """Source-graph reload and short-calibration helpers inherited by `GraphExecutor`."""
+
+    def compute_dtype_name(self) -> str:
+        cd = self._dtype_engine.compute_dtype if self._dtype_engine is not None else self.dtype
+        return str(cd or "").replace("torch.", "")
+
+    def unload_for_replan(self) -> None:
+        prev = self._persistent
+        self._persistent = False
+        try:
+            getattr(self, "strategy_uninstall", lambda: None)()
+            if self._weights_loaded or getattr(self, "_weights", None):
+                self.unload_weights()
+        finally:
+            self._persistent = prev
+
+    def source_graph(self) -> dict:
+        cache_path = None if self._contract_from is not None else self._cache_path
+        return read_source_graph(cache_path, self._component_name, getattr(self, "_source_dag", None))
+
+    def uses_short_calibration(self) -> bool:
+        if self._contract_from is not None:
+            return self._contract_from.uses_short_calibration()
+        if getattr(self, "_contract_is_short", None) is not None:
+            return bool(self._contract_is_short)
+        from neurobrix.core.runtime.precision_contract import is_short_record
+        return is_short_record(self._cache_path, self._component_name, self._dag, self.compute_dtype_name())
+
+    def load_graph_from_dict(self, dag: dict) -> None:
+        cache_path = None if self._contract_from is not None else self._cache_path
+        self._source_dag = maybe_keep_source_dag(cache_path, dag, getattr(self, "_source_dag", None))
+        self._dag = dag
+        self._init_from_dag()
+
+    def reload_from_source_graph(self) -> None:
+        """Reload normally from source graph under current precision contract, keeping weights in VRAM."""
+        from neurobrix import branch_door as _bd
+        is_sub = self._contract_from is not None
+        prev_comp = self._component_name
+        raw_dag = self.source_graph()
+        if self._compiled_seq is not None:
+            self._compiled_seq.drop_slots(weights=True)
+            self._compiled_seq = None
+        if self.mode in _bd.TRITON_MODES:
+            tside = self._triton_side()
+            tside.end_triton_run_tensors(self)
+            if getattr(self, "_triton_seq", None) is not None:
+                self._drop_triton_sequence()
+            tside.retire_size_cache(self)
+            tside.restore_fp32_constants(self)
+        self._sequential_dispatcher = self._weight_map_held = self._ctx = self._resolver = self._contract_is_short = None
+        self._weights_bound = self._devices_computed = False
+        if hasattr(self, "_tritonseq_captured"):
+            self._tritonseq_captured = {}
+        for k in ("_tseq_loader_consumers", "_triton_seq_view", "_contract_at_first_compile", "_unpinned"):
+            self.__dict__.pop(k, None)
+        self.load_graph_from_dict(raw_dag)
+        if is_sub and prev_comp:
+            self._component_name = prev_comp
+        if self._weights_loaded:
+            self._compute_computable_buffers()
+            self._load_what_the_rewrite_added()
+        reload_hook = getattr(self, "strategy_reload_contract", None)
+        if callable(reload_hook):
+            reload_hook()

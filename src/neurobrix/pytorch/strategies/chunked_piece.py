@@ -181,6 +181,14 @@ class ChunkedPiece:
         # ninth piece (2026-10-22).
         self._last_run = {}
 
+    def reload_from_source_graph(self) -> None:
+        """Drop compiled pass executors and reload the holder under the component's new contract."""
+        for ex in self._passes or ():
+            ex.unload_weights()
+        self._passes = None
+        self._plan = None
+        self._holder.reload_from_source_graph()
+
     def sliced_input_names(self) -> Set[str]:
         """The fed names this stretch reads only in slices (`chunked_region.sliced_reads`): with the values between
         pieces parked, the strategy leaves them on the host and each pass uploads its slice."""
