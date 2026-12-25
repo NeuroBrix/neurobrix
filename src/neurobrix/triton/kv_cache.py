@@ -149,7 +149,7 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         dst = self.new_branch()
         length = src.cache.get_cache_len()
         if length > 0:
-            spilled = int(src.cache.spilled)
+            spilled = int(getattr(src.cache, "spilled", 0) or 0)
             if spilled > 0:
                 if dst.cache.host_spill is None:
                     raise RuntimeError(
@@ -165,9 +165,10 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
             if card_len > 0:
                 pt = src.cache.page_tokens
                 padded = ((card_len + pt - 1) // pt) * pt
+                gather = src.cache.gather_card_pages if spilled > 0 else src.cache.gather_pages
                 for layer_idx in range(src.cache.num_layers):
-                    k = src.cache.gather_card_pages(layer_idx, "k", padded, src.cache.num_kv_heads, src.cache.dtype)
-                    v = src.cache.gather_card_pages(layer_idx, "v", padded, src.cache.num_kv_heads, src.cache.dtype)
+                    k = gather(layer_idx, "k", padded, src.cache.num_kv_heads, src.cache.dtype)
+                    v = gather(layer_idx, "v", padded, src.cache.num_kv_heads, src.cache.dtype)
                     if padded > card_len:
                         k = k[:, :, :card_len, :].contiguous()
                         v = v[:, :, :card_len, :].contiguous()

@@ -29,48 +29,43 @@ def _interceptor_of_each_op(interceptor, plan: dict, dag: dict) -> dict:
     return per_uid
 
 
-def _build_or_refresh_triton_interceptor(ctx, executor, dag: dict, plan: dict, dec_name: str, max_tokens: int, interceptor):
-    """Validate `max_tokens` against the served reach, build the Triton interceptor on cold open, or refresh on warm hit."""
-    from neurobrix.core.runtime.lm_facts import (
-        decoder_cache_facts, decoder_cache_from_plan, decoder_cache_reach, decoder_masks,
-    )
-    from neurobrix.core.state.kv_tier import attach_spill
+def _triton_cache_bounds(kv, reach: Optional[int], window: int) -> tuple:
+    """Return `(eff_window, cache_max, initial_cache_len)` for a Triton decoder KV cache."""
     from neurobrix.core.state.price import effective_kv_window
-    kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
-    if interceptor is not None and kv_plan is None:
-        return interceptor
-    window, reach = decoder_cache_reach(ctx)
-    kv = decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name, reach=reach)
     eff_window = effective_kv_window(window, getattr(kv, "max_context", None))
     base_max = int(kv.max_cache_len)
     cache_max = max(base_max, int(reach)) if reach is not None else base_max
     initial = int(getattr(kv, "initial_cache_len", 0) or (base_max if cache_max > base_max else 0))
-    kv_tier = getattr(ctx, "kv_tier", None)
-    spill_binding = (id(kv), kv_tier, int(window))
-    if interceptor is None:
-        from neurobrix.triton.kv_cache import TritonAttentionInterceptor
-        from neurobrix.triton.flow.autoregressive import paged_kv_cache
-        dtype = ctx.compute_dtype(dec_name)
-        hw = (executor.vendor, executor.arch) if getattr(executor, "vendor", None) and getattr(executor, "arch", None) else None
-        cache = paged_kv_cache(dict(num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
-                                    k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
-                                    max_cache_len=cache_max, dtype=dtype,
-                                    window_ceiling=eff_window, decode_budget=int(max_tokens),
-                                    initial_cache_len=initial,
-                                    kv_quant=getattr(ctx, "kv_quant", "none") or "none"),
-                               kv_plan, hardware=hw)
-        _log.info(attach_spill(cache, kv_tier, kv, window))
-        interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"],
-                                                 masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
-        interceptor.spill_binding = spill_binding
-        executor.register_op_uid_interceptors(_interceptor_of_each_op(interceptor, plan, dag))
-        executor._decoder_kv_interceptor = interceptor
-        how = ("positions from the caller" if plan["positions_input"] else
-               f"{len(plan['arange_uids'])} arange, {len(plan['position_slice_uids'])} table slice, "
-               f"{len(plan['position_cumsum_uids'])} count offset")
-        _log.debug(f"   [{dec_name}] KV cache (triton): {plan['num_layers']} self-attention layers cached, "
-                   f"{len(plan['cross_attn_uids'])} cross-attentions native, max={cache_max}, {how}")
-        return interceptor
+    return eff_window, cache_max, initial
+
+
+def _make_triton_interceptor(ctx, executor, plan: dict, dec_name: str, kv, kv_plan,
+                             eff_window: int, cache_max: int, initial: int, max_tokens: int,
+                             kv_tier, window: int, spill_binding: tuple):
+    """Build a TritonAttentionInterceptor with paged_kv_cache and attached host spill."""
+    from neurobrix.core.runtime.lm_facts import decoder_masks
+    from neurobrix.core.state.kv_tier import attach_spill
+    from neurobrix.triton.flow.autoregressive import paged_kv_cache
+    from neurobrix.triton.kv_cache import TritonAttentionInterceptor
+    hw = (executor.vendor, executor.arch) if getattr(executor, "vendor", None) and getattr(executor, "arch", None) else None
+    cache = paged_kv_cache(dict(num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
+                                k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
+                                max_cache_len=cache_max, dtype=ctx.compute_dtype(dec_name),
+                                window_ceiling=eff_window, decode_budget=int(max_tokens),
+                                initial_cache_len=initial,
+                                kv_quant=getattr(ctx, "kv_quant", "none") or "none"),
+                           kv_plan, hardware=hw)
+    _log.info(attach_spill(cache, kv_tier, kv, window))
+    interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"],
+                                             masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
+    interceptor.spill_binding = spill_binding
+    return interceptor
+
+
+def _refresh_triton_interceptor(interceptor, kv, kv_tier, window: int, max_tokens: int,
+                                eff_window: int, cache_max: int, spill_binding: tuple) -> None:
+    """Refresh budget, ceiling, and host spill on a warm Triton decoder interceptor."""
+    from neurobrix.core.state.kv_tier import attach_spill
     interceptor.cache.decode_budget = int(max_tokens)
     interceptor.cache.window_ceiling = eff_window
     if cache_max > int(interceptor.cache.max_cache_len):
@@ -82,7 +77,6 @@ def _build_or_refresh_triton_interceptor(ctx, executor, dag: dict, plan: dict, d
         interceptor.cache.host_spill = None
         _log.info(attach_spill(interceptor.cache, kv_tier, kv, window))
         interceptor.spill_binding = spill_binding
-    return interceptor
 
 
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
@@ -106,9 +100,24 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     _claim_for_uid_hooks(ctx)                # on every open: the hooks of an earlier decode stay registered on the executor
-    interceptor = _build_or_refresh_triton_interceptor(
-        ctx, executor, dag, plan, dec_name, max_tokens, getattr(executor, "_decoder_kv_interceptor", None)
-    )
+    from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_cache_reach
+    kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
+    interceptor = getattr(executor, "_decoder_kv_interceptor", None)
+    if interceptor is None or kv_plan is not None:
+        window, reach = decoder_cache_reach(ctx)
+        kv = (decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name)
+              if reach is None else
+              decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name, reach=reach))
+        eff_window, cache_max, initial = _triton_cache_bounds(kv, reach, window)
+        kv_tier, spill_binding = getattr(ctx, "kv_tier", None), (id(kv), getattr(ctx, "kv_tier", None), int(window))
+    if interceptor is None:
+        interceptor = _make_triton_interceptor(ctx, executor, plan, dec_name, kv, kv_plan, eff_window, cache_max,
+                                               initial, max_tokens, kv_tier, window, spill_binding)
+        executor.register_op_uid_interceptors(_interceptor_of_each_op(interceptor, plan, dag))
+        executor._decoder_kv_interceptor = interceptor
+        _log.debug(f"   [{dec_name}] KV cache (triton): {plan['num_layers']} self-attention layers cached, max={cache_max}")
+    elif kv_plan is not None:
+        _refresh_triton_interceptor(interceptor, kv, kv_tier, window, max_tokens, eff_window, cache_max, spill_binding)
     rec = getattr(executor, "_decoder_recurrent_state", None)
     if rec is None:
         from neurobrix.triton.recurrent_state import attach_triton_recurrent_state

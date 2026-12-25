@@ -216,7 +216,14 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
         """Clone a live KV branch and its populated pages (card and host spill) for beam search (`rearrange_kv_cache`)."""
         self._sync_branch()
         dst = self.new_branch()
-        dst.cache.copy_from(src.cache)
+        if hasattr(dst.cache, "copy_from"):
+            dst.cache.copy_from(src.cache)
+        else:
+            length = src.cache.get_seq_len()
+            if length > 0:
+                for layer_idx in range(self.config.num_layers):
+                    k, v = src.cache.get_cache(layer_idx)
+                    dst.cache.update(layer_idx, k.clone(), v.clone())
         dst.is_prefill = src.is_prefill
         dst.call_count = src.call_count
         dst.position_offset = src.position_offset
