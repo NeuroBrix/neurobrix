@@ -851,6 +851,38 @@ def test_request_plan_preserves_served_prefill_chunk_for_multimodal_within_cache
     got_nc = rp._spoken_config({rp.READ: (req_nc, 644)}, planned_nc, {"max_tokens": 128}, topo_nc, tmp_path, max_cache_len=3456)
     assert got_nc is not None and got_nc.seq_len == 1024
 
+    # (f) max_cache_len=0 (not > 0) -> existing behavior preserved (seq_len grows to 1024)
+    topo_vlm = {
+        "flow": {"type": "vlm", "generation": {"lm_component": "language_model", "head_component": None}},
+        "components": {"language_model": {}, "encoder": {}},
+    }
+    planned_vlm = InputConfig(batch_size=1, seq_len=128, prefill_keys=3456, decode_tokens=128, flow=_FakeFlow(topo_vlm, media_len=64))
+    got_zero = rp._spoken_config({rp.READ: (_FakeFlow(topo_vlm, media_len=64, seen=True), 644)}, planned_vlm, {"max_tokens": 128}, topo_vlm, tmp_path, max_cache_len=0)
+    assert got_zero is not None and got_zero.seq_len == 1024
+    got_zero_small = rp._spoken_config(
+        {rp.READ: (_FakeFlow(topo_vlm, media_len=64, seen=True), 10), "max_tokens": 256},
+        planned_vlm, {"max_tokens": 128}, topo_vlm, tmp_path, max_cache_len=0,
+    )
+    assert got_zero_small is None, "max_cache_len=0 is not a positive cache size so exceeds_cache must stay False" 
+
+    # (g) one_pass flow with conversing vlm flag and prompt -> one_pass wins, rows not cleared
+    import neurobrix.core.runtime.prompt_length as pl_mod
+    orig_rpt = pl_mod.run_prompt_tokens
+    pl_mod.run_prompt_tokens = lambda *a, **kw: 644
+    try:
+        topo_op = {
+            "flow": {"type": "tts_llm", "vlm": True, "generation": {"lm_component": "language_model", "head_component": None}},
+            "components": {"language_model": {}, "encoder": {}},
+        }
+        planned_op = InputConfig(batch_size=1, seq_len=128, prefill_keys=3456, decode_tokens=128, flow=_FakeFlow(topo_op, media_len=64))
+        got_op = rp._spoken_config(
+            {rp.READ: (_FakeFlow(topo_op, media_len=64, seen=True), 644), "prompt": "hello"},
+            planned_op, {"max_tokens": 128}, topo_op, tmp_path, max_cache_len=3456,
+        )
+        assert got_op is not None and got_op.seq_len == 1024
+    finally:
+        pl_mod.run_prompt_tokens = orig_rpt
+
 
 @BRANCHES
 def test_qa4003_window_cap_freeze_born_and_media_cache_reset(branch, monkeypatch, tmp_path):

@@ -150,8 +150,6 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
     if read is not None and not (read.seen or read.heard or read.messages) and not exceeds_cache:
         read = rows = None                                                 # a text alone is prefilled as the plan has it
     one_pass = kind in ONE_PASS and params.get("prompt")
-    if has_cache and not exceeds_cache and not one_pass:
-        rows = None                                                        # decoder prefills in planned chunks within the cache
     # an answer said aloud is as long as its tokens and the voice named make it
     if not (read or one_pass or exceeds_cache or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
@@ -170,6 +168,8 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
+    elif has_cache and not exceeds_cache:
+        rows = None                                                        # decoder prefills in planned chunks within the cache
     if rows:
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again; within
         # the window of a model that declares one (a voice is held by its tables of positions, checked where they are read)

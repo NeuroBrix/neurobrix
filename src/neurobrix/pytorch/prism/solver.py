@@ -8021,7 +8021,7 @@ class PrismSolver:
                                            token_split=bool(getattr(self, "_token_split", False)),
                                            swap_values=bool(getattr(self, "_swap_values", False)),
                                            # and how many pieces the card holds at once, its vendor file's fact
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=LayerPartitioner.expandable_segments_for(getattr(target, "spec", None)))
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=lambda: LayerPartitioner.expandable_segments_for(getattr(target, "spec", None)))
                 part = _cutter.partition(segment_budget)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
