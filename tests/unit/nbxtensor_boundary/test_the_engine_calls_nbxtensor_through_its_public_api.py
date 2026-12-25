@@ -276,6 +276,39 @@ class _EngineFileChecker:
                                 self._bind_assign_value(item.optional_vars, item.context_expr, m_seen, attrs)
         return attrs
 
+    def _collect_global_bindings(self, mod_node: ast.Module, base_seen: Dict[str, object]) -> Dict[str, object]:
+        """Pre-collect module-level names assigned via `global x; x = ...` inside functions."""
+        found: Dict[str, object] = {}
+        scratch = _EngineFileChecker(self.rel, [])
+        scratch._library_aliases = set(self._library_aliases)
+        for fn in ast.walk(mod_node):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            fn_nodes = list(_own_nodes(fn))
+            gnames = {name for n in fn_nodes if isinstance(n, ast.Global) for name in n.names}
+            if not gnames:
+                continue
+            fn_seen = dict(base_seen)
+            for n in fn_nodes:
+                if isinstance(n, ast.Import):
+                    scratch._bind_import(n, fn_seen)
+                elif isinstance(n, ast.ImportFrom):
+                    scratch._bind_from(n, fn_seen)
+            for n in fn_nodes:
+                if isinstance(n, ast.Assign):
+                    for tgt in n.targets:
+                        scratch._bind_assign_value(tgt, n.value, fn_seen, None, allow_forget=False)
+                elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                    scratch._bind_assign_value(n.target, n.value, fn_seen, None, allow_forget=False)
+                elif isinstance(n, (ast.With, ast.AsyncWith)):
+                    for item in n.items:
+                        if item.optional_vars is not None:
+                            scratch._bind_assign_value(item.optional_vars, item.context_expr, fn_seen, None, allow_forget=False)
+            for name in gnames:
+                if name in fn_seen and (name not in base_seen or fn_seen[name] != base_seen.get(name)):
+                    found[name] = fn_seen[name]
+        return found
+
     def check_scope(
         self,
         scope: ast.AST,
@@ -305,8 +338,7 @@ class _EngineFileChecker:
         ever_seen = dict(seen)
         raw_body = getattr(scope, "body", ())
         direct_stmts = {id(stmt) for stmt in raw_body} if isinstance(raw_body, list) else set()
-        checked_attr_ids = set()
-        events = []
+        base_events = []
 
         def _end_key(node: ast.AST):
             return (node.end_lineno or node.lineno, node.end_col_offset or node.col_offset, 1, 0, 0)
@@ -315,26 +347,54 @@ class _EngineFileChecker:
             if isinstance(n, ast.Assign):
                 is_direct = id(n) in direct_stmts
                 for target in n.targets:
-                    events.append((_end_key(n), "b", target, n.value, is_direct))
+                    base_events.append((_end_key(n), "b", target, n.value, is_direct))
             elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
-                events.append((_end_key(n), "b", n.target, n.value, id(n) in direct_stmts))
+                base_events.append((_end_key(n), "b", n.target, n.value, id(n) in direct_stmts))
             elif isinstance(n, (ast.With, ast.AsyncWith)):
                 for item in n.items:
                     if item.optional_vars is not None:
-                        events.append((_end_key(item.optional_vars), "b", item.optional_vars, item.context_expr, False))
+                        base_events.append((_end_key(item.optional_vars), "b", item.optional_vars, item.context_expr, False))
             if isinstance(n, (ast.Attribute, ast.Call)):
-                events.append(((n.lineno, n.col_offset, 0, -(n.end_lineno or 0), -(n.end_col_offset or 0)), "c", n, None, False))
+                base_events.append(((n.lineno, n.col_offset, 0, -(n.end_lineno or 0), -(n.end_col_offset or 0)), "c", n, None, False))
 
-        for _, kind, n, val, allow_forget in sorted(events, key=lambda e: e[0]):
-            if kind == "b":
-                self._bind_assign_value(n, val, seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
-            elif isinstance(n, ast.Attribute):
-                if id(n) not in checked_attr_ids:
-                    self._check_attribute_chain(n, seen, checked_attr_ids, class_attrs)
-            else:
-                self._check_call(n, seen, class_attrs)
+        events = list(base_events)
+        for n in nodes:
+            if isinstance(n, (ast.For, ast.AsyncFor, ast.While)) and n.body:
+                body_start = (n.body[0].lineno, n.body[0].col_offset)
+                last = n.body[-1]
+                body_end = (last.end_lineno or last.lineno, last.end_col_offset or last.col_offset)
+                loop_events = sorted(
+                    (e for e in base_events if body_start <= (e[0][0], e[0][1]) <= body_end),
+                    key=lambda e: e[0],
+                )
+                if loop_events:
+                    replay_key = (body_end[0], body_end[1], 2, -body_start[0], -body_start[1])
+                    events.append((replay_key, "replay", loop_events, None, False))
 
-        nested_seen = {**ever_seen, **seen}
+        def _run_events(ev_list) -> None:
+            checked = set()
+            for _, kind, n, val, allow_forget in ev_list:
+                if kind == "b":
+                    self._bind_assign_value(n, val, seen, class_attrs, allow_forget=allow_forget, ever_seen=ever_seen)
+                elif kind == "replay":
+                    before = len(self.violations)
+                    _run_events(n)
+                    if len(self.violations) > before:
+                        existing = set(self.violations[:before])
+                        self.violations[before:] = [v for v in self.violations[before:] if v not in existing]
+                elif isinstance(n, ast.Attribute):
+                    if id(n) not in checked:
+                        self._check_attribute_chain(n, seen, checked, class_attrs)
+                else:
+                    self._check_call(n, seen, class_attrs)
+
+        _run_events(sorted(events, key=lambda e: e[0]))
+
+        nested_seen = ever_seen
+        if isinstance(scope, ast.Module):
+            global_bindings = self._collect_global_bindings(scope, ever_seen)
+            if global_bindings:
+                nested_seen = {**ever_seen, **global_bindings}
         inner = (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)
         for n in nodes:
             if isinstance(n, ast.ClassDef):
@@ -398,6 +458,11 @@ class _EngineFileChecker:
                 return None
             if self._is_library_call(node):
                 mod_path, syms = self._library_call_args(node)
+                if mod_path is not None and not syms:
+                    mod = _import_module(mod_path)
+                    if mod is not None and not any(_is_private_module_part(p) for p in mod_path.split(".")):
+                        return _ModuleRef(mod_path, mod)
+                    return None
                 if mod_path is not None and len(syms) == 1 and not _is_private_name(syms[0]):
                     mod = _import_module(mod_path)
                     if mod is not None and not any(_is_private_module_part(p) for p in mod_path.split(".")):
@@ -821,6 +886,88 @@ def test_guard_source_order_nested_functions_and_branches(tmp_path):
         "d1_nested_fn_before_none.py": "import nbxtensor\nm = nbxtensor\ndef g():\n    return m._x\nm = None\n",
         "d2_if_else_branch.py": "import nbxtensor\nm = nbxtensor\ndef f(c):\n    if c:\n        m = None\n    else:\n        return m._x\n",
         "d3_if_then_after.py": "import nbxtensor\ndef f(c):\n    m = nbxtensor\n    if c:\n        m = None\n    return m._x\n",
+    }
+    for fname, code in cases.items():
+        d = tmp_path / fname.replace(".py", "")
+        d.mkdir()
+        (d / fname).write_text(code, encoding="utf-8")
+        v = scan_engine_roots((d,))
+        assert v, f"{fname}: expected violation, got []"
+
+
+def test_guard_tracks_single_arg_library_loops_globals_and_kills_mutants(tmp_path):
+    """ORCH 30391 & 30410: single-arg branch_door.library, loop replay, global bindings, and mutant killers."""
+    cases = {
+        # ORCH 30391: 1-arg branch_door.library('nbxtensor.tuning') -> _ModuleRef
+        "o30391_single_arg_alias.py": (
+            "from neurobrix import branch_door\n"
+            "z = branch_door.library('nbxtensor.tuning')\n"
+            "x = z._x\n"
+        ),
+        "o30391_single_arg_chained.py": (
+            "from neurobrix import branch_door\n"
+            "x = branch_door.library('nbxtensor.tuning')._x\n"
+        ),
+        # ORCH 30410 (1): loop body replayed twice with end-of-iteration state
+        "o30410_for_mod_read_before_bind.py": (
+            "import nbxtensor\n"
+            "def f(r):\n"
+            "    for i in r:\n"
+            "        if i:\n"
+            "            m._x\n"
+            "        m = nbxtensor\n"
+        ),
+        "o30410_for_inst_read_before_bind.py": (
+            "from nbxtensor import Tensor\n"
+            "def f(r):\n"
+            "    for i in r:\n"
+            "        if i:\n"
+            "            t._storage\n"
+            "        t = Tensor.empty((1,))\n"
+        ),
+        "o30410_while_read_before_bind.py": (
+            "import nbxtensor\n"
+            "def f(cond):\n"
+            "    while cond:\n"
+            "        if cond:\n"
+            "            m._x\n"
+            "        m = nbxtensor\n"
+        ),
+        # ORCH 30410 (2): global binding in one function read by another (before and after)
+        "o30410_global_read_after.py": (
+            "m = None\n"
+            "def init():\n"
+            "    global m\n"
+            "    import nbxtensor\n"
+            "    m = nbxtensor\n"
+            "def use():\n"
+            "    return m._x\n"
+        ),
+        "o30410_global_read_before.py": (
+            "m = None\n"
+            "def use():\n"
+            "    return m._x\n"
+            "def init():\n"
+            "    global m\n"
+            "    import nbxtensor\n"
+            "    m = nbxtensor\n"
+        ),
+        # ORCH 30410 (3): kill surviving mutants (with allow_forget=False; ever_seen=dict(seen))
+        "o30410_mutant_with_cannot_forget.py": (
+            "import nbxtensor\n"
+            "def f(c, ctx):\n"
+            "    m = nbxtensor\n"
+            "    if c:\n"
+            "        with ctx as m:\n"
+            "            pass\n"
+            "    return m._x\n"
+        ),
+        "o30410_mutant_ever_seen_seeded_from_import.py": (
+            "import nbxtensor as m\n"
+            "def g():\n"
+            "    return m._x\n"
+            "m = None\n"
+        ),
     }
     for fname, code in cases.items():
         d = tmp_path / fname.replace(".py", "")

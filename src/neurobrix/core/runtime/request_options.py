@@ -520,14 +520,16 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
 
 
 def _has_masked_start(m: Model) -> bool:
-    from neurobrix.core.config.container_contract import ContractRefusal, component_config
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    if m.cache_path is None:
+        return False
     for comp in ((m.flow or {}).get("loop") or {}).get("components") or ():
-        try:
-            cfg, _ = component_config(m.cache_path, comp)
-        except (ContractRefusal, FileNotFoundError, KeyError):
+        if not (Path(m.cache_path) / "components" / comp / "profile.json").is_file():
             continue
-        if isinstance(cfg, Mapping) and isinstance(cfg.get("masked_start"), Mapping):
-            return True
+        cfg, where = component_config(m.cache_path, comp)
+        if "masked_start" in cfg:
+            if read_fact(cfg, "masked_start", where=where, kind=dict, nullable=True) is not None:
+                return True
     return False
 
 

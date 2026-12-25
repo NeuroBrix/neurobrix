@@ -1314,8 +1314,12 @@ class InferenceEngine:
         if params.get("seed") is not None or params.get("grammar") is not None or params.get("stream_options") is not None:
             return False
         temperature = params.get("temperature")
-        if temperature is None:
-            temperature = self._pkg.defaults.get("temperature")
+        if temperature is None and "temperature" in self._pkg.defaults:
+            from neurobrix.core.config.container_contract import read_fact
+            temperature = read_fact(
+                self._pkg.defaults, "temperature",
+                where="runtime/defaults.json", kind=(int, float), nullable=True,
+            )
         try:
             return temperature is not None and float(temperature) == 0.0
         except (TypeError, ValueError):

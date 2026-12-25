@@ -597,8 +597,20 @@ def test_every_flag_passes_through_real_doors(tmp_path):
             ns = SimpleNamespace(**{opt: val})
             run._attach_optional_warm_kwargs(ns, warm)
             expected_key = _INV_SERVED.get(opt, opt)
-            assert expected_key in warm and warm[expected_key] is not None, (
-                f"Door 3a (_attach_optional_warm_kwargs) dropped option {opt!r} (expected warm[{expected_key!r}])"
+            path_opts = {
+                "input_image", "last_image", "video", "mask_image",
+                "reference_audio", "reference_image", "ngram_lm_model", "lora_path",
+            }
+            if opt in path_opts:
+                expected_val = (
+                    [str(Path(one).resolve()) for one in val]
+                    if isinstance(val, list) else str(Path(val).resolve())
+                )
+            else:
+                expected_val = val
+            assert expected_key in warm and warm[expected_key] == expected_val, (
+                f"Door 3a (_attach_optional_warm_kwargs) altered or dropped option {opt!r} "
+                f"(warm[{expected_key!r}]={warm.get(expected_key)!r} != {expected_val!r})"
             )
     warm_seed: dict = {}
     run._attach_optional_warm_kwargs(SimpleNamespace(seed=42), warm_seed)

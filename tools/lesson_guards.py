@@ -28,10 +28,12 @@ Families covered:
                                 assignments, aliases, and subscripts; known out-of-scope limits:
                                 interprocedural dicts passed to helper functions, dicts stored in
                                 containers/attributes, and dynamic `getattr(cfg, "get")`),
-                              - `except` handlers catching `ContractRefusal` without unconditionally
-                                re-raising it (known out-of-scope limit: broad `except RuntimeError`,
-                                `except Exception`, or bare `except:` around container readers are
-                                not flagged automatically).
+                              - `read_fact(...) if ... else <non-None constant>` (silent fallback
+                                rewritten without `.get`),
+                              - `except` handlers catching `ContractRefusal`, or broad `except
+                                RuntimeError` / `except Exception` / `except BaseException` / bare
+                                `except:` around a container reader, without unconditionally
+                                re-raising it.
   4. etat_garde_entre_demandes: warm multi-request tests (with -> without -> with) for LoRA,
                               stateful detail/options, and long-context method switching live in
                               `tests/unit/guards/test_guard_4_etat_garde_entre_demandes.py`.
@@ -91,7 +93,7 @@ def load_baseline(path: Path = BASELINE) -> dict:
 
 
 def save_baseline(data: dict, path: Path = BASELINE) -> None:
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
 
 def _iter_scopes(tree: ast.Module) -> Iterable[Tuple[str, ast.AST]]:
@@ -517,6 +519,27 @@ def _bind_tainted_target(target: ast.expr, value: ast.expr, tainted: Set[str]) -
     return len(tainted) > before
 
 
+def _read_fact_key(expr: ast.AST) -> Optional[str]:
+    """Return the key expression of a `read_fact(...)` call inside `expr`, else None."""
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Call) and _call_name(sub) == "read_fact":
+            if len(sub.args) >= 2:
+                return ast.unparse(sub.args[1])
+            for kw in sub.keywords:
+                if kw.arg == "key":
+                    return ast.unparse(kw.value)
+            return "?"
+    return None
+
+
+def _is_non_none_constant(expr: ast.AST) -> bool:
+    if isinstance(expr, ast.Constant) and expr.value is not None:
+        return True
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.UAdd, ast.USub)):
+        return isinstance(expr.operand, ast.Constant) and expr.operand.value is not None
+    return False
+
+
 def check_container_gets(pkg_root: Path = PKG, repo_root: Path = REPO) -> Occurrences:
     """Return `{rel::qualname::key: [(line, reason), ...]}` for `.get(...)` on container dicts outside `read_fact`.
 
@@ -559,6 +582,17 @@ def check_container_gets(pkg_root: Path = PKG, repo_root: Path = REPO) -> Occurr
                         findings.setdefault(sem_key, []).append(
                             (node.lineno, f"{recv_expr}.get({key_expr}) on container dict outside read_fact")
                         )
+                elif isinstance(node, ast.IfExp):
+                    rf_key = _read_fact_key(node.body)
+                    fallback = node.orelse
+                    if rf_key is None:
+                        rf_key = _read_fact_key(node.orelse)
+                        fallback = node.body
+                    if rf_key is not None and _is_non_none_constant(fallback):
+                        sem_key = f"{rel_path}::{qualname}::{rf_key}"
+                        findings.setdefault(sem_key, []).append(
+                            (node.lineno, f"read_fact({rf_key}) with non-None constant fallback {ast.unparse(fallback)} (red line 23)")
+                        )
     return findings
 
 
@@ -595,15 +629,36 @@ def _always_raises(stmts: Sequence[ast.stmt]) -> bool:
     return False
 
 
+_CONTRACT_RAISING_READERS = _CONTAINER_READERS | {"read_fact", "read_count"}
+_BROAD_EXCEPTIONS = {"RuntimeError", "Exception", "BaseException"}
+
+
+def _catches_broad_exception(exc_type: Optional[ast.expr]) -> bool:
+    if exc_type is None:
+        return True
+    if isinstance(exc_type, ast.Name):
+        return exc_type.id in _BROAD_EXCEPTIONS
+    if isinstance(exc_type, ast.Tuple):
+        return any(_catches_broad_exception(elt) for elt in exc_type.elts)
+    return False
+
+
+def _body_calls_container_reader(stmts: Sequence[ast.stmt]) -> bool:
+    for stmt in stmts:
+        for sub in ast.walk(stmt):
+            if isinstance(sub, ast.Call) and _call_name(sub) in _CONTRACT_RAISING_READERS:
+                return True
+    return False
+
+
 def check_swallowed_contract_refusal(pkg_root: Path = PKG, repo_root: Path = REPO) -> Occurrences:
     """Return `{rel::qualname::exc: [(line, reason), ...]}` for `except` catching ContractRefusal without re-raising.
 
-    Known out-of-scope limit:
-      Broad `except RuntimeError`, `except Exception`, or bare `except:` blocks wrapping container
-      readers (e.g. `component_config`) are not flagged automatically because `ContractRefusal`
-      inherits from `RuntimeError` and broad handlers may legitimately probe optional components
-      before raising `ContractRefusal` themselves. Only explicit `ContractRefusal` handlers that
-      do not unconditionally re-raise are refused.
+    Flags both explicit `except ContractRefusal` handlers and broad `except RuntimeError`,
+    `except Exception`, `except BaseException`, or bare `except:` handlers wrapping a container
+    reader (`component_config`, `read_member`, `load_manifest`, `read_manifest`, `read_fact`,
+    `read_count`) without unconditionally re-raising (unless an earlier handler in the same
+    `try` already catches and re-raises `ContractRefusal`).
     """
     findings: Occurrences = {}
     for path in sorted(pkg_root.rglob("*.py")):
@@ -611,13 +666,27 @@ def check_swallowed_contract_refusal(pkg_root: Path = PKG, repo_root: Path = REP
         rel_path = _rel(path, repo_root)
         for qualname, scope_node in _iter_scopes(tree):
             for node in _walk_own_scope(scope_node):
-                if isinstance(node, ast.ExceptHandler) and _catches_contract_refusal(node.type):
-                    if not _always_raises(node.body):
-                        exc_expr = ast.unparse(node.type)
-                        sem_key = f"{rel_path}::{qualname}::{exc_expr}"
-                        findings.setdefault(sem_key, []).append(
-                            (node.lineno, f"except {exc_expr} swallows ContractRefusal without re-raising")
-                        )
+                if not isinstance(node, ast.Try):
+                    continue
+                wraps_reader = _body_calls_container_reader(node.body)
+                refusal_reraised = False
+                for handler in node.handlers:
+                    if _catches_contract_refusal(handler.type):
+                        if _always_raises(handler.body):
+                            refusal_reraised = True
+                        else:
+                            exc_expr = ast.unparse(handler.type)
+                            sem_key = f"{rel_path}::{qualname}::{exc_expr}"
+                            findings.setdefault(sem_key, []).append(
+                                (handler.lineno, f"except {exc_expr} swallows ContractRefusal without re-raising")
+                            )
+                    elif wraps_reader and not refusal_reraised and _catches_broad_exception(handler.type):
+                        if not _always_raises(handler.body):
+                            exc_expr = ast.unparse(handler.type) if handler.type is not None else "<bare>"
+                            sem_key = f"{rel_path}::{qualname}::{exc_expr}"
+                            findings.setdefault(sem_key, []).append(
+                                (handler.lineno, f"except {exc_expr} around container reader swallows ContractRefusal without re-raising")
+                            )
     return findings
 
 

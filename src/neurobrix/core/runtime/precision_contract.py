@@ -59,13 +59,20 @@ def read_manifest(cache_path: Optional[str]) -> Dict[str, Any]:
 
 
 def registry_model_name(cache_path: Optional[str]) -> Optional[str]:
-    """The name records and registry flags are keyed by: the manifest's
-    ``model_name``, falling back to the directory name only when the
-    manifest carries none."""
+    """The name records and registry flags are keyed by: ``model_name`` from
+    the container's ``manifest.json`` via ``read_fact`` (red line 23). When
+    ``cache_path`` carries no ``manifest.json`` (synthetic directory), returns
+    the directory name."""
     if cache_path is None:
         return None
-    name = read_manifest(cache_path).get("model_name")
-    return name or Path(cache_path).name
+    if not (Path(cache_path) / "manifest.json").exists():
+        return Path(cache_path).name
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    manifest = read_manifest(cache_path)
+    name = read_fact(manifest, "model_name", where="manifest.json", kind=str)
+    if not name.strip():
+        raise ContractRefusal("ZERO FALLBACK (red line 23): manifest.json 'model_name' is empty.")
+    return name
 
 
 def _env_force() -> Optional[bool]:
