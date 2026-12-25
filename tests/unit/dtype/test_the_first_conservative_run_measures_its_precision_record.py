@@ -3,8 +3,9 @@
 The component runs the conservative path (no record: fp32 matmul store on fp16 compute); the census
 `neurobrix calibrate` installs observes that run, and at the end of the request the record is written to
 the engine store by the builder calibrate uses. The next resolve reads it and takes the contract. A
-stored record refused as stale or empty is measured again and overwritten; a record the container
-carries keeps precedence and is never measured over; a forced `NBX_ACTIVATIONS_FP16_SAFE` measures
+stored record refused as stale or empty is measured again and overwritten; any legacy
+`precision_calibration` section in a container's `profile.json` is ignored and measured into the
+branch's store without modifying `profile.json`; a forced `NBX_ACTIVATIONS_FP16_SAFE` measures
 nothing. The census only observes: the measuring run's output equals a plain conservative run's bit for
 bit over the same ops (it runs them unfused, as calibrate does).
 
@@ -91,7 +92,7 @@ def _container(tmp_path, embedded=None):
     for component, record in (embedded or {}).items():
         d = cache / "components" / component
         d.mkdir(parents=True, exist_ok=True)
-        (d / "profile.json").write_text(json.dumps({cal.EMBED_KEY: record.to_dict()}))
+        (d / "profile.json").write_text(json.dumps({"precision_calibration": record.to_dict()}))
     return str(cache)
 
 
@@ -194,21 +195,32 @@ def test_a_refused_store_record_is_measured_again_and_overwritten(tmp_path, engi
     assert _executor(cache, dag)._resolve_fp16_activation_policy(torch.float16)[0] is True
 
 
-def test_an_embedded_record_is_never_measured_over(tmp_path):
+@pytest.mark.parametrize("kind", ["valid", "stale", "empty"])
+def test_an_embedded_profile_section_is_ignored_and_measured_into_the_store(tmp_path, kind):
+    from neurobrix.core.runtime.precision_contract import measured_by_this_run
     dag = _dag("text_encoder")
-    other = copy.deepcopy(dag)
-    other["ops"]["op_mul"]["op_type"] = "aten::div"                      # refused (stale), still the container's
-    embedded = cal.CalibrationRecord.build(MODEL, "text_encoder", other, {"op_mm": 1.0}, stimulus={}, passes=1,
-                                           reference="conservative")
+    if kind == "valid":
+        embedded = cal.CalibrationRecord.build(MODEL, "text_encoder", dag, {"op_mm": 1.0, "op_add": 1.0, "op_mul": 1.0},
+                                               stimulus={}, passes=1, reference="conservative")
+    elif kind == "stale":
+        other = copy.deepcopy(dag)
+        other["ops"]["op_mul"]["op_type"] = "aten::div"
+        embedded = cal.CalibrationRecord.build(MODEL, "text_encoder", other, {"op_mm": 1.0}, stimulus={}, passes=1,
+                                               reference="conservative")
+    else:
+        embedded = cal.CalibrationRecord.build(MODEL, "text_encoder", dag, {}, stimulus={}, passes=0,
+                                               reference="conservative")
     cache = _container(tmp_path, {"text_encoder": embedded})
     profile = tmp_path / MODEL / "components" / "text_encoder" / "profile.json"
     before = profile.read_bytes()
-    assert _executor(cache, dag)._resolve_fp16_activation_policy(torch.float16) == (False, frozenset(), frozenset())
-    assert cal.active_census("text_encoder", cache) is None                    # no census installed
-    _run(dag, cache)
-    _end_request(cache)
-    assert profile.read_bytes() == before
-    assert not cal.store_path(MODEL, "text_encoder").exists()
+    assert measured_by_this_run(cache, "text_encoder", dag, "float16") is True
+    triples, _ = _first_run(cache, [dag])
+    assert triples == [(False, frozenset(), frozenset())]               # embedded section ignored: conservative first run
+    assert profile.read_bytes() == before                               # profile.json never touched
+    rec = cal.CalibrationRecord.load(cal.store_path(MODEL, "text_encoder"))
+    assert rec.graph_signature == cal.graph_signature(dag) and rec.passes == 1 and set(rec.max_abs) == set(dag["ops"])
+    assert measured_by_this_run(cache, "text_encoder", dag, "float16") is False
+    assert _executor(cache, dag)._resolve_fp16_activation_policy(torch.float16)[0] is True
 
 
 @pytest.mark.parametrize("flag", ["0", "1"])

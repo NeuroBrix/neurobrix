@@ -21,10 +21,8 @@ Three pieces:
     reads a stale record. Home: the engine store
     ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``, the
     part of the branch that measured it (RED_LINES A.3: the other branch never
-    reads it; `core/state/engine_stores`). Where the record
-    travels with a distributed artifact (a container field under R18, or a
-    hub side channel) is the owner's format decision, tracked in DETTE
-    D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT - no container field is read here.
+    reads it; `core/state/engine_stores`). Calibration records live solely in
+    each branch's local store: no container field is ever read.
   * ``islands_from_calibration`` - the rule: a compute op is pinned fp32
     when its output, or any input it reads, exceeds the bound
     ``finfo(compute_dtype).max / 2**headroom_bits`` (policy in
@@ -971,35 +969,6 @@ def store_dir(model_name: str, branch: Optional[str] = None) -> Path:
 
 def store_path(model_name: str, component: str, branch: Optional[str] = None) -> Path:
     return store_dir(model_name, branch) / f"{component}.json"
-
-
-EMBED_KEY = "precision_calibration"     # the section of components/<name>/profile.json
-
-
-def embedded_record_path(cache_path, component: str) -> Optional[Path]:
-    """The component's profile.json inside the extracted container, or None."""
-    if not cache_path:
-        return None
-    p = Path(cache_path) / "components" / component / "profile.json"
-    return p if p.exists() else None
-
-
-def load_embedded_record(cache_path, component: str) -> Optional[CalibrationRecord]:
-    """The record the ARTIFACT carries (the `precision_calibration` section of
-    the component's profile.json - the same file as its memory profile, a
-    measured property of the artifact written by the build), or None. The
-    project decision of 2026-09-06 on D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT:
-    the record travels with the container; the engine store is the local
-    measurement that precedes a rebuild."""
-    p = embedded_record_path(cache_path, component)
-    if p is None:
-        return None
-    with open(p, encoding="utf-8") as fh:
-        profile = json.load(fh)
-    section = (profile or {}).get(EMBED_KEY)
-    if not section:
-        return None
-    return CalibrationRecord.from_dict(section)
 
 
 def load_record(model_name: Optional[str], component: str) -> Optional[CalibrationRecord]:
