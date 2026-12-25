@@ -42,7 +42,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 from neurobrix.core.aten_names import STORAGE_SHARERS, VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
-from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, ViewStorage
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, STORAGE_SHARERS, ViewStorage
 from neurobrix.core.runtime.operand_layout import OperandLayouts
 from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
@@ -265,8 +265,13 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False, prefetch_depth: int = 1):
+                 cached_keys: bool = False, prefetch_depth: int = 1,
+                 allocator_expandable: Any = None):
         self._dag = graph
+        self._allocator_expandable: Any = (
+            allocator_expandable if (allocator_expandable is None or callable(allocator_expandable))
+            else bool(allocator_expandable)
+        )
         # How many pieces the device holds at once (`prefetch_depth`, the device's vendor file): a plain cut prices
         # each piece at its share of what the activations leave; 1 prices one piece at a time.
         if int(prefetch_depth) < 1:
@@ -418,43 +423,65 @@ class LayerPartitioner:
         return list(self._op_peak_memo)
 
     def _walk_liveness(self) -> None:
-        """One walk of the order, filling both curves (`live_activation_curve`, `op_peak_curve`)."""
+        """One walk of the order, filling `live_activation_curve`, `op_peak_curve`, and per-op pool events."""
         last = self._last_use()
         outputs = set(self._dag.get("output_tensor_ids") or [])
-        curve, during, live = [], [], 0
-        # Only what has been ADDED can be freed. Subtracting every input at
-        # its last use freed the graph's own inputs too - tensors no op
-        # produced - and drove the curve negative, reporting a peak of 0 on a
-        # graph whose activations were 64 MB. A live set, not a running total.
+        curve, during, live, op_events = [], [], 0, []
         alive: Dict[str, int] = {}
         beside: Dict[str, int] = {}
+        owner: Dict[str, str] = {}
+        refs: Dict[str, int] = {}
         storage = ViewStorage(self._layout_rules)
         for i, op_uid in enumerate(self.order):
-            op = self.ops.get(op_uid) or {}
-            zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
-            before = live
-            for tid in op.get("output_tensor_ids") or []:
-                t = self.tensors.get(tid)
-                if t is not None and not t.get("is_parameter") and tid not in alive:
-                    alive[tid] = 0 if zero else self._activation_bytes(tid, t)
-                    live += alive[tid]
-                    storage.laid(op_uid, op, tid, self._shape)
-                    storage.made(op_uid, op, tid, alive, self._shape)
-            beside[op_uid] = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
-                op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]))
-            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + beside[op_uid])
-            # Every tensor dead after this op: its inputs at their last use and its own outputs
-            # no op reads.
-            for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
-                        *self._lengths.get(op_uid, ())):
-                if tid in alive and last.get(tid) == i and tid not in outputs:
-                    live += storage.freed(tid, alive[tid]) - alive.pop(tid)
+            live, evs = self._step_liveness(i, op_uid, alive, beside, owner, refs, storage, last, outputs, live)
+            during.append(beside.pop("_during"))
             curve.append(live)
-        # the graph, the request and the widths are fixed at construction, and the parked-change
-        # search (`partition`) cuts again many times over the same curve
+            op_events.append(evs)
         self._curve_memo = list(curve)
         self._op_peak_memo = list(during)
         self._beside_memo = beside
+        self._op_events_memo = op_events
+
+    def _step_liveness(self, i: int, op_uid: str, alive: Dict[str, int], beside: Dict[str, int],
+                       owner: Dict[str, str], refs: Dict[str, int], storage: ViewStorage,
+                       last: Dict[str, int], outputs: Set[str], live: int) -> Tuple[int, List[Tuple]]:
+        """Advance liveness and record real pool alloc/free events for one op."""
+        op = self.ops.get(op_uid) or {}
+        zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
+        before = live
+        new_allocs: List[Tuple] = []
+        src0 = (op.get("input_tensor_ids") or (None,))[0]
+        for tid in op.get("output_tensor_ids") or []:
+            t = self.tensors.get(tid)
+            if t is None or t.get("is_parameter") or tid in alive:
+                continue
+            alive[tid] = 0 if zero else self._activation_bytes(tid, t)
+            live += alive[tid]
+            storage.laid(op_uid, op, tid, self._shape)
+            storage.made(op_uid, op, tid, alive, self._shape)
+            shares = (op.get("op_type") in STORAGE_SHARERS and not op_uid.startswith(STATE_OUT_PREFIX)
+                      and src0 in alive and not storage.layouts.is_copied_by(op, tid, self._shape))
+            root = owner.get(src0, src0) if shares else tid
+            owner[tid] = root
+            refs[root] = refs.get(root, 0) + 1
+            if not shares and alive[tid] > 0:
+                new_allocs.append(("alloc", ("a", tid), alive[tid]))
+        extra = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
+            op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]))
+        beside[op_uid] = extra
+        beside["_during"] = (before if op.get("op_type") in VIEW_OP_TYPES else live) + extra
+        evs: List[Tuple] = ([("alloc", ("x", op_uid), extra)] if extra > 0 else []) + new_allocs
+        if extra > 0:
+            evs.append(("free", ("x", op_uid)))
+        for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
+                    *self._lengths.get(op_uid, ())):
+            if tid in alive and last.get(tid) == i and tid not in outputs:
+                live += storage.freed(tid, alive[tid]) - alive.pop(tid)
+                root = owner.get(tid, tid)
+                refs[root] = refs.get(root, 1) - 1
+                if refs[root] <= 0:
+                    evs.append(("free", ("a", root)))
+        return live, evs
 
     def _held_beside(self, op_uid: str) -> int:
         """What an op holds while it runs beside its inputs and its outputs: what the solver priced (`op_extra`), its
@@ -520,7 +547,107 @@ class LayerPartitioner:
                 part.resident, part.peak_resident_bytes = sorted(held), peak
                 best, best_streamed = part, streamed
         self._regions_used = None
+        if best.resident and self._allocator_expandable is not None:
+            exp = self._allocator_expandable() if callable(self._allocator_expandable) else self._allocator_expandable
+            if exp is not None:
+                self._fit_held_to_pool(best, budget_bytes, bool(exp))
+                if not best.resident:
+                    return plain
         return best
+
+    @staticmethod
+    def expandable_segments_for(spec: Any) -> Optional[bool]:
+        """Whether `spec`'s caching pool uses expandable segments (None where the vendor file declares none)."""
+        if spec is None:
+            return None
+        from neurobrix.pytorch.core.runtime.torch_allocator import PROFILE_KEY
+        from neurobrix.pytorch.prism.attention_scratch import vendor_memory
+        from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments
+        from neurobrix.pytorch.prism.sequence_graph_reserve import allocator_settings
+        memory = vendor_memory(spec)
+        if not memory.get(PROFILE_KEY):
+            return None
+        return expandable_segments(allocator_settings(memory))
+
+    def _segment_op_events(self, segs: List[Segment]) -> List[List[Tuple]]:
+        """Slice the per-op events recorded by `_walk_liveness` into each segment's range."""
+        if getattr(self, "_op_events_memo", None) is None:
+            self._walk_liveness()
+        op_to_idx = {uid: i for i, uid in enumerate(self.order)}
+        out: List[List[Tuple]] = []
+        for seg in segs:
+            evs: List[Tuple] = []
+            for i in range(op_to_idx[seg.first_op], op_to_idx[seg.last_op] + 1):
+                evs.extend(self._op_events_memo[i])
+            out.append(evs)
+        return out
+
+    @staticmethod
+    def _replay_held_reserved(seg_weights: List[List[Tuple[str, int]]], seg_op_events: List[List[Tuple]],
+                              held_set: Set[int], depth: int, expandable: bool,
+                              budget_bytes: Optional[int] = None) -> int:
+        """Replay passes through torch's caching pool (held pieces stay resident after pass 0) until
+        `pool.reserved` stabilizes or exceeds `budget_bytes`."""
+        from neurobrix.pytorch.prism.caching_pool_replay import CachingPool
+
+        n = len(seg_weights)
+        pool = CachingPool(expandable)
+        loaded: Set[int] = set()
+
+        def _load(j: int) -> None:
+            if 0 <= j < n and j not in loaded:
+                for wn, sz in seg_weights[j]:
+                    pool.alloc(("w", j, wn), sz)
+                loaded.add(j)
+
+        pass_idx = 0
+        while True:
+            before = pool.reserved
+            open_keys: Set[Tuple] = set()
+            for idx in range(n):
+                for j in range(idx, min(idx + depth, n)):
+                    _load(j)
+                for ev in seg_op_events[idx]:
+                    key = (pass_idx, ev[1])
+                    if ev[0] == "alloc":
+                        pool.alloc(key, ev[2])
+                        open_keys.add(key)
+                    else:
+                        pool.free(key)
+                        open_keys.discard(key)
+                if idx not in held_set:
+                    for wn, _sz in seg_weights[idx]:
+                        pool.free(("w", idx, wn))
+                    loaded.discard(idx)
+            for key in open_keys:
+                pool.free(key)
+            if (budget_bytes is not None and pool.reserved > budget_bytes) or (pass_idx >= 1 and pool.reserved == before):
+                return pool.reserved
+            pass_idx += 1
+
+    def _fit_held_to_pool(self, part: Partition, budget_bytes: int, expandable: bool) -> None:
+        """Drop held pieces until multi-pass caching pool replay fits `budget_bytes`."""
+        segs = part.segments
+        seg_op_events = self._segment_op_events(segs)
+        order_rank = {k: i for i, k in enumerate(self.weight_sizes)}
+        seg_weights = [
+            [(wn, sz) for wn in sorted(s.weight_names, key=lambda n: (order_rank.get(n, len(order_rank)), n))
+             if (sz := self._bytes_for(wn)) > 0]
+            for s in segs
+        ]
+        depth = max(1, int(part.prefetch_depth))
+        held: Set[int] = set(part.resident)
+        while held:
+            res = self._replay_held_reserved(seg_weights, seg_op_events, held, depth, expandable, budget_bytes)
+            if res <= budget_bytes:
+                streamed = sorted((s.weight_bytes for i, s in enumerate(segs) if i not in held), reverse=True)
+                alloc_peak = sum(segs[i].weight_bytes for i in held) + sum(streamed[:depth]) + part.peak_live_bytes
+                part.resident = sorted(held)
+                part.peak_resident_bytes = max(alloc_peak, res)
+                return
+            held.remove(min(held, key=lambda i: (segs[i].weight_bytes, -i)))
+        part.resident = []
+        part.peak_resident_bytes = 0
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
         """The pieces of `part` held between runs - the largest first, each while the device still holds the held

@@ -497,7 +497,7 @@ class FlowBindings:
         out.update(bind_from_shapes(dag, _image_gen_latent_inputs(self, comp, dag, input_config)))
         out.update(self.single_images(comp, dag, input_config))
         from neurobrix.core.runtime.prompt_rows import spliced_vectors
-        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, use_media_cache, token_codec_shapes, use_media_cache
+        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes, use_media_cache
         if comp not in self._spliced:
             self._spliced[comp] = spliced_vectors(
                 self.topology, self.cache_path, comp, self.graph, self.request_visuals(), self.heard, self.voice)
