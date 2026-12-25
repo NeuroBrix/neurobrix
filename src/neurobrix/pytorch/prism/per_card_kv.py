@@ -418,3 +418,56 @@ def make_pages_policy_decision(memory_bytes: int):
     """Construct the standard pages PolicyDecision for a fitting KV cache."""
     from neurobrix.core.state.policy import PolicyDecision
     return PolicyDecision("pages", f"pages: the whole cache fits ({memory_bytes / 2**20:,.0f} MB)")
+
+
+def served_stage_pad_bytes(
+    serve_mode: bool, strat_allocs: Dict, declared_fn, kv_dtype_fn,
+    strat_name: str, cards, pre_room: int,
+) -> int:
+    """Staging buffer bytes reserved by the KV host tier before zero3 residency is priced."""
+    if not serve_mode:
+        return 0
+    if not any(isinstance(a[0] if isinstance(a, tuple) else a, str)
+               and (a[0] if isinstance(a, tuple) else a).startswith("zero3:")
+               for a in strat_allocs.values()):
+        return 0
+    try:
+        _, pre_stage = served_stage_reserve(
+            True, declared_fn, kv_dtype_fn, strat_name, cards, None, lambda _d: pre_room, pre_room)
+        return sum(pre_stage.values())
+    except RuntimeError:
+        return 0
+
+
+def crushed_served_cache(
+    serve_mode: bool, strat_name: str, kv_plan, ranked, container,
+    component_memory: Dict, profile, *, read_defaults_fn, request_max_tokens_fn,
+    kv_declared_fn, max_context_fn, declined_why_fn, candidate_cache_fn,
+) -> Optional[str]:
+    """In serve mode with unnamed max_tokens, decline a whole-model GPU strategy whose remaining KV window is
+    crushed below a real served reach (`prompt_margin + UNNAMED_ANSWER_TOKENS // 4`, capped by effective window)
+    whenever a lower-ranked GPU strategy (such as zero3) fits and leaves at least that served reach."""
+    if (kv_plan is None or not serve_mode
+            or strat_name not in ("single_gpu", "single_gpu_lifecycle", "lazy_sequential")):
+        return None
+    from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS, effective_kv_window, prompt_margin_of
+    defaults = read_defaults_fn(container) or {}
+    if request_max_tokens_fn(defaults):
+        return None
+    declared = kv_declared_fn(container)
+    window = int((declared[1] or {}).get("window") or 0) if declared is not None else 0
+    eff = effective_kv_window(window, max_context_fn())
+    min_reach = prompt_margin_of(container, defaults) + UNNAMED_ANSWER_TOKENS // 4
+    if eff:
+        min_reach = min(min_reach, eff)
+    if int(kv_plan.max_cache_len) >= min_reach:
+        return None
+    idx = next((i for i, c in enumerate(ranked) if c[1] == strat_name), -1)
+    for _sc, name, allocs, cards in ranked[idx + 1:]:
+        if name in ("single_gpu_lifecycle", "layer_streaming", "cpu_execution", "cpu_streaming") or declined_why_fn(name) is not None:
+            continue
+        other = candidate_cache_fn(name, allocs, cards, container, component_memory, profile)[0]
+        if other is not None and int(other.max_cache_len) >= min_reach:
+            return (f"served KV window too small ({kv_plan.max_cache_len} < {min_reach} positions; "
+                    f"{name} leaves {other.max_cache_len})")
+    return None

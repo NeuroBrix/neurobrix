@@ -39,7 +39,7 @@ from neurobrix.triton.prism.host_ram_ledger import (
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
-    compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
+    compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import owed_facts as OF
@@ -1076,9 +1076,8 @@ class PrismSolver:
         # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
         # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
         if getattr(self, "_serve_mode", False):
-            total_allocated += self._served_residency_bytes(container, strat_allocs,
-                                                            component_memory, strat_devices, profile,
-                                                            total_allocated)
+            _stage_pad = served_stage_pad_bytes(True, strat_allocs, lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), max(total_capacity - total_allocated, 0))
+            total_allocated += self._served_residency_bytes(container, strat_allocs, component_memory, strat_devices, profile, total_allocated + _stage_pad)
         remaining = max(total_capacity - total_allocated, 0)
         _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining, _bounded)
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
@@ -2914,9 +2913,9 @@ class PrismSolver:
             if self._needs_kv_cache:
                 cand_kv_plan, cand_kv_left, _no_cache = self._candidate_cache(
                     strat_name, strat_allocs, strat_devices, container, component_memory, profile)
+                _no_cache = _no_cache or crushed_served_cache(getattr(self, "_serve_mode", False), strat_name, cand_kv_plan, ranked, container, component_memory, profile, read_defaults_fn=self._read_defaults, request_max_tokens_fn=self._request_max_tokens, kv_declared_fn=self._kv_declared, max_context_fn=self._max_context, declined_why_fn=self._declined_why, candidate_cache_fn=self._candidate_cache)
                 if _no_cache is not None:
-                    self._rejected.append((strat_name, float(score), _no_cache))
-                    continue
+                    self._rejected.append((strat_name, float(score), _no_cache)); continue
 
             # THE GRANT and the settled host side, priced before the candidate is taken (`_zero3_resident_budgets`
             # on this candidate's plan with its KV cache, then the host-RAM ledger): a zero3 component's room is
@@ -4842,20 +4841,19 @@ class PrismSolver:
 
     def _request_max_tokens(self, defaults) -> int:
         """The tokens the KV floor and estimate are priced for: a run's own request (`InputConfig.max_tokens`, the
-        CLI's --max-tokens) when it names one, else the package's declared max_tokens; serving always the package's.
-        The cache is still sized up to the package's bound when the room affords it (`_compute_kv_cache_plan`). The
-        Mac, 2026-10-19: Qwen3-30B-A3B-Thinking asked 32 tokens was priced at its declared 32 768 (3.2 GB of KV), its
-        expert store refused for it, and it ran layer_streaming at 0.02 tok/s."""
+        CLI's --max-tokens) when it names one, else the package's declared max_tokens; when serving, at least the
+        package's declared max_tokens and any served replan's `InputConfig.decode_tokens`."""
         ic = getattr(self, "_input_config", None)
-        asked = getattr(ic, "max_tokens", None) if ic is not None else None
-        if asked and not bool(getattr(self, "_serve_requested", False)):
-            return int(asked)
-        return int(defaults.get("max_tokens") or 0)
+        pkg = int(defaults.get("max_tokens") or 0)
+        if getattr(self, "_serve_requested", False) or getattr(self, "_serve_mode", False):
+            return max(pkg, int(getattr(ic, "decode_tokens", None) or 0))
+        asked = getattr(ic, "max_tokens", None)
+        return int(asked) if asked else pkg
 
     def _request_prompt_rows(self) -> int:
-        """The rows of the prompt a run reads, as its plan counted them; 0 for a served plan, made before its requests."""
-        serving = getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False)
-        return 0 if serving else int(getattr(getattr(self, "_input_config", None), "seq_len", None) or 0)
+        """The rows of the prompt a run or served replan reads (`InputConfig.seq_len`, 0 at serve load time)."""
+        ic = getattr(self, "_input_config", None)
+        return 0 if ((getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False)) and not getattr(ic, "decode_tokens", None)) else int(getattr(ic, "seq_len", None) or 0)
 
     def _kv_min_bytes(self, container, answer: int = 1) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""

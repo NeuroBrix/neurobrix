@@ -10,7 +10,14 @@ import pytest
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS, kv_min_tokens
 from neurobrix.serving import request_plan
 
-BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def _avail_branches():
+    try:
+        import torch  # noqa: F401
+        return ["pytorch", "triton"]
+    except ImportError:
+        return ["triton"]
+
+BRANCHES = pytest.mark.parametrize("branch", _avail_branches())
 MIB = 1024 * 1024
 
 
@@ -520,3 +527,228 @@ def test_request_plan_exact_max_cache_len_boundary_seq_len_growth_and_planned_de
         planned_512, defaults, topo, tmp_path, decode_session=True, max_cache_len=256,
     )
     assert kept_max is not None and kept_max.decode_tokens == 512 and kept_max.seq_len == 256
+
+
+@BRANCHES
+def test_crushed_served_cache_declines_single_gpu_and_lazy_sequential_for_zero3(branch):
+    """Card #4003 + ORCH 30419: in serve mode with unnamed max_tokens, single_gpu and lazy_sequential
+    whose remaining KV window is crushed below prompt_margin + UNNAMED_ANSWER_TOKENS // 4 are declined
+    when zero3 fits and leaves at least that served reach; healthy windows (>= min_reach) are untouched."""
+    pkv = _twin(branch, "per_card_kv")
+    defaults = {"max_tokens": None, "prompt_margin": 128}
+    container = SimpleNamespace(cache_path=None, topology={"flow": {}})
+    declared = ("lm", {"layers": 32, "kv_heads": 4, "k_dim": 256, "v_dim": 256, "window": 131072})
+    min_reach = 128 + UNNAMED_ANSWER_TOKENS // 4  # 1152
+
+    ranked = [
+        (500.0, "single_gpu", {}, []),
+        (414.0, "lazy_sequential", {}, []),
+        (300.0, "zero3", {}, []),
+    ]
+    z3_kv = SimpleNamespace(max_cache_len=3456)
+    kw = dict(
+        read_defaults_fn=lambda c: defaults,
+        request_max_tokens_fn=lambda d: 0,
+        kv_declared_fn=lambda c: declared,
+        max_context_fn=lambda: None,
+        declined_why_fn=lambda name: None,
+        candidate_cache_fn=lambda name, a, cards, c, cm, prof: (z3_kv, None) if name == "zero3" else (None, "no"),
+    )
+
+    # Crushed lazy_sequential (392 < 1152) -> declined in favor of zero3 (3456)
+    why_lazy = pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=392), ranked, container, {}, None, **kw
+    )
+    assert why_lazy is not None and "zero3" in why_lazy
+
+    # Crushed single_gpu (507 < 1152, ORCH 30419 Janus-Pro-7B) -> declined in favor of zero3 (3456)
+    why_sg = pkv.crushed_served_cache(
+        True, "single_gpu", SimpleNamespace(max_cache_len=507), ranked, container, {}, None, **kw
+    )
+    assert why_sg is not None and "zero3" in why_sg
+
+    # Real served window (2048 >= 1152) -> kept untouched
+    assert pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=2048), ranked, container, {}, None, **kw
+    ) is None
+    assert pkv.crushed_served_cache(
+        True, "single_gpu", SimpleNamespace(max_cache_len=min_reach), ranked, container, {}, None, **kw
+    ) is None
+
+    # When zero3 cannot deliver >= min_reach, do not decline
+    kw_small_z3 = {**kw, "candidate_cache_fn": lambda *a: (SimpleNamespace(max_cache_len=500), None)}
+    assert pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=392), ranked, container, {}, None, **kw_small_z3
+    ) is None
+
+    # Boundary mutants: (1) //4 vs //8 (640 < 1152 must still be declined); (2) named max_tokens returns None;
+    # (3) serve_mode=False returns None; (4) declined lower strategy is skipped.
+    assert pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=128 + UNNAMED_ANSWER_TOKENS // 8),
+        ranked, container, {}, None, **kw
+    ) is not None
+    assert pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=392), ranked, container, {}, None,
+        **{**kw, "request_max_tokens_fn": lambda d: 256}
+    ) is None
+    assert pkv.crushed_served_cache(
+        False, "lazy_sequential", SimpleNamespace(max_cache_len=392), ranked, container, {}, None, **kw
+    ) is None
+    assert pkv.crushed_served_cache(
+        True, "lazy_sequential", SimpleNamespace(max_cache_len=392), ranked, container, {}, None,
+        **{**kw, "declined_why_fn": lambda name: "declined" if name == "zero3" else None}
+    ) is None
+
+
+@BRANCHES
+def test_served_replan_enforces_prompt_rows_decode_tokens_and_vlm_margin(branch, tmp_path):
+    """Card #4003 + ORCH 30419: (1) prompt_margin_of reads topology.json from cache_path on real
+    NBXContainer-like objects without .topology; (2) kv_min_tokens enforces prompt_margin + 1 for served
+    VLMs while keeping 64 for plain text LLMs; (3) served replan InputConfig.seq_len and decode_tokens
+    raise _request_prompt_rows and _request_max_tokens."""
+    import json
+    from neurobrix.core.state.price import prompt_margin_of
+
+    # Container on disk without .topology attribute (matches real NBXContainer)
+    (tmp_path / "topology.json").write_text(json.dumps({"flow": {"vlm": {"vision_component": "v"}}}), encoding="utf-8")
+    proc = tmp_path / "modules" / "processor"
+    proc.mkdir(parents=True)
+    (proc / "preprocessor_config.json").write_text(
+        json.dumps({"type": "fixed_square_vlm", "image_size": 384, "min_size": 384, "max_size": 384, "patch_size": 16, "merge_size": 1, "image_seq_length": 576, "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5], "rescale_factor": 0.00392156862745098, "do_resize": True, "do_rescale": True, "do_normalize": True, "do_pad": True, "background_color": [127, 127, 127], "resample": 3, "exif_transpose": False}),
+        encoding="utf-8",
+    )
+    real_like = SimpleNamespace(cache_path=tmp_path)  # no .topology attribute
+    pm = prompt_margin_of(real_like, {})
+    assert pm == 128 + 576  # 704 (Janus-Pro-7B geometry)
+
+    # Served VLM floor >= 705 (rejects 507), while plain LLM (margin 128) keeps 64
+    assert kv_min_tokens(0, pm, True) == 705
+    assert kv_min_tokens(0, 128, True) == 64
+
+    # Served replan with seq_len=1024, decode_tokens=192 raises solver floor
+    solver_mod = _twin(branch, "solver")
+    s = solver_mod.PrismSolver.__new__(solver_mod.PrismSolver)
+    s._serve_mode = True
+    s._serve_requested = True
+    s._input_config = SimpleNamespace(seq_len=1024, decode_tokens=192, max_tokens=32)
+    assert s._request_prompt_rows() == 1024
+    assert s._request_max_tokens({"max_tokens": None}) == 192
+    assert s._request_max_tokens({"max_tokens": 512}) == 512
+    assert kv_min_tokens(192, 128, True, prompt_rows=1024) == 1216
+
+
+@BRANCHES
+def test_real_solver_declines_crushed_whole_gpu_for_zero3_and_pads_stage_reserve(branch, monkeypatch, tmp_path):
+    """QA #4003 Bloquants 2 & stage_pad mutant: exercises the REAL PrismSolver._solve_at_rung candidate
+    selection loop (kills crushed_served_cache callsite removal on both branches) and REAL
+    PrismSolver._candidate_cache with non-zero served_stage_reserve (kills _stage_pad removal)."""
+    solver_mod = _twin(branch, "solver")
+    struct_mod = _twin(branch, "structure")
+    prof_mod = _twin(branch, "profiler")
+
+    token_bytes = 128 * 1024  # 128 KiB / token
+    s = _make_solver(
+        branch,
+        defaults={"max_tokens": None, "prompt_margin": 128},
+        usable_mb=2000.0,
+        input_config=SimpleNamespace(seq_len=1024, decode_tokens=192, max_context=None),
+        token_bytes=token_bytes,
+    )
+    stage_bytes = 100 * MIB
+    pkv_mod = _twin(branch, "per_card_kv")
+    _fake_stage = lambda serve, decl, dt, strat, cards, pck, room_of, rem: (max(rem - stage_bytes, 0), {"cuda:0": stage_bytes})
+    monkeypatch.setattr(solver_mod, "served_stage_reserve", _fake_stage)
+    monkeypatch.setattr(pkv_mod, "served_stage_reserve", _fake_stage)
+    s._mode = "compiled" if branch == "pytorch" else "triton"
+    s._kv_sequences = lambda c: 1
+    s._component_dtypes = {"model.language_model": "float16"}
+    s._flow_topology = lambda c: {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model.language_model", "head_component": None}}, "state": {"model.language_model": [{"kind": "kv", "layers": 32, "kv_heads": 4, "k_dim": 256, "v_dim": 256, "window": 131072}]}}
+    s._estimate_kv_cache_bytes = lambda c: 0
+    s._cache_capacity_bytes = lambda *a, **kw: int(2000 * MIB)
+    s._held_beside_cache_bytes = lambda *a, **kw: int(200 * MIB)
+    s._kv_card_room = lambda *a, **kw: None
+    s._unified_store_mb = lambda *a, **kw: 0.0
+    s._prefill_chunk = lambda *a, **kw: (None, "unit")
+    s._state_policy_for = lambda *a, **kw: SimpleNamespace(name="none", reason="none")
+
+    dev = _card("cuda:0", unified=False)
+    comp_mem = {"model.language_model": SimpleNamespace(weight_bytes=int(1900 * MIB), activation_bytes=int(200 * MIB), overhead_bytes=0, total_bytes=int(2100 * MIB))}
+    allocs = {"model.language_model": ("zero3:cuda:0", {})}
+    container = SimpleNamespace(cache_path=None, topology={"flow": {}})
+    profile = SimpleNamespace(devices=[SimpleNamespace(has_unified_memory=False)], cpu=SimpleNamespace(ram_mb=65536))
+
+    res = s._candidate_cache("zero3", allocs, [dev], container, comp_mem, profile)
+    kv_plan = res[0]
+    assert kv_plan is not None, f"expected zero3 _candidate_cache to succeed with _stage_pad, got {res}"
+    assert kv_plan.max_cache_len >= 1216
+
+    s2 = solver_mod.PrismSolver()
+    s2._lm_component_name = "model.language_model"
+    prof2 = _twin(branch, "loader").load_profile("v100-16g")
+    dev_spec = prof2.devices[0]
+    comp_obj = SimpleNamespace(name="model.language_model", component_type="transformer", graph=None)
+    import json
+    (tmp_path / "runtime").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": None, "prompt_margin": 128}), encoding="utf-8")
+    cont2 = SimpleNamespace(
+        cache_path=tmp_path,
+        topology={"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model.language_model", "head_component": None}}},
+        get_neural_components=lambda: [comp_obj],
+        get_manifest=lambda: {"model_name": "fake-llm", "components": {"model.language_model": {}}},
+        get_shard_sizes=lambda: {"model.language_model": {}},
+    )
+    cm2 = {"model.language_model": solver_mod.ComponentMemory(
+        component_name="model.language_model",
+        weight_bytes=int(14000 * MIB), activation_bytes=int(200 * MIB), overhead_bytes=0,
+    )}
+    fake_sg_kv = solver_mod.KVCachePlan(
+        max_cache_len=300, num_layers=32, num_kv_heads=4, k_head_dim=256, v_head_dim=256,
+        dtype="float16", memory_bytes=300 * token_bytes, per_token_bytes=token_bytes,
+    )
+    fake_z3_kv = solver_mod.KVCachePlan(
+        max_cache_len=3456, num_layers=32, num_kv_heads=4, k_head_dim=256, v_head_dim=256,
+        dtype="float16", memory_bytes=3456 * token_bytes, per_token_bytes=token_bytes,
+    )
+    dev_state = solver_mod.DeviceState(spec=dev_spec, device_string="cuda:0", capacity_mb=16160.0, budget_mb=15500.0)
+    sg_alloc = {"model.language_model": ("cuda:0", {})}
+    z3_alloc = {"model.language_model": ("zero3:cuda:0", {})}
+
+    s2._prepare_devices = lambda p: [dev_state]
+    s2._resolve_component_dtypes = lambda comps, p, c: {"model.language_model": "float16"}
+    s2._compute_memory = lambda *a, **kw: cm2
+    s2._flow_topology = lambda c: cont2.topology
+    s2._read_defaults = lambda c: {"max_tokens": None, "prompt_margin": 128}
+    s2._kv_declared = lambda c: ("model.language_model", {"layers": 32, "kv_heads": 4, "k_dim": 256, "v_dim": 256, "window": 131072})
+    s2._detect_model_category = lambda *a, **kw: "llm"
+    s2._evaluate_all_strategies = lambda *a, **kw: [
+        (500.0, "single_gpu", sg_alloc, [dev_state]),
+        (300.0, "zero3", z3_alloc, [dev_state]),
+    ]
+    s2._split_guidance_batch = lambda *a, **kw: None
+    s2._split_token_axis = lambda *a, **kw: None
+    s2._park_values_between_pieces = lambda *a, **kw: None
+    s2._score_candidates = lambda *a, **kw: [
+        (500.0, "single_gpu", sg_alloc, [dev_state]),
+        (300.0, "zero3", z3_alloc, [dev_state]),
+    ]
+    s2._declined_why = lambda name: None
+    s2._arena_door = lambda *a, **kw: None
+    s2._estimate_times = lambda *a, **kw: {}
+    s2._assign_drain_cliffs = lambda *a, **kw: None
+    s2._attach_disk_streams = lambda *a, **kw: None
+    if branch == "pytorch":
+        s2._candidate_cache = lambda name, *a, **kw: (fake_sg_kv, None) if name == "single_gpu" else (fake_z3_kv, None)
+    else:
+        s2._candidate_cache = lambda name, *a, **kw: (fake_sg_kv, None, None) if name == "single_gpu" else (fake_z3_kv, None, None)
+    monkeypatch.setattr(
+        solver_mod, "settle_candidate_host_budget",
+        lambda build_fn, z3_fn, host_fn, st, c, strat, allocs, devs, cm, dtypes, kv, p, opt: (
+            solver_mod.ExecutionPlan(strategy=strat, kv_cache_plan=kv, components={}, component_memory=cm, target_dtype="float16", total_memory_mb=14200.0), cm, None
+        ),
+    )
+    monkeypatch.setattr(solver_mod.OF, "each_rank_priced", lambda ranked, *a, **kw: ranked)
+
+    ic = prof_mod.InputConfig(batch_size=1)
+    plan = s2._solve_at_rung(cont2, prof2, ic, serve_mode=True, mode="compiled" if branch == "pytorch" else "triton")
+    assert plan.strategy == "zero3", f"expected real _solve_at_rung to decline crushed single_gpu for zero3, got {plan.strategy}"
+    assert any(r[0] == "single_gpu" and "served KV window too small" in r[2] for r in s2._rejected)
