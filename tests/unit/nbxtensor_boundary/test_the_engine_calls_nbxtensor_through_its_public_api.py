@@ -140,87 +140,184 @@ _SELF_NAMES = ("self", "cls")
 class _EngineFileChecker:
     """Scope-aware AST checker for `src/`, `tools/`, and `benchmarks/`.
 
-    Tracks imports, local aliases, `self.x` / `cls.x` attributes, instances returned by
-    library constructors/factories (`t = Tensor.empty(...); t._x`), and `branch_door.library(...)`.
+    Tracks imports, local aliases (forgetting overwritten names), per-class `self.x` / `cls.x`
+    attributes collected before inspecting methods, class-body attributes, parameter annotations,
+    instances returned by library constructors/factories (`t = Tensor.empty(...); t._x`), and
+    `branch_door.library(...)`.
     """
 
     def __init__(self, rel: str, violations: List[str]):
         self.rel = rel
         self.violations = violations
-        self.attributes: Dict[str, object] = {}
+        self._library_aliases: set = {"library"}
 
-    def _bind_target(self, target: ast.AST, ref: object, seen: Dict[str, object]) -> None:
+    def _is_library_call(self, node: ast.Call) -> bool:
+        return _called_name(node) in self._library_aliases
+
+    def _library_call_args(self, node: ast.Call) -> Tuple[Optional[str], List[str]]:
+        mod_node = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "module"), None)
+        if not (isinstance(mod_node, ast.Constant) and isinstance(mod_node.value, str) and _is_library_path(mod_node.value)):
+            return None, []
+        sym_nodes = list(node.args[1:]) if node.args else []
+        syms = [a.value for a in sym_nodes if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        return mod_node.value, syms
+
+    def _bind_target(
+        self,
+        target: ast.AST,
+        ref: Optional[object],
+        seen: Dict[str, object],
+        class_attrs: Optional[Dict[str, object]],
+    ) -> None:
         if isinstance(target, ast.Name):
-            seen[target.id] = ref
+            if ref is None:
+                seen.pop(target.id, None)
+            else:
+                seen[target.id] = ref
         elif (
-            isinstance(target, ast.Attribute)
+            class_attrs is not None
+            and ref is not None
+            and isinstance(target, ast.Attribute)
             and isinstance(target.value, ast.Name)
             and target.value.id in _SELF_NAMES
         ):
-            self.attributes[f"{target.value.id}.{target.attr}"] = ref
+            class_attrs[f"self.{target.attr}"] = ref
+            class_attrs[f"cls.{target.attr}"] = ref
 
-    def _bind_assign_value(self, target: ast.AST, value: ast.AST, seen: Dict[str, object]) -> None:
-        if (
-            isinstance(value, ast.Call)
-            and _called_name(value) == "library"
-            and len(value.args) >= 2
-            and isinstance(value.args[0], ast.Constant)
-            and isinstance(value.args[0].value, str)
-            and _is_library_path(value.args[0].value)
-        ):
-            mod = _import_module(value.args[0].value)
-            if mod is not None and not any(_is_private_module_part(part) for part in value.args[0].value.split(".")):
-                owner = _ModuleRef(value.args[0].value, mod)
-                refs = []
-                for arg in value.args[1:]:
-                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and not _is_private_name(arg.value):
-                        val = getattr(mod, arg.value, None) or _import_module(f"{mod.__name__}.{arg.value}")
-                        if isinstance(val, types.ModuleType):
-                            refs.append(_ModuleRef(f"{owner.path}.{arg.value}", val))
-                        elif val is not None:
-                            refs.append(_SymbolRef(owner.path, arg.value))
+    def _bind_assign_value(
+        self,
+        target: ast.AST,
+        value: ast.AST,
+        seen: Dict[str, object],
+        class_attrs: Optional[Dict[str, object]],
+    ) -> None:
+        if isinstance(value, ast.Call) and self._is_library_call(value):
+            mod_path, syms = self._library_call_args(value)
+            if mod_path is not None and syms:
+                mod = _import_module(mod_path)
+                if mod is not None and not any(_is_private_module_part(part) for part in mod_path.split(".")):
+                    owner = _ModuleRef(mod_path, mod)
+                    refs = []
+                    for sym in syms:
+                        if not _is_private_name(sym):
+                            val = getattr(mod, sym, None) or _import_module(f"{mod.__name__}.{sym}")
+                            if isinstance(val, types.ModuleType):
+                                refs.append(_ModuleRef(f"{owner.path}.{sym}", val))
+                            elif val is not None:
+                                refs.append(_SymbolRef(owner.path, sym))
+                            else:
+                                refs.append(None)
                         else:
                             refs.append(None)
-                    else:
-                        refs.append(None)
-                if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == len(refs):
-                    for elt, r in zip(target.elts, refs):
-                        if r is not None:
-                            self._bind_target(elt, r, seen)
-                elif len(refs) == 1 and refs[0] is not None:
-                    self._bind_target(target, refs[0], seen)
-            return
-        ref = self._resolve_expr(value, seen)
-        if ref is not None:
-            self._bind_target(target, ref, seen)
+                    if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == len(refs):
+                        for elt, r in zip(target.elts, refs):
+                            self._bind_target(elt, r, seen, class_attrs)
+                    elif len(refs) == 1:
+                        self._bind_target(target, refs[0], seen, class_attrs)
+                return
+        ref = self._resolve_expr(value, seen, class_attrs)
+        self._bind_target(target, ref, seen, class_attrs)
 
-    def check_scope(self, scope: ast.AST, outer: Dict[str, object]) -> None:
+    def _collect_class_attrs(self, cls_node: ast.ClassDef, outer_seen: Dict[str, object]) -> Dict[str, object]:
+        """Pre-collect class-body attributes and `self.x` / `cls.x` assignments across all methods of `cls_node`."""
+        attrs: Dict[str, object] = {}
+        cls_seen = dict(outer_seen)
+        cls_nodes = list(_own_nodes(cls_node))
+        for n in cls_nodes:
+            if isinstance(n, ast.Import):
+                self._bind_import(n, cls_seen)
+            elif isinstance(n, ast.ImportFrom):
+                self._bind_from(n, cls_seen)
+        for n in cls_nodes:
+            if isinstance(n, ast.Assign):
+                ref = self._resolve_expr(n.value, cls_seen, attrs)
+                if ref is not None:
+                    for tgt in n.targets:
+                        if isinstance(tgt, ast.Name):
+                            cls_seen[tgt.id] = ref
+                            attrs[f"self.{tgt.id}"] = ref
+                            attrs[f"cls.{tgt.id}"] = ref
+            elif isinstance(n, ast.AnnAssign) and n.value is not None and isinstance(n.target, ast.Name):
+                ref = self._resolve_expr(n.value, cls_seen, attrs)
+                if ref is not None:
+                    cls_seen[n.target.id] = ref
+                    attrs[f"self.{n.target.id}"] = ref
+                    attrs[f"cls.{n.target.id}"] = ref
+        # Scan every method of this class for self.x / cls.x assignments before checking any method body
+        for stmt in cls_node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                m_seen = dict(cls_seen)
+                m_nodes = list(_own_nodes(stmt))
+                for n in m_nodes:
+                    if isinstance(n, ast.Import):
+                        self._bind_import(n, m_seen)
+                    elif isinstance(n, ast.ImportFrom):
+                        self._bind_from(n, m_seen)
+                for n in m_nodes:
+                    if isinstance(n, ast.Assign):
+                        for tgt in n.targets:
+                            self._bind_assign_value(tgt, n.value, m_seen, attrs)
+                    elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                        self._bind_assign_value(n.target, n.value, m_seen, attrs)
+                    elif isinstance(n, ast.NamedExpr):
+                        self._bind_assign_value(n.target, n.value, m_seen, attrs)
+                    elif isinstance(n, (ast.With, ast.AsyncWith)):
+                        for item in n.items:
+                            if item.optional_vars is not None:
+                                self._bind_assign_value(item.optional_vars, item.context_expr, m_seen, attrs)
+        return attrs
+
+    def check_scope(
+        self,
+        scope: ast.AST,
+        outer: Dict[str, object],
+        class_attrs: Optional[Dict[str, object]] = None,
+    ) -> None:
         bound: Dict[str, object] = {}
         nodes = list(_own_nodes(scope))
         for n in nodes:
             if isinstance(n, ast.Import):
                 self._bind_import(n, bound)
             elif isinstance(n, ast.ImportFrom):
+                if n.module and n.module.endswith("branch_door"):
+                    for alias in n.names:
+                        if alias.name == "library":
+                            self._library_aliases.add(alias.asname or "library")
                 self._bind_from(n, bound)
         seen = {**outer, **bound}
-        for n in nodes:
-            if isinstance(n, ast.Assign):
-                for target in n.targets:
-                    self._bind_assign_value(target, n.value, seen)
-            elif isinstance(n, ast.AnnAssign) and n.value is not None:
-                self._bind_assign_value(n.target, n.value, seen)
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = scope.args
+            for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+                if arg is not None and arg.annotation is not None:
+                    ann_ref = self._resolve_expr(arg.annotation, seen, class_attrs)
+                    if isinstance(ann_ref, _SymbolRef):
+                        seen[arg.arg] = ann_ref
 
         checked_attr_ids = set()
         for n in nodes:
+            if isinstance(n, ast.Assign):
+                for target in n.targets:
+                    self._bind_assign_value(target, n.value, seen, class_attrs)
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                self._bind_assign_value(n.target, n.value, seen, class_attrs)
+            elif isinstance(n, ast.NamedExpr):
+                self._bind_assign_value(n.target, n.value, seen, class_attrs)
+            elif isinstance(n, (ast.With, ast.AsyncWith)):
+                for item in n.items:
+                    if item.optional_vars is not None:
+                        self._bind_assign_value(item.optional_vars, item.context_expr, seen, class_attrs)
             if isinstance(n, ast.Attribute) and id(n) not in checked_attr_ids:
-                self._check_attribute_chain(n, seen, checked_attr_ids)
+                self._check_attribute_chain(n, seen, checked_attr_ids, class_attrs)
             elif isinstance(n, ast.Call):
-                self._check_call(n, seen)
+                self._check_call(n, seen, class_attrs)
 
         inner = (*_FUNCTIONS, *_COMPREHENSIONS, ast.ClassDef)
         for n in nodes:
-            if isinstance(n, inner):
-                self.check_scope(n, seen)
+            if isinstance(n, ast.ClassDef):
+                attrs = self._collect_class_attrs(n, seen)
+                self.check_scope(n, seen, class_attrs=attrs)
+            elif isinstance(n, inner):
+                self.check_scope(n, seen, class_attrs=class_attrs)
 
     def _bind_import(self, node: ast.Import, bound: Dict[str, object]) -> None:
         for alias in node.names:
@@ -250,9 +347,22 @@ class _EngineFileChecker:
             if ref is not None:
                 bound[alias.asname or alias.name] = ref
 
-    def _resolve_expr(self, node: ast.AST, seen: Dict[str, object]) -> Optional[object]:
+    def _resolve_expr(
+        self,
+        node: ast.AST,
+        seen: Dict[str, object],
+        class_attrs: Optional[Dict[str, object]] = None,
+    ) -> Optional[object]:
         if isinstance(node, ast.Name):
             return seen.get(node.id)
+        if isinstance(node, ast.IfExp):
+            return self._resolve_expr(node.body, seen, class_attrs) or self._resolve_expr(node.orelse, seen, class_attrs)
+        if isinstance(node, ast.BoolOp):
+            for val in node.values:
+                r = self._resolve_expr(val, seen, class_attrs)
+                if r is not None:
+                    return r
+            return None
         if isinstance(node, ast.Call):
             called = _called_name(node)
             if called == "import_module" and node.args:
@@ -262,30 +372,27 @@ class _EngineFileChecker:
                     if mod is not None and not any(_is_private_module_part(p) for p in arg.value.split(".")):
                         return _ModuleRef(arg.value, mod)
                 return None
-            if called == "library" and len(node.args) == 2:
-                m_arg, s_arg = node.args
-                if (
-                    isinstance(m_arg, ast.Constant) and isinstance(m_arg.value, str) and _is_library_path(m_arg.value)
-                    and isinstance(s_arg, ast.Constant) and isinstance(s_arg.value, str) and not _is_private_name(s_arg.value)
-                ):
-                    mod = _import_module(m_arg.value)
-                    if mod is not None and not any(_is_private_module_part(p) for p in m_arg.value.split(".")):
-                        val = getattr(mod, s_arg.value, None) or _import_module(f"{mod.__name__}.{s_arg.value}")
+            if self._is_library_call(node):
+                mod_path, syms = self._library_call_args(node)
+                if mod_path is not None and len(syms) == 1 and not _is_private_name(syms[0]):
+                    mod = _import_module(mod_path)
+                    if mod is not None and not any(_is_private_module_part(p) for p in mod_path.split(".")):
+                        val = getattr(mod, syms[0], None) or _import_module(f"{mod.__name__}.{syms[0]}")
                         if isinstance(val, types.ModuleType):
-                            return _ModuleRef(f"{m_arg.value}.{s_arg.value}", val)
+                            return _ModuleRef(f"{mod_path}.{syms[0]}", val)
                         if val is not None:
-                            return _SymbolRef(m_arg.value, s_arg.value)
+                            return _SymbolRef(mod_path, syms[0])
                 return None
-            fn_ref = self._resolve_expr(node.func, seen)
+            fn_ref = self._resolve_expr(node.func, seen, class_attrs)
             if isinstance(fn_ref, _SymbolRef):
                 return fn_ref
             return None
         if isinstance(node, ast.Attribute):
-            if isinstance(node.value, ast.Name) and node.value.id in _SELF_NAMES:
-                attr_ref = self.attributes.get(f"{node.value.id}.{node.attr}")
+            if class_attrs is not None and isinstance(node.value, ast.Name) and node.value.id in _SELF_NAMES:
+                attr_ref = class_attrs.get(f"{node.value.id}.{node.attr}")
                 if attr_ref is not None:
                     return attr_ref
-            base = self._resolve_expr(node.value, seen)
+            base = self._resolve_expr(node.value, seen, class_attrs)
             if isinstance(base, _ModuleRef):
                 if _is_private_name(node.attr):
                     return None
@@ -302,14 +409,18 @@ class _EngineFileChecker:
         return None
 
     def _unwind_chain(
-        self, node: ast.Attribute, seen: Dict[str, object], checked_ids: set
+        self,
+        node: ast.Attribute,
+        seen: Dict[str, object],
+        checked_ids: set,
+        class_attrs: Optional[Dict[str, object]] = None,
     ) -> Tuple[Optional[object], List[str]]:
         names: List[str] = []
         cur: ast.AST = node
         while isinstance(cur, ast.Attribute):
             checked_ids.add(id(cur))
-            if isinstance(cur.value, ast.Name) and cur.value.id in _SELF_NAMES:
-                attr_ref = self.attributes.get(f"{cur.value.id}.{cur.attr}")
+            if class_attrs is not None and isinstance(cur.value, ast.Name) and cur.value.id in _SELF_NAMES:
+                attr_ref = class_attrs.get(f"{cur.value.id}.{cur.attr}")
                 if attr_ref is not None:
                     names.reverse()
                     return attr_ref, names
@@ -324,11 +435,17 @@ class _EngineFileChecker:
                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
                     ref = _check_module_path(self.rel, cur.lineno, arg.value, self.violations)
                     return ref, names
-            return self._resolve_expr(cur, seen), names
+            return self._resolve_expr(cur, seen, class_attrs), names
         return None, names
 
-    def _check_attribute_chain(self, node: ast.Attribute, seen: Dict[str, object], checked_ids: set) -> None:
-        ref, names = self._unwind_chain(node, seen, checked_ids)
+    def _check_attribute_chain(
+        self,
+        node: ast.Attribute,
+        seen: Dict[str, object],
+        checked_ids: set,
+        class_attrs: Optional[Dict[str, object]] = None,
+    ) -> None:
+        ref, names = self._unwind_chain(node, seen, checked_ids, class_attrs)
         if ref is None:
             return
         cur = ref
@@ -346,27 +463,31 @@ class _EngineFileChecker:
                     )
                     return
 
-    def _check_call(self, node: ast.Call, seen: Dict[str, object]) -> None:
+    def _check_call(
+        self,
+        node: ast.Call,
+        seen: Dict[str, object],
+        class_attrs: Optional[Dict[str, object]] = None,
+    ) -> None:
         called = _called_name(node)
         if called == "import_module" and node.args:
             arg = node.args[0]
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
                 _check_module_path(self.rel, node.lineno, arg.value, self.violations)
             return
-        if called == "library" and node.args:
-            arg = node.args[0]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and _is_library_path(arg.value):
-                owner = _check_module_path(self.rel, node.lineno, arg.value, self.violations)
+        if self._is_library_call(node):
+            mod_path, syms = self._library_call_args(node)
+            if mod_path is not None:
+                owner = _check_module_path(self.rel, node.lineno, mod_path, self.violations)
                 if owner is not None:
-                    for sym_arg in node.args[1:]:
-                        if isinstance(sym_arg, ast.Constant) and isinstance(sym_arg.value, str):
-                            _check_module_member(self.rel, node.lineno, owner, sym_arg.value, self.violations)
+                    for sym in syms:
+                        _check_module_member(self.rel, node.lineno, owner, sym, self.violations)
             return
         if called in _STRING_ATTR_CALLS and len(node.args) >= 2:
             name_arg = node.args[1]
             if not (isinstance(name_arg, ast.Constant) and isinstance(name_arg.value, str)):
                 return
-            target = self._resolve_expr(node.args[0], seen)
+            target = self._resolve_expr(node.args[0], seen, class_attrs)
             if isinstance(target, _ModuleRef):
                 probe = called == "hasattr" or (called == "getattr" and len(node.args) > 2)
                 _check_module_member(self.rel, node.lineno, target, name_arg.value, self.violations, probe=probe)
@@ -543,3 +664,120 @@ def test_engine_slim_scan_drift_pairs_only_expands_symbols_actually_read(tmp_pat
     pairs = ess._drift_pairs(fake_repo, library=lib)
     assert ("neurobrix.pytorch.core.dtype.engine", "nbxtensor._impl.ops.tiles") in pairs
     assert ("neurobrix.pytorch.core.dtype.engine", "nbxtensor._impl.ops.conv_contract") not in pairs
+
+
+def test_guard_collects_class_attrs_before_methods_isolates_classes_and_forgets_reassigned(tmp_path):
+    """QA #3990 blocker 2: method before __init__, class-body attr, class isolation, reassignment, param annotation."""
+    # Method reading self.d._x and self.m._TARGET placed BEFORE __init__
+    before_init = tmp_path / "before_init"
+    before_init.mkdir()
+    (before_init / "m.py").write_text(
+        "from nbxtensor.memory.allocator import DeviceAllocator\n"
+        "from nbxtensor.backend import launcher as L\n"
+        "class Holder:\n"
+        "    def read_early(self):\n"
+        "        return self.d._cuda_live_bytes, self.m._TARGET\n"
+        "    def __init__(self):\n"
+        "        self.d = DeviceAllocator\n"
+        "        self.m = L\n",
+        encoding="utf-8",
+    )
+    v1 = scan_engine_roots((before_init,))
+    assert any("_cuda_live_bytes" in v for v in v1), f"Missed self.d._x before __init__: {v1}"
+    assert any("_TARGET" in v for v in v1), f"Missed self.m._TARGET before __init__: {v1}"
+
+    # Class-body attribute `d = DeviceAllocator` read via `self.d._x`
+    cls_body = tmp_path / "cls_body"
+    cls_body.mkdir()
+    (cls_body / "c.py").write_text(
+        "from nbxtensor.memory.allocator import DeviceAllocator\n"
+        "class Holder:\n"
+        "    d = DeviceAllocator\n"
+        "    def read(self):\n"
+        "        return self.d._cuda_live_bytes\n",
+        encoding="utf-8",
+    )
+    v2 = scan_engine_roots((cls_body,))
+    assert any("_cuda_live_bytes" in v for v in v2), f"Missed class-body d = DeviceAllocator: {v2}"
+
+    # Class isolation: ClassA sets self.d = DeviceAllocator; ClassB has plain self.d -> 0 violations
+    iso = tmp_path / "iso"
+    iso.mkdir()
+    (iso / "iso.py").write_text(
+        "from nbxtensor.memory.allocator import DeviceAllocator\n"
+        "class ClassA:\n"
+        "    def __init__(self):\n"
+        "        self.d = DeviceAllocator\n"
+        "class ClassB:\n"
+        "    def __init__(self, plain):\n"
+        "        self.d = plain\n"
+        "    def read(self):\n"
+        "        return self.d._internal_ok\n",
+        encoding="utf-8",
+    )
+    assert scan_engine_roots((iso,)) == []
+
+    # Reassigned local name forgets previous library binding
+    rebind = tmp_path / "rebind"
+    rebind.mkdir()
+    (rebind / "r.py").write_text(
+        "from nbxtensor import Tensor\n"
+        "def f(plain):\n"
+        "    t = Tensor.empty((1,))\n"
+        "    t = plain\n"
+        "    return t._internal_ok\n",
+        encoding="utf-8",
+    )
+    assert scan_engine_roots((rebind,)) == []
+
+    # Parameter annotation `t: Tensor` catches `t._storage`
+    ann = tmp_path / "ann"
+    ann.mkdir()
+    (ann / "a.py").write_text(
+        "from nbxtensor import Tensor\n"
+        "def f(t: Tensor):\n"
+        "    return t._storage\n",
+        encoding="utf-8",
+    )
+    v_ann = scan_engine_roots((ann,))
+    assert any("_storage" in v for v in v_ann), f"Missed annotated param t: Tensor: {v_ann}"
+
+
+def test_engine_slim_scan_class_defined_in_door_does_not_leak_method_imports(tmp_path):
+    """QA #3990 blocker 1: a class defined in a door whose method imports a sibling module must not add that sibling to _drift_pairs."""
+    import sys
+    sys.path.insert(0, str(REPO / "tools"))
+    import engine_slim_scan as ess
+
+    lib = tmp_path / "nbxtensor"
+    (lib / "memory").mkdir(parents=True)
+    (lib / "memory" / "pool.py").write_text("def range_add(): return 1\n", encoding="utf-8")
+    (lib / "memory" / "allocator.py").write_text(
+        "class DeviceAllocator:\n"
+        "    def alloc(self):\n"
+        "        from nbxtensor.memory.pool import range_add\n"
+        "        return range_add()\n"
+        "def thin_range_add():\n"
+        "    from nbxtensor.memory.pool import range_add\n"
+        "    return range_add()\n",
+        encoding="utf-8",
+    )
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "tests").mkdir(parents=True)
+    (fake_repo / "tests" / "test_alloc.py").write_text(
+        "import neurobrix.pytorch\n"
+        "from nbxtensor.memory.allocator import DeviceAllocator\n",
+        encoding="utf-8",
+    )
+    pairs = ess._drift_pairs(fake_repo, library=lib)
+    assert ("neurobrix.pytorch", "nbxtensor.memory.allocator") in pairs
+    assert ("neurobrix.pytorch", "nbxtensor.memory.pool") not in pairs
+
+    # Whereas a thin `return call(...)` wrapper DOES resolve to its target module
+    (fake_repo / "tests" / "test_thin.py").write_text(
+        "import neurobrix.pytorch\n"
+        "from nbxtensor.memory.allocator import thin_range_add\n",
+        encoding="utf-8",
+    )
+    pairs2 = ess._drift_pairs(fake_repo, library=lib)
+    assert ("neurobrix.pytorch", "nbxtensor.memory.pool") in pairs2

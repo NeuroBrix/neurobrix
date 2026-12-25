@@ -852,22 +852,40 @@ def _door_symbol_targets(mod: str, library: Path, cache: Dict[str, Dict[str, Set
                             and v.elts[0].value.startswith("nbxtensor.")
                         ):
                             mapping.setdefault(k.value, set()).add(v.elts[0].value)
-        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            own_mods: Set[str] = set()
-            for sub in ast.walk(stmt):
-                if isinstance(sub, ast.Import):
-                    own_mods |= {a.name for a in sub.names if a.name.startswith("nbxtensor.")}
-                elif isinstance(sub, ast.ImportFrom):
-                    sub_mod = (
-                        _resolve_relative_import(mod, is_pkg, sub.level, sub.module)
-                        if sub.level else (sub.module if (sub.module or "").startswith("nbxtensor.") else None)
-                    )
-                    if sub_mod:
-                        own_mods.add(sub_mod)
-                elif isinstance(sub, ast.Name) and sub.id in top_alias_mod:
-                    own_mods.add(top_alias_mod[sub.id])
-            if own_mods:
-                mapping.setdefault(stmt.name, set()).update(own_mods)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # Only follow thin delegating wrappers whose body reduces to (optional docstring + imports +) `return call(...)`.
+            # Full functions and classes defined in the door belong to the door itself, not to every module they import.
+            body = list(stmt.body)
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                body = body[1:]
+            if body and isinstance(body[-1], ast.Return) and isinstance(body[-1].value, ast.Call):
+                prefix = body[:-1]
+                if all(isinstance(s, (ast.Import, ast.ImportFrom)) for s in prefix):
+                    local_alias_mod = dict(top_alias_mod)
+                    for imp in prefix:
+                        if isinstance(imp, ast.Import):
+                            for a in imp.names:
+                                if a.name.startswith("nbxtensor."):
+                                    local_alias_mod[a.asname or a.name.split(".")[0]] = a.name
+                        elif isinstance(imp, ast.ImportFrom):
+                            sub_mod = (
+                                _resolve_relative_import(mod, is_pkg, imp.level, imp.module)
+                                if imp.level else (imp.module if (imp.module or "").startswith("nbxtensor.") else None)
+                            )
+                            if sub_mod:
+                                for a in imp.names:
+                                    if a.name != "*":
+                                        local_alias_mod[a.asname or a.name] = sub_mod
+                    func_node = body[-1].value.func
+                    while isinstance(func_node, ast.Attribute):
+                        func_node = func_node.value
+                    if isinstance(func_node, ast.Name) and func_node.id in local_alias_mod:
+                        mapping.setdefault(stmt.name, set()).add(local_alias_mod[func_node.id])
         elif isinstance(stmt, ast.Assign):
             rhs_mods: Set[str] = set()
             for sub in ast.walk(stmt.value):
