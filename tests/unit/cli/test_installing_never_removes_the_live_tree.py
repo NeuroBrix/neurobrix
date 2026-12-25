@@ -18,8 +18,10 @@ green.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -33,6 +35,36 @@ from neurobrix.nbx.atomic_install import (
     lock_path,
     staging_path,
 )
+
+
+def _needs_the_atomic_exchange(folder: Path) -> None:
+    """Skip when `folder`'s filesystem cannot swap two names in one call.
+
+    A network filesystem refuses the call: the install then takes its two renames, whose
+    window is open by design, and "never absent" is not a claim it makes there. The question
+    goes to the kernel, never to `_exchange`: an engine that stopped using the exchange on a
+    filesystem that has it must fail these tests, not skip them.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    a, b = folder / "probe-a", folder / "probe-b"
+    a.mkdir()
+    b.mkdir()
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        if sys.platform == "darwin":
+            rc = libc.renamex_np(os.fsencode(a), os.fsencode(b), ctypes.c_uint(2))              # RENAME_SWAP
+        elif sys.platform == "linux" and os.uname().machine == "x86_64":
+            rc = libc.syscall(ctypes.c_long(316), ctypes.c_int(-100), os.fsencode(a),           # renameat2, AT_FDCWD
+                              ctypes.c_int(-100), os.fsencode(b), ctypes.c_uint(2))             # RENAME_EXCHANGE
+        else:
+            pytest.skip(f"no atomic exchange of two names on {sys.platform}")
+        refusal = "" if rc == 0 else os.strerror(ctypes.get_errno())
+    finally:
+        a.rmdir()
+        b.rmdir()
+    if refusal:
+        pytest.skip(f"the filesystem of {folder} has no RENAME_EXCHANGE ({refusal}); the portable "
+                    "two-rename swap is in use and its window is open")
 
 
 def _model(root: Path, name: str, marker: str) -> Path:
@@ -58,6 +90,7 @@ def test_the_live_tree_is_readable_at_every_instant_of_a_reinstall(tmp_path):
     `seen_missing` fires. Seen red on 2026-09-18 with a 4 000-file tree, which
     makes the window wide enough to hit on the first run.
     """
+    _needs_the_atomic_exchange(tmp_path)
     cache = tmp_path / "cache"
     target = _model(cache, "some-model", "OLD")
     # Enough members that a recursive delete is not instantaneous.
@@ -263,27 +296,23 @@ def test_the_cache_extractor_stages_and_does_not_unpack_at_the_final_name(tmp_pa
 # `renameat2(RENAME_EXCHANGE)` closes it: one syscall, no window at all.
 # ---------------------------------------------------------------------------
 
-def test_the_exchange_path_is_actually_taken_here():
+def test_the_exchange_path_is_actually_taken_here(tmp_path):
     """A fallback that is always taken is a fallback that is the implementation.
 
     `_exchange` returns False on a kernel or filesystem without RENAME_EXCHANGE,
     which is deliberate - but then the window is back, and nothing would say so.
-    This asserts which path this machine's cache filesystem takes, so a silent
-    demotion to the two-rename form is visible rather than assumed.
+    Where the filesystem has the exchange, the engine takes it: a silent demotion
+    to the two-rename form is a failure here.
     """
     from neurobrix.nbx.atomic_install import _exchange
-    import tempfile
 
-    with tempfile.TemporaryDirectory() as d:
-        a, b = Path(d) / "a", Path(d) / "b"
-        a.mkdir(); b.mkdir()
-        (a / "m").write_text("A"); (b / "m").write_text("B")
-        took_it = _exchange(a, b)
-        if not took_it:
-            pytest.skip("this filesystem has no RENAME_EXCHANGE; the portable "
-                        "two-rename swap is in use and its window is open")
-        assert (a / "m").read_text() == "B" and (b / "m").read_text() == "A", (
-            "_exchange reported success without swapping the two paths")
+    _needs_the_atomic_exchange(tmp_path)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    (a / "m").write_text("A"); (b / "m").write_text("B")
+    assert _exchange(a, b), "this filesystem exchanges two names and the engine did not"
+    assert (a / "m").read_text() == "B" and (b / "m").read_text() == "A", (
+        "_exchange reported success without swapping the two paths")
 
 
 def test_twenty_five_reinstalls_and_the_model_is_never_absent(tmp_path):
@@ -296,6 +325,7 @@ def test_twenty_five_reinstalls_and_the_model_is_never_absent(tmp_path):
     Injection: make `_exchange` return False unconditionally, so the portable
     two-rename path is used, and this reports absences.
     """
+    _needs_the_atomic_exchange(tmp_path)
     cache = tmp_path / "cache"
     target = _model(cache, "hot-model", "v0")
     for i in range(80):

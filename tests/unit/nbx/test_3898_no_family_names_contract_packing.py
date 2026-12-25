@@ -91,12 +91,13 @@ def test_removed_family_files_and_symbols_absent_from_src():
             assert sym not in text, f"{py} still defines {sym}"
 
 
-def test_65_containers_latent_packing_parity_if_present(tmp_path):
+def test_containers_latent_packing_parity_if_present(tmp_path):
+    """Every container present is judged; how many are present is the disk's business, since a published
+    one leaves it. Of the models known to pack their latents, those present must be found packed."""
     root = Path("/mnt/ai_datasets/c3809_v02")
-    if not root.exists():
-        pytest.skip("c3809_v02 container corpus not mounted")
     nbxs = sorted(root.rglob("*.nbx"))
-    assert len(nbxs) == 65
+    if not nbxs:
+        pytest.skip(f"no container under {root}: the corpus is absent or empty")
     packed_models = []
     for nbx in nbxs:
         with zipfile.ZipFile(nbx) as z:
@@ -126,7 +127,8 @@ def test_65_containers_latent_packing_parity_if_present(tmp_path):
             assert new_decision == old_decision, f"parity mismatch on {nbx.parent.name}: old={old_decision} new={new_decision}"
             if new_decision:
                 packed_models.append(nbx.parent.name)
-    assert sorted(packed_models) == ["Flex.1-alpha", "Open-Sora-v2"]
+    present = {nbx.parent.name for nbx in nbxs}
+    assert sorted(packed_models) == sorted({"Flex.1-alpha", "Open-Sora-v2"} & present)
 
 
 def test_3898_missing_latent_packing_and_null_cache_path_refused(tmp_path):

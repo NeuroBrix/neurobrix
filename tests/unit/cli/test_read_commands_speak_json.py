@@ -13,18 +13,14 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import sys
 import contextlib
-from pathlib import Path
 
 import pytest
 
 from neurobrix.cli import main
 from neurobrix.cli.json_out import SCHEMAS
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
-
-CACHE = Path(os.path.expanduser("~/.neurobrix/cache"))
 
 
 def _run(argv):
@@ -84,17 +80,45 @@ def test_doctor_speaks_one_record_and_keeps_its_diagnosis_on_stderr():
     assert "Triton engine:" in err, "the human diagnosis must go to stderr, not vanish"
 
 
-@pytest.mark.skipif(not CACHE.exists() or not any(CACHE.glob("*/manifest.json")), reason="no installed container")
-def test_inspect_and_coverage_speak_records(real_home):    # the installed models
-    model = sorted(p.parent.name for p in CACHE.glob("*/manifest.json"))[0]
-    from one_name import cli_name                    # the entry's one name (tools/one_name.py)
-    with the_workshop_configuration():
-        rec, _, _ = _record(["inspect", cli_name(model), "--json"], "inspect")
-    assert rec["path"] and isinstance(rec["components"], list)
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """The one model of a cache of its own: what is installed on the machine decides nothing here."""
+    container = tmp_path / "cache" / "Tiny-Text-Model"
+    documents = {
+        "manifest.json": {"nbx_container_version": "0.2", "model_name": container.name, "family": "llm",
+                          "origin": {"repository": f"SomeOrg/{container.name}"},
+                          "components": {"model": {"type": "neural"}}, "modules": {}},
+        "topology.json": {"flow": {"type": "autoregressive_generation", "order": ["model"]},
+                          "components": {"model": {}}},
+        "runtime/variables.json": {},
+        "runtime/defaults.json": {},
+        "components/model/graph.json": {"component_name": "model", "ops": {"aten::mm::0": {"op_type": "aten::mm"}}},
+        "components/model/weights_index.json": {"format": "nbx-weights-index", "shards": {}},
+    }
+    for name, document in documents.items():
+        path = container / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(container.parent))
+    return container
+
+
+def test_inspect_and_coverage_speak_records(installed):
+    rec, _, _ = _record(["inspect", installed.name, "--json"], "inspect")
+    assert rec["path"] == str(installed) and rec["model"] == installed.name
+    assert [(c["name"], c["ops"]) for c in rec["components"]] == [("model", 1)]
     rec, _, _ = _record(["coverage", "--json"], "coverage")
-    assert rec["mode"] == "index" and rec["distinct_ops"] > 0
+    assert rec["mode"] == "index" and rec["distinct_ops"] == 1
     rec, _, _ = _record(["coverage", "aten::mm", "--json"], "coverage")
     assert rec["mode"] == "symbol" and isinstance(rec["carried_by"], list)
+
+
+@pytest.mark.parametrize("asked", ["No-Such-Model", "gone/model.nbx"], ids=["a_name", "a_file"])
+def test_inspect_names_what_is_absent(installed, asked):
+    out, err, rc = _run(["inspect", asked, "--json"])
+    assert rc == 1
+    assert f"'{asked}' is neither a file nor an installed model" in out + err
+    assert installed.name in out + err, "the answer lists what is installed"
 
 
 def test_hub_speaks_one_record_from_the_registry_answer(monkeypatch):
