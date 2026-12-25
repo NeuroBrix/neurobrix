@@ -20,7 +20,7 @@ def test_exact_under_64_then_the_measured_steps():
 
 
 def test_a_profile_without_a_ladder_keeps_the_key_exact():
-    assert ladder_for("M", {}) == [(None, 1)]
+    assert ladder_for("M", {}) == ((None, 1),)
     assert bucket_of("M", 57, {}) == 57 and bucket_of("M", 4097, {}) == 4097
 
 

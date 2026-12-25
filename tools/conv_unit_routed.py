@@ -6,8 +6,9 @@ same functions): a launch the profile's matrix unit takes (`matrix_unit_conv_ope
 (`conv_width_key`): every input width of the bucket forms the key of the bucket's top, and the unit's decision depends
 on the output width of EACH (M = N * out_w). So this tool walks EVERY width the key's bucket holds, as
 gemm_row_representative walks every M of a GEMM bucket, and calls the library's own `conv2d_launches` at each, with the
-depthwise route on and off. A 2-D convolution keeps its exact extents: its one width is the key's (a band of a taller
-input forms the key at the key's own rows, so the same M). The key is RETIRED only when no width forms it.
+depthwise route on and off. A 2-D convolution has one width to try, the key's own: `conv2d_width_key` writes either the
+exact extents or, where it classes the output width, a width of the class whose launch forms the key (a band of a
+taller input forms the key at the key's own rows, so the same M). The key is RETIRED only when no width forms it.
 
 Verdicts, by the ledger's reason (`never_reached`: "the wrapper never reached the autotuner"; `unreachable_key`: the
 wrapper computed another key; `ok`: re-proven):
@@ -59,7 +60,7 @@ def release_profile():
 
 def bucket_widths(key):
     """Every input width that keys `key`'s width: the whole W bucket of a one-row conv (none when the key's width is
-    no ladder top), the key's own width for a 2-D conv."""
+    no ladder top), the key's own width for a 2-D conv (its launch forms the key, `launch_keys.conv2d_width_key`)."""
     from nbxtensor.ops.autotune_bucket import bucket_of
     in_h, iw, out_h = int(key[2]), int(key[3]), int(key[5])
     if not (in_h == 1 and out_h == 1):

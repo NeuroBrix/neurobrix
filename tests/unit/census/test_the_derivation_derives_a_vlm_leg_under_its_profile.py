@@ -153,9 +153,9 @@ def test_a_tower_that_gives_its_patches_first_is_counted_by_the_merged_ones(tmp_
 
 
 def test_a_request_runs_its_tower_its_projection_its_decoder_and_its_head(tmp_path, monkeypatch):
-    assert D.vlm_runs("M", Census("gemma", tmp_path, monkeypatch).topology) == {VISION, PROJ, LM, "head"}
+    assert D.vlm_runs(Census("gemma", tmp_path, monkeypatch).topology) == {VISION, PROJ, LM, "head"}
     (tmp_path / "bare").mkdir()
-    assert D.vlm_runs("M", Census("glm", tmp_path / "bare", monkeypatch).topology) == {VISION, LM, "head"}
+    assert D.vlm_runs(Census("glm", tmp_path / "bare", monkeypatch).topology) == {VISION, LM, "head"}
 
 
 def test_places_that_do_not_share_out_among_the_passes_are_refused(tmp_path, monkeypatch):

@@ -181,6 +181,30 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "gemma-4-26B-A4B-it": [
@@ -189,6 +213,18 @@
    "image:768x768",
    "--prompt",
    "Identify the bridge in this photograph and describe its color in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
    "--temperature",
    "0",
    "--seed",
@@ -209,6 +245,18 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "gemma-4-E4B-it": [
@@ -223,6 +271,30 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "GLM-4.1V-9B-Thinking": [
@@ -231,6 +303,18 @@
    "image:768x768",
    "--prompt",
    "Identify the bridge in this photograph and describe its color in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
    "--temperature",
    "0",
    "--seed",
@@ -351,6 +435,16 @@
    "A red lighthouse on a rocky cliff at sunset, oil painting",
    "--seed",
    "42"
+  ],
+  [
+   "--mode",
+   "text",
+   "--input-image",
+   "image:384x384",
+   "--prompt",
+   "Convert the formula into latex code.",
+   "--temperature",
+   "0"
   ]
  ],
  "Kokoro-82M": [
@@ -383,6 +477,18 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "medgemma-2-E4B-it": [
@@ -391,6 +497,30 @@
    "image:768x768",
    "--prompt",
    "Identify the bridge in this photograph and describe its color in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
    "--temperature",
    "0",
    "--seed",
@@ -411,6 +541,30 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "MiniCPM-o-4_5": [
@@ -419,6 +573,30 @@
    "image:768x768",
    "--prompt",
    "Identify the bridge in this photograph and describe its color in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
    "--temperature",
    "0",
    "--seed",
@@ -665,6 +843,30 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--audio",
+   "sound:176000@16000",
+   "--prompt",
+   "Transcribe this recording word for word.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "Qwen3-VL-30B-A3B-Thinking": [
@@ -679,6 +881,18 @@
    "0",
    "--max-tokens",
    "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
   ]
  ],
  "Qwen3.8-27B": [
@@ -687,6 +901,18 @@
    "image:768x768",
    "--prompt",
    "Identify the bridge in this photograph and describe its color in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--input-video",
+   "video:960x540x282@29.97",
+   "--prompt",
+   "Describe what happens in this video in two sentences.",
    "--temperature",
    "0",
    "--seed",

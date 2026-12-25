@@ -56,7 +56,10 @@ key with main's under its own pin 6fe1f56, whose every figure was the one stored
 2026-12-24 (pin nbxtensor 711a48e): the width ladder of a one-row convolution, `autotune.buckets.W` of nvidia/volta, is
 exact to 4, a quarter-octave to 256, an eighth to 8 192 and a quarter-octave above. Its two entries (vendor nvidia/volta,
 active 7.0) are re-derived: with the former ladder put back under the new pin each is the figure stored before, so no
-other value moved."""
+other value moved.
+2026-12-25 (pin nbxtensor e356fcf): `autotune.buckets.conv_out_width` of nvidia/volta, the ladder of the output width of a
+2-D convolution, is added. Its two entries (vendor nvidia/volta, active 7.0) are re-derived: with that one key dropped
+under the new pin each is the figure stored before, so no other value moved."""
 import hashlib
 import json
 import subprocess

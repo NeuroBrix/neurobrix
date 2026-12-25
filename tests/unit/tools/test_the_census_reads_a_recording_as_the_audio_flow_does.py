@@ -85,14 +85,16 @@ def container(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("seconds,windows", [(0.5, 1), (1.0, 1), (2.5, 3)])
-def test_the_prompt_is_the_ids_and_every_window_s_vectors(container, seconds, windows):
+def test_the_prompt_is_the_ids_and_every_window_s_vectors(container, seconds, windows, monkeypatch):
     sound, fed = container
+    decoder, prompts = D._decoder_sites, []
+    monkeypatch.setattr(D, "_decoder_sites", lambda model, lm, plan, L0, feed: (prompts.append(L0), decoder(model, lm, plan, L0, feed))[1])
     defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 7], "lm_config": {"audio_token_id": 9}}
     tower, prefill, decode = D._audio_llm_sites("m", TOPO, defaults, PLAN, sound(seconds))
     assert fed == [("tower", "float16", {"input_features": [1, 8, 100]})]
     assert tower[3](1) == [("tower", {"input_features": [1, 8, 100]})]
-    prompt = 3 + 5 * windows + 2
-    assert decode[1:3] == (prompt + 1, 640) and prefill[1:3] == (1, 639)
+    assert prompts == [3 + 5 * windows + 2]
+    assert decode[1:3] == (2, 640) and prefill[1:3] == (1, 639)
     assert prefill[3](9)[0][1]["inputs_embeds"] == [1, 9, 24]
 
 

@@ -60,6 +60,36 @@ def test_the_launch_oracle_is_computed_from_the_launch_operands_not_the_whole(mo
     assert H.launch_oracle("matmul", tuner, {}, out4) is None
 
 
+def test_a_refused_form_of_the_call_leaves_no_output_beside_the_next(monkeypatch):
+    """The call is tried under one output width, then under the other: the output of the form refused is let go before
+    the next is made. Kept (red before this rule), a 40960 x 151936 half product, 12.4 GB, was asked for beside the
+    24.9 GB full-width output nobody would read, and a 32 GB card refused a key it holds."""
+    import types
+    import weakref
+
+    class Output:
+        pass
+
+    class NextForm(Exception):
+        pass
+    key, made = ("half",), []
+    tuner = types.SimpleNamespace(arg_names=["out"], run=None, nargs=None)
+
+    def call(contract_half):
+        if contract_half:
+            assert made[0]() is None, "the refused form's output is still held"
+            raise NextForm
+        out = Output()
+        made.append(weakref.ref(out))
+        tuner.run(out)
+    monkeypatch.setattr(AC, "synthesize", lambda *a, **k: (call, None, "out"))
+    monkeypatch.setattr(tuning.autotune_cache(), "key_of", lambda *a: ("full",))
+    monkeypatch.setattr(AC.C, "output_dtype", lambda *a: "fp16")
+    with pytest.raises(NextForm):
+        AC.certify_key("matmul", tuner, key, 1e-2, np.random.default_rng(0))
+    assert made
+
+
 def _cuda_free_bytes():
     try:
         import ctypes
