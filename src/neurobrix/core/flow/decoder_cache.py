@@ -106,6 +106,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
         rec.reset()
     wrapper.reset_for_new_sequence()
     wrapper.image_spans = tuple(image_spans)
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    executor.__dict__[KV_TAKEN] = wrapper
     return wrapper
 
 

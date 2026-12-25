@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 from neurobrix.core.runtime.host_held import decoded_constants_of
 from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.core.optim.passes import const_fold as _const_fold, dead_code as _dead_code
-from neurobrix.core.runtime import position_table as _position_table
+from neurobrix.core.runtime import held_interceptors as _held_interceptors, position_table as _position_table
 from neurobrix.core.config.container_contract import component_config
 from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
@@ -442,9 +442,8 @@ class GraphExecutor:
         the uids the PLAN tiles - a piece runs each of them intercepted, or refuses.
         """
         self.__dict__.setdefault('_op_uid_interceptors', {})
-        if not hasattr(self, '_op_uid_groups'):
-            self._op_uid_groups = []
-            self._op_uid_planned = set()
+        self.__dict__.setdefault('_op_uid_groups', [])
+        self.__dict__.setdefault('_op_uid_planned', set())
         self._op_uid_groups.extend(tuple(g) for g in groups)
         self._op_uid_planned.update(planned)
         for op_uid, interceptor in interceptors.items():
@@ -462,6 +461,10 @@ class GraphExecutor:
             self.__dict__.setdefault('_pending_triton_uid_interceptors', {}).update(interceptors)
         for follow in list(self._op_uid_followers.values()):
             follow(interceptors, groups=groups, planned=planned)
+
+    def drop_op_uid_interceptors(self, op_uids) -> int:
+        """Remove per-op_uid interceptors (preserving `_op_uid_planned`) and invalidate sequences."""
+        return _held_interceptors.drop_uid_interceptors(self, op_uids)
 
 
     def execute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:

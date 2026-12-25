@@ -1246,6 +1246,7 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                 self.ctx.kv_tier.park(prev.token_ids, served.cache)
             served.reset_for_new_sequence()
             served.cache.holder = None
+            executor.__dict__[KV_TAKEN] = served
             kv_wrapper = served
         _key = astuple(StateCacheFactory.config(self.ctx, lm_config, hardware))
         _memo = executor.__dict__.setdefault(KV_MEMO, {})
@@ -1285,7 +1286,9 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                               getattr(self.ctx.plan, 'kv_cache_plan', None),
                               effective_long_context_window({"lm_config": lm_config}, serve_mode=True) or 0))
         kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
+        from neurobrix.core.runtime.held_interceptors import KV_TAKEN
         executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        executor.__dict__[KV_TAKEN] = kv_wrapper
 
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
