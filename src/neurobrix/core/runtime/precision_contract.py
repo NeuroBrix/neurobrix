@@ -11,14 +11,13 @@ decide, for the compute dtype at hand. Sources, in precedence order:
      on); ``1`` = the contract with no island (a vendor-style plain fp16
      forward, the differential for "is it the islands or the store?").
   2. the calibration record in the engine store
-     ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``, the part of the branch this process runs (how a record
-     travels with a distributed artifact is the owner's format decision,
-     DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT) - read only when its
-     graph signature matches the loaded graph;
-  3. no record → the conservative default every uncalibrated component
-     has always had (fp32 matmul store on fp16 hardware); on the PyTorch
-     branch that run measures the record (``measure``) and the next run
-     reads it.
+     ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``,
+     the part of the branch this process runs - read only when its
+     graph signature matches the loaded graph (no container field is read);
+  3. no record -> the conservative default every uncalibrated component
+     has always had (fp32 matmul store on fp16 hardware); on both the
+     PyTorch and Triton branches that run measures the record (``measure``)
+     into the branch's store and the next run reads it.
 
 No model name, no module name and no hand-written list take part: the
 2026-09-04 backbone contract file and the per-model registry flags were
@@ -189,9 +188,7 @@ def load_calibration(cache_path: Optional[str], component_name: str,
     on this very graph (signature match); None otherwise. A record measured
     on another build is reported and ignored - never applied."""
     model_name = registry_model_name(cache_path)
-    record = _cal.load_embedded_record(cache_path, component_name)   # the artifact's own (R18: profile.json)
-    if record is None:
-        record = _cal.load_record(model_name, component_name)         # the engine store
+    record = _cal.load_record(model_name, component_name)
     if record is None or dag is None:
         return record
     if record.observed_nothing():
@@ -226,10 +223,11 @@ def resolve(cache_path: Optional[str], component_name: str,
     compute no engine upcasts matmuls, so nothing is read and the default
     is returned, with the islands the op contracts themselves state under bf16.
 
-    ``measure`` (the PyTorch branch's resolve site): a component left on the
-    conservative path for want of a usable record - none in the store, or a
-    stored one refused as stale or empty - is measured by this very run
-    (`_measure_on_this_run`); the record decides the next run."""
+    ``measure`` (both the PyTorch and Triton branches' resolve sites): a
+    component left on the conservative path for want of a usable record in
+    the branch's store - none, or a stored one refused as stale or empty -
+    is measured by this very run (`_measure_on_this_run`); the record decides
+    the next run."""
     # A dtype name or a torch dtype; compared by name so the Triton branch
     # resolves the same contract without torch (R33).
     # While a calibration runs, the component's census binds to this graph
@@ -304,15 +302,14 @@ def resolve(cache_path: Optional[str], component_name: str,
 
 def measured_by_this_run(cache_path: Optional[str], component_name: str, dag: Optional[Dict[str, Any]],
                          compute_dtype) -> bool:
-    """Whether a PyTorch run of this component runs under a range census: one is active (a calibration, or an
-    enrolled measurement), or `resolve(measure=True)` will enroll one at its load (`_measure_on_this_run`): float16
-    compute, the contract not forced either way, no record the artifact carries, and no usable stored record for
-    this graph. Read without loading or logging, so a plan can ask it before any executor loads."""
+    """Whether a run of this component (PyTorch or Triton) runs under a range census: one is active (a
+    calibration, or an enrolled measurement), or `resolve(measure=True)` will enroll one at its load
+    (`_measure_on_this_run`): float16 compute, the contract not forced either way, and no usable stored record
+    for this graph in the branch's store. Read without loading or logging, so a plan can ask it before any
+    executor loads."""
     if _cal.census_exists(component_name, cache_path):
         return True
     if str(compute_dtype).replace("torch.", "") != "float16" or _env_force() is not None or dag is None:
-        return False
-    if _cal.load_embedded_record(cache_path, component_name) is not None:
         return False
     model_name = registry_model_name(cache_path)
     if not model_name:
@@ -322,15 +319,12 @@ def measured_by_this_run(cache_path: Optional[str], component_name: str, dag: Op
 
 
 def _measure_on_this_run(cache_path: Optional[str], component_name: str, dag: Dict[str, Any]) -> None:
-    """The component runs the conservative path for want of a usable record: the census
-    `neurobrix calibrate` installs observes this run (keyed by this container and component) and
-    its record is written to the engine store when its census settles (a pass that adds no op)
-    (`calibration.settle`), else at the end of the request (the PyTorch executor's
-    `_end_of_request`); the next load reads it. A record the
-    container carries is never measured over, even when refused: it keeps precedence. A
-    stored record refused here (stale or empty) is measured again and overwritten."""
-    if _cal.load_embedded_record(cache_path, component_name) is not None:
-        return
+    """The component runs the conservative path for want of a usable record in the branch's
+    store: the census `neurobrix calibrate` installs observes this run (keyed by this container
+    and component) and its record is written to the engine store when its census settles (a pass
+    that adds no op) (`calibration.settle`), else at the end of the request (the executor's
+    `_end_of_request`); the next load reads it. A stored record refused here (stale or empty) is
+    measured again and overwritten."""
     model_name = registry_model_name(cache_path)
     if not model_name:
         return
