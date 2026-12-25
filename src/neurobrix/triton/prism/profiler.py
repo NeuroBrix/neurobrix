@@ -563,7 +563,7 @@ WEIGHT_TENSOR_PREFIXES = ("param::", "buffer::")
 #: the (K, N) stride view of a (N, K) row-major buffer - is read in place") and `addmm` ("A
 #: pre-transposed weight is walked by its strides (as mm)"). Every other consumer is held to copy it:
 #: `matmul`'s batched route expands the weight and `bmm` materialises it.
-IN_PLACE_WEIGHT_READERS = ("aten::mm", "aten::addmm")
+IN_PLACE_WEIGHT_READERS = ("aten::mm", "aten::addmm", "custom::mm_epilogue", "custom::addmm_epilogue")
 
 
 def weight_transposes_read_in_place(dag: Dict[str, Any]) -> set:

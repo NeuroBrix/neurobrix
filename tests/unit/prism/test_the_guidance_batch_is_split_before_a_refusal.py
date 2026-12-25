@@ -64,7 +64,7 @@ FLAG = {"triton": "--triton", "triton_sequential": "--triton-sequential", "compi
 #: the calibration records the rack's planner read (Allegro's transformer: its fp16 contract keeps the compiled plan's
 #: transformer resident at the guidance batch): pinned, so the plans are the rack's on any machine - read from the
 #: machine's own store, a machine without that record planned Allegro-compiled conservatively and split (the Mac,
-#: 2026-11-03); the container does not carry the record (`calibration.load_embedded_record`)
+#: 2026-11-03); the container does not carry the record
 PINNED_CALIBRATION = Path(__file__).resolve().parent / "_pinned_calibration"
 
 

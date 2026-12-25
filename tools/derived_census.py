@@ -752,7 +752,9 @@ def sequence_graph(model: str, comp: str, cdtype: str, mode: str) -> dict:
     key = (model, comp, str(cdtype), mode)
     if key not in _SEQUENCE_GRAPHS:
         from neurobrix.core.fusion.registry import FUSION_REGISTRY
-        on = [p for p in ("fusion_horizontal", "fusion_vertical") if FUSION_REGISTRY.is_enabled(p)]
+        # fusion_vertical is default-on and shares the exact mm/addmm autotune keys (EPILOGUE constexpr);
+        # only opt-in fusion_horizontal widens N and changes GEMM keys.
+        on = [p for p in ("fusion_horizontal",) if FUSION_REGISTRY.is_enabled(p)]
         if on:
             raise SystemExit(f"{model}/{comp}: the opt-in {', '.join(on)} pass is on in this environment - it "
                              f"rewrites the kernels a run launches and the derivation does not reproduce it")

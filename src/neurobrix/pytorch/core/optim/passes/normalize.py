@@ -28,7 +28,7 @@ will run - so if one of them ever takes a boundary, the gate says so instead of 
 from __future__ import annotations
 from typing import Any, Dict, FrozenSet, Optional
 from neurobrix import branch_door as _branch_door
-from neurobrix.core.optim.passes.normalize import graph_copy  # this file's pure names: one object, shared state
+from neurobrix.core.optim.passes.normalize import apply_load_fusions, graph_copy  # the branch-neutral half: one object, shared state
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 
 
@@ -64,33 +64,8 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
                            f"{mode!r} is normalized by the Triton branch's planner (chosen through neurobrix.branch_door)")
     out = graph_copy(graph)
 
-    # FIRST, and in every mode: the MoE fusion. It is not a branch rewrite - the doctrine is
-    # that it runs in all modes - and it is by far the largest: measured on
-    # DeepSeek-Coder-V2-Lite, 11 722 ops -> 2 678, folding the expert matmuls into 26
-    # `custom::moe_fused` ops. `aten.mm::2648`, the boundary the executor could not find once
-    # the swiglu fusion was accounted for, is among what it removes. The `Plan` dataclass has
-    # named this rewrite as the reason boundaries move since before this pass existed.
-    if family:
-        try:
-            from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
-            tokens = _branch_door.names("neurotax", "", "moe_tokens")[0]()
-            if declared_moe is None:
-                detect_and_fuse_moe(out, family, tokens=tokens)
-            else:
-                detect_and_fuse_moe(out, family, norm_topk_prob=bool(declared_moe), declared=True, tokens=tokens)
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"normalize_for_branch: the MoE fusion failed on this graph "
-                f"({type(exc).__name__}: {str(exc)[:160]}).\n"
-                f"  Planning on the un-fused graph would hand the executor boundaries it "
-                f"cannot find - a refusal rather than a silent fallback."
-            ) from exc
-
-    # Gated Delta Rule fusion runs in ALL modes (GraphExecutor.__init__),
-    # and is 100% pure over the graph - apply it here so Prism layer cuts
-    # and runtime execution see the exact same fused graph.
-    from neurobrix.core.runtime.graph.gated_delta_rule_fusion import detect_and_fuse_gated_delta_rule
-    detect_and_fuse_gated_delta_rule(out)
+    # FIRST, and in every mode: the two load fusions every mode's executor applies (core: `apply_load_fusions`).
+    apply_load_fusions(out, family, declared_moe)
     if mode == "compiled" and isinstance(out.get("ops"), dict) and isinstance(out.get("execution_order"), list):
         from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import INTERCEPTED_OPS
         from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_rope_fusion

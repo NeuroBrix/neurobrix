@@ -373,3 +373,106 @@ def test_a_failed_restore_leaves_no_position_announced(branch):
     with pytest.raises(RuntimeError, match="host copy"):
         tier.prepare(session, cache, parked + [1])
     assert cache.length == 4 and session.token_ids == parked[:4]
+
+
+# ── ORCH QA dues from #3974 (line 3505) ──────────────────────────────────────
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_park_on_exception_does_not_return_page_already_inserted(branch):
+    """When park raises after inserting page 0 into the index, page 0 stays owned by the index
+    (not returned to pool) while pages not yet inserted are returned."""
+    tier, cache = _tier(_backend(branch)), _Cache(length=12)  # 3 pages of 4 tokens
+    tier._ready(cache)
+    idx = tier._index_for(tier._rope_regime)
+    real_offloaded = idx.offloaded
+    calls = []
+
+    def fail_on_second(node, hp):
+        calls.append(hp)
+        if len(calls) == 2:
+            raise RuntimeError("index failure on 2nd page")
+        return real_offloaded(node, hp)
+
+    idx.offloaded = fail_on_second
+    with pytest.raises(RuntimeError, match="index failure"):
+        tier.park(list(range(12)), cache)
+    # 3 pages were taken: page 0 was inserted (held=1 -> NOT returned), pages 1 and 2 were returned
+    assert tier.pool.capacity == 3
+    assert tier.pool.free_pages == 2, f"expected 2 free pages (1 held by index), got {tier.pool.free_pages}"
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_kv_stage_reserve_rounds_layers_up_and_uses_first_card_when_share_none(branch):
+    """kv_stage_reserve rounds fractional card layers UP (math.ceil) and attributes all layers
+    only to cards[0] when kv_share is None."""
+    pkv = _branch(f"neurobrix.{branch}.prism.per_card_kv")
+    seen_layers = {}
+
+    def rec_stage(n_layers, kb, vb, pages):
+        seen_layers.setdefault("calls", []).append(n_layers)
+        return n_layers * (kb + vb)
+
+    c0 = SimpleNamespace(device_string="cuda:0")
+    c1 = SimpleNamespace(device_string="cuda:1")
+    # 1) Fractional share: 1/3 of 4 layers = 1.333 -> ceil = 2; 2/3 of 4 = 2.666 -> ceil = 3
+    seen_layers.clear()
+    after, by_card = pkv.kv_stage_reserve(
+        remaining=100 * 1024 * 1024,
+        cards=[c0, c1],
+        kv_share={"cuda:0": 1.0 / 3.0, "cuda:1": 2.0 / 3.0},
+        room_of=lambda d: 100 * 1024 * 1024,
+        layers=4,
+        page_bytes_of=lambda d: (1024, 1024),
+        stage_fn=rec_stage,
+    )
+    assert seen_layers["calls"] == [2, 3]
+    assert by_card["cuda:0"] == 2 * 2048 and by_card["cuda:1"] == 3 * 2048
+
+    # 2) kv_share is None with 2 cards: only cards[0] gets the reserve (all 4 layers)
+    seen_layers.clear()
+    after_none, by_card_none = pkv.kv_stage_reserve(
+        remaining=100 * 1024 * 1024,
+        cards=[c0, c1],
+        kv_share=None,
+        room_of=lambda d: 100 * 1024 * 1024,
+        layers=4,
+        page_bytes_of=lambda d: (1024, 1024),
+        stage_fn=rec_stage,
+    )
+    assert set(by_card_none.keys()) == {"cuda:0"}
+    assert seen_layers["calls"] == [4]
+    assert after_none == 100 * 1024 * 1024 - 4 * 2048
+
+
+def test_triton_kv_card_room_map_single_card_subtracts_stage_reserve():
+    """Triton kv_card_room_map on a single card subtracts stage_reserve."""
+    from neurobrix.triton.prism.per_card_kv import kv_card_room_map
+    c0 = SimpleNamespace(device_string="cuda:0")
+    kv_plan = SimpleNamespace(memory_bytes=200 * 1024 * 1024, stage_reserve={"cuda:0": 32 * 1024 * 1024})
+    room = kv_card_room_map(
+        cards=[c0],
+        held=100 * 1024 * 1024,
+        kv_plan=kv_plan,
+        per_card=None,
+        mode="triton",
+        engine_of_fn=lambda m: "triton",
+        rung_part_mb_fn=lambda d: 1000.0,
+    )
+    expected = int(1000.0 * 1024 * 1024) - 100 * 1024 * 1024 - 200 * 1024 * 1024 - 32 * 1024 * 1024
+    assert room == {"cuda:0": expected}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_kv_page_bytes_before_and_after_stage_reserve_match_exactly(branch):
+    """kv_page_bytes reads remaining BEFORE reserve and the cache sizes pages AFTER reserve;
+    both give the exact same page size because page_tokens depends only on tile_candidates,
+    token_bytes_per_layer, and granule_bytes (cache_bytes is only an upper bound check)."""
+    pkv = _branch(f"neurobrix.{branch}.prism.per_card_kv")
+    spec = _branch(f"neurobrix.{branch}.prism.loader").load_profile("v100-16g").devices[0]
+    card = SimpleNamespace(device_string="cuda:0", spec=spec)
+    entry = {"layers": 32, "kv_heads": 8, "k_dim": 128, "v_dim": 128}
+    remaining_before = 4 * 1024 ** 3
+    kb_before, vb_before = pkv.kv_page_bytes(entry, "float16", card, remaining_before)
+    remaining_after = remaining_before - 128 * 1024 * 1024
+    kb_after, vb_after = pkv.kv_page_bytes(entry, "float16", card, remaining_after)
+    assert (kb_before, vb_before) == (kb_after, vb_after)

@@ -904,6 +904,8 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
             kv_session.bind(executor, kv_cache, kv_cache)
         else:
             kv_cache.holder = None
+            from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+            executor.__dict__[KV_TAKEN] = kv_cache
 
         return kv_cache
 
