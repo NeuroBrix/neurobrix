@@ -249,7 +249,7 @@ def window_peak(segments: Sequence[Segment], depth: int) -> int:
     return max((sum(sizes[i:i + depth]) for i in range(max(1, len(sizes) - depth + 1))), default=0)
 
 
-def allocator_expandable_for(spec: Any) -> Optional[bool]:
+def expandable_segments_for(spec: Any) -> Optional[bool]:
     """Whether `spec`'s CUDA caching allocator uses expandable segments (None on non-CUDA devices)."""
     if spec is None or not str(spec.get_device_string()).startswith("cuda"):
         return None
@@ -534,7 +534,7 @@ class LayerPartitioner:
                 best, best_streamed = part, streamed
         self._regions_used = None
         if best.resident and self._allocator_expandable is not None:
-            self._fit_held_to_allocator(best, budget_bytes, self._allocator_expandable)
+            self._fit_held_to_pool(best, budget_bytes, self._allocator_expandable)
             if not best.resident:
                 return plain
         return best
@@ -605,7 +605,7 @@ class LayerPartitioner:
                 loaded.discard(idx)
         return reserved_bytes(events, expandable)
 
-    def _fit_held_to_allocator(self, part: Partition, budget_bytes: int, expandable: bool) -> None:
+    def _fit_held_to_pool(self, part: Partition, budget_bytes: int, expandable: bool) -> None:
         """Drop held pieces until torch's caching allocator replay (`caching_pool_replay.reserved_bytes`) fits
         `budget_bytes` over the real segment-by-segment allocation sequence (weights, op activations, seams)."""
         segs = part.segments

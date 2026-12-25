@@ -130,23 +130,23 @@ def test_solver_passes_allocator_expandable_from_vendor_profile_and_env(monkeypa
     )
     monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
     monkeypatch.delenv("PYTORCH_ALLOC_CONF", raising=False)
-    from neurobrix.pytorch.prism.layer_partition import allocator_expandable_for
+    from neurobrix.pytorch.prism.layer_partition import expandable_segments_for
 
-    assert allocator_expandable_for(volta) is True
-    assert allocator_expandable_for(None) is None
+    assert expandable_segments_for(volta) is True
+    assert expandable_segments_for(None) is None
 
     mps = DeviceSpec(
         index=0, name="Apple M4 Pro", memory_mb=24576,
         compute_capability="metal", supports_dtypes=["float32", "float16"],
         architecture="apple_m4", brand=DeviceBrand.APPLE,
     )
-    assert allocator_expandable_for(mps) is None
+    assert expandable_segments_for(mps) is None
 
     monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
-    assert allocator_expandable_for(volta) is False
+    assert expandable_segments_for(volta) is False
 
-    # Verify solver wires allocator_expandable_for into LayerPartitioner
+    # Verify solver wires expandable_segments_for into LayerPartitioner
     import inspect
     from neurobrix.pytorch.prism.solver import PrismSolver
     src = inspect.getsource(PrismSolver._try_layer_streaming_against)
-    assert "allocator_expandable=allocator_expandable_for(" in src
+    assert "allocator_expandable=expandable_segments_for(" in src
