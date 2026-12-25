@@ -420,7 +420,7 @@ def test_fuse_rope_ops_bhsd_layout_guard():
     dag_bshd = _make_rope_dag([11, 47, 20, 64], [11, 47, 20, 64], [1, 47, 1, 64])
     assert fuse_rope_ops(dag_bshd["tensors"], dag_bshd["ops"], dag_bshd["execution_order"]) == 0
 
-    # 5. Rejected S=1 trace with symbolic s1 on axis 1 (ambiguous concretely [1, 1, 20, 64] / [1, 1, 1, 64]).
+    # 5. Rejected S=1 graph with symbolic s1 on axis 1 (ambiguous concretely [1, 1, 20, 64] / [1, 1, 1, 64]).
     s1 = {"type": "symbol", "id": "s1"}
     dag_sym_bshd = _make_rope_dag(
         [1, 1, 20, 64], [1, 1, 20, 64], [1, 1, 1, 64],
@@ -429,7 +429,7 @@ def test_fuse_rope_ops_bhsd_layout_guard():
     )
     assert fuse_rope_ops(dag_sym_bshd["tensors"], dag_sym_bshd["ops"], dag_sym_bshd["execution_order"]) == 0
 
-    # 6. Accepted S=1 trace with symbolic s1 on axis 2 (genuine [B, H, S=1, D]).
+    # 6. Accepted S=1 graph with symbolic s1 on axis 2 (genuine [B, H, S=1, D]).
     dag_sym_bhsd = _make_rope_dag(
         [1, 20, 1, 64], [1, 20, 1, 64], [1, 1, 1, 64],
         q_sym=[1, 20, s1, 64], k_sym=[1, 20, s1, 64],

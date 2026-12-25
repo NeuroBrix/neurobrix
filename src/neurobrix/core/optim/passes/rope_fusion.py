@@ -196,7 +196,7 @@ def _has_bhsd_layout(
 ) -> bool:
     """Verify Q/K are 4D [B, H, S, D] and cos/sin broadcast over heads as [1|B, S, D] or [1|B, 1, S, D].
 
-    Rejects [B, S, H, D] layouts (cos/sin [1, S, 1, D]) and traces where S=1 concretely while carrying a
+    Rejects [B, S, H, D] layouts (cos/sin [1, S, 1, D]) and graphs where S=1 concretely while carrying a
     symbolic dimension on axis 1 of cos/sin rather than axis 2.
     """
     q_meta = tensors.get(q_tid) or {}
