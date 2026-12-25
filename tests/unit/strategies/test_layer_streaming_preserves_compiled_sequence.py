@@ -551,3 +551,418 @@ def test_pytorch_layer_streaming_preserves_compiled_sequence(monkeypatch):
     strat.uninstall_for_executor("demo_stream", base)
     assert seg0._compiled_seq is None
     assert seg1._compiled_seq is None
+
+
+def test_release_triton_weights_calls_release_store_before_retire_sequence_plans(monkeypatch):
+    """QA #4017 point 2 mutant killer: release_triton_weights MUST call
+    nbxtensor.memory.release_store BEFORE retire_sequence_plans."""
+    from neurobrix.triton.core.runtime import graph_executor_triton as _get
+
+    events: List[str] = []
+    monkeypatch.setattr(_get._nbx_memory, "release_store", lambda store: events.append("release_store"))
+    monkeypatch.setattr(triton_replay, "retire_sequence_plans", lambda seq: events.append("retire_sequence_plans"))
+
+    fake_seq = SimpleNamespace(
+        slot_store=object(),
+        _deferred_weight_bind=object(),
+        _const_fold_sig="sig1",
+        _bound_sig="sig2",
+    )
+    fake_ex = SimpleNamespace(_triton_seq=fake_seq)
+    _get.release_triton_weights(fake_ex)
+
+    assert events == ["release_store", "retire_sequence_plans"]
+    assert fake_seq._deferred_weight_bind is None
+    assert fake_seq._const_fold_sig is None
+    assert fake_seq._bound_sig is None
+
+
+def _chunked_norm_and_contraction_dag(dtype: str = "float32") -> Dict[str, Any]:
+    """Minimal DAG for ChunkedPiece containing:
+      1) aten::native_group_norm over [1, 4, s0, 2] (group=2) -> _norm_stats read on every step
+      2) operator::getitem(gn, 0)
+      3) aten::add(norm_out, param::w) -> [1, 4, s0, 2]
+      4) aten::sum(added, [2], False) -> [1, 4, 2] (contraction over s0 -> _settle_sums + pin_fp32_ops)
+    """
+    s0 = {"type": "symbol", "id": "s0"}
+    hw = {"type": "mul", "left": s0, "right": 2}
+    tensors = {
+        "input::x": {
+            "shape": [1, 4, 4, 2],
+            "symbolic_shape": {"dims": [1, 4, s0, 2]},
+            "dtype": dtype,
+        },
+        "param::gn.weight": {"shape": [4], "dtype": dtype, "is_parameter": True, "weight_name": "gn.weight"},
+        "param::gn.bias": {"shape": [4], "dtype": dtype, "is_parameter": True, "weight_name": "gn.bias"},
+        "param::w": {"shape": [1, 4, 1, 2], "dtype": dtype, "is_parameter": True, "weight_name": "w"},
+        "t::gn_out": {"shape": [1, 4, 4, 2], "symbolic_shape": {"dims": [1, 4, s0, 2]}, "dtype": dtype},
+        "t::gn_mean": {"shape": [1, 2], "symbolic_shape": {"dims": [1, 2]}, "dtype": "float32"},
+        "t::gn_rstd": {"shape": [1, 2], "symbolic_shape": {"dims": [1, 2]}, "dtype": "float32"},
+        "t::added": {"shape": [1, 4, 4, 2], "symbolic_shape": {"dims": [1, 4, s0, 2]}, "dtype": dtype},
+        "t::summed": {"shape": [1, 4, 2], "symbolic_shape": {"dims": [1, 4, 2]}, "dtype": dtype, "is_output": True},
+    }
+    ops = {
+        "aten.native_group_norm::0": {
+            "op_uid": "aten.native_group_norm::0",
+            "op_type": "aten::native_group_norm",
+            "input_tensor_ids": ["input::x", "param::gn.weight", "param::gn.bias"],
+            "output_tensor_ids": ["t::gn_out", "t::gn_mean", "t::gn_rstd"],
+            "attributes": {
+                "args": [
+                    _t("input::x"),
+                    _t("param::gn.weight"),
+                    _t("param::gn.bias"),
+                    {"type": "scalar", "value": 1},
+                    {"type": "scalar", "value": 4},
+                    {"type": "expr", "value": hw},
+                    {"type": "scalar", "value": 2},
+                    {"type": "scalar", "value": 1e-5},
+                ],
+                "kwargs": {},
+            },
+        },
+        "aten.add::0": {
+            "op_uid": "aten.add::0",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["t::gn_out", "param::w"],
+            "output_tensor_ids": ["t::added"],
+            "attributes": {"args": [_t("t::gn_out"), _t("param::w")], "kwargs": {"alpha": {"type": "scalar", "value": 1}}},
+        },
+        "aten.sum::0": {
+            "op_uid": "aten.sum::0",
+            "op_type": "aten::sum",
+            "input_tensor_ids": ["t::added"],
+            "output_tensor_ids": ["t::summed"],
+            "attributes": {
+                "args": [
+                    _t("t::added"),
+                    {"type": "list", "value": [2]},
+                    {"type": "scalar", "value": False},
+                ],
+                "kwargs": {},
+            },
+        },
+    }
+    order = ["aten.native_group_norm::0", "aten.add::0", "aten.sum::0"]
+    return {
+        "format": "tensor_dag",
+        "version": "0.1",
+        "component_name": "demo_chunked",
+        "segment_index": 0,
+        "segment_input_names": ["x"],
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": order,
+        "input_tensor_ids": ["input::x"],
+        "output_tensor_ids": ["t::summed"],
+        "symbolic_context": {
+            "symbols": {
+                "s0": {"source": "input::x::dim_2", "example_value": 4},
+            },
+            "expressions": {},
+        },
+    }
+
+
+def test_triton_chunked_piece_preserves_compiled_passes_across_steps_and_recompiles_on_pin_change(monkeypatch):
+    """Part 2 + Amendment D (Triton, CPU-only, runs in nbx_notorch and nbx_t214 with zero skips):
+    - ChunkedPiece keeps compiled pass sequences across steps via _evict_piece_weights(piece)
+      (zero recompilation when nothing changes).
+    - Changing step length so _settle_sums flips fp32 pins triggers clean recompilation.
+    - GroupNorm statistics are recomputed per step; every step's output equals a freshly
+      recompiled ChunkedPiece.
+    - Full piece.unload_weights() destroys all compiled sequences.
+    """
+    from neurobrix.triton.strategies import chunked_piece as triton_cp
+    from neurobrix.triton.strategies.chunked_piece import ChunkedPiece as TritonChunkedPiece
+    from neurobrix.triton.strategies.layer_streaming import _evict_piece_weights as triton_evict
+    triton_slices = triton_cp._axis_slices
+
+    _install_cpu_triton_harness(monkeypatch)
+    monkeypatch.setattr("neurobrix.triton.strategies.chunked_piece.to_device", lambda v, dev: v)
+
+    def _cpu_take_slice(x: Tensor, axis: int, total: int, inner: Any, start: int, length: int) -> Tensor:
+        arr = x.host_view()
+        sl = [slice(None)] * arr.ndim
+        sl[axis] = slice(start, start + length)
+        return _cpu_nbx(np.ascontiguousarray(arr[tuple(sl)]))
+
+    def _cpu_accumulate(acc: Any, part: Tensor, dtype: DType) -> Tensor:
+        p_arr = part.host_view().astype(np.float32)
+        if acc is None:
+            return _cpu_nbx(p_arr.copy())
+        return _cpu_nbx((acc.host_view().astype(np.float32) + p_arr).astype(np.float32))
+
+    def _cpu_store(val: Tensor, dtype: DType) -> Tensor:
+        np_dt = np.float16 if dtype == DType.float16 else np.float32
+        return _cpu_nbx(val.host_view().astype(np_dt))
+
+    monkeypatch.setattr(triton_slices, "take_slice", _cpu_take_slice)
+    monkeypatch.setattr(triton_slices, "accumulate", _cpu_accumulate)
+    monkeypatch.setattr(triton_slices, "store", _cpu_store)
+
+    def _cpu_norm_stats(x: Tensor, groups: int, eps: float):
+        arr = x.host_view().astype(np.float32)
+        n = arr.shape[0]
+        g_arr = arr.reshape(n, groups, -1)
+        mean = g_arr.mean(axis=-1)
+        var = g_arr.var(axis=-1)
+        rstd = 1.0 / np.sqrt(var + float(eps))
+        return _cpu_nbx(mean.astype(np.float32)), _cpu_nbx(rstd.astype(np.float32))
+
+    def _cpu_group_norm_apply(x: Tensor, weight: Tensor, bias: Tensor, groups: int, mean: Tensor, rstd: Tensor):
+        arr = x.host_view().astype(np.float32)
+        n, c = arr.shape[0], arr.shape[1]
+        rest = arr.shape[2:]
+        m = mean.host_view().reshape(n, groups, 1, *([1] * len(rest)))
+        r = rstd.host_view().reshape(n, groups, 1, *([1] * len(rest)))
+        g_arr = arr.reshape(n, groups, c // groups, *rest)
+        normed = ((g_arr - m) * r).reshape(arr.shape)
+        w = weight.host_view().astype(np.float32).reshape(1, c, *([1] * len(rest)))
+        b = bias.host_view().astype(np.float32).reshape(1, c, *([1] * len(rest)))
+        out = (normed * w + b).astype(np.float32)
+        return (_cpu_nbx(out), mean, rstd)
+
+    def _cpu_add(a: Tensor, b: Tensor, alpha: Any = 1):
+        res = a.host_view().astype(np.float32) + float(alpha) * b.host_view().astype(np.float32)
+        return _cpu_nbx(res.astype(np.float32))
+
+    def _cpu_sum(x: Tensor, dim: Any = None, keepdim: bool = False):
+        axis = tuple(dim) if isinstance(dim, (list, tuple)) else dim
+        res = x.host_view().astype(np.float32).sum(axis=axis, keepdims=bool(keepdim))
+        return _cpu_nbx(np.ascontiguousarray(res, dtype=np.float32))
+
+    monkeypatch.setattr("neurobrix.triton.strategies.chunked_piece.norm_statistics", _cpu_norm_stats)
+    monkeypatch.setattr("neurobrix.triton.strategies.chunked_piece.group_norm_apply", _cpu_group_norm_apply)
+
+    dag = _chunked_norm_and_contraction_dag("float32")
+    chunk = {
+        "symbol": "s0",
+        "slice": 4,
+        "unit": 1,
+        "first_op": "aten.native_group_norm::0",
+        "last_op": "aten.sum::0",
+        "passes": 1,
+    }
+
+    rng = np.random.default_rng(42)
+    step_weights = [
+        {
+            "gn.weight": rng.standard_normal(4).astype(np.float32),
+            "gn.bias": rng.standard_normal(4).astype(np.float32),
+            "w": rng.standard_normal((1, 4, 1, 2)).astype(np.float32),
+        }
+        for _ in range(3)
+    ]
+    step_inputs = [
+        rng.standard_normal((1, 4, 8, 2)).astype(np.float32),  # step 0: s0=8, slice=4 -> rows=4 -> stored float16 -> pin
+        rng.standard_normal((1, 4, 8, 2)).astype(np.float32),  # step 1: s0=8, slice=4 -> rows=4 -> same pins -> 0 recompile
+        rng.standard_normal((1, 4, 2, 2)).astype(np.float32),  # step 2: s0=2, slice=4 -> rows=2 -> stored float32 -> unpin -> recompile
+    ]
+    current_step = {"i": 0}
+
+    def _make_piece():
+        holder = _build_executor(dag, mode="triton", device="cpu", dtype="float32")
+
+        def _holder_load(nbx_path, component, **kwargs):
+            w = step_weights[current_step["i"]]
+            holder._weights = {k: _cpu_nbx(v.copy()) for k, v in w.items()}
+            holder._weights_loaded = True
+            holder._weights_bound = False
+
+        holder.load_weights = _holder_load
+
+        def make_pass(sub_dag, lender):
+            ex = _build_executor(sub_dag, mode="triton", device="cpu", dtype="float32")
+            ex._contract_from = lender
+            ex.register_triton_interceptors({"aten::add": _cpu_add, "aten::sum": _cpu_sum})
+
+            def _pass_load(nbx_path, component, **kwargs):
+                ex._weights = dict(lender._weights)
+                ex._weights_loaded = True
+                ex._weights_bound = False
+
+            def _stored_dtypes(shape_of, seams):
+                rows = shape_of("t::added")[2]
+                return {"t::summed": DType.float16 if rows > 2 else DType.float32}
+
+            ex.load_weights = _pass_load
+            ex.stored_dtypes = _stored_dtypes
+            ex.accumulation_dtype = lambda dt: DType.float32
+            return ex
+
+        return TritonChunkedPiece(dag, holder, chunk, make_pass)
+
+    compile_log: List[int] = []
+    orig_compile = TritonSequence.compile
+
+    def spy_compile(self_seq):
+        compile_log.append(id(self_seq))
+        return orig_compile(self_seq)
+
+    monkeypatch.setattr(TritonSequence, "compile", spy_compile)
+
+    piece = _make_piece()
+    compile_counts: List[int] = []
+    pass_seq_ids: List[int] = []
+
+    for s in range(3):
+        current_step["i"] = s
+        before = len(compile_log)
+        piece.load_weights("/fake/demo.nbx", "demo_chunked")
+        out = piece.run({"x": _cpu_nbx(step_inputs[s])})
+        triton_evict(piece)
+        compile_counts.append(len(compile_log) - before)
+
+        assert piece._loaded is False
+        assert piece._last_run == {}
+        assert piece._passes is not None and len(piece._passes) == 1
+        pass_ex = piece._passes[0]
+        assert pass_ex._triton_seq is not None
+        assert len(pass_ex._weights) == 0
+        pass_seq_ids.append(id(pass_ex._triton_seq))
+
+        # Reference: fresh piece compiled from scratch on this step.
+        ref_piece = _make_piece()
+        ref_piece.load_weights("/fake/demo.nbx", "demo_chunked")
+        ref_out = ref_piece.run({"x": _cpu_nbx(step_inputs[s])})
+        ref_piece.unload_weights()
+
+        assert out["t::summed"].nbx_dtype == ref_out["t::summed"].nbx_dtype
+        np.testing.assert_allclose(
+            out["t::summed"].host_view().astype(np.float32),
+            ref_out["t::summed"].host_view().astype(np.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+    # Step 0 compiled once; Step 1 reused the exact same compiled sequence (0 recompiles);
+    # Step 2 changed fp32 pins so TritonSequence was dropped and recompiled.
+    assert compile_counts == [1, 0, 1]
+    assert pass_seq_ids[0] == pass_seq_ids[1]
+    assert pass_seq_ids[2] != pass_seq_ids[1]
+
+    # End-of-request teardown destroys all compiled sequences.
+    piece.unload_weights()
+    assert piece._passes[0]._triton_seq is None
+    assert getattr(piece._holder, "_triton_seq", None) is None
+
+
+def test_pytorch_chunked_piece_preserves_compiled_passes_across_steps_and_recompiles_on_pin_change(monkeypatch):
+    """Part 2 + Amendment D (PyTorch, CPU-only):
+    - ChunkedPiece keeps CompiledSequence across steps via _evict_piece_weights(piece)
+      (zero recompilation when nothing changes).
+    - Changing step length so _settle_sums flips fp32 pins triggers clean recompilation.
+    - GroupNorm statistics are recomputed per step; every step's output equals a freshly
+      recompiled ChunkedPiece.
+    - Full piece.unload_weights() destroys all compiled sequences.
+    """
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece as TorchChunkedPiece
+    from neurobrix.pytorch.strategies.layer_streaming import _evict_piece_weights as torch_evict
+
+    dag = _chunked_norm_and_contraction_dag("float32")
+    chunk = {
+        "symbol": "s0",
+        "slice": 4,
+        "unit": 1,
+        "first_op": "aten.native_group_norm::0",
+        "last_op": "aten.sum::0",
+        "passes": 1,
+    }
+
+    g = torch.Generator().manual_seed(42)
+    step_weights = [
+        {
+            "gn.weight": torch.randn(4, generator=g, dtype=torch.float32),
+            "gn.bias": torch.randn(4, generator=g, dtype=torch.float32),
+            "w": torch.randn(1, 4, 1, 2, generator=g, dtype=torch.float32),
+        }
+        for _ in range(3)
+    ]
+    step_inputs = [
+        torch.randn(1, 4, 8, 2, generator=g, dtype=torch.float32),  # step 0: s0=8, slice=4 -> rows=4 -> stored float16 -> pin
+        torch.randn(1, 4, 8, 2, generator=g, dtype=torch.float32),  # step 1: s0=8, slice=4 -> rows=4 -> same pins -> 0 recompile
+        torch.randn(1, 4, 2, 2, generator=g, dtype=torch.float32),  # step 2: s0=2, slice=4 -> rows=2 -> stored float32 -> unpin -> recompile
+    ]
+    current_step = {"i": 0}
+
+    def _make_piece():
+        holder = _build_executor(dag, mode="compiled", device="cpu", dtype="float32")
+
+        def _holder_load(nbx_path, component, **kwargs):
+            w = step_weights[current_step["i"]]
+            holder._weights = {k: v.clone() for k, v in w.items()}
+            holder._weights_loaded = True
+            holder._weights_bound = False
+
+        holder.load_weights = _holder_load
+
+        def make_pass(sub_dag, lender):
+            ex = _build_executor(sub_dag, mode="compiled", device="cpu", dtype="float32")
+            ex._contract_from = lender
+
+            def _pass_load(nbx_path, component, **kwargs):
+                ex._weights = dict(lender._weights)
+                ex._weights_loaded = True
+                ex._weights_bound = False
+
+            def _stored_dtypes(shape_of, seams):
+                rows = shape_of("t::added")[2]
+                return {"t::summed": torch.float16 if rows > 2 else torch.float32}
+
+            ex.load_weights = _pass_load
+            ex.stored_dtypes = _stored_dtypes
+            ex.accumulation_dtype = lambda dt: torch.float32
+            return ex
+
+        return TorchChunkedPiece(dag, holder, chunk, make_pass)
+
+    piece = _make_piece()
+    compile_counts: List[int] = []
+    pass_seq_ids: List[int] = []
+    orig_compile = CompiledSequence.compile
+    compile_log: List[int] = []
+
+    def spy_compile(self_seq):
+        compile_log.append(id(self_seq))
+        return orig_compile(self_seq)
+
+    monkeypatch.setattr(CompiledSequence, "compile", spy_compile)
+
+    for s in range(3):
+        current_step["i"] = s
+        before = len(compile_log)
+        piece.load_weights("/fake/demo.nbx", "demo_chunked")
+        out = piece.run({"x": step_inputs[s]})
+        torch_evict(piece)
+        compile_counts.append(len(compile_log) - before)
+
+        assert piece._loaded is False
+        assert piece._last_run == {}
+        assert piece._passes is not None and len(piece._passes) == 1
+        pass_ex = piece._passes[0]
+        assert pass_ex._compiled_seq is not None
+        assert len(pass_ex._weights) == 0
+        pass_seq_ids.append(id(pass_ex._compiled_seq))
+
+        # Reference: fresh piece compiled from scratch on this step.
+        ref_piece = _make_piece()
+        ref_piece.load_weights("/fake/demo.nbx", "demo_chunked")
+        ref_out = ref_piece.run({"x": step_inputs[s]})
+        ref_piece.unload_weights()
+
+        assert out["t::summed"].dtype == ref_out["t::summed"].dtype
+        assert torch.allclose(out["t::summed"].float(), ref_out["t::summed"].float(), atol=1e-5, rtol=1e-5)
+
+    # Step 0 compiled once; Step 1 did ZERO recompilation and kept the same CompiledSequence;
+    # Step 2 changed fp32 pins so CompiledSequence recompiled.
+    assert compile_counts == [1, 0, 1]
+    assert pass_seq_ids[0] == pass_seq_ids[1]
+    assert pass_seq_ids[2] != pass_seq_ids[1]
+
+    # End-of-request teardown destroys all compiled sequences.
+    piece.unload_weights()
+    assert piece._passes[0]._compiled_seq is None
+    assert piece._holder._compiled_seq is None

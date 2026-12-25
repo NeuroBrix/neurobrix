@@ -781,7 +781,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5110,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5634,
-   "src/neurobrix/triton/sequence.py": 1848
+   "src/neurobrix/triton/sequence.py": 1843
   },
   "mute": [],
   "private": [

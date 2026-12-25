@@ -1024,7 +1024,8 @@ class LayerStreamingStrategy(TritonStrategy):
 def _evict_piece_weights(seg_exec: Any) -> None:
     """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
     from neurobrix.core.runtime.graph_executor import GraphExecutor
-    if isinstance(seg_exec, GraphExecutor):
+    from neurobrix.triton.strategies.chunked_piece import ChunkedPiece
+    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece)):
         seg_exec.unload_weights(keep_compiled=True)
     else:
         seg_exec.unload_weights()

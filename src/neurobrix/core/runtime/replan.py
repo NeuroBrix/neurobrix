@@ -237,13 +237,14 @@ class GraphReloadMixin:
         """After late declared MoE fusion rewrote self._dag (and patched norm_topk_prob):
         discard any unfused measurement enrolled by this load, re-resolve the precision contract
         on the fused graph, re-plan aliases without stale keys, and drop pre-compiled sequences."""
-        if getattr(self, "_enrolled_measurement", False):
+        enrolled = getattr(self, "_enrolled_measurement", None)
+        if enrolled is not None:
             from neurobrix.core.dtype import calibration as _cal
-            _cal.discard_component_measurement(
-                getattr(self, "_cache_path", None),
-                getattr(self, "_component_name", None),
-            )
-            self._enrolled_measurement = False
+            cache_path = getattr(self, "_cache_path", None)
+            comp_name = getattr(self, "_component_name", None)
+            if _cal.current_census(comp_name, cache_path) is enrolled:
+                _cal.discard_component_measurement(cache_path, comp_name)
+            self._enrolled_measurement = None
         if getattr(self, "_dtype_engine", None) is not None:
             self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = (
                 self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)
