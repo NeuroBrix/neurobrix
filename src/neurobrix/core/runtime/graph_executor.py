@@ -1063,8 +1063,8 @@ class GraphExecutor:
         # concatenating the group's constant weights once at bind and
         # reading column bands of one wider mm. Runs AFTER cse so the
         # sibling sources are already canonicalised.
-        # fusion_vertical (Phase 3): OPT-IN (NBX_OPTIM_FUSION_VERTICAL=1)
-        # until its full-zoo byte gate passes. Planner only annotates
+        # fusion_vertical (Phase 3, EXACT gate): ON by default in PASS_REGISTRY
+        # (opt-out via NBX_OPTIM_FUSION_VERTICAL=0 or NBX_DISABLE_FUSION=1). Planner only annotates
         # (dag["_optim_fusion_vertical"]); the triton engine lowers at
         # compile Phase -0.28, the compiled engine ignores (D2-legit),
         # sequential paths are oracles and never lower annotations.

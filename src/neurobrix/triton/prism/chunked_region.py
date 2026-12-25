@@ -640,7 +640,7 @@ class TokenAxis:
             return self._rule_dim(ty, op, ins, s_in, lays, outs)
         if ty in ("cat", "stack"):
             return self._rule_cat(ty, op, s_in, lays, outs)
-        if ty in ("mm", "bmm", "addmm", "baddbmm", "linear"):
+        if ty in ("mm", "mm_epilogue", "bmm", "addmm", "addmm_epilogue", "baddbmm", "linear"):
             return self._rule_matmul(ty, op, ins, lays, outs)
         if ty == "embedding":
             self._no_s_args(op)
@@ -911,7 +911,7 @@ class TokenAxis:
             if lays[x].axis == len(self.dims(x)) - 1:
                 raise _Mix("linear over the axis")
             return Verdict(SLICE), {outs[0]: self._carry(outs[0], lays[x])}
-        if ty in ("addmm", "baddbmm"):
+        if ty in ("addmm", "addmm_epilogue", "baddbmm"):
             bias, a, b = ins[0], ins[1], ins[2]
         else:
             bias, a, b = None, ins[0], ins[1]
@@ -925,6 +925,8 @@ class TokenAxis:
                 raise _Mix("a contraction over the axis with mismatched operands")
             if bias is not None:
                 raise _Mix("a biased contraction over the axis adds its bias once per slice")
+            if ty in ("mm_epilogue", "addmm_epilogue"):
+                raise _Mix("an epilogue contraction over the axis applies its epilogue once per slice")
             if any(self.carries(t) for t in outs):
                 raise _Mix("a contraction over the axis that keeps it")
             return Verdict(CONTRACT), {}

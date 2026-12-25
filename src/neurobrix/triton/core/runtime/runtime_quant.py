@@ -85,7 +85,8 @@ def _require_dag(dag: Optional[dict], norm_mode: str) -> dict:
 
 #: the operand position a GEMM reads its weight at as `x @ W.T` once that weight is transposed (`aten::t`, or stamped
 #: `pretransposed` by the compile that removed the transpose); `aten::linear` reads it there untransposed
-_RIGHT_OPERAND = {"aten::mm": 1, "aten::matmul": 1, "aten::addmm": 2}
+_RIGHT_OPERAND = {"aten::mm": 1, "aten::matmul": 1, "aten::addmm": 2,
+                  "custom::mm_epilogue": 1, "custom::addmm_epilogue": 2}
 
 
 def _operands(op_data: dict) -> List[Tuple[int, str]]:
@@ -679,12 +680,56 @@ def resolve_quantized_linear_op(op_name: str, fallback_func: Callable) -> Callab
             return quantized_linear(x, w, bias=bias) if isinstance(w, QuantizedWeight) else fallback_func(
                 x, w, bias, contract_half=contract_half)
         return _quant_linear
+    if op_name == "mm_epilogue":
+        def _quant_mm_epilogue(a: Tensor, b: Any, *, epilogue: str = "silu", approximate: str = "none",
+                               other: Any = None, contract_half: bool = False, **kwargs: Any) -> Tensor:
+            if isinstance(b, QuantizedWeight):
+                if other is not None:
+                    raise ValueError("ZERO FALLBACK: quantized mm_epilogue does not support binary epilogue")
+                return _apply_quantized_epilogue(quantized_matmul(a, b), epilogue, approximate)
+            if other is not None:
+                kwargs["other"] = other
+            return fallback_func(
+                a, b, epilogue=epilogue, approximate=approximate, contract_half=contract_half, **kwargs)
+        return _quant_mm_epilogue
+    if op_name == "addmm_epilogue":
+        def _quant_addmm_epilogue(bias: Tensor, a: Tensor, b: Any, *, beta: float = 1.0, alpha: float = 1.0,
+                                  epilogue: str = "silu", approximate: str = "none",
+                                  other: Any = None, contract_half: bool = False, **kwargs: Any) -> Tensor:
+            if isinstance(b, QuantizedWeight):
+                if float(beta) != 1.0 or float(alpha) != 1.0:
+                    raise ValueError(f"ZERO FALLBACK: quantized_addmm requires alpha=1, beta=1 (got {alpha}, {beta})")
+                if other is not None:
+                    raise ValueError("ZERO FALLBACK: quantized addmm_epilogue does not support binary epilogue")
+                return _apply_quantized_epilogue(quantized_addmm(bias, a, b), epilogue, approximate)
+            if other is not None:
+                kwargs["other"] = other
+            return fallback_func(
+                bias, a, b, beta=beta, alpha=alpha, epilogue=epilogue, approximate=approximate,
+                contract_half=contract_half, **kwargs)
+        return _quant_addmm_epilogue
     raise ValueError(f"ZERO FALLBACK: unsupported quantized linear op {op_name!r}")
+
+
+def _apply_quantized_epilogue(out: Tensor, epilogue: str, approximate: str = "none") -> Tensor:
+    """Apply a vertical-fusion unary epilogue via the public `nbxtensor.nn.functional` API."""
+    import nbxtensor.nn.functional as nbx_f
+    if epilogue == "silu":
+        return nbx_f.silu(out)
+    if epilogue == "gelu":
+        return nbx_f.gelu(out, approximate=approximate)
+    if epilogue == "relu":
+        return nbx_f.relu(out)
+    if epilogue == "tanh":
+        return nbx_f.tanh(out)
+    if epilogue == "sigmoid":
+        return nbx_f.sigmoid(out)
+    raise ValueError(f"ZERO FALLBACK: unsupported quantized epilogue {epilogue!r}")
 
 
 def maybe_wrap_quantized_op(enabled: bool, op_name: str, fallback_func: Callable) -> Callable:
     """Return quantized linear wrapper when `enabled` and `op_name` is a linear op."""
-    if enabled and op_name in ("mm", "addmm", "matmul", "linear"):
+    if enabled and op_name in ("mm", "addmm", "matmul", "linear", "mm_epilogue", "addmm_epilogue"):
         return resolve_quantized_linear_op(op_name, fallback_func)
     return fallback_func
 

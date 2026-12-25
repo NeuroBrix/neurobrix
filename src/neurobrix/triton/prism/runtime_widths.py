@@ -133,8 +133,8 @@ ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
 ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "_convolution", "conv1d", "conv2d", "conv3d", "conv_tbc", "convolution",
     "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
-    "addmm", "addmv", "addr", "matmul", "einsum",
-    "mm", "mv", "bmm", "addbmm", "baddbmm",
+    "addmm", "addmm_epilogue", "addmv", "addr", "matmul", "einsum",
+    "mm", "mm_epilogue", "mv", "bmm", "addbmm", "baddbmm",
     "linalg_vecdot", "linear", "chain_matmul", "linalg_multi_dot",
     "_thnn_fused_lstm_cell", "_thnn_fused_gru_cell",
     "lstm_cell", "gru_cell", "rnn_tanh_cell", "rnn_relu_cell",
@@ -1007,10 +1007,10 @@ class _TritonRules(_Rules):
         return c
 
     def _unwrapped(self, uid, op, name, fl, ins) -> str:
-        if name in ("mm", "addmm", "bmm", "matmul", "linear") or name in _MATMUL_OTHER:
+        if name in ("mm", "mm_epilogue", "addmm", "addmm_epilogue", "bmm", "matmul", "linear") or name in _MATMUL_OTHER:
             # C fp32: no AMP; the wrappers store as their operands (fp32 in -> fp32).
             return self._self_managed(uid, op, name, fl, ins) if name in (
-                "mm", "addmm", "bmm") else (self.widest(fl) or self.c)
+                "mm", "mm_epilogue", "addmm", "addmm_epilogue", "bmm") else (self.widest(fl) or self.c)
         if name in _CONV:
             return self._conv_out(uid, op, fl)
         if name in _CAT:

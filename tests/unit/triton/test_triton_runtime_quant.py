@@ -463,3 +463,251 @@ def test_a_weight_the_graph_returns_itself_or_through_its_transpose_stays_dense(
            "mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "wt"], "output_tensor_ids": ["y"]}}
     dag = {"ops": ops, "tensors": {}, "output_tensor_ids": ["y", *returned]}
     assert ("param::W" in collect_linear_weight_ids(dag)) is eligible
+
+
+def _install_cpu_unary_activations(monkeypatch):
+    """Install exact NumPy CPU implementations for `nbxtensor.nn.functional` unary ops and `aten::neg`."""
+    import math
+    import nbxtensor.nn.functional as nbx_f
+    from neurobrix.triton.kernels import classification as triton_cls
+
+    def _np_silu(t):
+        x = t.numpy().astype(np.float32)
+        return Tensor.from_numpy((x / (1.0 + np.exp(-x))).astype(t.numpy().dtype), device="cpu")
+
+    def _np_gelu(t, approximate="none"):
+        x = t.numpy().astype(np.float32)
+        if approximate == "tanh":
+            y = 0.5 * x * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (x + 0.044715 * (x ** 3))))
+        else:
+            from math import erf
+            y = 0.5 * x * (1.0 + np.vectorize(erf)(x / math.sqrt(2.0)))
+        return Tensor.from_numpy(y.astype(t.numpy().dtype), device="cpu")
+
+    def _np_relu(t):
+        x = t.numpy()
+        return Tensor.from_numpy(np.maximum(x, 0).astype(x.dtype), device="cpu")
+
+    def _np_tanh(t):
+        x = t.numpy().astype(np.float32)
+        return Tensor.from_numpy(np.tanh(x).astype(t.numpy().dtype), device="cpu")
+
+    def _np_sigmoid(t):
+        x = t.numpy().astype(np.float32)
+        return Tensor.from_numpy((1.0 / (1.0 + np.exp(-x))).astype(t.numpy().dtype), device="cpu")
+
+    def _np_neg(t):
+        x = t.numpy()
+        return Tensor.from_numpy((-x).astype(x.dtype), device="cpu")
+
+    monkeypatch.setattr(nbx_f, "silu", _np_silu)
+    monkeypatch.setattr(nbx_f, "gelu", _np_gelu)
+    monkeypatch.setattr(nbx_f, "relu", _np_relu)
+    monkeypatch.setattr(nbx_f, "tanh", _np_tanh)
+    monkeypatch.setattr(nbx_f, "sigmoid", _np_sigmoid)
+
+    orig_kernel_for = triton_cls.kernel_for
+    cpu_ops = {
+        "aten::silu": _np_silu,
+        "aten::gelu": _np_gelu,
+        "aten::relu": _np_relu,
+        "aten::tanh": _np_tanh,
+        "aten::sigmoid": _np_sigmoid,
+        "aten::neg": _np_neg,
+    }
+
+    def _patched_kernel_for(op_type, attrs=None):
+        if op_type in cpu_ops:
+            return cpu_ops[op_type]
+        return orig_kernel_for(op_type, attrs)
+
+    import neurobrix.triton.sequence as triton_seq
+    monkeypatch.setattr(triton_cls, "kernel_for", _patched_kernel_for)
+    monkeypatch.setattr(triton_seq, "_kernel_for", _patched_kernel_for)
+
+
+def test_quantized_mm_and_addmm_epilogue_dispatch_and_guards(monkeypatch):
+    """`maybe_wrap_quantized_op` wraps `mm_epilogue` and `addmm_epilogue` so QuantizedWeight runs
+    quantized_matmul/quantized_addmm + public nbxtensor.nn.functional epilogue while dense weights keep fallback."""
+    from nbxtensor import quantize_weight_2d, quantized_addmm, quantized_matmul
+    import nbxtensor.nn.functional as nbx_f
+    from neurobrix.triton.core.runtime.runtime_quant import (
+        collect_linear_weight_ids,
+        maybe_wrap_quantized_op,
+    )
+
+    _install_cpu_unary_activations(monkeypatch)
+    rng = np.random.default_rng(11)
+    x_t = Tensor.from_numpy(rng.normal(0.0, 0.3, size=(4, 16)).astype(np.float32), device="cpu")
+    w_t = Tensor.from_numpy(rng.normal(0.0, 0.3, size=(8, 16)).astype(np.float32), device="cpu")
+    b_t = Tensor.from_numpy(rng.normal(0.0, 0.1, size=(8,)).astype(np.float32), device="cpu")
+    qw = quantize_weight_2d(w_t, mode="int8")
+
+    def _fb(*args, **kwargs):
+        return ("FALLBACK", kwargs)
+
+    assert maybe_wrap_quantized_op(False, "mm_epilogue", _fb) is _fb
+    assert maybe_wrap_quantized_op(False, "addmm_epilogue", _fb) is _fb
+
+    mm_op = maybe_wrap_quantized_op(True, "mm_epilogue", _fb)
+    addmm_op = maybe_wrap_quantized_op(True, "addmm_epilogue", _fb)
+
+    # Dense weight keeps fallback with all kwargs preserved.
+    assert mm_op(x_t, w_t, epilogue="silu", approximate="none", contract_half=True) == (
+        "FALLBACK", {"epilogue": "silu", "approximate": "none", "contract_half": True})
+    assert addmm_op(b_t, x_t, w_t, beta=1.0, alpha=1.0, epilogue="gelu", approximate="tanh", contract_half=False) == (
+        "FALLBACK", {"beta": 1.0, "alpha": 1.0, "epilogue": "gelu", "approximate": "tanh", "contract_half": False})
+
+    # Quantized weight runs quantized_matmul/quantized_addmm + exact epilogue.
+    raw_mm = quantized_matmul(x_t, qw)
+    raw_addmm = quantized_addmm(b_t, x_t, qw)
+    for ep, approx in (("silu", "none"), ("gelu", "none"), ("gelu", "tanh"), ("relu", "none"), ("tanh", "none"), ("sigmoid", "none")):
+        expected_mm = nbx_f.gelu(raw_mm, approximate=approx) if ep == "gelu" else getattr(nbx_f, ep)(raw_mm)
+        got_mm = mm_op(x_t, qw, epilogue=ep, approximate=approx)
+        np.testing.assert_allclose(got_mm.numpy(), expected_mm.numpy(), rtol=0, atol=0)
+
+        expected_addmm = nbx_f.gelu(raw_addmm, approximate=approx) if ep == "gelu" else getattr(nbx_f, ep)(raw_addmm)
+        got_addmm = addmm_op(b_t, x_t, qw, epilogue=ep, approximate=approx)
+        np.testing.assert_allclose(got_addmm.numpy(), expected_addmm.numpy(), rtol=0, atol=0)
+
+    # Guards: alpha/beta != 1, binary epilogue, unknown epilogue.
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        addmm_op(b_t, x_t, qw, beta=2.0, epilogue="relu")
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        mm_op(x_t, qw, epilogue="silu", other=x_t)
+    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+        mm_op(x_t, qw, epilogue="bogus")
+
+    # collect_linear_weight_ids recognizes custom::mm_epilogue / custom::addmm_epilogue.
+    for op_type, ins in (("custom::mm_epilogue", ["x", "param::W"]), ("custom::addmm_epilogue", ["b", "x", "param::W"])):
+        dag = {"ops": {"op0": {"op_type": op_type, "input_tensor_ids": ins, "output_tensor_ids": ["y"]}},
+               "tensors": {"param::W": {"pretransposed": True}}}
+        assert "param::W" in collect_linear_weight_ids(dag)
+
+
+@pytest.mark.parametrize("anchor,epilogue,approx,expect_fused", [
+    ("aten::mm", "aten::silu", None, True),
+    ("aten::addmm", "aten::gelu", "none", True),
+    ("aten::addmm", "aten::gelu", "tanh", True),
+    ("aten::mm", "aten::relu", None, True),
+    ("aten::mm", "aten::tanh", None, True),
+    ("aten::mm", "aten::sigmoid", None, True),
+    ("aten::mm", "aten::neg", None, False),
+])
+def test_triton_sequence_quantized_vertical_fusion_cpu(monkeypatch, anchor, epilogue, approx, expect_fused):
+    """End-to-end CPU TritonSequence proof: fusion_vertical on by default + use_quantized_weights=True runs
+    mm+silu, addmm+gelu, mm+relu, mm+tanh, mm+sigmoid and unfused mm+neg with the exact unfused output."""
+    from nbxtensor import DType, quantize_weight_2d
+    from neurobrix.core.fusion import FusionEngine
+    from neurobrix.triton.dtype import declare_hardware_profile
+    from neurobrix.triton.prism import load_profile
+    from neurobrix.triton.sequence import TritonSequence
+
+    declare_hardware_profile(load_profile("v100-16g"))
+    monkeypatch.setenv("NEUROBRIX_REPLAY", "0")
+    from nbxtensor.memory.allocator import DeviceAllocator
+    monkeypatch.setattr(DeviceAllocator, "sync_device", staticmethod(lambda: None))
+    _install_cpu_unary_activations(monkeypatch)
+
+    def _t(tid):
+        return {"type": "tensor", "tensor_id": tid}
+
+    def _build_dag():
+        ops = {
+            "t0": {
+                "op_type": "aten::t",
+                "input_tensor_ids": ["param::w"],
+                "output_tensor_ids": ["t::wt"],
+                "attributes": {"args": [_t("param::w")], "kwargs": {}},
+            },
+        }
+        if anchor == "aten::addmm":
+            ops["mm0"] = {
+                "op_type": "aten::addmm",
+                "input_tensor_ids": ["param::b", "input::x", "t::wt"],
+                "output_tensor_ids": ["t::h"],
+                "attributes": {"args": [_t("param::b"), _t("input::x"), _t("t::wt")], "kwargs": {}},
+            }
+        else:
+            ops["mm0"] = {
+                "op_type": "aten::mm",
+                "input_tensor_ids": ["input::x", "t::wt"],
+                "output_tensor_ids": ["t::h"],
+                "attributes": {"args": [_t("input::x"), _t("t::wt")], "kwargs": {}},
+            }
+        ep_kwargs = {"approximate": {"type": "scalar", "value": approx}} if approx is not None else {}
+        ops["ep0"] = {
+            "op_type": epilogue,
+            "input_tensor_ids": ["t::h"],
+            "output_tensor_ids": ["t::y"],
+            "attributes": {"args": [_t("t::h")], "kwargs": ep_kwargs},
+        }
+        ops["out0"] = {
+            "op_type": "aten::neg",
+            "input_tensor_ids": ["t::y"],
+            "output_tensor_ids": ["t::z"],
+            "attributes": {"args": [_t("t::y")], "kwargs": {}},
+        }
+        tensors = {
+            "input::x": {"shape": [4, 16], "dtype": "float32"},
+            "param::w": {"shape": [8, 16], "dtype": "float32", "is_parameter": True, "weight_name": "w"},
+            "t::wt": {"shape": [16, 8], "dtype": "float32"},
+            "t::h": {"shape": [4, 8], "dtype": "float32"},
+            "t::y": {"shape": [4, 8], "dtype": "float32"},
+            "t::z": {"shape": [4, 8], "dtype": "float32", "is_output": True},
+        }
+        if anchor == "aten::addmm":
+            tensors["param::b"] = {"shape": [8], "dtype": "float32", "is_parameter": True, "weight_name": "b"}
+        return {
+            "component_name": "quant_vert_probe",
+            "input_tensor_ids": ["input::x"],
+            "output_tensor_ids": ["t::z"],
+            "tensors": tensors,
+            "ops": ops,
+            "execution_order": list(ops),
+        }
+
+    rng = np.random.default_rng(19)
+    x_t = Tensor.from_numpy(rng.normal(0.0, 0.3, size=(4, 16)).astype(np.float32), device="cpu")
+    w_t = Tensor.from_numpy(rng.normal(0.0, 0.3, size=(8, 16)).astype(np.float32), device="cpu")
+    b_t = Tensor.from_numpy(rng.normal(0.0, 0.1, size=(8,)).astype(np.float32), device="cpu")
+    qw = quantize_weight_2d(w_t, mode="int8")
+    weights = {"w": qw}
+    if anchor == "aten::addmm":
+        weights["b"] = b_t
+
+    def _run(fusion_env: dict):
+        for k in ("NBX_OPTIM_FUSION_VERTICAL", "NBX_DISABLE_FUSION", "NBX_DISABLE_FUSION_VERTICAL"):
+            monkeypatch.delenv(k, raising=False)
+        for k, v in fusion_env.items():
+            monkeypatch.setenv(k, v)
+        dag = _build_dag()
+        FusionEngine().plan(dag)
+        seq = TritonSequence(dag, device_idx=0, compute_dtype=DType.float32, stores_fp64=False)
+        seq.use_quantized_weights = True
+        seq.compile()
+        seq.bind_weights(weights)
+        seq.bind_inputs({"input::x": x_t})
+        seq.run()
+        return seq, seq.gather_outputs(["t::z"])["t::z"].numpy()
+
+    seq_on, out_on = _run({})
+    _, out_off = _run({"NBX_OPTIM_FUSION_VERTICAL": "0"})
+
+    op_types = [op.op_type for op in seq_on._ops]
+    expected_fused_op = "custom::addmm_epilogue" if anchor == "aten::addmm" else "custom::mm_epilogue"
+    assert (expected_fused_op in op_types) is expect_fused, op_types
+    np.testing.assert_allclose(out_on, out_off, rtol=0, atol=0)
+
+
+def test_triton_prism_tables_recognize_mm_and_addmm_epilogue():
+    """Every Triton Prism table that names mm/addmm also recognizes mm_epilogue/addmm_epilogue."""
+    from neurobrix.triton.prism import operand_rules, profiler, runtime_widths, work
+
+    assert {"mm_epilogue", "addmm_epilogue"} <= runtime_widths.ATEN_AMP_FP16_OPS
+    assert {"custom::mm_epilogue", "custom::addmm_epilogue"} <= work._PRODUCTS
+    assert work.op_flops("custom::mm_epilogue", [[4, 16], [16, 8]], [[4, 8]], {}) == 2 * 32 * 16
+    assert work.op_flops("custom::addmm_epilogue", [[8], [4, 16], [16, 8]], [[4, 8]], {}) == 2 * 32 * 16
+    assert {"custom::mm_epilogue", "custom::addmm_epilogue"} <= operand_rules._PRODUCTS
+    assert "custom::mm_epilogue" in profiler.IN_PLACE_WEIGHT_READERS
+    assert "custom::addmm_epilogue" in profiler.IN_PLACE_WEIGHT_READERS
