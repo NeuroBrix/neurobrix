@@ -210,20 +210,217 @@ def fp32_contract_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     return frozenset(pinned) | weight_free_op_uids(dag)
 
 
+_MAX_OP_DEGREE = 4.0
+_INTERNAL_DEGREE_CAP = 1024.0
+
+_BOUNDED_OPS: FrozenSet[str] = frozenset({
+    "tanh",
+    "sigmoid",
+    "erf",
+    "sin",
+    "cos",
+    "hardtanh",
+    "hardsigmoid",
+    "softmax",
+    "_softmax",
+    "_safe_softmax",
+})
+
+_NORM_AND_ATTENTION_OPS: FrozenSet[str] = frozenset({
+    "layer_norm",
+    "native_layer_norm",
+    "rms_norm",
+    "group_norm",
+    "native_group_norm",
+    "batch_norm",
+    "native_batch_norm",
+    "cudnn_batch_norm",
+    "instance_norm",
+}) | _PINNABLE_ATTENTION_OPS
+
+_FIXED_EXPONENT_OPS: Dict[str, float] = {
+    "square": 2.0,
+    "sqrt": 0.5,
+    "rsqrt": -0.5,
+    "reciprocal": -1.0,
+}
+
+_ADD_AND_PRODUCT_OPS: FrozenSet[str] = frozenset({
+    "baddbmm",
+    "addbmm",
+    "addmm",
+    "addmv",
+})
+
+_PURE_PRODUCT_OPS: FrozenSet[str] = frozenset({
+    "bmm",
+    "matmul",
+    "mm",
+    "mv",
+})
+
+_BIASED_PROJECTION_OPS: FrozenSet[str] = frozenset({
+    "linear",
+    "conv1d",
+    "conv2d",
+    "conv3d",
+    "convolution",
+    "_convolution",
+    "conv_transpose1d",
+    "conv_transpose2d",
+    "conv_transpose3d",
+})
+
+
+def _bare_op_name(op_type: str) -> str:
+    for prefix in ("aten::", "custom::"):
+        if op_type.startswith(prefix):
+            op_type = op_type[len(prefix):]
+            break
+    return op_type.split(".", 1)[0]
+
+
+def _leaf_degree(tid: str, tensors: Dict[str, Any]) -> float:
+    meta = tensors.get(tid)
+    if isinstance(meta, dict):
+        if meta.get("is_parameter"):
+            return 0.0
+        const = meta.get("constant")
+        if const is not None and const is not False:
+            return 0.0
+        if meta.get("source") == "weight":
+            return 0.0
+    if tid.startswith("param::"):
+        return 0.0
+    return 1.0
+
+
+def _pow_scalar_exponent(op: Dict[str, Any]) -> Optional[float]:
+    attrs = op.get("attributes") or {}
+    p = attrs.get("exponent")
+    if isinstance(p, (int, float)) and not isinstance(p, bool):
+        return float(p)
+    args = attrs.get("args")
+    if isinstance(args, (list, tuple)) and len(args) > 1:
+        arg1 = args[1]
+        if isinstance(arg1, dict) and arg1.get("type") == "scalar":
+            val = arg1.get("value")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+        elif isinstance(arg1, (int, float)) and not isinstance(arg1, bool):
+            return float(arg1)
+    return None
+
+
+def _mul_is_self_square(op: Dict[str, Any], ins: list) -> bool:
+    if len(ins) != 1:
+        return False
+    args = (op.get("attributes") or {}).get("args")
+    if not isinstance(args, (list, tuple)):
+        return False
+    tensor_args = [a for a in args if isinstance(a, dict) and a.get("type") == "tensor"]
+    return len(tensor_args) >= 2
+
+
+def _product_degree(factors: list) -> float:
+    r = sum(factors)
+    if any(x < 0.0 for x in factors) and any(x > 0.0 for x in factors):
+        r = max(1.0, r)
+    return r
+
+
+def _combine_added(added: float, prod: float) -> float:
+    terms = [x for x in (added, prod) if x != 0.0]
+    return max(terms) if terms else 0.0
+
+
+def op_degrees(dag: Dict[str, Any]) -> Dict[str, float]:
+    """Signed scaling degree of every op in ``dag``, walked in execution order.
+
+    An input amplitude variation by factor M scales a degree-d output by M**d.
+    Signed propagation lets hand-written normalizations (e.g.
+    ``x * rsqrt(mean(x**2))`` or ``x / sqrt(mean(x**2))``) cancel back to
+    degree 1 instead of inflating downstream thresholds. Returned degrees are
+    capped above at ``_MAX_OP_DEGREE`` (4.0)."""
+    ops = (dag or {}).get("ops") or {}
+    tensors = (dag or {}).get("tensors") or {}
+    order = (dag or {}).get("execution_order") or list(ops)
+    tensor_deg: Dict[str, float] = {}
+    degrees: Dict[str, float] = {}
+
+    def _deg_of(tid: str) -> float:
+        if tid in tensor_deg:
+            return tensor_deg[tid]
+        return _leaf_degree(tid, tensors)
+
+    for uid in order:
+        op = ops.get(uid)
+        if op is None:
+            continue
+        name = _bare_op_name(op.get("op_type", ""))
+        ins = [_deg_of(tid) for tid in (op.get("input_tensor_ids") or ())]
+
+        if name in _BOUNDED_OPS:
+            r = 0.0
+        elif name in _NORM_AND_ATTENTION_OPS:
+            r = 1.0
+        elif name in _FIXED_EXPONENT_OPS:
+            base = ins[0] if ins else 1.0
+            r = base * _FIXED_EXPONENT_OPS[name]
+        elif name == "pow":
+            base = ins[0] if ins else 1.0
+            exp = _pow_scalar_exponent(op)
+            r = base * exp if exp is not None else base
+        elif name == "mul":
+            factors = [ins[0], ins[0]] if _mul_is_self_square(op, ins) else ins
+            r = _product_degree(factors)
+        elif name == "div":
+            a = ins[0] if ins else 1.0
+            b = ins[1] if len(ins) > 1 else 0.0
+            r = a - b
+            if a > 0.0 and b > 0.0:
+                r = max(1.0, r)
+        elif name in _ADD_AND_PRODUCT_OPS:
+            if len(ins) >= 2:
+                r = _combine_added(ins[0], _product_degree(ins[1:3]))
+            else:
+                r = ins[0] if ins else 0.0
+        elif name in _PURE_PRODUCT_OPS:
+            r = _product_degree(ins[:2])
+        elif name in _BIASED_PROJECTION_OPS or name.startswith("conv"):
+            prod = _product_degree(ins[:2])
+            r = _combine_added(ins[2], prod) if len(ins) > 2 else prod
+        else:
+            dyn = [x for x in ins if x != 0.0]
+            r = max(dyn) if dyn else 0.0
+
+        r_internal = max(-_INTERNAL_DEGREE_CAP, min(_INTERNAL_DEGREE_CAP, r))
+        for tid in op.get("output_tensor_ids") or ():
+            tensor_deg[tid] = r_internal
+        degrees[uid] = min(r_internal, _MAX_OP_DEGREE)
+    return degrees
+
+
 def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
                              bound: float) -> FrozenSet[str]:
     """op_uids to compute AND store in fp32 under the contract.
 
-    Walks the graph in execution order. A tensor is over range when its
-    producer's recorded magnitude exceeds the bound; a metadata op with an
-    over-range input passes that state to its outputs even when it was not
-    itself recorded. A compute op is pinned when its own output exceeds the
-    bound, when any input it reads is over range (casting that input to
-    the compute dtype would overflow before the op even runs), or when a
-    floating/unknown-dtype compute op has no observation in max_abs."""
+    Walks the graph in execution order. Each op's threshold scales with its
+    graph degree so a headroom factor M = 65504 / bound on inputs maps to a
+    threshold ``bound / M**(max(1, deg) - 1)`` (unchanged for deg <= 1, bf16,
+    fp32, or headroom_bits == 0). A tensor is over range when its producer's
+    recorded magnitude exceeds its threshold; a metadata op with an over-range
+    input passes that state to its outputs even when it was not itself
+    recorded. A compute op is pinned when its own output exceeds its threshold,
+    when any input it reads is over range (casting that input to the compute
+    dtype would overflow before the op even runs), or when a floating/unknown-
+    dtype compute op has no observation in max_abs."""
     ops = dag.get("ops") or {}
     tensors = dag.get("tensors") or {}
     order = dag.get("execution_order") or list(ops)
+    fp16_max = _FINITE_MAX["float16"]
+    margin = (fp16_max / bound) if 0.0 < bound <= fp16_max else 1.0
+    degrees = op_degrees(dag)
     over: set = set()
     pinned: set = set()
     for uid in order:
@@ -235,7 +432,9 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
         ins = op.get("input_tensor_ids") or []
         reads_over = any(t in over for t in ins)
         unobserved = uid not in max_abs and has_floating_output(outs, tensors)
-        own = _exceeds(max_abs.get(uid), bound)
+        deg = degrees.get(uid, 1.0)
+        bound_uid = bound / (margin ** (max(1.0, deg) - 1.0)) if margin != 1.0 else bound
+        own = _exceeds(max_abs.get(uid), bound_uid)
         if own or (reads_over and not pinnable(op_type)):
             over.update(outs)
         if pinnable(op_type) and (own or reads_over or unobserved):
