@@ -148,11 +148,13 @@ def _write_synthetic_llm_nbx(
         "output_tensor_ids": ["hidden"],
         "execution_order": ["op_0"],
         "ops": {
-            "op_0": {"op_uid": "op_0", "op_type": "aten::mm", "input_tensor_ids": ["input::input_ids", "p_0", "const_0"], "output_tensor_ids": ["hidden"]},
+            # the token table, read by the graph (a decoder fed token ids): loaded and planned with the block weight
+            "op_0": {"op_uid": "op_0", "op_type": "aten::mm", "input_tensor_ids": ["input::input_ids", "p_0", "p_1", "const_0"], "output_tensor_ids": ["hidden"]},
         },
         "tensors": {
             "input::input_ids": {"shape": [1, 8], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8)]}, "dtype": "int64"},
             "p_0": {"shape": [64, 64], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.attn.q.weight"},
+            "p_1": {"shape": [128, 64], "dtype": "bfloat16", "is_parameter": True, "weight_name": "embed_tokens.weight"},
             "const_0": {"shape": [8, 32], "dtype": "float32", "constant": True, "constant_data": constant_data},
             "hidden": {"shape": [1, 8, 64], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8), 64]}, "dtype": "bfloat16"},
         },

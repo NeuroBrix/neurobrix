@@ -22,6 +22,17 @@ from neurobrix.core.runtime.tied_weights import ties_across
 Stored = Callable[[str], Collection[str]]
 
 
+def param_weight_name(tid: Any, tensor: Any) -> Optional[str]:
+    """Weight name of a graph parameter tensor (`''` if unnamed), or `None` if `tensor` is not a stored parameter."""
+    if not isinstance(tensor, dict):
+        return None
+    s = str(tid)
+    is_prefixed = s.startswith("param::")
+    if not (tensor.get("is_parameter") or tensor.get("source") == "weight" or (is_prefixed and not tensor.get("constant"))):
+        return None
+    return tensor.get("weight_name") or tensor.get("name") or (s[7:] if is_prefixed else "")
+
+
 def _graph_declares_stored_weights(root: Path, component: str) -> bool:
     """True when `components/<component>/graph.json` declares parameter weights not tied to another component."""
     gp = root / "components" / component / "graph.json"
@@ -74,10 +85,20 @@ def _tied_away(topology: Mapping[str, Any], stored: Stored) -> FrozenSet[tuple]:
 
 
 def _stage_weights(topology: Mapping[str, Any]) -> FrozenSet[tuple]:
-    """{(component, weight)} the audio stages read whole beside their component's graph."""
-    stages = (topology["flow"].get("audio") or {}).get("stages") or []
-    return frozenset((stage["component"], weight) for stage in stages
-                     for weight in (stage.get("auxiliary_weights") or {}).values())
+    """{(component, weight)} the audio stages read whole beside their component's graph, and those the speech-token
+    stage's weights are read from in each speech model a request may choose in its place (`speech_model.as_asked`
+    names the chosen model on the stage, whose `auxiliary_weights` it reads: chatterbox's `t3_mtl23ls_v2`)."""
+    flow = topology["flow"]
+    stages = (flow.get("audio") or {}).get("stages") or []
+    read = {(stage["component"], weight) for stage in stages
+            for weight in (stage.get("auxiliary_weights") or {}).values()}
+    from neurobrix.core.runtime.speech_model import speech_models
+    models = speech_models(topology)
+    if models:
+        said = [weight for stage in flow["stages"] if stage.get("role") == "speech_lm"
+                for weight in (stage.get("auxiliary_weights") or {}).values()]
+        read |= {(model, weight) for model in models for weight in said}
+    return frozenset(read)
 
 
 def components_read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> FrozenSet[str]:
@@ -88,6 +109,29 @@ def components_read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> 
     return frozenset([table.component for table in declared_tables(topology)]
                      + [component for component, _weight in _tied_away(topology, stored) | _stage_weights(topology)]
                      + ([] if head is None else [head]))
+
+
+def read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> Optional[FrozenSet[str]]:
+    """`components_read_by_the_flow`, or None when the topology declares no flow: every component then keeps the
+    whole-executor rule, its non-block weights loaded beside the graph's. The plan (`PrismSolver._compute_memory`) and
+    the load (`reads_beside_the_graph`) read this one answer."""
+    if not topology.get("flow"):
+        return None
+    return components_read_by_the_flow(topology, stored)
+
+
+def reads_beside_the_graph(cache_path: Any, component: str) -> bool:
+    """Whether a flow reads `component`'s non-block weights by name outside its graph (`read_by_the_flow` of the
+    container at `cache_path`), so its executor loads them: True without a topology or a flow. CogVideoX-2b's
+    `vae_encoder_tail`, whose graph reads no weight, loaded the 822 MB of the VAE index it shares before."""
+    path = Path(str(cache_path)) / "topology.json"
+    if not path.is_file():
+        return True
+    topology = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(topology, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} must be a JSON object.")
+    read = read_by_the_flow(topology, index_of(cache_path))
+    return read is None or component in read
 
 
 def disk_role(topology: Mapping[str, Any], stored: Stored, component: str, weight: str,
