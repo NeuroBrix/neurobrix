@@ -1927,7 +1927,11 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # vlm (triton/flow/vlm.py): what the request shows and lets hear through the container's own preparation, the
     # vision tower on its patch grid (value-bound symbols from the grid itself), the tower that hears on its frames,
     # then the LM over the context - the prompt with its places for their vectors (`placed_prompt`, the flow's own).
-    if flow.get("type") == "vlm" and (image_path or video_path or audio_path):
+    from neurobrix.core.flow.spoken_prompt import says_a_given_text
+    if flow.get("type") == "vlm" and says_a_given_text(flow.get("speech"), asked):
+        # the voice says the prompt as it is, and nothing else of the flow runs (`shared_steps._says_the_prompt`)
+        sites.extend(_spoken_answer_sites(model, topo, defaults, plan, asked, has_native_bf16, sdpa))
+    elif flow.get("type") == "vlm" and (image_path or video_path or audio_path):
         from neurobrix.core.runtime.prompt_rows import media_asked
         sites.extend(_vlm_sites(model, topo, defaults, plan, *media_asked(None, image_path, video_path, audio_path), prompt,
                                 has_native_bf16, sdpa, asked))
@@ -2299,6 +2303,17 @@ def vlm_legs_not_derived(args) -> list:
     if not any(getattr(args, name, None) for name in ("input_image", "input_video", "audio")):
         legs.append("a request with no image, video or sound")
     return legs
+
+
+def vlm_request(topo: dict, args) -> tuple:
+    """(the components the request `args` runs outside its voice, the legs the sites do not derive). A request that gives
+    a text and the voice to say it in runs the voice alone (`shared_steps._says_the_prompt`), whose components
+    `_spoken_answer_sites` derives at their every length."""
+    from neurobrix.core.flow.spoken_prompt import says_a_given_text
+    if says_a_given_text(topo["flow"].get("speech"), voice_asked(args)):
+        return set(), []
+    seen, heard = (any(getattr(args, name, None) for name in names) for names in (("input_image", "input_video"), ("audio",)))
+    return vlm_runs(topo, seen, heard), vlm_legs_not_derived(args)
 
 
 def _vlm_context_stub(model: str, defaults: dict, heard=()):
@@ -3017,11 +3032,10 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
     if flow.get("type") == "vlm" and vlm_contract(a.model, topo) is not None:
-        runs = vlm_runs(topo, bool(getattr(args, "input_image", None) or getattr(args, "input_video", None)),
-                        "--audio" in request)
-        # The sites derive a request answered in text to what it shows and lets hear; every other leg the flow takes
-        # is counted by name, never derived as if it were that request.
-        for leg in vlm_legs_not_derived(args):
+        # The sites derive a request answered in text to what it shows and lets hear, and a text said in a given voice;
+        # every other leg the flow takes is counted by name, never derived as if it were that request.
+        runs, legs = vlm_request(topo, args)
+        for leg in legs:
             unhandled[f"vlm {vlm_contract(a.model, topo)} contract: {leg} (not yet derived)"] += 1
     _prompt = args.prompt or ""                              # the parser's answer: the LAST --prompt
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \

@@ -573,6 +573,18 @@
    "sound:176000@16000",
    "--prompt",
    "Answer this recording aloud in two sentences.",
+   "--temperature",
+   "0",
+   "--seed",
+   "0",
+   "--max-tokens",
+   "128"
+  ],
+  [
+   "--mode",
+   "audio",
+   "--prompt",
+   "The bridge is painted red, and it crosses the bay.",
    "--reference-audio",
    "sound:160000@16000",
    "--reference-text",
