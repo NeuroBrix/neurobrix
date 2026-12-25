@@ -42,11 +42,10 @@ def save_audio(
 
     from neurobrix.pytorch.core.module.audio.output_processor import AudioOutputProcessor
 
-    # contract 2.7 (row sample_rate, families tts and multimodal audio output): the written rate is the container's
-    # runtime/defaults.json `sample_rate`, refused by name when absent - no flow block rate, no family rate, no literal
-    from neurobrix.core.config.container_contract import read_fact
-    sample_rate = read_fact(pkg.defaults or {}, "sample_rate", kind=int,
-                            where=f"{pkg.manifest.get('model_name') or '?'} runtime/defaults.json")
+    # contract (Amendment 85): one rate key per model - topology.json flow.speech.vocoder.sample_rate when that
+    # block exists, else runtime/defaults.json sample_rate; refused by name when absent, never falling back
+    from neurobrix.core.module.audio.sound_as_made import sound_sample_rate
+    sample_rate = sound_sample_rate(pkg.topology, pkg.defaults, model=pkg.manifest.get("model_name") or "?")
     AudioOutputProcessor.save_waveform(waveform, output_path, sample_rate)
     return output_path
 

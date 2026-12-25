@@ -1431,12 +1431,12 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         params["reference_text"] = words if len(words) > 1 else words[0]
 
 
-def _sound_as_it_is_made(door, handler, defaults, params) -> None:
+def _sound_as_it_is_made(door, handler, package, params) -> None:
     """The WAV sent piece by piece, as the voice makes them; a request that fails before the first is answered by its error."""
-    from neurobrix.core.config.container_contract import read_count
-    from neurobrix.core.module.audio.sound_as_made import SoundAsMade
+    from neurobrix.core.module.audio.sound_as_made import SoundAsMade, sound_sample_rate
+    rate = sound_sample_rate(package.topology, package.defaults, model=package.manifest.get("model_name") or "")
     answer = handler.start_sound()
-    sound = SoundAsMade(answer.send, read_count(defaults, "sample_rate", "runtime/defaults.json"))
+    sound = SoundAsMade(answer.send, rate)
     _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav", hear=sound.hear)
     sound.tell()
     answer.done()
@@ -1492,7 +1492,7 @@ def audio_speech(door, handler, body) -> Any:
             (folder := spool / "again").mkdir()
             params["audio_path"] = str(spool_data_url(params["audio_path"], folder, kind="audio", param="input_audio", default_ext=".wav"))
         if params.pop("as_made", None):
-            return _sound_as_it_is_made(door, handler, served.package.defaults, params)
+            return _sound_as_it_is_made(door, handler, served.package, params)
         if not (params.get("phonemes_only") or params.get("word_timestamps")):
             return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
         sound, answer = _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav")
