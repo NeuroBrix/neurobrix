@@ -106,6 +106,10 @@ class FlowBindings:
         self.seen, self.heard = media_asked(messages, image_path, video_path, sound_path)
         self.voice = voice or {}
         self._visuals, self._sounds = None, {}
+        self._spliced: Dict[str, Dict[str, Any]] = {}
+        self._spoken: Dict[tuple, Dict[str, Any]] = {}
+        self._next_token: Dict[str, Dict[str, Any]] = {}
+        self._born: Dict[str, Dict[str, int]] = {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -447,8 +451,11 @@ class FlowBindings:
     def born_lengths(self, dag: Dict[str, Any]) -> Dict[str, int]:
         """{symbol id: extent} of the lengths `dag` makes as it runs and declares no greatest for, where the request
         bounds them: the frames of a voice, by the speed asked (`core/runtime/spoken_lengths`)."""
-        from neurobrix.core.runtime.spoken_lengths import spoken_frames
-        return spoken_frames(self.topology, self.cache_path, dag, self.voice)
+        comp = dag.get("component_name") or ""
+        if comp not in self._born:
+            from neurobrix.core.runtime.spoken_lengths import spoken_frames
+            self._born[comp] = spoken_frames(self.topology, self.cache_path, dag, self.voice)
+        return dict(self._born[comp])
 
     def _received(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} of what `comp` is handed at this request: the lengths another component made, the sound of
@@ -460,12 +467,20 @@ class FlowBindings:
         out.update(self.single_images(comp, dag, input_config))
         from neurobrix.core.runtime.prompt_rows import spliced_vectors
         from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
-        out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
-                                                         self.request_visuals(), self.heard, self.voice)))
-        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.asked,
-                                                       getattr(input_config, "decode_tokens", None),
-                                                       self.prompt_prefill_length(decode_lm_component(self.topology), input_config))))
-        out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))
+        if comp not in self._spliced:
+            self._spliced[comp] = spliced_vectors(
+                self.topology, self.cache_path, comp, self.graph, self.request_visuals(), self.heard, self.voice)
+        out.update(bind_from_shapes(dag, self._spliced[comp]))
+        decode_tokens = getattr(input_config, "decode_tokens", None)
+        prefill = self.prompt_prefill_length(decode_lm_component(self.topology), input_config)
+        sp_key = (comp, decode_tokens, prefill)
+        if sp_key not in self._spoken:
+            self._spoken[sp_key] = spoken_shapes(
+                self.topology, self.cache_path, comp, self.graph, self.asked, decode_tokens, prefill)
+        out.update(bind_from_shapes(dag, self._spoken[sp_key]))
+        if comp not in self._next_token:
+            self._next_token[comp] = next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)
+        out.update(bind_from_shapes(dag, self._next_token[comp]))
         out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
         return out
 
@@ -536,7 +551,14 @@ class FlowBindings:
             for sid, info in table.items():
                 if info.get("name") == "batch":
                     out[sid] = pair
-        out.update({**self._own_rows(comp, table, input_config), **self.born_lengths(dag)})
+        own = self._own_rows(comp, table, input_config)
+        if not own and getattr(input_config, "seq_len", None) and (
+            self.flow.get("vlm") or self.flow.get("type") in ("vlm", "audio_llm", "tts_llm", "dual_ar", "next_token_diffusion")
+        ):
+            for sid, info in table.items():
+                if sid not in out and info.get("name") in ("seq_len", "sequence_length") and info.get("trace_value") is not None:
+                    out[sid] = int(info["trace_value"])
+        out.update({**own, **self.born_lengths(dag)})
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         if comp not in loop:
             return out
