@@ -218,6 +218,8 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     forced = _pc._env_force()                            # :234-236
     if forced is False:
         return conservative_contract(f"{_pc.FLAG_ENV}=0", pins)
+    if _cal.census_exists(component_name, cache_path) and forced is not True:
+        return PrecisionContract(False, pins, frozenset(), "active calibration census", unmeasured=True)
     record = _pc.load_calibration(cache_path, component_name, None)
     why_none = "no calibration record"
     if record is not None and (record.passes < 1 or not record.max_abs):

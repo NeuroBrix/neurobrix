@@ -1587,7 +1587,12 @@ def _execute(executor, inputs, args):
     from neurobrix.core.module.audio.sound_as_made import written_as_made
     from neurobrix.core.runtime.output_dispatch import resolve_mode, resolve_output_path
     family = executor.pkg.manifest["family"]
-    with written_as_made(resolve_output_path(args.output, args.model, family, resolve_mode(family, args)), executor.pkg.defaults):
+    with written_as_made(
+        resolve_output_path(args.output, args.model, family, resolve_mode(family, args)),
+        executor.pkg.topology,
+        executor.pkg.defaults,
+        model=executor.pkg.manifest.get("model_name") or "",
+    ):
         return _run_the_request(executor, inputs, args)
 
 

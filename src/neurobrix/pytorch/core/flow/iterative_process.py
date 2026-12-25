@@ -439,6 +439,31 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         from neurobrix.core.cfg_steps import component_guides
         return component_guides(self.ctx.pkg.cache_path, comp_name, scale)
 
+
+
+    def _advance_loop_state_pt(self, comp_name, state_key, current_state, model_output, driver, dual,
+                               do_cfg, step_cfg_scale, step_idx, timestep, num_steps, short_snaps):
+        def _pt_is_finite(t):
+            return (not isinstance(t, torch.Tensor)) or (not t.is_floating_point()) or bool(torch.isfinite(t).all())
+        if short_snaps is None:
+            return model_output, self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
+        prev_state, driver_snap, apg_snap = short_snaps
+        next_state = None if not _pt_is_finite(model_output) else self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
+        def _retry(state_in):
+            r_out, _, r_fc = self._run_one_loop_component(
+                comp_name, state_key, state_in, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply)
+            self.ctx.variable_resolver.set(state_key, state_in)
+            r_mo = self._signed_prediction(self._kept_prediction(comp_name, self._extract_primary_output(comp_name, r_out), state_in), r_fc)
+            tf = getattr(self.ctx.strategy, "transfer_model_output", None) if self.ctx.strategy is not None else None
+            if tf is not None:
+                r_mo = tf(r_mo, state_in)
+            elif r_mo.device != state_in.device:
+                r_mo = r_mo.to(state_in.device)
+            return r_mo, self._step_with_masked_keep(driver, r_mo, state_in, step_idx, num_steps)
+        return self._retry_non_finite_short_step(
+            comp_name, step_idx, timestep, state_key, driver, prev_state, driver_snap, apg_snap,
+            model_output, next_state, _pt_is_finite, _retry, _gate_loop_state_finite)
+
     def _execute_main_loop(
         self,
         driver_name: str,
@@ -551,6 +576,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         _resume_from = self._checkpoint_resume(_ckpt, state_key, driver)
         if _resume_from:
             current_state = self.ctx.variable_resolver.get(state_key)
+        _short_cal_checked = set()
         for step_idx, timestep in enumerate(driver.timesteps):
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
@@ -595,18 +621,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     self.ctx.variable_resolver.set(state_key, current_state)
                     continue
 
-                # Scale model input
-                scaled_state = driver.scale_model_input(current_state)
-                self.ctx.variable_resolver.set(state_key, scaled_state)
-
-                (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
-                scaled_state, scaled_timestep = self._build_step_timestep(comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep)
-                self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
-                output = self._run_loop_step_component(
-                    comp_name, state_key, scaled_state, scaled_timestep, self._step_uses_cfg(do_cfg, dual, comp_name, _step_cfg_scale),
-                    self._step_guidance(_flow_conv, _step_cfg_scale, step_idx, timestep, num_steps),
-                    _list_spec, _flow_conv, i2v_conditioning.apply,
-                    self._image_pull(comp_name, step_idx, num_steps))
+                _short_snaps, output, scaled_timestep, _flow_conv = self._prepare_and_run_loop_component(
+                    comp_name, state_key, current_state, driver, dual, do_cfg, guidance_scale, _step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply, _short_cal_checked)
 
                 # Update state via driver step
                 if output is not None:
@@ -678,10 +694,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     if DEBUG:
                         self._print_step_diagnostics(step_idx, timestep, model_output, current_state)
 
-                    # F1 step-cache signal capture on the final processed
-                    # prediction (post-split, post-transfer).
-                    if _sc is not None and self._is_loop_component(comp_name):
-                        _sc.observe(model_output)
+                    # Step-cache observe runs after finiteness gate / short-calibration retry.
 
                     _dump_dir = os.environ.get("NBX_DUMP_STEP0")
                     if _dump_dir and step_idx == 0 and isinstance(model_output, torch.Tensor):
@@ -705,7 +718,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                                    f"absmax {_mo.abs().max().item():.3f} shape {tuple(_mo.shape)} "
                                    f"ch-mean[:4] {[round(v, 3) for v in _mo.mean(dim=_axm).tolist()[:4]]} "
                                    f"ch-std[:4] {[round(v, 3) for v in _mo.std(dim=_axm).tolist()[:4]]}")
-                    current_state = self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
+                    model_output, current_state = self._advance_loop_state_pt(
+                        comp_name, state_key, current_state, model_output, driver, dual,
+                        do_cfg, _step_cfg_scale, step_idx, timestep, num_steps, _short_snaps)
 
                     # Lightweight trajectory probe (NBX_TRAJ): per-step latent std,
                     # to compare collapse-vs-recover against the vendor U-curve
@@ -737,6 +752,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     # step boundary; raises with step context).
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
+
+                    # F1 step-cache signal capture on the final finite processed
+                    # prediction (post-split, post-transfer).
+                    if _sc is not None and self._is_loop_component(comp_name):
+                        _sc.observe(model_output)
 
                     self.ctx.variable_resolver.set(state_key, current_state)
             self._checkpoint_save(_ckpt, step_idx, num_steps, state_key, driver)

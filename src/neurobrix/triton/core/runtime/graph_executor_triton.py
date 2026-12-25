@@ -354,6 +354,9 @@ def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
         w = self._weights.get(key)
         if isinstance(w, Tensor) and w.nbx_dtype in (DType.float16, DType.bfloat16) \
                 and not w.is_cpu:
+            pre_bind = self.__dict__.setdefault("_fp32_pre_bind", {})
+            if key not in pre_bind:
+                pre_bind[key] = w
             self._weights[key] = w.to(DType.float32)
             n += 1
             bound.add(name)
@@ -1314,10 +1317,32 @@ def _ensure_triton_compiled(self, device_idx: int):
             self._triton_seq.register_op_interceptor(op_type, func)
     self._bind_triton_uid_interceptors()
 
+def _restore_fp32_constants(self) -> None:
+    """Restore original pre-promotion NBXTensor views saved by `_bind_fp32_constants` so a
+    subsequent compile binds exactly the new precision contract's fp32 constants."""
+    pre_bind = self.__dict__.pop("_fp32_pre_bind", None)
+    if pre_bind and isinstance(getattr(self, "_weights", None), dict):
+        for key, orig_w in pre_bind.items():
+            if key in self._weights:
+                self._weights[key] = orig_w
+    self._fp32_constants_bound = False
+    self.__dict__.pop("_fp32_bound_names", None)
+
+
+def _retire_size_cache(self) -> None:
+    """Retire cached Triton replay size entries for this component before recompiling on a new contract."""
+    comp = getattr(self, "_component_name", None)
+    if comp:
+        from neurobrix.triton import replay as _triton_replay
+        _triton_replay.retire_component_size_cache(comp)
+
+
 # Public entrypoints for core.runtime.graph_executor._triton_side()
 krsc_loader_keys = _krsc_loader_keys
 load_weights_triton = _load_weights_triton
 bind_fp32_constants = _bind_fp32_constants
+restore_fp32_constants = _restore_fp32_constants
+retire_size_cache = _retire_size_cache
 triton_stores_fp64 = holds_fp64 = _triton_stores_fp64
 host_table_tools = _host_table_tools
 load_stored_constant = _load_stored_constant_triton
