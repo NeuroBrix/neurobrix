@@ -60,7 +60,8 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 #: on a component executor: the KV cache wrappers a request that runs alone takes, by config, kept between requests
 #: (pytorch/core/flow/autoregressive.py `_setup_kv_cache`, R30 mirror of triton/flow/autoregressive.py `_kv_cache_memo`),
 #: and the one a live request took from them
-KV_MEMO, KV_TAKEN = "_kv_wrapper_memo", "_kv_wrapper_taken"
+from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+KV_MEMO = "_kv_wrapper_memo"
 
 
 def _kv_caches(executor) -> list:

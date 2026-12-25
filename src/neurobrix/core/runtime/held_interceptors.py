@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
+KV_TAKEN = "_kv_wrapper_taken"
 Held = Tuple[Dict[str, Any], Dict[str, Any]]
 _OPS, _TRITON = "_op_interceptors", "_pending_triton_interceptors"      # as core/runtime/replan.py names them
 

@@ -470,3 +470,323 @@ def test_triton_release_for_a_new_plan_clears_stream_runtime_and_decoder_kv(monk
     assert "_decoder_kv_interceptor" not in ex.__dict__
     assert "sdpa::0" not in ex._op_uid_interceptors
     assert events[-2:] == ["gc", ("release_dev", "triton", "cuda:0", True)]
+
+
+# ---------------------------------------------------------------------------
+# Live-request OOM protection (open_decoder_cache, served resume, taken guards)
+# ---------------------------------------------------------------------------
+
+def _live_decoder_executor():
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one
+
+    ex = object.__new__(GraphExecutor)
+    ex.__dict__.update(
+        device="cpu",
+        vendor="nvidia",
+        arch="volta",
+        _compiled_seq=None,
+        _triton_seq=None,
+        _interceptors_dirty=False,
+        _op_interceptors={},
+        _op_uid_interceptors={},
+        _op_uid_groups=[],
+        _op_uid_planned=set(),
+        _op_uid_followers={},
+        _op_followers={},
+        _pending_triton_uid_interceptors={},
+        _pending_triton_interceptors={},
+        _weights_loaded=False,
+        _weights={},
+        _dag=one._decoder_dag("input"),
+    )
+    return ex
+
+
+def _run_live_decode_with_oom(oom_at, monkeypatch, oom_comp="dec"):
+    torch = pytest.importorskip("torch")
+    from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one
+
+    monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    ex = _live_decoder_executor()
+    ctx = one._ctx(ex)
+    ctx.mode = "compiled"
+    rt = object.__new__(RuntimeExecutor)
+    rt.executors = {"dec": ex, "other": SimpleNamespace(device="cpu")}
+    rt.plan = SimpleNamespace(runtime_op_tiling={}, cfg_split_components=(), strategy="s")
+    rt._persistent_mode = True
+    rt._stream_runtime = {}
+    rt._completed, rt._replanned, rt._oom_observed, rt._oom_strategies = set(), set(), {}, set()
+    rt.replan = SimpleNamespace(
+        is_device_oom=lambda e: "out of memory" in str(e),
+        consented=None,
+        record_growth=lambda: None,
+        record_observed=None,
+        solve=lambda *a, **kw: None,
+    )
+    rt.hold_components = lambda flag: None
+    rt._unload_component_weights = lambda name: None
+    rt._get_primary_device = lambda: "cpu"
+    rt.release_host_tiers = lambda: None
+    rt._disarm_user_lora = lambda: None
+
+    seen, st = [], {"oom": False}
+    wr = open_decoder_cache(ctx, "dec", 64)
+    assert wr is not None and ex._op_uid_interceptors
+    steps = DecodeSteps(wr)
+
+    def call(name, phase, t):
+        n = 5 if not steps.one_token else 1
+        if name == "dec" and ex._op_uid_interceptors:
+            c = wr.config
+            for layer_idx in range(c.num_layers):
+                wr.cache.update(
+                    layer_idx,
+                    torch.ones(1, c.num_kv_heads, n, c.k_head_dim),
+                    torch.ones(1, c.num_kv_heads, n, c.v_head_dim),
+                )
+        if steps.runs == oom_at and not st["oom"]:
+            st["oom"] = True
+            raise RuntimeError("CUDA out of memory. Tried to allocate 64.00 MiB")
+        if name == "dec":
+            seen.append((n, bool(ex._op_uid_interceptors), wr.cache.get_seq_len()))
+
+    rt._execute_component_call = call
+    err = None
+    try:
+        for s in range(4):
+            steps.before_run()
+            if oom_comp != "dec" and s == oom_at:
+                rt._execute_component(oom_comp)
+            rt._execute_component("dec")
+            steps.after_run()
+    except RuntimeError as e:
+        err = str(e)
+    return rt, ex, wr, seen, err
+
+
+@pytest.mark.parametrize("oom_at", [0, 2])
+def test_pytorch_open_decoder_cache_oom_refuses_without_dropping_live_cache(oom_at, monkeypatch, branch_side):
+    _rt, ex, wr, seen, err = _run_live_decode_with_oom(oom_at, monkeypatch, oom_comp="dec")
+    assert all(hooked for _, hooked, _ in seen), f"unhooked decode step ran without KV cache: {seen}"
+    assert err is not None and "_op_uid_interceptors" in err
+    assert ex.__dict__.get("_decoder_kv_wrapper") is wr
+    assert ex._op_uid_interceptors
+
+
+def test_pytorch_open_decoder_cache_oom_in_neighbor_component_preserves_live_cache(monkeypatch, branch_side):
+    _rt, ex, wr, seen, err = _run_live_decode_with_oom(2, monkeypatch, oom_comp="other")
+    assert all(hooked for _, hooked, _ in seen), f"neighbor OOM dropped live KV cache: {seen}"
+    assert err is not None
+    assert ex.__dict__.get("_decoder_kv_wrapper") is wr
+    assert ex._op_uid_interceptors
+
+
+def test_pytorch_open_decoder_cache_released_between_requests_after_end_of_request(monkeypatch, branch_side):
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+
+    rt, ex, wr, seen, err = _run_live_decode_with_oom(99, monkeypatch)
+    assert err is None
+    assert [(h, seq_len) for _, h, seq_len in seen] == [(True, 5), (True, 6), (True, 7), (True, 8)]
+    # While the request is still live (KV_TAKEN set), release_kept_kv_caches preserves the decoder cache
+    assert ex.__dict__.get(KV_TAKEN) is wr
+    assert rt.release_kept_kv_caches() == 0
+    assert ex.__dict__.get("_decoder_kv_wrapper") is wr
+    # End of request clears KV_TAKEN; release_kept_kv_caches between requests then frees the cache
+    rt._end_of_request(SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex.__dict__
+    rt.release_kept_kv_caches()
+    assert "_decoder_kv_wrapper" not in ex.__dict__
+    assert not ex._op_uid_interceptors
+
+
+def test_pytorch_taken_guard_preserves_unheld_decoder_wrapper_and_recurrent_state(monkeypatch):
+    pytest.importorskip("torch")
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    # Executor 1: decoder wrapper with holder=None but marked KV_TAKEN -> must be preserved
+    c1, bytes1 = _make_torch_cache(holder=None)
+    w = _TorchWrapperStub(c1)
+    rec1 = _DummyRecurrentState(["gdr::1"])
+    ex1 = _bare_graph_executor("cpu")
+    ex1.register_op_uid_interceptors({"sdpa::1": w.intercept_sdpa, **rec1.get_interceptors()})
+    ex1._decoder_kv_wrapper = w
+    ex1._decoder_recurrent_state = rec1
+    ex1.__dict__[KV_TAKEN] = w
+
+    # Executor 2: no decoder wrapper, no holder, only KV_TAKEN + _recurrent_state -> recurrent state preserved
+    rec2 = _DummyRecurrentState(["gdr::2"])
+    ex2 = _bare_graph_executor("cpu")
+    ex2.register_op_uid_interceptors(rec2.get_interceptors())
+    ex2._recurrent_state = rec2
+    ex2.__dict__[KV_TAKEN] = object()
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.executors = {"dec": ex1, "lm": ex2}
+    rt._disarm_user_lora = lambda: None
+
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    assert ex1.__dict__["_decoder_kv_wrapper"] is w
+    assert c1.k_pools
+    assert ex1.__dict__["_decoder_recurrent_state"] is rec1
+    assert rec1.reset_calls == 0
+    assert ex2.__dict__["_recurrent_state"] is rec2
+    assert rec2.reset_calls == 0
+
+    # After _end_of_request clears KV_TAKEN, both are released cleanly
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == bytes1
+    assert "_decoder_kv_wrapper" not in ex1.__dict__
+    assert "_decoder_recurrent_state" not in ex1.__dict__
+    assert "_recurrent_state" not in ex2.__dict__
+    assert not c1.k_pools
+    assert rec1.reset_calls == 1
+    assert rec2.reset_calls == 1
+
+
+def test_pytorch_served_wrapper_resume_window_sets_taken_until_end_of_request(monkeypatch):
+    pytest.importorskip("torch")
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    c, pool_bytes = _make_torch_cache(holder=SimpleNamespace(token_ids=[1, 2]))
+    served = _TorchWrapperStub(c)
+    served.reset_for_new_sequence = lambda: None
+
+    ex = _bare_graph_executor("cpu")
+    ex.register_op_interceptors({"aten::scaled_dot_product_attention": served.intercept_sdpa})
+    ex.__dict__["_kv_served_wrapper"] = served
+
+    handler = object.__new__(AutoregressiveHandler)
+    handler.ctx = SimpleNamespace(scope=SimpleNamespace(alone=lambda: True), kv_tier=None)
+
+    from neurobrix.pytorch.core.module.cache import factory as cache_factory
+    monkeypatch.setattr(cache_factory.StateCacheFactory, "config", staticmethod(lambda *a, **kw: SimpleNamespace()))
+    monkeypatch.setattr("dataclasses.astuple", lambda x: ("k",))
+
+    got = handler._acquire_kv_wrapper(ex, object(), None, {}, "cpu", None, None)
+    assert got is served
+    assert served.cache.holder is None
+    assert ex.__dict__.get(KV_TAKEN) is served
+
+    # During the resume window (holder=None, before kv_session.bind), release_kept_kv_caches preserves served
+    rt = object.__new__(RuntimeExecutor)
+    rt.executors = {"lm": ex}
+    rt._disarm_user_lora = lambda: None
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    assert ex.__dict__["_kv_served_wrapper"] is served
+    assert c.k_pools
+
+    # After _end_of_request clears KV_TAKEN, served (still holder=None) is released
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == pool_bytes
+    assert "_kv_served_wrapper" not in ex.__dict__
+    assert not c.k_pools
+
+
+def test_pytorch_release_for_a_new_plan_preserves_taken_decoder_cache(monkeypatch):
+    pytest.importorskip("torch")
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    c, _ = _make_torch_cache(holder=None)
+    w = _TorchWrapperStub(c)
+    rec = _DummyRecurrentState(["gdr::p"])
+    ex = _bare_graph_executor("cpu")
+    ex.register_op_uid_interceptors({"sdpa::p": w.intercept_sdpa, **rec.get_interceptors()})
+    ex._decoder_kv_wrapper = w
+    ex._decoder_recurrent_state = rec
+    ex.__dict__[KV_TAKEN] = w
+
+    rt = object.__new__(RuntimeExecutor)
+    rt._persistent_mode = True
+    rt._stream_runtime = {}
+    rt.executors = {"dec": ex}
+    rt.hold_components = lambda flag: None
+    rt._unload_component_weights = lambda name: None
+    rt._get_primary_device = lambda: "cpu"
+
+    RuntimeExecutor._release_for_a_new_plan(rt)
+    assert ex.__dict__["_decoder_kv_wrapper"] is w
+    assert ex.__dict__["_decoder_recurrent_state"] is rec
+    assert c.k_pools
+    assert rec.reset_calls == 0
+    assert "sdpa::p" in ex._op_uid_interceptors
+
+
+def test_triton_taken_guard_and_release_for_a_new_plan_preserve_live_caches(monkeypatch):
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.triton import replay as triton_replay
+    from neurobrix.triton.core.runtime import executor as tr_ex_mod
+    from neurobrix.triton.core.runtime.executor import KV_MEMO, RuntimeExecutor
+
+    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(mb for t in tables for _k, mb in t.values()) * _MB)
+    monkeypatch.setattr(triton_replay, "drop_plans_by_contribution", lambda pred: None)
+    monkeypatch.setattr(tr_ex_mod, "_release_device_memory", lambda mode, dev, component_released=False: None)
+
+    # Executor 1: taken decoder interceptor + recurrent state (holder=None)
+    c_dec = _triton_cache(40, 150, [0], holder=None)
+    itc = _TritonInterceptorStub(c_dec)
+    rec1 = _DummyRecurrentState(["gdr::t1"])
+    ex1 = _bare_graph_executor("cuda:0")
+    ex1.register_op_uid_interceptors({"sdpa::t1": itc.intercept_sdpa, **rec1.get_interceptors()})
+    ex1._decoder_kv_interceptor = itc
+    ex1._decoder_recurrent_state = rec1
+    ex1.__dict__[KV_TAKEN] = itc
+
+    # Executor 2: taken KV_MEMO cache (stateless autoregressive, holder=None) + _recurrent_state
+    c_memo = _triton_cache(41, 90, [0], holder=None)
+    rec2 = _DummyRecurrentState(["gdr::t2"])
+    ex2 = _bare_graph_executor("cuda:0")
+    ex2.register_op_uid_interceptors(rec2.get_interceptors())
+    ex2.__dict__[KV_MEMO] = {("k",): c_memo}
+    ex2._recurrent_state = rec2
+    ex2.__dict__[KV_TAKEN] = c_memo
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.mode = "triton"
+    rt._persistent_mode = True
+    rt._stream_runtime = {}
+    rt.executors = {"dec": ex1, "lm": ex2}
+    rt.hold_components = lambda flag: None
+    rt._unload_component_weights = lambda name: None
+    rt._get_primary_device = lambda: "cuda:0"
+    rt._disarm_user_lora = lambda: None
+
+    # Mid-request: both release_kept_kv_caches and _release_for_a_new_plan preserve live caches & recurrent states
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    RuntimeExecutor._release_for_a_new_plan(rt)
+    assert ex1.__dict__["_decoder_kv_interceptor"] is itc
+    assert ex1.__dict__["_decoder_recurrent_state"] is rec1
+    assert rec1.reset_calls == 0
+    assert "sdpa::t1" in ex1._op_uid_interceptors
+    assert ex2.__dict__[KV_MEMO][("k",)] is c_memo
+    assert ex2.__dict__["_recurrent_state"] is rec2
+    assert rec2.reset_calls == 0
+
+    # End of request clears KV_TAKEN -> subsequent release frees both caches and recurrent states
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex1.__dict__ and KV_TAKEN not in ex2.__dict__
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 480 * _MB
+    assert "_decoder_kv_interceptor" not in ex1.__dict__
+    assert "_decoder_recurrent_state" not in ex1.__dict__
+    assert not ex2.__dict__[KV_MEMO]
+    assert "_recurrent_state" not in ex2.__dict__
+    assert rec1.reset_calls == 1 and rec2.reset_calls == 1

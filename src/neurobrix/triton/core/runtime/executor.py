@@ -69,6 +69,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
 
 #: on a component executor: the KV caches a request that runs alone takes, kept between requests
 #: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
+from neurobrix.core.runtime.held_interceptors import KV_TAKEN
 KV_MEMO = "_kv_cache_memo"
 _KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
 
@@ -142,9 +143,10 @@ def _release_kept_kv_caches_of(runtime) -> int:
         ex_dict = getattr(ex, "__dict__", None)
         if ex_dict is None:
             continue
+        taken = ex_dict.get(KV_TAKEN)
         memo = ex_dict.get(KV_MEMO) or {}
         for key, cache in list(memo.items()):
-            if getattr(cache, "holder", None) is not None:
+            if cache is taken or getattr(cache, "holder", None) is not None:
                 continue
             released += int(nbx_memory.weight_bytes(_kv_table([cache])))
             _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
@@ -155,7 +157,7 @@ def _release_kept_kv_caches_of(runtime) -> int:
             dropped_any = True
         dec_itc = ex_dict.get("_decoder_kv_interceptor")
         dec_cache = getattr(dec_itc, "cache", None) if dec_itc is not None else None
-        if dec_itc is not None and getattr(dec_cache, "holder", None) is None:
+        if dec_itc is not None and dec_itc is not taken and getattr(dec_cache, "holder", None) is None:
             ex_dict.pop("_decoder_kv_interceptor", None)
             dropped_any = True
             if dec_cache is not None:
@@ -164,7 +166,8 @@ def _release_kept_kv_caches_of(runtime) -> int:
                     _replay.drop_plans_by_contribution(retire_predicate(dec_cache.uid))
             _drop_triton_uid_owner(ex, ex_dict, dec_itc)
         has_held = (
-            any(getattr(c, "holder", None) is not None for c in memo.values())
+            taken is not None
+            or any(getattr(c, "holder", None) is not None for c in memo.values())
             or getattr(getattr(ex_dict.get("_decoder_kv_interceptor"), "cache", None), "holder", None) is not None
         )
         if not has_held and _release_triton_recurrent_states(ex, ex_dict):
@@ -628,6 +631,8 @@ class RuntimeExecutor:
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
+            if getattr(_ex, KV_TAKEN, None) is not None:
+                delattr(_ex, KV_TAKEN)
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
