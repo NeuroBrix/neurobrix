@@ -195,9 +195,12 @@ def _another_decoder(asked: Any, planned: Any) -> bool:
 
 
 def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
-    """Populate per-instance FlowBindings shape caches while ephemeral spool files of `config` still exist."""
+    """Populate per-instance FlowBindings media caches while ephemeral spool files of `config` still exist."""
     flow = getattr(config, "flow", None)
-    if flow is None or not isinstance(getattr(flow, "_spliced", None), dict):
+    if flow is None:
+        return
+    if hasattr(flow, "freeze_media"):
+        flow.freeze_media(config)
         return
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
     for comp in topology["components"]:
@@ -207,15 +210,13 @@ def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
-    grew = False
     for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
-            grew = True
-            if not isinstance(getattr(getattr(asked, "flow", None), "_spliced", None), dict):
-                return True
-    return grew
+            _warm_flow_bindings(asked, topology)
+            return True
+    return False
 
 
 def waits_for_a_request(input_config: Any, cache_path: Any) -> bool:
