@@ -1134,6 +1134,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         tuner.nargs = dict(zip(tuner.arg_names, args))
         seen = atc.key_of(tuner, args, kwargs)
         if tuple(seen) != tuple(key):
+            tuner.nargs = None      # a refused launch's operands go before the next form of the call makes its own
             raise UnreachableCensusKey(
                 f"the wrapper computed key {seen!r} for inputs synthesized from {key!r}: the census "
                 f"and the kernel disagree - nothing certified for this key")

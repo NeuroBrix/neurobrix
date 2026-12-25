@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.decoder_facts import decoding
 from tests.unit.prism._pinned_machine import container_root, profile, V100_16GB, pin_no_calibration, pin_dedicated_card
 
 @pytest.fixture(autouse=True)
@@ -59,4 +60,20 @@ def test_the_census_keys_every_prompt_up_to_the_session_reach():
     prefill = [s for s in sites if "prefill" in s[0]][0]
     decode = [s for s in sites if "decode" in s[0]][0]
     assert (prefill[1], prefill[2]) == (1, 2047), prefill[:3]
-    assert decode[2] == 2048, decode[:3]
+    # a one-token prompt's first decode step reads two positions, however long the gate request's prompt is
+    assert (decode[1], decode[2]) == (2, 2048), decode[:3]
+
+
+def test_a_text_models_decode_is_keyed_from_a_one_token_prompt(monkeypatch):
+    """The same two positions for a text decoder, whose sites the census forms beside the audio and vision ones."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+    import derived_census as D
+    monkeypatch.setattr(D, "prompt_tokens", lambda model, prompt: 25)
+    monkeypatch.setattr(D, "_lm_prompt_feed", lambda model, lm: lambda n: {})
+    monkeypatch.setattr(D, "_word_tagger_sites", lambda *a: [])
+    plan = {"components": [{"name": "lm"}],
+            "kv_cache": {"max_cache_len": 640, "session_reach": 2048, "dtype": "float16", "num_kv_heads": 4}}
+    sites = D.extent_sites("m", decoding("autoregressive_generation", "lm"), {}, plan, "hi", max_tokens_req=32)
+    (decode,) = [s for s in sites if s[0] == "decode KV length"]
+    assert decode[1:3] == (2, 2048)
+    assert decode[3](2)[0][1]["__decode__"]["len"] == 2

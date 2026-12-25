@@ -151,3 +151,65 @@ def test_a_census_replaces_the_rows_under_the_container_s_former_name(tmp_path):
     removed, written = T.replace_model(p, "New", [_row("New", K2)], former=["Old-Diffusers"])
     assert (removed, written) == (2, 1)
     assert {(r["model"], r["key"]) for r in T.read(p)} == {("New", K2), ("B", K2)}
+
+
+def test_the_ops_column_holds_one_entry_per_name_with_its_numbers_as_ranges(tmp_path):
+    """What it would do if the code were wrong: a list of every uid in the file (150 MB a class table), a range one
+    short or one long, a None or a number-less uid lost or read as a range - RED."""
+    import json
+    ops = [None, "a::0", "a::1", "a::2", "a::9", "a::10", "a::100", "b::7", "flow", "c::x", "c::007", "d::e::3", "d::e::4"]
+    p = tmp_path / "t.jsonl"
+    T.write(p, [dict(_row("A", K1), ops=ops)])
+    held = json.loads(p.read_text())["ops"]
+    assert held == [None, "a::0-2,9-10,100", "b::7", "c::007", "c::x", "d::e::3-4", "flow"]
+    (row,) = T.read(p)
+    assert row["ops"] == sorted(ops, key=lambda o: (o is not None, o or ""))
+
+
+@pytest.mark.parametrize("uid", ["aten.mm::1-4", "aten.mm::1,3"])
+def test_a_uid_that_reads_as_a_range_is_refused(uid, tmp_path):
+    """Written as it is, it would come back as uids no graph holds."""
+    p = tmp_path / "t.jsonl"
+    with pytest.raises(ValueError, match="reads as a range"):
+        T.write(p, [dict(_row("A", K1), ops=[uid])])
+    assert not p.exists()
+
+
+def test_a_table_that_lists_every_uid_is_refused_and_migrated_once(workshop_configuration, tmp_path):
+    """The column before the ranges: no double reading, the error names the conversion, which loses no uid."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    p = tmp_path / "16g.jsonl"
+    listed = [dict(_row("A", K1), ops=[None, "m::1-2,4"]), dict(_row("A", K2), ops=["n::3", "n::5"])]
+    p.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in listed))
+    with pytest.raises(ValueError, match="census_table.py migrate"):
+        T.read(p)
+    tool = Path(__file__).resolve().parents[3] / "tools" / "census_table.py"
+    said = []
+    for _ in range(2):
+        r = subprocess.run([sys.executable, str(tool), "migrate", str(p)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        said.append(r.stdout)
+    assert "1 of 2 rows converted" in said[0] and "already converted" in said[1]
+    assert [r["ops"] for r in T.read(p)] == [[None, "m::1", "m::2", "m::4"], ["n::3", "n::5"]]
+
+
+def _committed_tables():
+    return sorted(p for p in T.ROOT.glob("*/*/*g.jsonl"))
+
+
+def test_the_committed_tables_are_found():
+    assert {"/".join(p.parts[-3:]) for p in _committed_tables()} >= {
+        "apple/apple_m4_pro/18g.jsonl", "nvidia/volta/16g.jsonl", "nvidia/volta/32g.jsonl"}
+
+
+@pytest.mark.parametrize("table", _committed_tables(), ids=lambda p: "/".join(p.parts[-3:]))
+def test_a_committed_table_is_what_the_writer_writes(table, tmp_path):
+    """Every committed table reads, and written again it is the same file byte for byte: the column goes both ways on
+    every row the catalogue holds. A git host refuses a file past 100 MB."""
+    again = tmp_path / table.name
+    T.write(again, T.read(table))
+    assert again.read_bytes() == table.read_bytes()
+    assert table.stat().st_size < 100_000_000

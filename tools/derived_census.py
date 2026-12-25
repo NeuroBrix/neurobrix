@@ -1705,7 +1705,7 @@ def _word_tagger_sites(model: str, topo: dict, comps: set, prompt: str) -> list:
 
 def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str = "",
                  audio_path=None, max_tokens_req=None, image_path=None, has_native_bf16: bool = False,
-                 sdpa=(0, 1, 1), voice=None):
+                 sdpa=(0, 1, 1), voice=None, video_path=None):
     """The flows' value-derived extents - each site of `census.walk_extent` in the Triton flows -
     as (name, lo, hi, chain) with chain(n) = [(component, {input: shape} | callable of the
     previous stage's outputs)], built from the flows' own functions and bounds. `voice`: the request's variables that name
@@ -1754,8 +1754,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         sites.append((f"{codec.component} audio window", 1, 1, lambda _n, st=[window]: st))
     sites.extend(_word_tagger_sites(model, topo, comps, prompt))
     # autoregressive text (triton/flow/autoregressive.py): after the prefill, each decode step runs
-    # the LM at ONE position against the KV cache - its length P + 1 .. P + max_tokens, K/V the
-    # cache's (the plan's kv_cache: dtype, KV heads), through the interceptor's attention call.
+    # the LM at ONE position against the KV cache - its length from two (a one-token prompt's first step) up to
+    # what the cache holds, K/V the cache's (the plan's kv_cache: dtype, KV heads), through the interceptor's
+    # attention call.
     # An image-AR generation (the VQ image strategy) runs its fixed token count, the LM on
     # [cond, uncond] under guidance, and per step the head once per branch, the codebook embedding
     # and the aligner on one token; the VQ decoder on the whole code sequence at the end.
@@ -1788,7 +1789,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             # chunk's rows, their attention over the cache derived after it
             prefill.session = {"lm": lm, "feed": _feed, "reach": reach}
             sites.append((f"{lm} prefill (prompt lengths)", 1, max(1, reach - 1), prefill))
-        sites.append(("decode KV length", P + 1, max(P + int(mt), reach), decode))
+        sites.append(("decode KV length", 2, max(P + int(mt), reach), decode))
         if image_ar:
             def one(comp, lead):
                 """The component's single input at its build shape, the leading dim `lead`."""
@@ -1852,12 +1853,13 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt))
         sites.extend(_speech_leg_sites(model, topo, generation_bound(
             defaults, max_tokens_req, lambda: require_max_tokens(max_tokens_req, defaults))))
-    # vlm (triton/flow/vlm.py): the image through the container's own preparation,
-    # the vision tower on its patch grid (value-bound symbols from the grid itself), then the LM
-    # over the WHOLE context every step - the prompt with its places for the image's vectors
-    # (`placed_prompt`, the flow's own): L0 .. L0 + max_tokens - 1.
-    if flow.get("type") == "vlm" and image_path and prompt:
-        sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16, sdpa))
+    # vlm (triton/flow/vlm.py): what the request shows and lets hear through the container's own preparation, the
+    # vision tower on its patch grid (value-bound symbols from the grid itself), the tower that hears on its frames,
+    # then the LM over the context - the prompt with its places for their vectors (`placed_prompt`, the flow's own).
+    if flow.get("type") == "vlm" and (image_path or video_path or audio_path):
+        from neurobrix.core.runtime.prompt_rows import media_asked
+        sites.extend(_vlm_sites(model, topo, defaults, plan, *media_asked(None, image_path, video_path, audio_path), prompt,
+                                has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
     # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
     # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
@@ -2095,38 +2097,42 @@ def vlm_contract(model: str, topo: dict):
     return "splice" if vis else None
 
 
-def vlm_runs(model: str, topo: dict) -> set:
-    """The components a vlm image+text request runs: the vision tower, its projection when the container has one, the LM and the head of its text answers; the audio and
+def vlm_runs(topo: dict, seen: bool = True, heard: bool = False) -> set:
+    """The components a vlm request runs: the vision tower and its projection when it shows an image or a video (`seen`), the
+    component that hears and its projection when it gives a sound (`heard`), the LM and the head of its text answers; the
     generative legs run only on their own requests."""
     from neurobrix.core.runtime.lm_facts import head_component, lm_component
-    v = topo["flow"]["vlm"]
-    return {v["vision_component"], v.get("vision_projection_component"), lm_component(topo), head_component(topo)} - {None}
+    senses = [sense for sense, asked in (("vision", seen), ("audio", heard)) if asked]
+    return {lm_component(topo), head_component(topo), *(
+        topo["flow"]["vlm"].get(f"{sense}{part}_component") for sense in senses for part in ("", "_projection"))} - {None}
 
 
-def vlm_legs_not_derived(request: list, args) -> list:
-    """The legs of a vlm request the sites do not derive (`TritonVLMEngine.execute`'s branches
-    other than image+text): an audio recording, the image-generation / speech leg selected by
-    `global.mode`, a request with no image. Each is counted by name by `derive_keys`."""
+def vlm_legs_not_derived(args) -> list:
+    """The legs of a vlm request the sites do not derive: the image-generation / speech leg selected by `global.mode`, a
+    video read at a rate the request states, a request that gives nothing to see or hear. Each is counted by name by
+    `derive_keys`."""
     legs = []
-    if "--audio" in request:
-        legs.append("an audio recording")
     if getattr(args, "mode", None) in ("image", "audio"):
         legs.append(f"the '{args.mode}' leg")
-    if not getattr(args, "input_image", None):
-        legs.append("a request with no image")
+    if getattr(args, "input_video", None) and getattr(args, "fps", None):
+        legs.append("a video at the request's own frame rate")
+    if not any(getattr(args, name, None) for name in ("input_image", "input_video", "audio")):
+        legs.append("a request with no image, video or sound")
     return legs
 
 
-def _vlm_context_stub(model: str, defaults: dict):
-    """The context `placed_prompt` reads: the container's files, defaults and tokenizer, no request override."""
+def _vlm_context_stub(model: str, defaults: dict, heard=()):
+    """The context `placed_prompt` reads: the container's files, defaults and tokenizer, the sound of the request, no other
+    request override."""
     return _Stub(pkg=_Stub(cache_path=CACHE / model, defaults=defaults), modules={"tokenizer": container_tokenizer(model)},
-                 variable_resolver=_Stub(resolved={}, get=lambda name, default=None: default))
+                 variable_resolver=_Stub(resolved={"global.audio_path": str(one) for one in heard},
+                                         get=lambda name, default=None: default))
 
 
 def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 1)):
     """(the runs of the vision tower and of its projection for `visual`, as the flow feeds them - `visual.named_inputs`
-    by the names each graph gives - , the shapes of the vectors the language model reads, the tower's output shapes in
-    its last run). A chain that gives another number of vectors than the image's places is refused by name."""
+    by the names each graph gives - , the shapes of the vectors the language model reads, the tower's output shapes, its
+    runs end to end). A chain that gives another number of vectors than the image's places is refused by name."""
     import numpy as np
     from neurobrix.core.module.vision.visual import graph_inputs, input_kinds, named_inputs
     v = topo["flow"]["vlm"]
@@ -2154,9 +2160,10 @@ def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 
         return [share, out[-1]]
 
     rows = lambda shape: int(np.prod([int(d) for d in shape[:-1]]))
-    steps, made, outs = [], [], {}
+    steps, made, towers = [], [], []
     for one in visual.passes:
         outs = run(vis, one.pixels.shape, one)
+        towers.append(outs)
         out = kept(outs)
         if proj:
             fed = input_kinds(raw_graph(model, proj), proj)["vectors"]
@@ -2167,28 +2174,71 @@ def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 
         made.append((rows(out), out[-1]))
     if sum(n for n, _ in made) != visual.count:
         raise SystemExit(f"{model}: the visual chain gives {sum(n for n, _ in made)} vectors for the {visual.count} "
-                         f"places the image takes in the prompt")
-    return steps, (visual.count, made[0][1]), outs
+                         f"places the {visual.sense} takes in the prompt")
+    return steps, (visual.count, made[0][1]), _end_to_end(towers)
 
 
-def _vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16=False,
-               sdpa=(0, 1, 1)):
-    """The sites of an image+text request on each of the flow's contracts: the tower and its projection on the image as
-    the container's preparation makes it (`visual.read_visual`), then the LM over the prompt with its places for the
-    vectors (`placed_prompt`), fed as the contract's graph declares: the spliced graphs take the two [1, S, H] masks,
-    the image's rows and the audio's one-row zero stub; the others the context itself, with the levels of the tower
-    (deepstack) and the rows every layer reads (`per_layer_inputs`) where the graph asks for them."""
+def _end_to_end(runs):
+    """The output shapes of several runs of a component joined on their first axis, as the flow joins a tower's levels."""
+    return {name: [sum(int(one[name][0]) for one in runs), *(int(d) for d in shape[1:])] for name, shape in runs[0].items()}
+
+
+def _sound_steps(model, topo, plan, ctx, lm, heard, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """(the runs of the component that hears and of its projection for the sounds `heard`, as the flow feeds them, how many
+    vectors each sound gives, the shape of the vectors the language model reads). A front end that marks its real frames
+    learns which vectors it keeps as it runs: they are counted at the most it makes."""
+    import numpy as np
+    from neurobrix.core.flow.placed_prompt import sole_input, sound_inputs
+    from neurobrix.core.flow.sound_passes import READERS, SoundPass, form_of
+    v = topo["flow"]["vlm"]
+    component, projection = v["audio_component"], v.get("audio_projection_component")
+    if component is None:
+        raise SystemExit(f"{model}: the request gives a sound and flow.vlm names no audio_component")
+    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
+    steps = []
+
+    def run(comp, inputs):
+        """(how many vectors `comp` makes of `inputs`, their width)."""
+        steps.append((comp, {n: list(a.shape) if a.dtype.kind == "f" else a for n, a in inputs.items()}))
+        shape = run_at_inputs(model, comp, dtypes[comp], "triton", steps[-1][1], has_native_bf16, sdpa,
+                              collections.Counter())[1]["output_0"]
+        return int(np.prod([int(d) for d in shape[:-1]])), int(shape[-1])
+
+    reader = READERS.get(form_of(v, lm, lambda name: raw_graph(model, name)["tensors"], ctx.pkg.cache_path))
+    passes, counts = reader(ctx, heard) if reader else ([SoundPass(sound_inputs(ctx, v, one), None, None) for one in heard], [])
+    for one in passes:
+        made, width = run(component, one.inputs)
+        if projection:
+            made, width = run(projection, {sole_input(ctx.pkg.cache_path, projection):
+                                           np.broadcast_to(np.float32(0), (1, made, width))})
+        if not reader:
+            counts.append(made)
+        elif made != one.made:
+            raise SystemExit(f"{model}: {projection or component} makes {made} vectors of a sound its tower's settings "
+                             f"count {one.made} for")
+    return steps, counts, (sum(counts), width)
+
+
+def _vlm_sites(model, topo, defaults, plan, seen, heard, prompt, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """The sites of a request that shows (`seen`, each a sense and a path) or lets hear (`heard`) on each of the flow's
+    contracts: the towers and their projections on the media as the container's preparation makes them
+    (`visual.read_visuals`, `sound_passes`), then the LM over the prompt with its places for the vectors
+    (`placed_prompt`), fed as the contract's graph declares: the spliced graphs take the two [1, S, H] masks and the rows
+    of each sense, a one-row zero stub for the one the request lacks; the others the context itself, with the levels of
+    the tower (deepstack; none without an image) and the rows every layer reads (`per_layer_inputs`) where the graph asks
+    for them."""
     contract = vlm_contract(model, topo)
     if contract is None:
         return []
     from neurobrix.core.flow.placed_prompt import conversation_of, placed_prompt
-    from neurobrix.core.module.vision.visual import read_visual
+    from neurobrix.core.module.vision.visual import read_visuals
     from neurobrix.core.runtime.lm_facts import lm_component
     v, lm = topo["flow"]["vlm"], lm_component(topo)
-    visual = read_visual(CACHE / model, "image", str(image_path))
-    steps, image, outs = _visual_steps(model, topo, plan, visual, has_native_bf16, sdpa)
-    ctx = _vlm_context_stub(model, defaults)
-    L0 = len(placed_prompt(ctx, v, conversation_of(ctx, v, str(prompt), [visual]), [visual]).ids)
+    ctx = _vlm_context_stub(model, defaults, heard)
+    visuals = read_visuals(CACHE / model, seen)
+    towers = [_visual_steps(model, topo, plan, one, has_native_bf16, sdpa) for one in visuals]
+    ears, counts, sound = _sound_steps(model, topo, plan, ctx, lm, heard, has_native_bf16, sdpa) if heard else ([], [], None)
+    L0 = len(placed_prompt(ctx, v, conversation_of(ctx, v, str(prompt), visuals), visuals, counts).ids)
     gl = raw_graph(model, lm)["tensors"]
     H = gl["input::inputs_embeds"]["shape"][-1]
     planes = len(gl["input::position_ids"]["shape"]) == 3
@@ -2196,15 +2246,17 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16=
     levels = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
                     key=lambda n: int(n.rsplit(".", 1)[1]))
     ple = gl.get("input::per_layer_inputs")
+    image = [sum(one[1][0] for one in towers), towers[0][1][1]] if towers else [1, H]
+    sound = list(sound or (1, H))
+    outs = _end_to_end([one[2] for one in towers]) if towers else {f"output_{i + 1}": [0, H] for i in range(len(levels))}
 
     def feed(n):
         inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n] if planes else [1, n]}
         if contract == "masked":
-            inputs.update(image_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], image_embeds=list(image),
-                          audio_embeds=[1, H])
+            inputs.update(image_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], image_embeds=image, audio_embeds=sound)
         elif contract == "staged":
-            inputs.update(visual_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], vision_hidden_states=list(image),
-                          audio_hidden_states=[1, H])
+            inputs.update(visual_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], vision_hidden_states=image,
+                          audio_hidden_states=sound)
         else:
             if mask:
                 inputs["visual_pos_masks"] = [1, n] if len(mask["shape"]) == 2 else [1, n, H]
@@ -2212,9 +2264,10 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16=
             if ple:
                 inputs["per_layer_inputs"] = [1, n, *(int(d) for d in ple["shape"][2:])]
         return inputs
-    return [("vision tower and projection" if v.get("vision_projection_component") else "vision tower", 1, 1,
-             lambda _n, st=steps: st),
-            *_decoder_sites(model, lm, plan, L0, feed)]
+    media = [(f"{sense} tower and projection" if v.get(f"{sense}_projection_component") else f"{sense} tower", 1, 1,
+              lambda _n, st=steps: st)
+             for sense, steps in (("vision", [step for one in towers for step in one[0]]), ("audio", ears)) if steps]
+    return [*media, *_decoder_sites(model, lm, plan, L0, feed)]
 
 
 def _cache_reach(model, lm, plan, L0):
@@ -2238,13 +2291,13 @@ def _cache_reach(model, lm, plan, L0):
 
 def _decoder_sites(model, lm, plan, L0, feed, batch=1):
     """The two sites of a decoder on its KV cache (core/flow/decoder_cache, step 3): the PREFILL over the
-    context - every length from the gate request's own `L0` up to what the planned cache holds
+    context - every length from one token up to what the planned cache holds, never below the gate request's own `L0`
     (`_cache_reach`; the flow's own inputs through `feed`, the attention through the interceptor's prefill,
     `__kv_prefill__`; the bisection finds every key class, the matmul M buckets among them) - then every
-    DECODE step at ONE position against the cache, its length L0 + 1 up to the cache's reach, K/V the
-    cache's (the plan's dtype and KV heads). A plan without the cache is refused by name: the flow's opener
-    refuses it too (`lm_facts.decoder_cache_from_plan`), and a census cannot key a decode the run would not
-    reach."""
+    DECODE step at ONE position against the cache, its length from two (a one-token prompt's first step) up to
+    the cache's reach, K/V the cache's (the plan's dtype and KV heads). A plan without the cache is refused by
+    name: the flow's opener refuses it too (`lm_facts.decoder_cache_from_plan`), and a census cannot key a
+    decode the run would not reach."""
     kv = plan.get("kv_cache")
     if not kv:
         raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the flow refuses it "
@@ -2256,10 +2309,11 @@ def _decoder_sites(model, lm, plan, L0, feed, batch=1):
     def decode(n, lm=lm, kv=kv, batch=batch):
         return [(lm, {"__decode__": {"len": n, "dtype": kv.get("dtype"), "batch": batch,
                                      "heads": kv.get("num_kv_heads")}})]
-    # from ONE token: a prompt shorter than the gate's is a request too (a chat template's shortest turn)
+    # a prompt shorter than the gate's is a request too (a chat template's shortest turn): the prefill from ONE token, the
+    # decode from the two positions its first step reads
     sites = [(f"{lm} prefill (prompt lengths)", 1, max(L0, reach - 1), prefill)]
-    if reach > L0:
-        sites.append((f"{lm} decode KV length", L0 + 1, reach, decode))
+    if reach >= 2:
+        sites.append((f"{lm} decode KV length", 2, reach, decode))
     return sites
 
 
@@ -2355,14 +2409,14 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
 
 
 def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unhandled, prompt="",
-                   audio_path=None, max_tokens_req=None, image_path=None, voice=None):
+                   audio_path=None, max_tokens_req=None, image_path=None, voice=None, video_path=None):
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys, and the draw's (`drawn_from`) - nothing runs."""
     from neurobrix.kernels import census as _census
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
-                                            max_tokens_req, image_path, has_native_bf16, sdpa, voice):
+                                            max_tokens_req, image_path, has_native_bf16, sdpa, voice, video_path):
         seen = {}
 
         def at(n):
@@ -2668,11 +2722,11 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
     if flow.get("type") == "vlm" and vlm_contract(a.model, topo) is not None:
-        runs = vlm_runs(a.model, topo)
-        # The sites derive the image+text request; every other leg the flow takes is counted by
-        # name, never derived as if it were that request (`execute`: an audio recording, the
-        # image-generation and speech legs on `global.mode`, a request with no image).
-        for leg in vlm_legs_not_derived(request, args):
+        runs = vlm_runs(topo, bool(getattr(args, "input_image", None) or getattr(args, "input_video", None)),
+                        "--audio" in request)
+        # The sites derive a request answered in text to what it shows and lets hear; every other leg the flow takes
+        # is counted by name, never derived as if it were that request.
+        for leg in vlm_legs_not_derived(args):
             unhandled[f"vlm {vlm_contract(a.model, topo)} contract: {leg} (not yet derived)"] += 1
     _prompt = args.prompt or ""                              # the parser's answer: the LAST --prompt
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
@@ -2681,10 +2735,10 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # plan's one binding.
     _audio = (REPO / request[request.index("--audio") + 1]) if "--audio" in request else None
     _mt_req = args.max_tokens if getattr(args, "max_tokens", None) is not None else None
-    _image = getattr(args, "input_image", None)
+    _image, _video = getattr(args, "input_image", None), getattr(args, "input_video", None)
     covered = {component_file(comp)[0] for _n, lo, _h, chain in extent_sites(a.model, topo, _defaults, plan, _prompt,
                                                            _audio, _mt_req, _image, prof.has_native_bf16,
-                                                           (budget, min_rows, max_chunks), voice_asked(args))
+                                                           (budget, min_rows, max_chunks), voice_asked(args), _video)
                for comp, _f in chain(lo)
                if not (isinstance(_f, dict) and "__decode__" in _f)}   # decode ADDS to the prefill
     for c in plan["components"]:
@@ -2749,7 +2803,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     for uid, q_, key in derive_extents(a.model, a.mode, topo, defaults, plan, prof.has_native_bf16,
                                        (budget, min_rows, max_chunks), unhandled, prompt=_prompt,
                                        audio_path=_audio, max_tokens_req=_mt_req,
-                                       image_path=_image, voice=voice_asked(args)):
+                                       image_path=_image, voice=voice_asked(args), video_path=_video):
         derived.add((uid, q_, C.key_repr(key)))
     return derived, plan, P, unhandled
 
@@ -3177,7 +3231,8 @@ ASKED = Path(__file__).with_name("census_requests.json")
 
 
 def _stand_in(value: str, logs: Path) -> str:
-    """`image:<w>x<h>` or `sound:<samples>@<rate>` of a request as a file of that size under `logs`; any other value as is."""
+    """`image:<w>x<h>`, `sound:<samples>@<rate>` or `video:<w>x<h>x<frames>@<frames a second>` of a request as a file of that
+    size under `logs`; any other value as is."""
     import math
     import re
     import struct
@@ -3196,6 +3251,14 @@ def _stand_in(value: str, logs: Path) -> str:
                 w.setsampwidth(2)
                 w.setframerate(rate)
                 w.writeframes(struct.pack(f"<{n}h", *(int(8000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(n))))
+        return str(out)
+    if m := re.fullmatch(r"video:(\d+)x(\d+)x(\d+)@(\d+(?:\.\d+)?)", value):
+        out, w, h, n = logs / f"_asked_{m[1]}x{m[2]}x{m[3]}at{m[4]}.mp4", int(m[1]), int(m[2]), int(m[3])
+        if not out.exists():
+            import numpy as np
+            from neurobrix.core.runtime.output_dispatch import write_video_h264
+            write_video_h264(str(out), np.broadcast_to(np.linspace(0, 255, w, dtype=np.uint8)[None, None, :, None], (n, h, w, 3)),
+                             float(m[4]))
         return str(out)
     return value
 
@@ -3363,7 +3426,8 @@ def main(argv=None) -> int:
     t.add_argument("--rungs", default="ladder", help="'ladder' (the class's rungs) or a comma-separated list of MB")
     t.add_argument("--requests", default=str(ASKED), metavar="JSON",
                    help="{model: [[option, value, ...], ...]}: the commands a campaign will play, derived beside the model's own "
-                        "request; a medium may be its size, image:<w>x<h> or sound:<samples>@<rate>")
+                        "request; a medium may be its size, image:<w>x<h>, sound:<samples>@<rate> or "
+                        "video:<w>x<h>x<frames>@<frames a second>")
     t.add_argument("--logs", required=True, help="where a tiling probe's resized input lands")
     t.add_argument("--record", default=None,
                    help="the campaign journal (RUN.md) the census writes its progress to (every 10 min at most, each "
