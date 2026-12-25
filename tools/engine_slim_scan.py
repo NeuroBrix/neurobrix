@@ -120,6 +120,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import functools
 import hashlib
 import importlib.util
 import json
@@ -1303,10 +1304,9 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
     return not (name in own.names and (name not in body_names or _count_name(t, name) > _count_name(node, name)))
 
 
-def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
-    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
-    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
-    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+@functools.lru_cache(maxsize=None)
+def _import_bindings(t: ast.Module) -> Tuple[Dict[str, str], Dict[str, Tuple[str, str]]]:
+    """The names the imports of file `t` bind, read once per file tree: (name -> module, name -> (module, attribute))."""
     modules: Dict[str, str] = {}                 # a name the file binds -> the module it is (`import a.b`: `a` -> `a`)
     names: Dict[str, Tuple[str, str]] = {}       # a name the file binds -> (module, attribute)
     for n in ast.walk(t):
@@ -1316,6 +1316,17 @@ def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
         elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
             for a in n.names:
                 names[a.asname or a.name] = (n.module, a.name)
+    return modules, names
+
+
+@functools.lru_cache(maxsize=None)
+def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
+    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
+    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
+    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+    if not cls.bases:
+        return []
+    modules, names = _import_bindings(t)
     out = []
     for b in cls.bases:
         dotted = ast.unparse(b).split(".")

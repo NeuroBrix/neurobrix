@@ -45,6 +45,62 @@ def _interceptor_of_each_op(wrapper, plan: dict, dag: dict) -> dict:
 
 
 
+def _bind_compiled_spill(wrapper, kv_tier, kv, window: int, spill_binding: tuple) -> None:
+    """Attach host spill and chunk attention reserve on a compiled decoder wrapper without importing torch directly."""
+    from neurobrix import branch_door
+    from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
+    itemsize = branch_door.names("torch_dtypes", "", "itemsize", mode="compiled")[0]
+    if getattr(wrapper, "cache", None) is not None:
+        _log.info(attach_spill(wrapper.cache, kv_tier, kv, window))
+    wrapper.spill_scores_bytes = session_chunk_reserve(kv, itemsize)
+    wrapper.spill_binding = spill_binding
+
+
+def _compiled_cache_bounds(kv, reach: Optional[int], window: int) -> tuple:
+    """Return `(ceiling, initial_cache_len, ceiling_is_window)` for a compiled decoder KV cache."""
+    base_max = int(kv.max_cache_len)
+    eff_reach = int(reach) if reach is not None else base_max
+    ceiling = max(base_max, eff_reach, int(window)) if (eff_reach > base_max or window > base_max) else base_max
+    initial = int(getattr(kv, "initial_cache_len", 0) or (base_max if ceiling > base_max else 0))
+    return ceiling, initial, bool(window > base_max)
+
+
+def _make_compiled_wrapper(ctx, executor, plan: dict, dec_name: str, kv, kv_plan,
+                           ceiling: int, initial: int, ceiling_is_window: bool):
+    """Build a compiled KVCacheAttentionWrapper from `kv` and the executing card'''s vendor page params."""
+    from neurobrix import branch_door
+    from neurobrix.core.runtime.lm_facts import decoder_masks
+    KVCacheAttentionWrapper, KVCacheConfig = branch_door.names(
+        "core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled"
+    )
+    dtype_name = str(ctx.compute_dtype(dec_name)).removeprefix("torch.")
+    paged_params = branch_door.module("core", "module.cache.factory", mode="compiled").paged_params
+    page_tokens, async_release = paged_params(
+        kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype_name,
+        (getattr(executor, "vendor", None), getattr(executor, "arch", None)), kv_plan)
+    config = KVCacheConfig(
+        num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
+        k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
+        max_cache_len=ceiling, dtype=dtype_name, initial_cache_len=initial,
+        ceiling_is_window=ceiling_is_window, page_tokens=page_tokens, async_release=async_release,
+        kv_quant=str(getattr(ctx, "kv_quant", "none") or "none"))
+    return KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
+                                   masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
+
+
+def _refresh_compiled_wrapper(wrapper, kv, kv_tier, window: int, ceiling: int, ceiling_is_window: bool, spill_binding: tuple) -> None:
+    """Raise ceiling and re-attach host spill on a warm compiled decoder wrapper when plan or window changed."""
+    if ceiling > int(wrapper.config.max_cache_len):
+        wrapper.config.max_cache_len = ceiling
+        wrapper.config.ceiling_is_window = ceiling_is_window
+    if getattr(wrapper, "spill_binding", None) != spill_binding:
+        if getattr(wrapper.cache, "host_spill", None) is not None:
+            wrapper.cache.host_spill.clear()
+        wrapper.cache.card_pages = 0
+        wrapper.cache.host_spill = None
+        _bind_compiled_spill(wrapper, kv_tier, kv, window, spill_binding)
+
+
 def _reset_recurrent_state(executor, dag: dict) -> None:
     """Attach (once per executor) and reset the hybrid recurrent state on `executor`, if the graph carries one."""
     rec = getattr(executor, "_decoder_recurrent_state", None)
@@ -83,35 +139,26 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     claim_for_uid_hooks(ctx)                 # on every open: the hooks of an earlier decode stay registered on the executor
-    from neurobrix import branch_door
-    KVCacheAttentionWrapper, KVCacheConfig = branch_door.names("core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled")
+    from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_cache_reach
+    kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
+    if wrapper is None or kv_plan is not None:
+        window, reach = decoder_cache_reach(ctx)
+        kv = (decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name)
+              if reach is None else
+              decoder_cache_from_plan(kv_plan, decoder_cache_facts(dag), max_tokens, dec_name, reach=reach))
+        ceiling, initial, ceiling_is_window = _compiled_cache_bounds(kv, reach, window)
+        from neurobrix.core.state.kv_tier import spill_binding_key
+        kv_tier = getattr(ctx, "kv_tier", None)
+        spill_binding = spill_binding_key(kv, kv_tier, window)
     if wrapper is None:
-        dtype_name = str(ctx.compute_dtype(dec_name)).removeprefix("torch.")
-        from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_masks
-        kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
-                                     decoder_cache_facts(dag), max_tokens, dec_name)
-        from neurobrix import branch_door
-        paged_params = branch_door.module("core", "module.cache.factory", mode="compiled").paged_params
-        page_tokens, async_release = paged_params(
-            kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype_name,
-            (getattr(executor, "vendor", None), getattr(executor, "arch", None)),
-            getattr(ctx.plan, "kv_cache_plan", None))
-        config = KVCacheConfig(
-            num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
-            k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
-            max_cache_len=int(kv.max_cache_len), dtype=dtype_name,
-            page_tokens=page_tokens, async_release=async_release)
-        wrapper = KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
-                                          masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
+        wrapper = _make_compiled_wrapper(ctx, executor, plan, dec_name, kv, kv_plan, ceiling, initial, ceiling_is_window)
+        _bind_compiled_spill(wrapper, kv_tier, kv, window, spill_binding)
         executor.register_op_uid_interceptors(_interceptor_of_each_op(wrapper, plan, dag))
         executor._decoder_kv_wrapper = wrapper
-        how = ("positions from the caller" if plan["positions_input"] else
-               f"{len(plan['arange_uids'])} arange, {len(plan['position_slice_uids'])} table slice, "
-               f"{len(plan['position_cumsum_uids'])} count offset")
-        _log.debug(f"   [{dec_name}] KV cache: {plan['num_layers']} self-attention layers cached, "
-                   f"{len(plan['cross_attn_uids'])} cross-attentions native, "
-                   f"heads={plan['num_heads']} d={plan['head_dim']} max={kv.max_cache_len}, {how}")
+        _log.debug(f"   [{dec_name}] KV cache: {plan['num_layers']} self-attention layers cached, max={ceiling}")
+    elif kv_plan is not None:
+        _refresh_compiled_wrapper(wrapper, kv, kv_tier, window, ceiling, ceiling_is_window, spill_binding)
     _reset_recurrent_state(executor, dag)
     wrapper.reset_for_new_sequence()
     wrapper.image_spans = tuple(image_spans)

@@ -402,6 +402,34 @@ class PagedKVCache:
             return None, None
         return self._read(layer_idx, self.lens[layer_idx], get_torch_dtype(self.config.dtype))
 
+    def copy_from(self, src: "PagedKVCache") -> None:
+        """Copy every populated position (host-spilled blocks and card pages) from `src` into this empty cache."""
+        length = src.get_seq_len()
+        if length <= 0:
+            return
+        spilled = int(src.spilled)
+        if spilled > 0:
+            if self.host_spill is None:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: cloning a KV branch with {spilled} spilled positions into a cache without host_spill"
+                )
+            for layer_idx in range(self.config.num_layers):
+                for kb, vb in src.host_spill.blocks(layer_idx, self.page_tokens):
+                    self.host_spill.append(layer_idx, kb[None, ...], vb[None, ...])
+            self.spilled = spilled
+            self._seq_len = spilled
+            for layer_idx in range(self.config.num_layers):
+                self.lens[layer_idx] = spilled
+        card_len = length - spilled
+        if card_len > 0:
+            for layer_idx in range(self.config.num_layers):
+                k, v = src.card_tensors(layer_idx, card_len)
+                self.update(layer_idx, k.clone(), v.clone())
+
+    def card_tensors(self, layer_idx: int, card_len: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Read the card's first `card_len` positions of `layer_idx` in the cache dtype (spilled positions apart)."""
+        return self._read(layer_idx, card_len, get_torch_dtype(self.config.dtype))
+
     def truncate(self, length: int) -> None:
         """Keep the first `length` positions of every layer (a session's matched prefix, or a padded chunk's real end):
         the pages stay granted and the dropped slots are overwritten next."""
