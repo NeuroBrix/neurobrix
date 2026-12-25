@@ -134,12 +134,23 @@ def _required_manifest(manifest):
     )
 
 
-def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
+def _inspect_manifest(container, nbx_path: Path, *, installed: bool = False):
+    """Manifest of an inspected target: an installed model must be whole (`whole_manifest`),
+    while an uninstalled `.nbx` archive file keeps its direct `get_manifest()` read."""
+    if installed or nbx_path.is_dir():
+        from neurobrix.nbx.completeness import whole_manifest
+        raw = whole_manifest(container)
+    else:
+        raw = container.get_manifest()
+    return _required_manifest(raw)
+
+
+def _emit_inspect_json(nbx_cls, nbx_path: Path, *, installed: bool = False) -> None:
     from neurobrix.cli.json_out import emit
     from neurobrix.core.flow.audio_utils import voice_listing
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache
     container = nbx_cls.load(str(nbx_path))
-    manifest, model_name, container_ver, family = _required_manifest(container.get_manifest())
+    manifest, model_name, container_ver, family = _inspect_manifest(container, nbx_path, installed=installed)
     comps = []
     for comp_name in container.list_components():
         comp = container.get_component(comp_name)
@@ -166,7 +177,6 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
 
 def _runtime_defaults(root) -> dict:
     """The container's `runtime/defaults.json` (its declared voice among them), {} when it has none."""
-    import json
     p = Path(root) / "runtime" / "defaults.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
 
@@ -176,6 +186,7 @@ def cmd_inspect(args):
     from neurobrix.nbx import NBXContainer
 
     nbx_path = Path(args.nbx_path)
+    installed = False
     if not nbx_path.exists():
         # `inspect <model-name>` is the signature people reach for - it was
         # documented that way and it reads naturally - but only a path was
@@ -186,6 +197,7 @@ def cmd_inspect(args):
             from neurobrix.cli.utils import find_model, resolve_model_arg
 
             nbx_path = Path(find_model(resolve_model_arg(args.nbx_path)))
+            installed = True
         except FileNotFoundError as exc:
             print(f"ERROR: '{args.nbx_path}' is neither a file nor an "
                   f"installed model.")
@@ -194,12 +206,12 @@ def cmd_inspect(args):
 
     from neurobrix.cli.json_out import wants_json
     if wants_json(args):
-        _emit_inspect_json(NBXContainer, nbx_path)
+        _emit_inspect_json(NBXContainer, nbx_path, installed=installed)
         return
-    print(f"NBX Inspect: {nbx_path.name}")
 
     container = NBXContainer.load(str(nbx_path))
-    manifest, model_name, container_ver, family = _required_manifest(container.get_manifest())
+    manifest, model_name, container_ver, family = _inspect_manifest(container, nbx_path, installed=installed)
+    print(f"NBX Inspect: {nbx_path.name}")
 
     print(f"\nFile: {nbx_path}")
     print(f"Model: {model_name}")
