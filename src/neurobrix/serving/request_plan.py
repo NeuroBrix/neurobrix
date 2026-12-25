@@ -181,9 +181,10 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
         int(asked.decode_tokens or 0) > planned_decode
         or int(asked.seq_len or 0) > int(planned.seq_len or 0)
     )
-    if grew_kv:
+    if grew_kv or _another_decoder(asked, planned):
+        _warm_flow_bindings(asked, topology)
         return asked
-    return asked if _another_decoder(asked, planned) or _outgrows(asked, planned, topology) else None
+    return asked if _outgrows(asked, planned, topology) else None
 
 
 def _another_decoder(asked: Any, planned: Any) -> bool:
@@ -193,15 +194,28 @@ def _another_decoder(asked: Any, planned: Any) -> bool:
     return decoder is not None and decoder != decode_lm_component(planned.flow.topology)
 
 
+def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
+    """Populate per-instance FlowBindings shape caches while ephemeral spool files of `config` still exist."""
+    flow = getattr(config, "flow", None)
+    if flow is None or not isinstance(getattr(flow, "_spliced", None), dict):
+        return
+    profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
+    for comp in topology["components"]:
+        profiler(flow.graph(comp)).build_symbol_map(config, placement_floor=True)
+
+
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
+    grew = False
     for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
-            return True
-    return False
+            grew = True
+            if not isinstance(getattr(getattr(asked, "flow", None), "_spliced", None), dict):
+                return True
+    return grew
 
 
 def waits_for_a_request(input_config: Any, cache_path: Any) -> bool:

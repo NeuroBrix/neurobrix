@@ -52,6 +52,7 @@ def test_the_plan_binds_both(branch, monkeypatch):
     nothing = lambda *a: {}      # noqa: E731
     flow = SimpleNamespace(topology=TOPOLOGY, cache_path="root", graph=None, heard=[], voice={}, asked={},
                            lengths_made_before=nothing, sound_inputs=nothing, vision_inputs=nothing, single_images=nothing,
-                           request_visuals=lambda: (), prompt_prefill_length=nothing)
+                           request_visuals=lambda: (), prompt_prefill_length=lambda *a: None,
+                           _spliced={}, _spoken={}, _next_token={})
     dag = {"symbolic_context": {"symbols": {"s0": {"source": "input::rows::dim_0"}, "s1": {"source": "input::codes::dim_1"}}}}
     assert bindings.FlowBindings._received(flow, "lm", dag, SimpleNamespace()) == {"s0": 81, "s1": 28}

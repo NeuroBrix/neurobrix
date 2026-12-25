@@ -411,3 +411,112 @@ def test_engine_plan_for_passes_max_cache_len_and_does_not_replan_identical_requ
     assert len(replan_calls) == 1, f"identical request replanned {len(replan_calls)} times"
     assert len(new_conv_calls) == 1, "identical request dropped kept conversation"
     assert eng._agent_kv == "turn1_kept"
+
+
+@BRANCHES
+def test_zero3_residency_quarter_tier_multicard_reserved_so_far_and_floor_prompt_margin(branch):
+    """ORCH 30310 (QA dues #3960): (1) /4 preference tier when /2 does not fit;
+    (2) reserved_so_far deducted on second KV card; (3) prompt_margin affects floor bytes."""
+    pkv = _twin(branch, "per_card_kv")
+    token_bytes = 128 * 1024  # 128 KiB / token
+    wanted_bytes = (UNNAMED_ANSWER_TOKENS + 128) * token_bytes  # 528 MiB
+
+    # 1. /4 tier: usable = 200 MiB -> full (528) >= 200, /2 (264) >= 200, /4 (132) < 200 -> keeps 132 MiB
+    solver_q = _make_solver(
+        branch,
+        defaults={"max_tokens": None, "prompt_margin": 128},
+        usable_mb=200.0,
+        token_bytes=token_bytes,
+    )
+    allocs = {"model.language_model": ("zero3:cuda:0", {})}
+    comp_mem = {"model.language_model": _mem(20000)}
+    container = SimpleNamespace(cache_path=None)
+    res_q = solver_q._served_residency_bytes(container, allocs, comp_mem, [_card("cuda:0")], None, 0)
+    assert int(200 * MIB) - res_q == wanted_bytes // 4
+
+    # 2. Multi-card reserved_so_far: card 0 takes 4000 MiB, card 1 sees room_for_both = 5000 - 4000 = 1000 MiB
+    solver_2c = _make_solver(
+        branch,
+        defaults={"max_tokens": None, "prompt_margin": 128},
+        usable_mb=5000.0,
+        token_bytes=token_bytes,
+    )
+    solver_2c._kv_devices = lambda a, p: {"cuda:0", "cuda:1"}
+    allocs_2c = {
+        "model.part0": ("zero3:cuda:0", {}),
+        "model.part1": ("zero3:cuda:1", {}),
+    }
+    comp_mem_2c = {"model.part0": _mem(4000), "model.part1": _mem(4000)}
+    res_2c = solver_2c._served_residency_bytes(
+        container, allocs_2c, comp_mem_2c, [_card("cuda:0"), _card("cuda:1")], None, 0
+    )
+    # card 0 reserves 4000 MiB (leaves 1000 MiB >= 528 MiB wanted);
+    # card 1 has room_for_both = 5000 - 4000 = 1000 MiB -> reserves 1000 - 528 = 472 MiB (total 4472 MiB).
+    assert res_2c == int(4000 * MIB) + (int(1000 * MIB) - wanted_bytes)
+
+    # 3. prompt_margin on compute_kv_floor_bytes: changing prompt_margin changes floor bytes
+    f_128 = pkv.compute_kv_floor_bytes({"max_tokens": 64}, None, token_bytes, prompt_margin=128)
+    f_512 = pkv.compute_kv_floor_bytes({"max_tokens": 64}, None, token_bytes, prompt_margin=512)
+    assert f_512 - f_128 == (512 - 128) * token_bytes
+
+
+def test_request_plan_exact_max_cache_len_boundary_seq_len_growth_and_planned_decode_max(tmp_path):
+    """ORCH 30310 (QA dues #3960): (1) exact boundary rows + eff_decode == max_cache_len does not replan,
+    +1 does; (2) growth by seq_len alone triggers replan; (3) max(planned_decode, eff_decode) preserves
+    larger planned_decode when exceeds_cache is True."""
+    @dataclasses.dataclass
+    class _Cfg:
+        batch_size: int = 1
+        height: int = None
+        width: int = None
+        num_frames: int = None
+        guidance_passes: int = None
+        seq_len: int = 64
+        decode_tokens: int = None
+        flow: object = None
+
+    class _FakeFlow:
+        def __init__(self):
+            self.seen = []
+            self.heard = []
+            self.messages = []
+            self.topology = {
+                "flow": {"type": "autoregressive_generation", "vlm": {"vision_tower": "v"}, "generation": {"lm_component": "lm", "head_component": None}},
+                "components": {"lm": {}},
+            }
+            self.graph = lambda c: {"ops": {}, "tensors": {}, "execution_order": []}
+
+    topo = {
+        "flow": {"type": "autoregressive_generation", "vlm": {"vision_tower": "v"}, "generation": {"lm_component": "lm", "head_component": None}},
+        "components": {"lm": {}},
+    }
+    defaults = {"max_tokens": None, "lm_config": {"max_position_embeddings": 131072}}
+    planned = _Cfg(batch_size=1, seq_len=64, decode_tokens=None, flow=_FakeFlow())
+
+    # 1. Exact boundary: 64 + 192 == 256 -> does NOT exceed max_cache_len=256
+    assert request_plan.input_config_of(
+        {request_plan.READ: (_FakeFlow(), 64), "max_tokens": 192},
+        planned, defaults, topo, tmp_path, decode_session=True, max_cache_len=256,
+    ) is None
+    # +1 token: 65 + 192 == 257 > 256 -> exceeds max_cache_len=256 -> replans
+    over = request_plan.input_config_of(
+        {request_plan.READ: (_FakeFlow(), 65), "max_tokens": 192},
+        planned, defaults, topo, tmp_path, decode_session=True, max_cache_len=256,
+    )
+    assert over is not None and over.decode_tokens == 192
+
+    # 2. Growth by seq_len alone (decode_tokens unchanged at 192, seq_len grows 64 -> 256)
+    planned_192 = _Cfg(batch_size=1, seq_len=64, decode_tokens=192, flow=_FakeFlow())
+    grew_seq = request_plan.input_config_of(
+        {request_plan.READ: (_FakeFlow(), 200), "max_tokens": 192},
+        planned_192, defaults, topo, tmp_path, decode_session=True, max_cache_len=256,
+    )
+    assert grew_seq is not None and grew_seq.seq_len == 256 and grew_seq.decode_tokens == 192
+
+    # 3. max(planned_decode, eff_decode): planned_decode=512 > req_decode=128 while seq_len grows -> keeps 512
+    planned_512 = _Cfg(batch_size=1, seq_len=64, decode_tokens=512, flow=_FakeFlow())
+    kept_max = request_plan.input_config_of(
+        {request_plan.READ: (_FakeFlow(), 200), "max_tokens": 128},
+        planned_512, defaults, topo, tmp_path, decode_session=True, max_cache_len=256,
+    )
+    assert kept_max is not None and kept_max.decode_tokens == 512 and kept_max.seq_len == 256
