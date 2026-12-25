@@ -165,6 +165,14 @@ class ChunkedPiece:
                 outside, groups=[g for g in groups if g and g[0] not in inside],
                 planned=[u for u in planned if u in outside])
 
+    def drop_op_uid_interceptors(self, op_uids) -> int:
+        """Drop per-op_uid interceptors from this piece's holder (mirroring `register_op_uid_interceptors`)."""
+        inside = set(self._axis.order[self._first:self._last + 1])
+        outside = [u for u in op_uids if u not in inside]
+        if not outside or not hasattr(self._holder, "drop_op_uid_interceptors"):
+            return 0
+        return self._holder.drop_op_uid_interceptors(outside)
+
     def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
         self._nbx = (nbx_path, component)
         self._holder.load_weights(nbx_path, component, *args, **kwargs)
