@@ -674,7 +674,7 @@ class LayerStreamingStrategy(TritonStrategy):
                 # Released before the next piece loads - a held piece excepted. This is the residency the plan
                 # was budgeted against.
                 if i not in held:
-                    seg_exec.unload_weights()
+                    _evict_piece_weights(seg_exec)
                 else:
                     # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
                     # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
@@ -723,7 +723,9 @@ class LayerStreamingStrategy(TritonStrategy):
         finds it (`install_for_executor` is idempotent) and the held pieces load again at their first run."""
         for seg_exec in [*(self._segment_executors.get(component_name) or ()),
                          *(self._installed_pieces.get(component_name) or ())]:
-            if getattr(seg_exec, "_weights_loaded", False):
+            if (getattr(seg_exec, "_weights_loaded", False)
+                    or getattr(seg_exec, "_compiled_seq", None) is not None
+                    or getattr(seg_exec, "_triton_seq", None) is not None):
                 seg_exec.unload_weights()
         if not getattr(self.context, "keep_host_tier", False):
             self.release_host_tier(component_name)
@@ -1017,3 +1019,12 @@ class LayerStreamingStrategy(TritonStrategy):
         if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
         return out
+
+
+def _evict_piece_weights(seg_exec: Any) -> None:
+    """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    if isinstance(seg_exec, GraphExecutor):
+        seg_exec.unload_weights(keep_compiled=True)
+    else:
+        seg_exec.unload_weights()

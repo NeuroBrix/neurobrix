@@ -2914,16 +2914,21 @@ class GraphExecutor(_GraphReloadMixin):
         next triton run compiles anew (`_ensure_triton_compiled`)."""
         self._triton_side().drop_triton_sequence(self)
 
-    def unload_weights(self) -> None:
+    def unload_weights(self, *, keep_compiled: bool = False) -> None:
         """
         Unload all weights from GPU to free memory.
 
         Call this when the component is no longer needed (e.g., before VAE decode).
+        When `keep_compiled=True` (inter-step eviction of a non-held `layer_streaming`
+        segment), weights, arena slots, and Triton replay plans are released after
+        synchronizing the device, while `_compiled_seq` / `_triton_seq` and the
+        compiled precision contract are preserved so the next step rebinds fresh
+        weights without recompiling or re-reading calibration from disk.
         Respects _persistent flag: when True, weights stay in VRAM (serving mode).
 
         CRITICAL: Must clear the compiled sequence arena BEFORE clearing weights
         dict, because the arena holds direct references to weight tensors in its
-        slots. Without this, tensor refs survive in arena → GPU memory never
+        slots. Without this, tensor refs survive in arena -> GPU memory never
         freed. Applies to BOTH the native `_compiled_seq._arena` (torch.Tensor
         slots) and the triton `_triton_seq._arena` (NBXTensor slots). The
         `_triton_seq` attribute is created lazily in `_ensure_triton_compiled`,
@@ -2934,16 +2939,18 @@ class GraphExecutor(_GraphReloadMixin):
 
         # Step 1a: Clear native compiled sequence arena (torch.Tensor refs).
         if self._compiled_seq is not None:
-            assert hasattr(self._compiled_seq, '_arena')
             self._compiled_seq.drop_slots(weights=True)
-            self._compiled_seq = None
+            if keep_compiled and hasattr(self._compiled_seq, '_const_fold_sig'):
+                setattr(self._compiled_seq, '_const_fold_sig', None)
+            elif not keep_compiled:
+                self._compiled_seq = None
         self._weight_map_held = None        # the weights the arena held (`graph_weight_map`) go with it
 
         # Step 1b: Clear triton sequence arena (NBXTensor refs).
-        # Sync before releasing NBXTensor Python refs so __del__ → free_device
+        # Sync before releasing NBXTensor Python refs so __del__ -> free_device
         # can't race an async kernel still reading the memory (UAF).
-        if hasattr(self, '_triton_seq') and self._triton_seq is not None:
-            self._drop_triton_sequence()
+        if getattr(self, '_triton_seq', None) is not None:
+            self._triton_side().release_triton_weights(self) if keep_compiled else self._drop_triton_sequence()
 
         # Step 1c: Drop the triton_sequential per-run capture (holds NBXTensor
         # refs to the last run's outputs + persistent tids - e.g. the image-AR
@@ -2954,6 +2961,13 @@ class GraphExecutor(_GraphReloadMixin):
         # Same hazard on a streamed base: what its pieces left (`_pieces_capture`).
         if self._pieces_capture is not None:
             self._pieces_capture = {}
+
+        # Drop pre-promotion weight refs held by `_bind_fp32_constants` so old
+        # tensors never outlive eviction/unload. Keep `_fp32_bound_names` only
+        # when the compiled sequence is kept so the next run re-promotes the
+        # exact same constants without re-reading calibration.
+        self.__dict__.pop('_fp32_pre_bind', None)
+        keep_compiled or self.__dict__.pop('_fp32_bound_names', None)
 
         # Step 2: Use centralized memory manager
         _released = len(self._weights or {})

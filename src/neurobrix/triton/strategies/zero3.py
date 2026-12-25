@@ -584,7 +584,9 @@ class Zero3Strategy(TritonStrategy):
                              f"BLOCK WEIGHTS ({len(cpu_originals)} originals) - prime only")
             return self._prime_only_state(component_name, seq, is_triton, executor)
 
-        # Stream setup driven by Prism's ResidencyPlan.prefetch_depth.
+        # Stream setup driven by Prism's ResidencyPlan.prefetch_depth, capped at 1
+        # block ahead because zero3_window_mb (triton/prism/zero3_window.py) prices
+        # a 2-block GPU window (1 active block + at most 1 prefetched block).
         dev_idx = self._exec_dev_idx()
         transfer_stream_torch = None                 # the PyTorch engine's stream: none on this branch
         _refuse_the_other_branch(is_triton, "ratchet state")
@@ -598,7 +600,11 @@ class Zero3Strategy(TritonStrategy):
             return build_expert_store_state(self, component_name, executor, seq, is_triton, blocks,
                                             dev_idx, transfer_stream, transfer_stream_torch)
 
-        prefetch_depth = resolve_prefetch_depth(getattr(self.context, "residency_plan", None), default=0)
+        # zero3_window_mb (triton/prism/zero3_window.py) prices a 2-block GPU window
+        # (1 active block + at most 1 prefetched block ahead), matching pytorch/strategies/zero3.py.
+        # ResidencyPlan.prefetch_depth is sized from host RAM headroom and can exceed 1;
+        # cap it to 1 here so the ratchet never holds more than 2 streamed blocks in VRAM.
+        prefetch_depth = min(resolve_prefetch_depth(getattr(self.context, "residency_plan", None), default=0), 1)
         prefetcher = AsyncLayerPrefetcher(prefetch_depth=prefetch_depth, device=self.exec_device)
         transfer_stream = prefetcher.copy_stream_handle
 
@@ -819,8 +825,9 @@ class Zero3Strategy(TritonStrategy):
                 and prev not in resident):
             self._evict_block(state, prev, is_triton)
 
-        # Step 3: kick off the prefetch of the next STREAMED block(s) for overlap (a resident
-        # block is already on the card). Depth comes from Prism's ResidencyPlan.prefetch_depth.
+        # Step 3: kick off the prefetch of the next STREAMED block for overlap (a resident
+        # block is already on the card). Capped at 1 block ahead because zero3_window_mb
+        # (triton/prism/zero3_window.py) prices a 2-block GPU window (current + 1 prefetched).
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
             for next_bidx in prefetcher.next_keys(state['streamed'], bidx):
