@@ -129,6 +129,8 @@ def _with(monkeypatch, name, **changes):
 def test_a_floating_pass_marked_on_by_default_still_waits_to_be_named(monkeypatch):
     _with(monkeypatch, "fusion_horizontal", gate_class=GateClass.FLOATING, default_on=True)
     assert not FUSION_REGISTRY.is_enabled("fusion_horizontal", {})
+    assert not FUSION_REGISTRY.is_enabled("fusion_horizontal", {"NBX_OPTIM_FUSION_HORIZONTAL": "0"})
+    assert not FUSION_REGISTRY.is_enabled("fusion_horizontal", {"NBX_OPTIM_FUSION_HORIZONTAL": "false"})
     assert FUSION_REGISTRY.is_enabled("fusion_horizontal", {"NBX_OPTIM_FUSION_HORIZONTAL": "1"})
 
 
@@ -143,6 +145,8 @@ def test_an_exact_pass_on_by_default_runs_unless_switched_off(monkeypatch):
 def test_an_exact_pass_off_by_default_runs_only_when_named(monkeypatch):
     _with(monkeypatch, "fusion_vertical", gate_class=GateClass.EXACT, default_on=False)
     assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {})
+    assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "0"})
+    assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": ""})
     assert FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "1"})
 
 

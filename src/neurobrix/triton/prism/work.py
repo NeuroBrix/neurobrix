@@ -21,7 +21,8 @@ from neurobrix.core.runtime.op_arguments import stated_argument
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel
 
-_PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
+_PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear",
+                       "custom::mm_epilogue", "custom::addmm_epilogue"})
 _CONVS = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d", "aten::conv2d", "aten::conv3d"})
 #: ops that move no bytes: a view of their input, read by whoever consumes it
 _VIEWS = VIEW_OP_TYPES | frozenset({"aten::reshape", "aten::expand", "aten::detach", "aten::flatten", "aten::unflatten",
@@ -60,7 +61,7 @@ def op_flops(kind: str, ins: List[List[int]], outs: List[List[int]], attrs: Mapp
     out = numel(outs[0]) if outs and outs[0] else 0
     if kind in _PRODUCTS and ins and ins[0]:
         # the contraction is the first operand's last dim (addmm / baddbmm: the second operand, the first is the bias)
-        a = ins[1] if kind in ("aten::addmm", "aten::baddbmm") and len(ins) > 1 else ins[0]
+        a = ins[1] if kind in ("aten::addmm", "aten::baddbmm", "custom::addmm_epilogue") and len(ins) > 1 else ins[0]
         return 2 * out * int(a[-1]) if a else out
     if kind in _CONVS and len(ins) > 1 and ins[1]:
         return 2 * out * numel(ins[1][1:])                   # each output element: Cin/groups x kernel taps

@@ -14,7 +14,8 @@ from neurobrix.core.runtime.operand_layout import Laid, Numbers
 _AXES = {**{f"aten::{name}": 1 for name in ("softmax", "sum", "mean", "amax", "argmax", "argmin", "all", "any", "prod", "std",
                                            "var", "cumsum", "_softmax", "_safe_softmax")}, "aten::linalg_vector_norm": 2}
 #: the products by a matrix: the rows of a small one are read along the axis they sum
-_PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::matmul", "aten::linear"})
+_PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::matmul", "aten::linear",
+                       "custom::mm_epilogue", "custom::addmm_epilogue"})
 #: the layout alone is asked
 _ANY_WIDTH = "float16"
 #: ATen's private spellings of the one softmax
