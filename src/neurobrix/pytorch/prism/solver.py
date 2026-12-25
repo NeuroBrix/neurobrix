@@ -40,7 +40,7 @@ from neurobrix.pytorch.prism.host_ram_ledger import (
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (
-    compute_kv_floor_bytes, cut_beside_the_cache, extract_max_context, fgp_per_card_weights_bytes,
+    compute_kv_floor_bytes, cut_beside_the_cache, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, served_stage_reserve,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
@@ -4362,31 +4362,24 @@ class PrismSolver:
 
     def _served_residency_bytes(self, container, strat_allocs: Dict, component_memory: Dict,
                                 strat_devices, profile, allocated_bytes: int) -> int:
-        """What the zero3 components on the cards a SERVED cache lives on keep resident before the window is sized: on
-        each such card, the usable part less what the plan already holds there and the session's floor cache, capped
-        at the component's weights at the device's cost. 0 where no zero3 component shares a card with the cache, or
-        the cache's state declares nothing."""
+        """Served zero3 residency on KV cards: phase peak of decoder-cohabiting weights, leaving the KV floor
+        (and graduated UNNAMED_ANSWER_TOKENS preference when max_tokens is null)."""
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        floor_bytes = compute_kv_floor_bytes(self._read_defaults(container) or {}, self._max_context(), self._kv_token_bytes(container, self._kv_dtype(declared)))
-        kv_cards = self._kv_devices(strat_allocs, profile)
-        mib = 1024 * 1024
-        reserved = 0
-        for name, a in strat_allocs.items():
-            dev = a[0] if isinstance(a, tuple) else a
-            if not (isinstance(dev, str) and dev.startswith("zero3:")) or name not in component_memory:
-                continue
-            card = dev.split(":", 1)[1]
-            if kv_cards is not None and card not in kv_cards:
-                continue
-            d = next((x for x in strat_devices if x.device_string == card), None)
-            if d is None or d.spec is None or getattr(d.spec, "has_unified_memory", False):
-                continue
-            weights = int(component_memory[name].weight_bytes * self._cost_multiplier_on(card, name, container, profile))
-            room = int(self._usable_mb(d) * mib) - int(allocated_bytes) - int(floor_bytes) - reserved
-            reserved += max(0, min(weights, room))
-        return reserved
+        defaults = self._read_defaults(container) or {}
+        ic = getattr(self, "_input_config", None)
+        ic_max = int(getattr(ic, "decode_tokens", None) or getattr(ic, "max_tokens", None) or 0) if ic is not None else 0
+        return served_zero3_residency_bytes(
+            container, strat_allocs, component_memory, strat_devices, profile, allocated_bytes,
+            declared=declared, defaults=defaults,
+            token_bytes=self._kv_token_bytes(container, self._kv_dtype(declared)),
+            req_max=max(int(self._request_max_tokens(defaults)), ic_max),
+            req_rows=max(self._request_prompt_rows(), int(getattr(ic, "seq_len", None) or 0) if ic is not None else 0),
+            max_context=self._max_context(), kv_cards=self._kv_devices(strat_allocs, profile),
+            cost_multiplier_fn=self._cost_multiplier_on, usable_mb_fn=self._usable_mb,
+            loads_on_demand=self._loads_on_demand("zero3"), phase_peak_fn=self._phase_peak,
+        )
 
     def _compute_kv_cache_plan(
         self, container, remaining_vram_bytes: int, profile=None, kv_devices=None,
