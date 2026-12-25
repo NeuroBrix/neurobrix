@@ -58,7 +58,7 @@ def test_a_declared_ladder_still_buckets(value, top):
 def test_an_unbound_profile_still_keys_exact_because_that_is_a_different_condition():
     # The census door: no driver answers, so no profile matched. Refusing here would refuse
     # the census itself.
-    assert ladder_for("M", {}) == [(None, 1)]
+    assert ladder_for("M", {}) == ((None, 1),)
     assert bucket_of("M", 226, {}) == 226
 
 

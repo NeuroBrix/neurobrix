@@ -4824,6 +4824,10 @@ The files: `nbx/campaigns/2026_09_28_w_ladder/` (the sweeps, the repeat, the RUN
 
 ## 2026-12-24 - the height and width classes of 2-D convolutions stay exact: 16 and 32 classes an octave, measured
 
+**Superseded for the width by the section below (2026-12-25).** The sweeps of this table used one timer for all the keys
+of a list: from the second key on, a candidate slower than 1.25 times the FIRST key's best kept its short reading.
+The height and the depthwise kernel stay exact.
+
 The question after the one-row ladder above: whether the certified keys of `conv2d` and `depthwise_conv2d` can class the
 height and the width of a 2-D input instead of naming them exactly. Measured on one V100 16 GB, synthetic tensors,
 directory off, private replay cache, every candidate setting of the tuner timed at every size of a list; one axis varies
@@ -4871,6 +4875,47 @@ What 32 classes would save, over the convolution keys of the shipped census at t
 1149 and asks for 162 and 267 new proofs. The catalogue's sizes are already far apart: a class rarely holds two of them.
 What it does not say: the saving over resolutions the census does not hold, where a class of 32 an octave gathers at most
 two sizes from 65 to 128 and four from 129 to 256.
+
+## 2026-12-25 - the output width of a 2-D convolution keys by class on Volta: 16 an octave, the multiples of 16 apart
+
+Measured on a V100 16 GB on 2026-12-24, synthetic tensors, directory off, every candidate timed in full at every size,
+two passes in opposite orders. Loss = the time of a size under the setting of the largest size of its class, over its own
+best time.
+
+**The cause.** One setting of `conv2d` 1 to 32, 3x3, 80 rows, takes 0.163 ms at 740 columns and 0.054 ms at 752. Without
+the launcher's "divisible by 16" mark on `out_width` alone, 752 takes 0.164 ms; without the same mark on any other extent
+it stays between 0.054 and 0.055. So the split is on the OUTPUT width: 66 columns in may give 64 out.
+
+| list (width varies) | 16 an octave, max | 16 an octave, multiples of 16 apart, max |
+|---|---|---|
+| 1 to 32, 80 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 187.5 % | 0.1 % |
+| 32 to 32, 20 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.1 % | 0.1 % |
+| 32 to 32, 20 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 0.1 % | 0.1 % |
+| 32 to 32, 40 rows, batch 1, 1x1, stride (2, 1), groups 1, fp32 | 10.6 % | 3.7 % (noise: a 5 to 7 microsecond kernel, never the same size in both passes) |
+| 32 to 32, 40 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 2.1 % | 0.1 % |
+| 32 to 32, 40 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 0.2 % | 0.2 % |
+| 32 to 32, 80 rows, batch 1, 1x1, stride (2, 1), groups 1, fp32 | 3.5 % | 0.4 % |
+| 32 to 32, 80 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 3.4 % | 0.1 % |
+| 3072 to 3072, 32 rows, batch 1, 1x1, stride (1, 1), groups 96, fp32 | 3.3 % | 0.1 % |
+| 128 to 128, 256 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 180 to 180, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 84.9 % | 1.5 % |
+| 256 to 128, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 101.0 % | 0.0 % |
+| 512 to 512, 64 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 91.0 % | 0.0 % |
+| 64 to 256, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 64 to 3, 256 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 108.1 % | 1.0 % |
+| 96 to 96, 130 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 256 to 256, 65 rows, batch 22, 3x3, stride (2, 2), groups 1, fp32 | 0.4 % | 0.4 % |
+
+Kept exact: a width stride over 1 (96 channels, unpadded: 449, 513 and 848 over 3 % in both passes), a width dilation over
+1 and a kernel over 3 columns (not timed), the depthwise kernel (22.6 % on 1536 channels, 26.7 % on the audio list), the
+height. A one-row convolution keeps its own ladder.
+
+| census of `conv2d` keys | before | after | exact by criterion | one row | key texts to prove |
+|---|---|---|---|---|---|
+| 16 GB | 12 974 | 6 230 | 65 | 4 360 | 88 |
+| 32 GB | 13 495 | 6 751 | 116 | 4 360 | 151 |
+
+The ladder is the profile's row `conv_out_width` (`nbxtensor`, `volta.yml`): a profile without it keys the width exactly.
 
 ## 2026-09-28 - owed to the rack by the Mac, delivered: granite-speech's segment cost on unified memory is a host copy the loader keeps (Mac, 19:58 CEST)
 
@@ -4932,3 +4977,32 @@ The 26 other batched products are certified as they stand, because their sizes a
 and `whisper-large-v3-turbo` (rows 8 to 64, 1536, 64), and 18 of the two Sana models (32 against 960, 1024, 3840, 4096,
 15360, 16384, 61440, 65536 and 262144 image positions, both ways), the positions of the sizes their containers declare:
 1024x1024 and 960x1024, 4096x4096 and 3840x4096.
+
+## 2026-12-25 - owed on Volta: 81 settings the census asks for, and the lengths still to be derived (#3971)
+
+Beside the 298 batched products of the section above, the census of nvidia/volta names 81 keys with no certified setting.
+They come from the audio and video inputs of the vision-language models and from the decode lengths of `chatterbox`, and
+were derived after the last certification lot was closed. A key asked for by several models counts once in the total and
+once per model below. Until a key is certified, the runtime sweeps it at its first launch and keeps the result in the
+user's local replay cache.
+
+| model | 16 GB | 32 GB | kernels |
+|---|---|---|---|
+| `chatterbox` | 8 | 0 | `conv2d.forward` 8 |
+| `gemma-4-12B-it` | 8 | 8 | `layernorm.forward` 2, `matmul` 4, `matmul.addmm` 1, `sum.forward` 1 |
+| `gemma-4-26B-A4B-it` | 13 | 13 | `baddbmm` 1, `matmul` 8, `mean.forward` 3, `sum.forward` 1 |
+| `gemma-4-31B-it` | 28 | 28 | `baddbmm` 1, `matmul` 23, `mean.forward` 3, `sum.forward` 1 |
+| `gemma-4-E4B-it` | 22 | not derived | `baddbmm` 3, `depthwise_conv2d` 2, `layernorm.forward` 2, `matmul` 10, `matmul.addmm` 2, `mean.forward` 2, `sum.forward` 1 |
+| `GLM-4.1V-9B-Thinking` | 9 | 9 | `attention.flash_m8n8k4` 1, `layernorm.forward` 1, `matmul` 7 |
+| `medgemma-2-26B-A4B-it` | 13 | 13 | `baddbmm` 1, `matmul` 8, `mean.forward` 3, `sum.forward` 1 |
+| `medgemma-2-E4B-it` | 21 | not derived | `baddbmm` 3, `conv2d.forward` 2, `depthwise_conv2d` 1, `layernorm.forward` 2, `matmul` 10, `mean.forward` 2, `sum.forward` 1 |
+
+The census also lacks rows that are still being derived; their keys are not counted above:
+
+- the decode step from the second token on (it started at the end of the prompt): on 16 GB,
+  `Qwen3-30B-A3B-Thinking-2507`, `Qwen3-Coder-30B-A3B-Instruct`, `canary-qwen-2.5b`, `gemma-4-12B-it`, `gemma-4-26B-A4B-it`, `gemma-4-31B-it`, `gemma-4-E4B-it`, `granite-3.1-1b-a400m-instruct`, `granite-speech-3.3-8b`, `medgemma-2-26B-A4B-it`, `medgemma-2-E4B-it`, `orpheus-3b-0.1-ft`, `s1-mini`; on 32 GB, the 33 models with a decode step;
+- the audio and video inputs, both memories: `Ming-Lite-Omni-1.5`, `MiniCPM-o-4_5`, `Qwen3-Omni-30B-A3B-Instruct`, `Qwen3-VL-30B-A3B-Thinking`, `Qwen3.8-27B`;
+- the prompt lengths of image creation and the text answer of `Janus-Pro-7B`, both memories;
+- all the rows of `gemma-4-E4B-it` and `medgemma-2-E4B-it` on 32 GB but one: their derivation read an image kept outside
+  the repository, which no other machine finds, so it is withheld and done again on an image of the repository. The
+  settings it asked for are certified, except those the 16 GB column counts.

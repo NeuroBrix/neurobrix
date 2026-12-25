@@ -1138,8 +1138,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             raise UnreachableCensusKey(
                 f"the wrapper computed key {seen!r} for inputs synthesized from {key!r}: the census "
                 f"and the kernel disagree - nothing certified for this key")
-        names0 = list(tuner.arg_names)
-        out_idx0 = next((i for i, n in enumerate(names0) if n == out_name), None)
+        out_idx0 = next((i for i, n in enumerate(tuner.arg_names) if n == out_name), None)
         out0 = args[out_idx0] if out_idx0 is not None and out_idx0 < len(args) else None
         if "config" in state:
             # A LATER launch of the same key inside one wrapper call - a band of a product the
