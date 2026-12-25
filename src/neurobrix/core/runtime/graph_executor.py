@@ -223,7 +223,7 @@ class GraphExecutor(_GraphReloadMixin):
     #: Ops a plan pins at the accumulator width (`pin_fp32_ops`): computed in fp32 with an fp32
     #: output in every mode, merged into the contract `precision_contract` hands every engine.
     _plan_fp32_pins: frozenset = frozenset()
-    _enrolled_measurement: bool = False
+    _enrolled_measurement: Any = None
     #: The executor whose COMPONENT state this one loads under: the runtime resolution the
     #: runtime sets per request (`set_runtime_resolution`, on the component's executor only) and
     #: the component handler the factory attaches to it. A `layer_streaming` piece is built by the
@@ -1216,12 +1216,13 @@ class GraphExecutor(_GraphReloadMixin):
                 safe, pins, narrow = kept[key]
             else:
                 cache_path = getattr(self, "_cache_path", None)
-                had_census = _cal.census_exists(self._component_name, cache_path)
+                before_census = _cal.current_census(self._component_name, cache_path)
                 safe, pins, narrow = resolve(cache_path, self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
                                              measure=measure)
-                if not had_census and _cal.census_exists(self._component_name, cache_path):
-                    self._enrolled_measurement = True
+                after_census = _cal.current_census(self._component_name, cache_path)
+                if not _cal.calibrating() and before_census is None and after_census is not None:
+                    self._enrolled_measurement = after_census
                 self._contract_is_short = bool(safe) and is_short_record(cache_path, self._component_name, getattr(self, "_dag", None), compute_dtype)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)

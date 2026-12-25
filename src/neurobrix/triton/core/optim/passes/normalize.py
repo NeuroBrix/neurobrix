@@ -43,7 +43,15 @@ import os
 from typing import Any, Dict, Optional, Set
 from neurobrix.core.optim.passes.normalize import apply_load_fusions, graph_copy, sequence_rewrites_graph  # the branch-neutral half: one object, shared state
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
-from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
+#: op types intercepted by Triton's KV cache wrapper (torch-free twin of pytorch/core/runtime/graph/kv_cache_wrapper.py:INTERCEPTED_OPS).
+_TRITON_INTERCEPTED_OPS = frozenset({
+    "aten::scaled_dot_product_attention",
+    "aten::_scaled_dot_product_efficient_attention",
+    "aten::_scaled_dot_product_flash_attention",
+    "aten::_scaled_dot_product_flash_attention_for_cpu",
+    "aten::_scaled_dot_product_cudnn_attention",
+    "aten::arange",
+})
 
 
 def skip_fusion_store_for_component(component_name: Optional[str]) -> bool:
@@ -59,8 +67,7 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
     modes, `triton/prism` plans for Triton modes), and a module-level import of `neurobrix.triton`
     here would pull the Triton branch onto the compiled path's import graph for no reason.
     """
-    from neurobrix.triton.fusion_store import apply_sequence_fusion_passes
-    from neurobrix.triton.sequence import TritonSequence as _TS
+    from neurobrix.triton.fusion_store import apply_sequence_fusion_passes, apply_sequence_rope_fusion
     passes = [
         # Phase -0.4: the causal-mask chain becomes the attention's causal flag.
         ("dead_causal_mask", lambda _s, t, o, e: eliminate_dead_causal_mask_ops(o, e), None),
@@ -71,8 +78,18 @@ def _triton_pure_passes(fp32_op_uids: Optional[Set[str]] = None, skip_fusion_sto
         # each pass behind the gate the sequence reads; the calibration gate is `skip_fusion_store`.
         passes.append(("fusion_store", lambda _s, t, o, e: apply_sequence_fusion_passes({}, t, o, e, fp32_op_uids),
                        None))
-    # Phase -0.2: the rotate_half chain -> custom::rope_fused.
-    passes.append(("rope", lambda _s, t, o, e: fuse_rope_ops(t, o, e), "NBX_DISABLE_ROPE_FUSION"))
+    # Phase -0.2: the rotate_half chain -> custom::rope_fused (honouring skip_fusion_store, fp32_op_uids,
+    # and the op types Triton's KV cache intercepts).
+    passes.append((
+        "rope",
+        lambda _s, t, o, e: apply_sequence_rope_fusion(
+            None, t, o, e,
+            fp32_op_uids=fp32_op_uids,
+            op_interceptors=_TRITON_INTERCEPTED_OPS,
+            skip_fusion_store=skip_fusion_store,
+        ),
+        "NBX_DISABLE_ROPE_FUSION",
+    ))
     return passes
 
 
