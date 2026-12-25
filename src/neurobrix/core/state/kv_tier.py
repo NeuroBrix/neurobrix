@@ -14,6 +14,7 @@ Imports neither `nbxtensor` nor `torch`; the caller hands its branch's `backend`
 from __future__ import annotations
 
 import logging
+import weakref
 from typing import Any, List, Optional, Sequence
 
 _log = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ class KVTier:
         self.prompt_positions = 0       # their prompt positions, summed
         self.reused_positions = 0       # positions not prefilled (held on the card or restored from the host)
         self.restored_positions = 0     # of those, the positions this tier copied back from host memory
+        self._spill_group: Optional[_SpillGroup] = None
 
     @staticmethod
     def _node_prefix_ids(node) -> tuple:
@@ -347,6 +349,12 @@ class KVTier:
                 "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source,
                 **prefix}
 
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
+        """Create a HostSpill sharing this tier's single host budget across all live decode branches."""
+        if self._spill_group is None:
+            self._spill_group = _SpillGroup(self.spill_budget, self.backend.HostSpill)
+        return self._spill_group.new_spill(num_layers, kv_heads, k_dim, v_dim)
+
     def close(self) -> None:
         if self.l3_store is not None:
             self.l3_store.close()
@@ -385,6 +393,53 @@ def session_chunk_reserve(kv_plan, itemsize) -> Optional[int]:
                                          itemsize, masks=1)
 
 
+_SPILL_GROUPS: "weakref.WeakKeyDictionary[Any, _SpillGroup]" = weakref.WeakKeyDictionary()
+
+
+class _SpillGroup:
+    """One shared host spill budget across a cache and every decode branch created from it."""
+
+    def __init__(self, base_budget, host_spill_cls):
+        self._base_budget = base_budget
+        self._cls = host_spill_cls
+        self._spills: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+    def track(self, spill) -> None:
+        self._spills.add(spill)
+        _SPILL_GROUPS[spill] = self
+
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
+        holder: list = []
+
+        def _budget() -> int:
+            me = holder[0] if holder else None
+            others = sum(s.nbytes() for s in list(self._spills) if s is not me)
+            return max(0, int(self._base_budget()) - others)
+
+        spill = self._cls(num_layers, kv_heads, k_dim, v_dim, _budget)
+        holder.append(spill)
+        self.track(spill)
+        return spill
+
+
+def clone_spill_policy(src_cache, dst_cache) -> None:
+    """Copy `src_cache`'s card-page bound and attach a sibling HostSpill sharing its single host budget onto
+    `dst_cache` so all live decode branches stay inside that one host budget together."""
+    dst_cache.card_pages = int(getattr(src_cache, "card_pages", 0) or 0)
+    src_spill = getattr(src_cache, "host_spill", None)
+    if src_spill is None:
+        dst_cache.host_spill = None
+        return
+    group = _SPILL_GROUPS.get(src_spill)
+    if group is None:
+        base = int(src_spill.budget_bytes)
+        group = _SpillGroup(lambda b=base: b, type(src_spill))
+        group.track(src_spill)
+    dst_cache.host_spill = group.new_spill(
+        src_spill.num_layers, src_spill.kv_heads, src_spill.k_dim, src_spill.v_dim
+    )
+
+
 def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     """A served session's cache past the plan's: when the model's window exceeds what the plan's cache holds on the
     card (residency first, c957cee3), the cache keeps at most the plan's pages per sequence on the card and spills its
@@ -398,10 +453,10 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     card = session_ceiling(kv_plan)[0]                 # the card's figure the served reach adds the host's to
     if not window or window <= card:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
-    HostSpill = tier.backend.HostSpill
     cache.card_pages = -(-card // cache.page_tokens)
-    cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
-                                 tier.spill_budget)
+    cache.host_spill = tier.new_spill(
+        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
+    )
     on_card = cache.card_pages * cache.page_tokens
     return (f"KV mid-decode spill: on - {on_card} positions on the card, then up to "
             f"{min(cache.host_spill.reach(), window - on_card)} in host memory ({cache.host_spill.position_bytes()} "
