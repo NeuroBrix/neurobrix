@@ -347,7 +347,7 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     seq._next_slot, seq._num_intermediates, seq._expert_store, seq._expert_cards = len(names), 0, store, None
     op = {"op_type": "custom::moe_fused", "output_tensor_ids": ["out"], "attributes": {
         "gate_scores_tid": "scores", "hidden_states_tid": "hidden", "top_k": K_C, "num_experts": E_C,
-        "norm_topk_prob": True,
+        "norm_topk_prob": True, "activation": "silu",
         "expert_gate_weight_ids": [f"e{e}.g" for e in range(E_C)],
         "expert_up_weight_ids": [f"e{e}.u" for e in range(E_C)],
         "expert_down_weight_ids": [f"e{e}.d" for e in range(E_C)]}}

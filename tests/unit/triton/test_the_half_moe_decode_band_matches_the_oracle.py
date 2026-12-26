@@ -71,7 +71,7 @@ def test_the_half_band_is_the_routed_swiglu_sum(dtype, launched):
     out = moe.execute_moe_fused(
         None, half(x), [half(g) for g in gates], [half(u) for u in ups], [half(d) for d in downs],
         top_k=top_k, num_experts=E, cache_key=f"half_band_{dtype}",
-        topk_indices=dev(ids, DType.int64), topk_weights=dev(wts, DType.float32))
+        topk_indices=dev(ids, DType.int64), topk_weights=dev(wts, DType.float32), activation="silu")
     assert "moe_decode_vec.gateup_vec_half" in launched, f"the decode token did not take the half SIMT band: {launched}"
     ref = _oracle(half(x).to(DType.float32).numpy()[0], rounded(gates), rounded(ups), rounded(downs),
                   ids[0], half(wts).to(DType.float32).numpy()[0])

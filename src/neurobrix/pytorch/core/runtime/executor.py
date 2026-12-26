@@ -95,27 +95,9 @@ def _cache_devices(cache) -> set:
     return out
 
 
-def _drop_pytorch_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
-    uids = list(extra_uids)
-    for mapping in (
-        ex_dict.get("_op_uid_interceptors"),
-        getattr(ex_dict.get("_compiled_seq"), "_op_uid_interceptors", None),
-    ):
-        for u, fn in (mapping or {}).items():
-            if getattr(fn, "__self__", None) is owner and u not in uids:
-                uids.append(u)
-    if uids:
-        drop_fn = getattr(ex, "drop_op_uid_interceptors", None)
-        if drop_fn is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: executor {type(ex).__name__} holds op_uid interceptor(s) "
-                f"{uids[:4]} for {type(owner).__name__} but lacks drop_op_uid_interceptors")
-        drop_fn(uids)
-
-
 def _drop_wrapper_interceptors(ex, ex_dict: dict, wrapper) -> None:
-    from neurobrix.core.runtime.held_interceptors import owned_op_types
-    _drop_pytorch_uid_owner(ex, ex_dict, wrapper)
+    from neurobrix.core.runtime.held_interceptors import drop_uid_owner, owned_op_types
+    drop_uid_owner(ex, ex_dict, wrapper)
     rm_types = owned_op_types(ex_dict, "_op_interceptors", "_compiled_seq", wrapper)
     if rm_types:
         drop_fn = getattr(ex, "drop_op_interceptors", None)
@@ -146,7 +128,8 @@ def _release_executor_recurrent_states(ex, ex_dict: dict, devices: set, attrs=("
         dropped = True
         if hasattr(rec, "reset"):
             rec.reset()
-        _drop_pytorch_uid_owner(ex, ex_dict, rec, list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else [])
+        from neurobrix.core.runtime.held_interceptors import drop_uid_owner
+        drop_uid_owner(ex, ex_dict, rec, list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else [])
         if getattr(ex, "device", None) is not None:
             devices.add(str(ex.device))
     return dropped

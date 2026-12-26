@@ -351,7 +351,7 @@ def test_a_registry_that_contradicts_the_build_is_named(renorm):
 
 
 @pytest.mark.parametrize("variant, reason", [
-    (dict(act="aten::gelu"), "silu(gate) * up"),
+    (dict(act="aten::relu"), "silu(gate) * up"),
     (dict(scale_routing=True), "not scattered"),
     (dict(escape=True), "escapes the block"),
     (dict(idx_reused=True), "read beyond the routing scatter"),

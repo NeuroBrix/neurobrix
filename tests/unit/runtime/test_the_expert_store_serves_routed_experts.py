@@ -114,7 +114,7 @@ def _run(h, logits, g, u, d, store=None, key=""):
     out = execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h),
                             [mk(x) for x in g], [mk(x) for x in u], [mk(x) for x in d],
                             top_k=TOP_K, num_experts=E, norm_topk_prob=False, cache_key=key,
-                            expert_store=store, expert_layer="L" if store is not None else None)
+                            expert_store=store, expert_layer="L" if store is not None else None, activation="silu")
     return np.asarray(out.numpy())
 
 

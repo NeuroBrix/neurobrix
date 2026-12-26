@@ -91,7 +91,7 @@ def _fused_call(where, seed):
              "expert_gate_weight_ids": [], "expert_up_weight_ids": [], "expert_down_weight_ids": []}
     gate, up, down = expert_weight_lists(attrs, weights.get)
     out = execute_moe_fused(gs, hs, gate, up, down, top_k=K_, num_experts=E,
-                            cache_key=f"pinned-lifetime-{where}-{seed}")
+                            cache_key=f"pinned-lifetime-{where}-{seed}", activation="silu")
     got = np.asarray(out.numpy(), dtype=np.float64)
     assert np.isfinite(got).all()
     return weights, got

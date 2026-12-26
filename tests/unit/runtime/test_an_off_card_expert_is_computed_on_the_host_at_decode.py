@@ -44,7 +44,7 @@ def _dispatch(store, experts):
     seq._expert_cards = None
     op = {"op_type": "custom::moe_fused", "output_tensor_ids": ["out"], "attributes": {
         "gate_scores_tid": "scores", "hidden_states_tid": "hidden", "top_k": TOP_K, "num_experts": E,
-        "norm_topk_prob": True,
+        "norm_topk_prob": True, "activation": "silu",
         "expert_gate_weight_ids": [f"e{e}.g" for e in range(E)],
         "expert_up_weight_ids": [f"e{e}.u" for e in range(E)],
         "expert_down_weight_ids": [f"e{e}.d" for e in range(E)]}}

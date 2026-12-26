@@ -17,8 +17,10 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from ..op_arguments import op_argument, positional_scalars
 from .moe_choice_fusion import (
-    ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
-    resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs, topk_k,
+    ChoiceRoutingPlan, SUPPORTED_MOE_ACT_OPS, SUPPORTED_MOE_ACTIVATIONS,
+    fuse_choice_router_layer, fuse_grouped_mm_stacked_layer, layer_activation_from_ops,
+    parse_moe_activation_op, read_moe_activation, resolve_one_layer_routing_tids,
+    select_one_layer_routing_seeds, split_halves_from_graph, stamp_one_layer_routing_attrs, topk_k,
 )
 from .indexed_experts_fusion import fuse_indexed_bmm_pairs, gathers_stacked_experts
 import re
@@ -33,6 +35,7 @@ _log = logging.getLogger(__name__)
 # GIVEN BY THE CALLER, from its own branch's NeuroTax engine (`neurotax.moe_tokens()`): this file imports nothing of
 # the engine, standard library only, so that it can be kept byte for byte where no engine is installed.
 _VENDOR_WORDS = ("experts", "layers", "mlp", "gate_proj", "up_proj", "down_proj")
+
 
 
 class _Tokens(NamedTuple):
@@ -90,11 +93,20 @@ def _fuse_plain_router_layer(
             consumer_map, producer_map, topk_uid,
             declared_norm=norm_topk_prob if declared else None, tok=tok)
         if isinstance(result, Declined):
-            declined[topk_uid] = result.reason
+            stacked_reason = result.reason
+            gmm_result = _fuse_grouped_mm_stacked_layer(
+                dag, ops, execution_order, tensors,
+                consumer_map, producer_map, topk_uid,
+                choice_plan=None,
+                declared_norm=norm_topk_prob if declared else None, tok=tok)
+            if not isinstance(gmm_result, Declined):
+                return gmm_result, swept_whole
+            reason = f"{stacked_reason}; grouped_mm: {gmm_result.reason}"
+            declined[topk_uid] = reason
             if refusals is not None:
-                refusals[topk_uid] = result.reason
+                refusals[topk_uid] = reason
             if os.environ.get("NBX_DEBUG") or os.environ.get("NBX_MOE_FUSION_LOG"):
-                _log.debug(f"[MoE Fusion] {topk_uid}: not fused - {result.reason}")
+                _log.debug(f"[MoE Fusion] {topk_uid}: not fused - {reason}")
             result = None
     return result, swept_whole
 
@@ -250,14 +262,21 @@ def unfused_routers(dag: Dict[str, Any]) -> List[str]:
     ops = dag.get("ops", {})
     order = dag.get("execution_order", [])
     wide = _wide_topks(ops, order)
+    prod_map = _build_producer_map(ops, order)
     covered: Set[str] = set()
     if wide:    # a group cluster's top-k's belong to their router
         covered = _choice_members(_choice_routers(
-            ops, dag.get("tensors", {}), _build_producer_map(ops, order), wide), routers=False)
+            ops, dag.get("tensors", {}), prod_map, wide), routers=False)
     for uid in order:
         op = ops.get(uid) or {}
         if op.get("op_type") == "custom::moe_fused":
-            covered.update((op.get("attributes") or {}).get("gate_group") or [])
+            attrs = op.get("attributes") or {}
+            covered.update(attrs.get("gate_group") or [])
+            idx_tid = attrs.get("topk_indices_tid")
+            if idx_tid:
+                idx_prod = prod_map.get(idx_tid)
+                if idx_prod and (ops.get(idx_prod) or {}).get("op_type") == "aten::topk":
+                    covered.add(idx_prod)
     tensors = dag.get("tensors", {})
     cons_map = _build_consumer_map(ops, order)
     return [
@@ -546,21 +565,14 @@ def _fuse_one_moe_layer(
         all_input_tids.append(expert_weight_ids["down"][i])
 
     fused_op = {
-        "op_type": "custom::moe_fused",
-        "output_tensor_ids": [last_scatter_tid],
-        "input_tensor_ids": all_input_tids,
-        "output_shapes": tensors.get(last_scatter_tid, {}).get("shape", []),
+        "op_type": "custom::moe_fused", "output_tensor_ids": [last_scatter_tid],
+        "input_tensor_ids": all_input_tids, "output_shapes": tensors.get(last_scatter_tid, {}).get("shape", []),
         "attributes": {
-            "args": liveness_args,
-            "kwargs": {},
-            "gate_scores_tid": gate_scores_tid,
-            "hidden_states_tid": hidden_states_tid,
-            "expert_gate_weight_ids": expert_weight_ids["gate"],
-            "expert_up_weight_ids": expert_weight_ids["up"],
-            "expert_down_weight_ids": expert_weight_ids["down"],
-            "top_k": top_k,
-            "num_experts": num_experts,
-            "norm_topk_prob": norm_topk_prob,
+            "args": liveness_args, "kwargs": {}, "gate_scores_tid": gate_scores_tid,
+            "hidden_states_tid": hidden_states_tid, "expert_gate_weight_ids": expert_weight_ids["gate"],
+            "expert_up_weight_ids": expert_weight_ids["up"], "expert_down_weight_ids": expert_weight_ids["down"],
+            "top_k": top_k, "num_experts": num_experts, "norm_topk_prob": norm_topk_prob,
+            "activation": layer_activation_from_ops(ops, moe_op_uids, topk_uid, Declined),
         },
     }
 
@@ -1024,7 +1036,7 @@ def _trace_routing_ops(
         "aten::nonzero", "aten::unbind", "aten::_local_scalar_dense",
         # Expert block ops
         "aten::select",   # Qwen3: select(routing_matrix, dim=0, index=expert_id) per expert
-        "aten::slice", "aten::index", "aten::t", "aten::mm", "aten::silu",
+        "aten::slice", "aten::index", "aten::t", "aten::mm", "aten::silu", "aten::gelu",
         "aten::scatter_reduce", "aten::repeat",
         "aten::index_put", "aten::scatter_add", "aten::index_add",
         # V2 aggregation pattern: cat + scatter (NOT aten::add - escapes via residuals)
@@ -1556,48 +1568,17 @@ class Declined:
 
 
 def _split_halves(ops, consumer_map, split_uid, tensors, F):
-    """Read the gate|up halves off the graph's own split of the projection:
-    returns (gate_offset, silu_uid, mul_uid) or a Declined. The gate half is
-    the piece `silu` consumes; the up half is the other piece, multiplied by
-    the silu output in one aten::mul."""
-    sp = ops.get(split_uid) or {}
-    if sp.get("op_type") != "aten::split":
-        return Declined(f"the gate|up projection is not split by one aten::split "
-                        f"(found {sp.get('op_type')!r})")
-    outs = sp.get("output_tensor_ids", [])
-    in_tid = _get_input_tensor_id(sp, 0)
-    ish = _tensor_shape(tensors, in_tid)
-    vals = [a.get("value") for a in sp.get("attributes", {}).get("args", [])
-            if a.get("type") == "scalar"]
-    size = vals[0] if vals else sp.get("attributes", {}).get("split_size")
-    dim = vals[1] if len(vals) > 1 else sp.get("attributes", {}).get("dim", 0)
-    if not ish or len(outs) != 2 or size != F or dim not in (-1, len(ish) - 1) \
-            or ish[-1] != 2 * F:
-        return Declined(f"the gate|up split is not two halves of F={F} on the "
-                        f"last dim (outs={len(outs)}, size={size}, dim={dim}, "
-                        f"input={ish})")
-    silu = [(i, cu) for i, t in enumerate(outs) for cu in consumer_map.get(t, [])
-            if ops.get(cu, {}).get("op_type") == "aten::silu"]
-    if len(silu) != 1:
-        return Declined(f"the gate|up halves feed {len(silu)} aten::silu (one "
-                        "SwiGLU gate expected)")
-    g_idx, silu_uid = silu[0]
-    up_tid = outs[1 - g_idx]
-    silu_out = ops[silu_uid]["output_tensor_ids"][0]
-    muls = [cu for cu in consumer_map.get(silu_out, [])
-            if ops.get(cu, {}).get("op_type") == "aten::mul"
-            and set(_collect_input_tids(ops[cu])) == {silu_out, up_tid}]
-    if len(muls) != 1 or len(consumer_map.get(silu_out, [])) != 1 \
-            or consumer_map.get(up_tid, []) != muls:
-        return Declined("silu(gate) and the up half do not meet in exactly one "
-                        "aten::mul (not a SwiGLU)")
-    return g_idx * F, silu_uid, muls[0]
+    """Read the gate|up halves and activation (`silu`/`gelu`/`gelu_tanh`) off an ``aten::split`` op."""
+    return split_halves_from_graph(ops, consumer_map, split_uid, tensors, F, Declined)
 
 
 def _stacked_fused_op(tensors, fused_uid, *, top_k, num_experts, F, H,
                       hidden_tid, gate_scores_tid, in_tid, out_tid, exit_tid,
                       in_axis, gate_offset, out_in_axis, norm_topk_prob,
-                      extra_attrs, choice_bias_tid: Optional[str] = None):
+                      activation: str, extra_attrs,
+                      choice_bias_tid: Optional[str] = None,
+                      topk_indices_tid: Optional[str] = None,
+                      topk_weights_tid: Optional[str] = None):
     """The ONE emission of a stacked-expert custom::moe_fused op, whichever
     built form the matcher recognised. The per-expert entries carry the
     slab's own dtype - a parameter the graph describes."""
@@ -1617,9 +1598,13 @@ def _stacked_fused_op(tensors, fused_uid, *, top_k, num_experts, F, H,
         tensors.setdefault(down_ids[e], {
             "tensor_id": down_ids[e], "shape": [H, F], "dtype": sdt,
             "is_parameter": True})
-    all_input_tids = [hidden_tid, gate_scores_tid, in_tid, out_tid]
-    if choice_bias_tid is not None:
-        all_input_tids.append(choice_bias_tid)
+    if activation not in SUPPORTED_MOE_ACTIVATIONS:
+        raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
+    if topk_indices_tid is not None and topk_weights_tid is not None:
+        routing_inputs = [topk_indices_tid, topk_weights_tid]
+    else:
+        routing_inputs = [gate_scores_tid] + ([choice_bias_tid] if choice_bias_tid is not None else [])
+    all_input_tids = [hidden_tid] + routing_inputs + [in_tid, out_tid]
     attrs = {
         "args": [{"type": "tensor", "tensor_id": t} for t in all_input_tids],
         "kwargs": {},
@@ -1637,7 +1622,11 @@ def _stacked_fused_op(tensors, fused_uid, *, top_k, num_experts, F, H,
         "top_k": top_k,
         "num_experts": num_experts,
         "norm_topk_prob": norm_topk_prob,
+        "activation": activation,
     }
+    if topk_indices_tid is not None and topk_weights_tid is not None:
+        attrs["topk_indices_tid"] = topk_indices_tid
+        attrs["topk_weights_tid"] = topk_weights_tid
     attrs.update(extra_attrs)
     return {
         "op_uid": fused_uid,
@@ -1802,7 +1791,7 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
     _halves = _split_halves(ops, consumer_map, _splits[0], tensors, F)
     if isinstance(_halves, Declined):
         return _halves
-    gate_offset = _halves[0]
+    gate_offset, _act_uid, _mul_uid, activation = _halves
 
     # Every remaining external input must be the hidden states or the
     # routing logits - anything else means this is not the block we know.
@@ -1855,7 +1844,7 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
         # The rewrite's own math: softmax(topk(x)) == renormalised topk(softmax(x)),
         # so this op REQUIRES the renormalisation; it is owned by the rewrite, not
         # by the registry's declaration, and the executor's patch loop leaves it.
-        norm_topk_prob=True,
+        norm_topk_prob=True, activation=activation,
         extra_attrs={"routing_rewritten": "softmax_after_topk"})
     ops[fused_uid] = fused_op
 
@@ -2071,20 +2060,20 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
     interior.add(down_uid)
     act_pu = producer_map.get(act_tid)
     if ops.get(act_pu, {}).get("op_type") != "aten::mul":
-        return D("the down projection's input is not silu(gate) * up")
-    silu_in = [ti for ti in _collect_input_tids(ops[act_pu])
-               if ops.get(producer_map.get(ti), {}).get("op_type") == "aten::silu"]
-    if len(silu_in) != 1:
-        return D("the down projection's input is not silu(gate) * up")
-    silu_uid = producer_map[silu_in[0]]
-    split_uid = producer_map.get(_get_input_tensor_id(ops[silu_uid], 0))
+        return D("the down projection's input is not silu(gate) * up or gelu(gate) * up")
+    act_in = [ti for ti in _collect_input_tids(ops[act_pu])
+              if ops.get(producer_map.get(ti), {}).get("op_type") in SUPPORTED_MOE_ACT_OPS]
+    if len(act_in) != 1:
+        return D("the down projection's input is not silu(gate) * up or gelu(gate) * up")
+    act_uid = producer_map[act_in[0]]
+    split_uid = producer_map.get(_get_input_tensor_id(ops[act_uid], 0))
     halves = _split_halves(ops, consumer_map, split_uid, tensors, F)
     if isinstance(halves, Declined):
         return halves
-    gate_offset, h_silu, h_mul = halves
-    if h_silu != silu_uid or h_mul != act_pu:
-        return D("the SwiGLU read off the split is not the down projection's input")
-    interior |= {act_pu, silu_uid, split_uid}
+    gate_offset, h_act, h_mul, activation = halves
+    if h_act != act_uid or h_mul != act_pu:
+        return D("the gated activation read off the split is not the down projection's input")
+    interior |= {act_pu, act_uid, split_uid}
 
     # --- the gate|up projection: bmm(repeat(hidden), W_in[E, H, 2F]) -------
     up_uid = producer_map.get(_get_input_tensor_id(ops[split_uid], 0))
@@ -2181,9 +2170,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
         out_tid=w_out, exit_tid=exit_tid,
         # bmm(x[E,T,H], W_in[E,H,2F]): per expert (in x out); the same for W_out
         in_axis=0, gate_offset=gate_offset, out_in_axis=0,
-        norm_topk_prob=renorm,
-        # The renormalisation is what the GRAPH computes (sum + div present or
-        # not) - the built vendor code, not the registry flag, decides it.
+        norm_topk_prob=renorm, activation=activation,
         extra_attrs={"routing_from_graph": "softmax_before_topk"})
 
     # --- placement: inside the dependence window ---------------------------
@@ -2206,7 +2193,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
 
 def _fuse_grouped_mm_stacked_layer(
     dag, ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
-    *, choice_plan: ChoiceRoutingPlan, declared_norm=None, tok,
+    *, choice_plan: Optional[ChoiceRoutingPlan], declared_norm=None, tok,
 ):
     """Match and fuse a stacked-expert MoE block dispatched via ``aten::_grouped_mm``."""
     return fuse_grouped_mm_stacked_layer(
