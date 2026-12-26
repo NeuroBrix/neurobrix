@@ -87,9 +87,14 @@ def solve_served(container, profile, input_config, mode: str = "compiled", repla
     # every solve of the raise reads one fused copy of a MoE graph: each copied and fused it again, Qwen3-Coder-30B-A3B
     # served --compiled spent 10+ minutes of one core before its card was touched (py-spy, 2026-11-13)
     solver.keeps_fusions = True
-    return raise_while_the_plan_holds(
-        lambda cfg: solver.solve_smart(container, profile, cfg, serve_mode=True, mode=mode, replan=replan),
-        input_config)
+    solver.reuse_busy_readings = True
+    try:
+        return raise_while_the_plan_holds(
+            lambda cfg: solver.solve_smart(container, profile, cfg, serve_mode=True, mode=mode, replan=replan),
+            input_config)
+    finally:
+        solver.reuse_busy_readings = False
+        solver.busy_session = None
 
 
 def raise_while_the_plan_holds(solve: Callable[[Any], Any], input_config) -> Tuple[Any, Any]:

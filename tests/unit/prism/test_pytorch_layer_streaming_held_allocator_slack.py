@@ -326,3 +326,356 @@ def test_real_solver_layer_streaming_wires_expandable_segments_by_plan(monkeypat
     # Fixed segments reserve more than expandable segments on the same 96 MB budget, so hold fewer pieces
     assert len(part_exp.resident) < 4
     assert len(part_fix.resident) < len(part_exp.resident)
+
+
+def test_liveness_events_layout_copies_and_is_copied_by():
+    """Kills QA #4018 mutant (a): layout copies (`storage.layouts.copied` and `is_copied_by`) must be reflected
+    in `_op_events_memo` (temp copy alloc/free for copy-first kernels, new buffer alloc when a view op copies)."""
+    from neurobrix.core.runtime.operand_layout import Laid
+
+    # 1. Real TorchRules: transpose makes a non-row-major view; softmax is _COPY_FIRST -> storage.layouts.copied > 0
+    shape_a = [4, 8, 65536]   # 4 * 8 * 65536 * 2 bytes = 4 MiB
+    shape_t = [8, 4, 65536]
+    tensors = {
+        "x_in": {"shape": shape_a, "dtype": "float16"},
+        "w0": {"is_parameter": True, "weight_name": "w0", "shape": [1, 1024], "dtype": "float16"},
+        "t0": {"shape": shape_a, "dtype": "float16"},
+        "t_tr": {"shape": shape_t, "dtype": "float16"},
+        "t_out": {"shape": shape_t, "dtype": "float16"},
+    }
+    ops = {
+        "op0": {"op_type": "aten::add", "input_tensor_ids": ["x_in", "w0"], "output_tensor_ids": ["t0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x_in"}, {"type": "tensor", "tensor_id": "w0"}]}},
+        "op1": {"op_type": "aten::transpose", "input_tensor_ids": ["t0"], "output_tensor_ids": ["t_tr"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t0"}, 0, 1]}},
+        "op2": {"op_type": "aten::softmax", "input_tensor_ids": ["t_tr"], "output_tensor_ids": ["t_out"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t_tr"}, -1]}},
+    }
+    graph = {
+        "component_name": "m",
+        "input_tensor_ids": ["x_in"],
+        "output_tensor_ids": ["t_out"],
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": ["op0", "op1", "op2"],
+    }
+    lp = LayerPartitioner(graph, {"w0": 2048}, compute_dtype_bytes=2, allocator_expandable=True)
+    lp._walk_liveness()
+    _ev0, _ev1, ev2 = lp._op_events_memo
+    assert ("alloc", ("x", "op2"), 4 * MIB) in ev2, f"expected layout copy alloc in ev2, got {ev2}"
+    assert ("free", ("x", "op2")) in ev2, f"expected layout copy free in ev2, got {ev2}"
+
+    # 2. storage.layouts.is_copied_by: when a STORAGE_SHARERS op copies a non-contiguous input, it must allocate
+    # a new output buffer instead of sharing storage with src0.
+    class _CopyViewRules:
+        def row_major(self, shape):
+            return Laid(shape, tuple([1] * len(shape)))
+        def result(self, uid, op, operands, shape):
+            return Laid(shape, (1, 1, 1)) if op["op_type"] == "aten::transpose" else None
+        def copies_a_row_major_one(self, op_type):
+            return False
+        def copied(self, op, operands, shape):
+            return (0,) if op["op_type"] == "aten::view" else ()
+        def writes_in_its_copy(self, op_type):
+            return False
+
+    tensors2 = {
+        "x_in": {"shape": shape_a, "dtype": "float16"},
+        "t0": {"shape": shape_a, "dtype": "float16"},
+        "t_tr": {"shape": shape_t, "dtype": "float16"},
+        "t_v": {"shape": [32, 65536], "dtype": "float16"},
+    }
+    ops2 = {
+        "op0": {"op_type": "aten::relu", "input_tensor_ids": ["x_in"], "output_tensor_ids": ["t0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x_in"}]}},
+        "op1": {"op_type": "aten::transpose", "input_tensor_ids": ["t0"], "output_tensor_ids": ["t_tr"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t0"}, 0, 1]}},
+        "op2": {"op_type": "aten::view", "input_tensor_ids": ["t_tr"], "output_tensor_ids": ["t_v"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t_tr"}, [32, 65536]]}},
+    }
+    graph2 = {
+        "component_name": "m",
+        "input_tensor_ids": ["x_in"],
+        "output_tensor_ids": ["t_v"],
+        "tensors": tensors2,
+        "ops": ops2,
+        "execution_order": ["op0", "op1", "op2"],
+    }
+    lp2 = LayerPartitioner(graph2, {}, compute_dtype_bytes=2, allocator_expandable=True)
+    lp2._layout_rules = _CopyViewRules()
+    lp2._walk_liveness()
+    assert ("alloc", ("a", "t_v"), 4 * MIB) in lp2._op_events_memo[2]
+
+
+def test_liveness_events_view_of_a_view_tracks_root_owner():
+    """Kills QA #4018 mutant (b): view of a view must resolve to root owner via `owner.get(src0, src0)`."""
+    tensors = {
+        "x_in": {"shape": [1, 2 * MIB // 2], "dtype": "float16"},
+        "w0": {"is_parameter": True, "weight_name": "w0", "shape": [1, 4 * MIB // 2], "dtype": "float16"},
+        "t_root": {"shape": [1, 8 * MIB // 2], "dtype": "float16"},
+        "t_v1": {"shape": [1, 8 * MIB // 2], "dtype": "float16"},
+        "t_v2": {"shape": [1, 8 * MIB // 2], "dtype": "float16"},
+        "t_out": {"shape": [1, 2 * MIB // 2], "dtype": "float16"},
+    }
+    ops = {
+        "op0": {"op_type": "aten::mm", "input_tensor_ids": ["x_in", "w0"], "output_tensor_ids": ["t_root"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x_in"}, {"type": "tensor", "tensor_id": "w0"}]}},
+        "op1": {"op_type": "aten::view", "input_tensor_ids": ["t_root"], "output_tensor_ids": ["t_v1"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t_root"}]}},
+        "op2": {"op_type": "aten::view", "input_tensor_ids": ["t_v1"], "output_tensor_ids": ["t_v2"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t_v1"}]}},
+        "op3": {"op_type": "aten::relu", "input_tensor_ids": ["t_v2"], "output_tensor_ids": ["t_out"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "t_v2"}]}},
+    }
+    graph = {
+        "component_name": "m",
+        "input_tensor_ids": ["x_in"],
+        "output_tensor_ids": ["t_out"],
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": ["op0", "op1", "op2", "op3"],
+    }
+    lp = LayerPartitioner(graph, {"w0": 4 * MIB}, compute_dtype_bytes=2, allocator_expandable=True)
+    lp._walk_liveness()
+    ev0, ev1, ev2, ev3 = lp._op_events_memo
+    assert ("alloc", ("a", "t_root"), 8 * MIB) in ev0
+    assert not any(e[0] == "alloc" and e[1] in {("a", "t_v1"), ("a", "t_v2")} for e in ev1 + ev2)
+    # Neither op1 nor op2 may free t_root because t_v2 still aliases t_root until op3
+    assert ("free", ("a", "t_root")) not in ev1
+    assert ("free", ("a", "t_root")) not in ev2
+    assert ("free", ("a", "t_root")) in ev3
+    assert not any(e[0] == "free" and e[1] in {("a", "t_v1"), ("a", "t_v2")} for e in ev0 + ev1 + ev2 + ev3)
+
+
+def test_fit_held_to_pool_preserves_weight_sizes_order_rank(monkeypatch):
+    """Kills QA #4018 mutant (c): weights within a segment must follow `self.weight_sizes` order (`order_rank`),
+    not alphabetical order."""
+    tensors = {
+        "x_in": {"shape": [1, 1 * MIB // 2], "dtype": "float16"},
+        "wz": {"is_parameter": True, "weight_name": "z_first.weight", "shape": [1, 10 * MIB // 2], "dtype": "float16"},
+        "wa": {"is_parameter": True, "weight_name": "a_second.weight", "shape": [1, 10 * MIB // 2], "dtype": "float16"},
+        "h0": {"shape": [1, 1 * MIB // 2], "dtype": "float16"},
+        "h1": {"shape": [1, 1 * MIB // 2], "dtype": "float16"},
+    }
+    ops = {
+        "op0": {"op_type": "aten::mm", "input_tensor_ids": ["x_in", "wz"], "output_tensor_ids": ["h0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x_in"}, {"type": "tensor", "tensor_id": "wz"}]}},
+        "op1": {"op_type": "aten::mm", "input_tensor_ids": ["h0", "wa"], "output_tensor_ids": ["h1"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "h0"}, {"type": "tensor", "tensor_id": "wa"}]}},
+    }
+    graph = {
+        "component_name": "m",
+        "input_tensor_ids": ["x_in"],
+        "output_tensor_ids": ["h1"],
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": ["op0", "op1"],
+    }
+    # Insertion order puts z_first.weight BEFORE a_second.weight (reverse of alphabetical order)
+    ws = {"z_first.weight": 10 * MIB, "a_second.weight": 10 * MIB}
+    lp = LayerPartitioner(graph, ws, compute_dtype_bytes=2, prefetch_depth=1, allocator_expandable=True)
+    part = lp.partition(30 * MIB)
+    assert part.fits and len(part.segments) == 1
+    part.resident = [0]
+
+    seen_orders = []
+    orig_replay = LayerPartitioner._replay_held_reserved
+
+    def _spy(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
+        seen_orders.append([wn for wn, _ in seg_weights[0]])
+        return orig_replay(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes)
+
+    monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_spy))
+    lp._fit_held_to_pool(part, 30 * MIB, True)
+    assert seen_orders and seen_orders[0] == ["z_first.weight", "a_second.weight"]
+
+
+def test_liveness_events_extra_allocated_before_outputs_and_freed():
+    """Kills QA #4018 mutants (d) and (e): op_extra must be allocated BEFORE op outputs and freed after the op."""
+    graph, ws = _build_chain_graph([4, 4], act_mb=2, seam_mb=1)
+    lp = LayerPartitioner(
+        graph, ws, compute_dtype_bytes=2, prefetch_depth=1,
+        op_extra={"op_tmp_0": 12 * MIB, "op_tmp_1": 12 * MIB},
+        allocator_expandable=True,
+    )
+    lp._walk_liveness()
+    ev0 = lp._op_events_memo[0]
+    ev2 = lp._op_events_memo[2]
+
+    # Mutant (e): extra allocated BEFORE new_allocs (outputs)
+    idx_extra_alloc = ev0.index(("alloc", ("x", "op_tmp_0"), 12 * MIB))
+    idx_out_alloc = ev0.index(("alloc", ("a", "tmp_0"), 2 * MIB))
+    assert idx_extra_alloc < idx_out_alloc, f"extra must be allocated before outputs: {ev0}"
+
+    # Mutant (d): extra is freed right after the op, so op_tmp_1 reuses op_tmp_0's block instead of doubling peak
+    assert ("free", ("x", "op_tmp_0")) in ev0
+    assert ("free", ("x", "op_tmp_1")) in ev2
+    pool = CachingPool(True)
+    for ev in ev0 + lp._op_events_memo[1] + ev2 + lp._op_events_memo[3]:
+        if ev[0] == "alloc":
+            pool.alloc(ev[1], ev[2])
+        else:
+            pool.free(ev[1])
+    assert pool.reserved <= 24 * MIB, f"expected op_tmp_1 to reuse freed op_tmp_0 extra, got {pool.reserved // MIB} MiB"
+
+
+def test_replay_held_reserved_continues_past_two_passes_until_stable():
+    """Kills QA #4018 mutant (f): _replay_held_reserved must NOT stop unconditionally at pass_idx >= 1 when pass 2
+    (3rd pass) still grows pool.reserved."""
+    seg_weights = [
+        [("w0_0", 5 * MIB)],
+        [("w1_0", 16 * MIB), ("w1_1", 19 * MIB), ("w1_2", 2 * MIB)],
+        [("w2_0", 16 * MIB)],
+        [("w3_0", 21 * MIB), ("w3_1", 18 * MIB)],
+        [("w4_0", 18 * MIB), ("w4_1", 8 * MIB), ("w4_2", 24 * MIB)],
+        [("w5_0", 16 * MIB), ("w5_1", 18 * MIB)],
+    ]
+    seg_op_events = [
+        [("alloc", "tmp0", 10 * MIB), ("alloc", "h0", 9 * MIB), ("free", "tmp0")],
+        [("alloc", "tmp1", 10 * MIB), ("alloc", "h1", 5 * MIB), ("free", "tmp1"), ("free", "h0")],
+        [("alloc", "tmp2", 13 * MIB), ("alloc", "h2", 10 * MIB), ("free", "tmp2"), ("free", "h1")],
+        [("alloc", "tmp3", 16 * MIB), ("alloc", "h3", 6 * MIB), ("free", "tmp3"), ("free", "h2")],
+        [("alloc", "tmp4", 16 * MIB), ("alloc", "h4", 10 * MIB), ("free", "tmp4"), ("free", "h3")],
+        [("alloc", "tmp5", 16 * MIB), ("alloc", "h5", 5 * MIB), ("free", "tmp5"), ("free", "h4")],
+    ]
+    held_set = {0, 1, 3, 5}
+    res = LayerPartitioner._replay_held_reserved(seg_weights, seg_op_events, held_set, depth=1, expandable=True, budget_bytes=None)
+    # Pass 0 = 180 MiB, Pass 1 = 200 MiB, Pass 2 = 220 MiB, Pass 3 = 220 MiB (stable)
+    assert res == 220 * MIB, f"expected 3rd-pass growth to 220 MiB (2-pass stop gives 200 MiB), got {res // MIB} MiB"
+
+
+def test_fit_held_to_pool_exponential_binary_search_matches_linear_with_log_replays(monkeypatch):
+    """Verify exponential + binary search in `_fit_held_to_pool` on N=64 segments needing m=37 drops:
+    exact same `resident` and `peak_resident_bytes` as linear dropping, with <= 16 calls to `_replay_held_reserved`."""
+    weights_mb = [10 + (i % 7) for i in range(64)]
+    graph, ws = _build_chain_graph(weights_mb, act_mb=2, seam_mb=1)
+    lp = LayerPartitioner(graph, ws, compute_dtype_bytes=2, prefetch_depth=1, allocator_expandable=True)
+    part = lp.partition(22 * MIB)
+    assert part.fits and len(part.segments) == 64
+    part.resident = list(range(64))
+
+    drop_order = sorted(part.resident, key=lambda i: (part.segments[i].weight_bytes, -i))
+    budget = 500 * MIB
+
+    def _monotone_replay(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
+        dropped = 64 - len(held_set)
+        return (budget - (dropped - 37) * MIB) if dropped >= 37 else (budget + (37 - dropped) * MIB)
+
+    calls = []
+
+    def _counting_replay(*args, **kwargs):
+        calls.append(len(args[2]))
+        return _monotone_replay(*args, **kwargs)
+
+    monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_counting_replay))
+    lp._fit_held_to_pool(part, budget, True)
+
+    expected_held = sorted(drop_order[37:])
+    streamed = sorted((s.weight_bytes for i, s in enumerate(part.segments) if i not in set(expected_held)), reverse=True)
+    expected_alloc_peak = sum(part.segments[i].weight_bytes for i in expected_held) + streamed[0] + part.peak_live_bytes
+    assert part.resident == expected_held
+    assert part.peak_resident_bytes == max(expected_alloc_peak, budget)
+    assert len(calls) <= 16, f"expected <= 16 replays for N=64, m=37, got {len(calls)}: {calls}"
+
+    # Edge cases: m=0 (1 call), m=1 (2 calls), all-dropped (resident=[], peak=0)
+    for target_m, max_calls in ((0, 1), (1, 2), (64, 16)):
+        p2 = lp.partition(22 * MIB)
+        p2.resident = list(range(64))
+        c2 = []
+
+        def _r(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None, _tm=target_m):
+            c2.append(len(held_set))
+            dropped = 64 - len(held_set)
+            return (budget - MIB) if dropped >= _tm else (budget + MIB)
+
+        monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_r))
+        lp._fit_held_to_pool(p2, budget, True)
+        assert len(c2) <= max_calls, f"target_m={target_m}: got {len(c2)} calls > {max_calls}"
+        if target_m == 64:
+            assert p2.resident == [] and p2.peak_resident_bytes == 0
+        else:
+            assert p2.resident == sorted(drop_order[target_m:])
+
+
+def test_solve_served_reuses_busy_readings_across_prefill_raise_rungs(monkeypatch):
+    """On a partially busy card (`free_now < budget`), `served_prefill.solve_served` must only double-solve on
+    the first rung where the execution door triggers, and reuse the measured busy caps for all subsequent
+    `raise_while_the_plan_holds` rungs (1 `solve()` per rung) while preserving `busy_replan` and `selection_reason`."""
+    from neurobrix.pytorch.prism import served_prefill
+    from neurobrix.pytorch.prism.solver import PrismSolver
+
+    solve_calls = []
+    busy_reading_calls = []
+
+    def _fake_solve(self, container, profile, input_config=None, serve_mode=False, mode="compiled"):
+        caps = getattr(self, "_busy_caps", None)
+        solve_calls.append((getattr(input_config, "seq_len", None), dict(caps) if caps else None))
+        kv = SimpleNamespace(
+            prefill_chunk=32,
+            max_cache_len=256,
+            dtype="float16",
+            prefill_chunk_reason=served_prefill.UNTIMED,
+        )
+        comp = SimpleNamespace(strategy="layer_streaming", devices=["cuda:0"], resident_weight_mb=20000.0, expert_cards=None)
+        if caps is None:
+            return SimpleNamespace(
+                strategy="single_gpu",
+                loading_mode="eager",
+                total_memory_mb=32195.0,
+                estimated_s=None,
+                execution_door="cuda:0 needs 32195 MB, 32192 MB free",
+                execution_door_mb={"device": "cuda:0", "planned_mb": 32195.0, "free_mb": 32192.0},
+                host_footprint={"resident_bytes": 0, "total_bytes": 0},
+                kv_cache_plan=kv,
+                components={"model": comp},
+                selection_reason="fast plan",
+            )
+        return SimpleNamespace(
+            strategy="layer_streaming",
+            loading_mode="eager",
+            total_memory_mb=31000.0,
+            estimated_s=None,
+            execution_door=None,
+            execution_door_mb=None,
+            host_footprint={"resident_bytes": 0, "total_bytes": 0},
+            kv_cache_plan=kv,
+            components={"model": comp},
+            selection_reason="fits busy",
+        )
+
+    def _fake_busy_readings(self, profile):
+        busy_reading_calls.append(1)
+        return {"cuda:0": 32192.0}, None, 300.0
+
+    monkeypatch.setattr(PrismSolver, "solve", _fake_solve)
+    monkeypatch.setattr(PrismSolver, "_busy_readings", _fake_busy_readings)
+
+    container = SimpleNamespace(cache_path=None)
+    profile = SimpleNamespace(devices=[])
+    cfg = InputConfig(batch_size=1, seq_len=1)
+
+    plan, final_cfg = served_prefill.solve_served(container, profile, cfg, mode="compiled", replan=True)
+
+    # Initial solve (seq_len=1): 2 solve() calls (door -> busy), 1 _busy_readings() call.
+    # Subsequent rungs (rows = 32, 64, 128, 256): 1 solve() call EACH directly with caps={"cuda:0": 32192.0}!
+    assert len(busy_reading_calls) == 1, f"expected 1 _busy_readings call, got {len(busy_reading_calls)}"
+    assert solve_calls == [
+        (1, None),
+        (1, {"cuda:0": 32192.0}),
+        (32, {"cuda:0": 32192.0}),
+        (64, {"cuda:0": 32192.0}),
+        (128, {"cuda:0": 32192.0}),
+        (256, {"cuda:0": 32192.0}),
+    ], f"unexpected solve_calls: {solve_calls}"
+    assert final_cfg.seq_len == 256
+    assert plan.busy_replan is not None and plan.busy_replan["free_now_mb"] == 32192.0
+    assert "machine busy:" in plan.selection_reason
+
+    # Outside solve_served (plain PrismSolver, reuse_busy_readings=False), each solve_smart still probes fresh
+    solve_calls.clear()
+    busy_reading_calls.clear()
+    plain_solver = PrismSolver()
+    plain_solver.solve_smart(container, profile, cfg, serve_mode=True, mode="compiled", replan=True)
+    plain_solver.solve_smart(container, profile, cfg, serve_mode=True, mode="compiled", replan=True)
+    assert len(busy_reading_calls) == 2
+    assert len(solve_calls) == 4
