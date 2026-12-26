@@ -12,6 +12,7 @@ Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
 
 from typing import Callable, Dict, FrozenSet, Optional
 
+from neurobrix.core.aten_names import STORAGE_SHARERS
 from nbxtensor import DType, Tensor
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.dtype import (  # noqa: F401 - re-exported for runtime_widths and dtype callers
@@ -359,6 +360,100 @@ STORE_WIDTH_OPS: FrozenSet[str] = frozenset({
 })
 
 
+# Product ops whose narrow constant weight stays narrow and in its stored layout under an
+# fp32 island so the kernel widens it on load (`nbxtensor` `launch_keys.mm_dtypes`,
+# `addmm_dtypes`, `bmm_dtypes`, and `matmul_wrapper` / `linear_wrapper`), mapped to the
+# weight's positional argument index. `baddbmm` is deliberately excluded (`linalg_wrappers.py`:
+# `PROMOTE_B=False`, no `baddbmm_dtypes` in `launch_keys`) and keeps full-fp32 casts.
+FP32_PRODUCT_WEIGHT_INDEX: Dict[str, int] = {
+    "mm": 1,
+    "mm_epilogue": 1,
+    "matmul": 1,
+    "bmm": 1,
+    "bmm_epilogue": 1,
+    "linear": 1,
+    "addmm": 2,
+    "addmm_epilogue": 2,
+}
+
+_PURE_VIEW_OPS: FrozenSet[str] = STORAGE_SHARERS | frozenset({"aten::detach", "aten::lift_fresh"})
+
+
+def dag_producers(dag: Optional[dict]) -> Dict[str, dict]:
+    """Map each output tensor_id of `dag` to its producer op record."""
+    if not dag:
+        return {}
+    ops = dag.get("ops") or {}
+    it = ops if isinstance(ops, list) else ops.values()
+    prods: Dict[str, dict] = {}
+    for op in it:
+        for out_tid in op.get("output_tensor_ids") or ():
+            prods[out_tid] = op
+    return prods
+
+
+def _root_constant_tid(tid: str, producers: Dict[str, dict]) -> Optional[str]:
+    """Return the underlying `param::` or `buffer::` tensor_id when `tid` is one directly
+    or a chain of pure views (`_PURE_VIEW_OPS`) of one, else None."""
+    seen = set()
+    cur = tid
+    while cur and cur not in seen:
+        if cur.startswith("param::") or cur.startswith("buffer::"):
+            return cur
+        seen.add(cur)
+        prod = producers.get(cur)
+        if prod is None or prod.get("op_type") not in _PURE_VIEW_OPS:
+            return None
+        ins = prod.get("input_tensor_ids") or ()
+        if not ins:
+            return None
+        cur = ins[0]
+    return None
+
+
+def fp32_island_narrow_weight_index(
+    op_name: str,
+    op_record: Optional[dict],
+    dag: Optional[dict] = None,
+    *,
+    producers: Optional[Dict[str, dict]] = None,
+    right_ndim: Optional[int] = None,
+) -> Optional[int]:
+    """Return the positional operand index of a narrow constant weight that an fp32-island
+    product op keeps narrow and in its stored layout so the kernel widens it on load, or None
+    when every float operand is cast to fp32.
+
+    ONE decision shared by `TritonDtypeEngine.wrap_op` (`_wrap_fp32`), `fp32_constant_names`,
+    and `triton/prism/runtime_widths.py` (`operand_casts`). Recognizes both direct
+    `param::`/`buffer::` operands (post-rewire compiled DAG) and pure view chains (e.g.
+    `aten::t` on the raw DAG read by Prism and `triton_sequential`). `baddbmm` is excluded
+    (`PROMOTE_B=False`, no `baddbmm_dtypes` in `nbxtensor.tuning.launch_keys`)."""
+    bare = op_name.split("::")[-1].split(".")[0]
+    idx = FP32_PRODUCT_WEIGHT_INDEX.get(bare)
+    if idx is None or op_record is None:
+        return None
+    ins = op_record.get("input_tensor_ids") or ()
+    if idx >= len(ins):
+        return None
+    tid = ins[idx]
+    if not isinstance(tid, str):
+        return None
+    if bare == "matmul":
+        ndim = right_ndim
+        if ndim is None and dag is not None:
+            tmeta = (dag.get("tensors") or {}).get(tid)
+            shape = tmeta.get("shape") if isinstance(tmeta, dict) else None
+            if shape is not None:
+                ndim = len(shape)
+        if ndim is not None and ndim < 2:
+            return None
+    if producers is None:
+        producers = dag_producers(dag)
+    if _root_constant_tid(tid, producers) is None:
+        return None
+    return idx
+
+
 def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
     """The graph's params and buffers whose every consumer computes in fp32 -
     an AMP_FP32 op the engine wraps fp32-internal, or an op the precision
@@ -367,6 +462,8 @@ def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
     (1280,) weight and bias, 900 a transcription; the copy census of
     2026-09-08). A consumer the contract NARROWS still pre-casts its inputs
     (the narrowing is its output's dtype), so its constants qualify alike.
+    A narrow constant weight of an fp32-island product op (`fp32_island_narrow_weight_index`)
+    is excluded so `_bind_fp32_constants` keeps it narrow and in its stored layout.
     Bound in fp32 once at load, the cast the wrap finds nothing to do, the
     kernel sees the fp32 pointers every certified row ran it with, and the
     bytes are those of the per-call cast (the same conversion, once). Returns
@@ -377,20 +474,28 @@ def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
     ops = (dag or {}).get("ops") or {}
     if isinstance(ops, list):
         ops = {op.get("op_uid", str(i)): op for i, op in enumerate(ops)}
+    producers = dag_producers(dag)
     consumers: dict = {}
     for uid, op in ops.items():
-        for tid in op.get("input_tensor_ids") or []:
+        for arg_idx, tid in enumerate(op.get("input_tensor_ids") or []):
             if tid.startswith("param::") or tid.startswith("buffer::"):
                 name = tid.split("::", 1)[1]
-                consumers.setdefault(name, []).append((uid, op.get("op_type", "")))
+                consumers.setdefault(name, []).append((uid, op, arg_idx))
     out = set()
     for name, uses in consumers.items():
         ok = True
-        for uid, op_type in uses:
+        for uid, op, arg_idx in uses:
+            op_type = op.get("op_type", "")
             short = op_type.split("::")[-1]
-            if not (short in AMP_FP32_OPS or uid in islands):
-                ok = False
-                break
+            if short in AMP_FP32_OPS:
+                continue
+            if uid in islands:
+                if fp32_island_narrow_weight_index(op_type, op, dag, producers=producers) == arg_idx:
+                    ok = False
+                    break
+                continue
+            ok = False
+            break
         if ok:
             out.add(name)
     return out
@@ -404,7 +509,7 @@ class TritonDtypeEngine:
     """
 
     def __init__(self, compute_dtype: DType, has_native_bf16: bool = True,
-                 graph_dtype=None, *, stores_fp64: bool):
+                 graph_dtype=None, *, stores_fp64: bool, dag: Optional[dict] = None):
         self.compute_dtype = compute_dtype
         # Whether this branch computes and stores float64 / complex128 on its device
         # (`triton_has_fp64`, from the vendor profile); False holds them in float32 / complex64.
@@ -418,6 +523,15 @@ class TritonDtypeEngine:
         # Wrapping them in lower_precision here would silently re-downcast
         # the weights to fp16, defeating the bind-time cache.
         self.has_native_bf16 = has_native_bf16
+        self._dag: Optional[dict] = None
+        self._dag_producers: Dict[str, dict] = {}
+        if dag is not None:
+            self.set_dag(dag)
+
+    def set_dag(self, dag: Optional[dict]) -> None:
+        """Bind the graph so `wrap_op` can resolve pure-view chains onto `param::`/`buffer::`."""
+        self._dag = dag
+        self._dag_producers = dag_producers(dag)
 
     def cast_runtime_inputs(self, input_map, graph_tensors):
         """Cast component-entry runtime inputs to expected dtype.
@@ -584,7 +698,7 @@ class TritonDtypeEngine:
         return getattr(self, "_fp32_op_uids", set())
 
     def wrap_op(self, op_name: str, func: Callable, op_uid: Optional[str] = None,
-                op_record: Optional[dict] = None) -> Callable:
+                op_record: Optional[dict] = None, dag: Optional[dict] = None) -> Callable:
         """Wrap an op function with AMP casting rules.
 
         Args:
@@ -623,9 +737,18 @@ class TritonDtypeEngine:
         from neurobrix.core.dtype.built_island import is_built_fp64
         if is_built_fp64(op_record) and self.compute_dtype in (DType.float16, DType.bfloat16):
             return self._wrap_complex_output(func) if self.stores_fp64 else self._wrap_fp32(func)
+        def _island_wrap(f: Callable) -> Callable:
+            g = dag if dag is not None else self._dag
+            prods = dag_producers(dag) if dag is not None else self._dag_producers
+            keep_idx = fp32_island_narrow_weight_index(op_name, op_record, g, producers=prods)
+            bare = op_name.split("::")[-1].split(".")[0]
+            return self._wrap_fp32(
+                f, keep_narrow_weight_index=keep_idx, require_weight_2d=(bare == "matmul")
+            )
+
         if op_uid is not None and self.compute_dtype in (DType.float16, DType.bfloat16):
             if op_uid in getattr(self, "_fp32_op_uids", ()):
-                return self._wrap_fp32(func)
+                return _island_wrap(func)
             if op_uid in getattr(self, "_narrow_op_uids", ()) and op_name in AMP_FP32_OPS:
                 return self._wrap_fp32_internal_compute_dtype_output(func, force_cast_back=True,
                                                                      built=built)
@@ -655,7 +778,7 @@ class TritonDtypeEngine:
             # fp32; uncalibrated or unsafe fp16 components (`_activations_fp16_safe=False`) stay untouched.
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
-                return self._wrap_fp32(func)
+                return _island_wrap(func)
             return self._wrap_lower_precision(func)
         if op_name in _SELF_MANAGED_OPS:
             return func
@@ -675,7 +798,7 @@ class TritonDtypeEngine:
             # The build's own fp32 island - the compiled engine's rule, one predicate (R30).
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
-                return self._wrap_fp32(func)
+                return _island_wrap(func)
             if self.compute_dtype == DType.float16 and op_name in _FP16_NEED_FP32:
                 # div is in _FP16_NEED_FP32 (FP16 op needing fp32 protection
                 # on V100, epsilon underflow). Same uniform cast-back wrap -
@@ -784,9 +907,20 @@ class TritonDtypeEngine:
             return func(*new_args, **kwargs)
         return complex_out_func
 
-    def _wrap_fp32(self, func: Callable) -> Callable:
+    def _wrap_fp32(
+        self,
+        func: Callable,
+        *,
+        keep_narrow_weight_index: Optional[int] = None,
+        require_weight_2d: bool = False,
+    ) -> Callable:
         """Upcast float inputs to fp32, and run the op with fp32 as the
         active compute dtype.
+
+        When `keep_narrow_weight_index` is set (from `fp32_island_narrow_weight_index`),
+        that positional operand is a narrow constant weight (fp16/bf16) that keeps its
+        width and stored layout untouched so the product kernel widens it on load without
+        allocating an fp32 copy or breaking its pre-transposed strides.
 
         The second half is what makes an island hold on a self-managed
         wrapper. `conv2d_wrapper` (and the other self-managed ops) do not
@@ -809,10 +943,20 @@ class TritonDtypeEngine:
                 kwargs = {**kwargs, "out_dtype": DType.float32}
             else:
                 new_args = tuple(
-                    a.to(DType.float32).contiguous()
+                    a
+                    if (
+                        keep_narrow_weight_index is not None
+                        and i == keep_narrow_weight_index
+                        and _is_float_tensor(a)
+                        and _is_half(_get_nbx_dtype(a))
+                        and (not require_weight_2d or getattr(a, "ndim", 0) >= 2)
+                    )
+                    else (
+                        a.to(DType.float32).contiguous()
                         if _is_float_tensor(a) and _get_nbx_dtype(a) != DType.float32
-                    else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
-                    for a in args
+                        else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
+                    )
+                    for i, a in enumerate(args)
                 )
             prev = get_compute_dtype()
             set_compute_dtype(DType.float32)

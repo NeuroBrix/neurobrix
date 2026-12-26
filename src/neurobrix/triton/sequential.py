@@ -33,13 +33,14 @@ class TritonSequentialDispatcher:
 
     def __init__(self, device_idx: int = 0, compute_dtype: DType = DType.float16,
                  precision_contract=None,
-                 graph_dtype=None, *, stores_fp64: bool):
+                 graph_dtype=None, *, stores_fp64: bool, dag=None):
         self.device_idx = device_idx
         self.compute_dtype = compute_dtype
         # graph_dtype: the component's built `torch_dtype` (the AMP_FP32 cast-back rule
         # reads it under bf16 compute) - the caller hands the DAG's own.
         self._dtype_engine = TritonDtypeEngine(
-            compute_dtype, has_native_bf16=_has_bf16(), graph_dtype=graph_dtype, stores_fp64=stores_fp64)
+            compute_dtype, has_native_bf16=_has_bf16(), graph_dtype=graph_dtype,
+            stores_fp64=stores_fp64, dag=dag)
         if precision_contract is not None:
             # (safe, fp32_op_uids, narrow_op_uids) - the same islands the
             # compiled and Triton-compiled engines honour (R30).

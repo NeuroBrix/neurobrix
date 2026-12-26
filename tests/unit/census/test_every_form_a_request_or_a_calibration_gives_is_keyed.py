@@ -270,11 +270,18 @@ def test_a_linear_attention_is_keyed_at_every_width_an_island_hands_it(monkeypat
 
 
 def test_a_one_row_product_is_keyed_in_fp32_behind_and_on_an_island(monkeypatch):
-    shapes = {"x0": (1, 6144), "x": (1, 6144), "w": (6144, 2048), "y": (1, 2048)}
-    ops = {"m": _op("aten::mul", ("x0", "x0"), "x"), "p": _op("aten::matmul", ("x", "w"), "y")}
-    around, alone = _with_and_without(monkeypatch, ops, shapes)
-    cited = ("gemv_vec", (2048, 6144, "fp32", "fp32", "fp32"))
-    assert cited in around and cited not in alone
+    # Constant weight parameter stays fp16 on an fp32 island (widened in-kernel):
+    shapes_w = {"x0": (1, 6144), "x": (1, 6144), "param::w": (6144, 2048), "y": (1, 2048)}
+    ops_w = {"m": _op("aten::mul", ("x0", "x0"), "x"), "p": _op("aten::matmul", ("x", "param::w"), "y")}
+    around_w, alone_w = _with_and_without(monkeypatch, ops_w, shapes_w)
+    cited_w = ("gemv_vec", (2048, 6144, "fp16", "fp32", "fp32"))
+    assert cited_w in around_w and cited_w not in alone_w
+    # Two activations (non-constant right operand) still widen both operands to fp32 on an island:
+    shapes_a = {"x0": (1, 6144), "x": (1, 6144), "w": (6144, 2048), "y": (1, 2048)}
+    ops_a = {"m": _op("aten::mul", ("x0", "x0"), "x"), "p": _op("aten::matmul", ("x", "w"), "y")}
+    around_a, alone_a = _with_and_without(monkeypatch, ops_a, shapes_a)
+    cited_a = ("gemv_vec", (2048, 6144, "fp32", "fp32", "fp32"))
+    assert cited_a in around_a and cited_a not in alone_a
 
 
 def test_what_an_island_adds_to_an_op_is_only_the_launches_it_did_not_have(monkeypatch):

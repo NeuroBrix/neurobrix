@@ -241,7 +241,7 @@ class TritonSequence(SequenceSteps):
         # cast-back rule reads it under bf16 compute.
         self._dtype_engine = TritonDtypeEngine(
             compute_dtype, has_native_bf16=_has_bf16(),
-            graph_dtype=dag.get("torch_dtype"), stores_fp64=stores_fp64)
+            graph_dtype=dag.get("torch_dtype"), stores_fp64=stores_fp64, dag=dag)
         self._compute_dtype = compute_dtype
         # Per-component flag of the precision contract
         # `activations_fp16_safe` (the calibration record, resolved in

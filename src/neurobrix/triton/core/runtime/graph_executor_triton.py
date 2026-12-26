@@ -670,7 +670,8 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
     dispatcher = TritonSequentialDispatcher(
         device_idx=device_idx, compute_dtype=parse_dtype(self.dtype),
         precision_contract=(bool(_seq_safe), _seq_pins, _seq_narrow),
-        graph_dtype=self._dag.get("torch_dtype"), stores_fp64=self._triton_stores_fp64())
+        graph_dtype=self._dag.get("torch_dtype"), stores_fp64=self._triton_stores_fp64(),
+        dag=self._dag)
     with dispatcher:                    # the wrappers' per-component context, for this run only
         return self._run_triton_sequential_ops(dispatcher, input_map, device_idx)
 
