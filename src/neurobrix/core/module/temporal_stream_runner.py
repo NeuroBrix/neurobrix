@@ -96,7 +96,7 @@ class ParkedTensor:
             self._host = branch_door.module("core", "module.temporal_stream_runner", mode="compiled").host_copy(t)
             self._device = t.device
         self.shape = tuple(t.shape)
-        self.dtype = t.dtype
+        self.dtype = t.nbx_dtype if is_nbx(t) else t.dtype
 
     def upload(self) -> Any:
         h, self._host = self._host, None

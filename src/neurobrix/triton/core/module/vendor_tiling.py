@@ -19,7 +19,7 @@ line) - never from a model name:
 
 The Triton branch's copy: it tiles the library's tensors only (the PyTorch branch's copy tiles torch's). Both functions
 apply cached 1D broadcast `float32` ramp tensors along the overlap axis and keep `float32` opmath through the blend
-multiply (casting back to `tile.dtype` only when the tile is half-precision): `ramp_crop` computes its weights in
+multiply (casting back to `tile.nbx_dtype` only when the tile is half-precision): `ramp_crop` computes its weights in
 `float64` (`1.0 - arange / n`, `arange / n`) before casting to `float32` to match the vendor's Python `1 - y / blend`,
 while `mask_sum` computes `float32(1) - float32(arange) / float32(n)` to match `core/module/vendor_tiling.ramp`.
 """
@@ -35,7 +35,7 @@ from neurobrix.core.module.vendor_tiling import at, summed_shape  # this file's 
 def _zeros(ref: Any, shape: Sequence[int]) -> Any:
     if not _is_nbx(ref):
         raise TypeError(f"ZERO FALLBACK: the Triton branch tiles the library's tensors, not {type(ref).__name__}")
-    return nbxtensor.zeros(list(shape), dtype=ref.dtype, device=ref.device)
+    return nbxtensor.zeros(list(shape), dtype=ref.nbx_dtype, device=ref.device)
 
 
 def _ramp_tensor(
@@ -71,7 +71,7 @@ def _ramp_tensor(
 
 
 def _match_dtype(tensor: Any, target_dtype: Any) -> Any:
-    return tensor.to(target_dtype) if tensor.dtype != target_dtype else tensor
+    return tensor.to(target_dtype) if tensor.nbx_dtype != target_dtype else tensor
 
 
 def _cat(parts: List[Any], axis: int) -> Any:
@@ -122,8 +122,8 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
                     w_b = _ramp_tensor(ramp_cache, tile, r, oy, e, True, double_precision=True)
                     dst = at(r, oy, slice(0, e))
                     tile[dst] = (
-                        _match_dtype(a[at(r, oy, slice(a_len - e, a_len))] * w_a, tile.dtype)
-                        + _match_dtype(tile[dst] * w_b, tile.dtype)
+                        _match_dtype(a[at(r, oy, slice(a_len - e, a_len))] * w_a, tile.nbx_dtype)
+                        + _match_dtype(tile[dst] * w_b, tile.nbx_dtype)
                     )
             if j > 0:
                 a = row[j - 1]
@@ -134,8 +134,8 @@ def ramp_crop(z: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> A
                     w_b = _ramp_tensor(ramp_cache, tile, r, ox, e, True, double_precision=True)
                     dst = at(r, ox, slice(0, e))
                     tile[dst] = (
-                        _match_dtype(a[at(r, ox, slice(a_len - e, a_len))] * w_a, tile.dtype)
-                        + _match_dtype(tile[dst] * w_b, tile.dtype)
+                        _match_dtype(a[at(r, ox, slice(a_len - e, a_len))] * w_a, tile.nbx_dtype)
+                        + _match_dtype(tile[dst] * w_b, tile.nbx_dtype)
                     )
             sl = [slice(None)] * r
             sl[oy], sl[ox] = slice(0, ch), slice(0, cw)
@@ -160,12 +160,12 @@ def _apply_overlap_ramps(
         if p > 0:
             head = at(r, ax, slice(0, ov))
             w_rise = _ramp_tensor(ramp_cache, y, r, ax, ov, True, double_precision=False)
-            y[head] = _match_dtype(y[head] * w_rise, y.dtype)
+            y[head] = _match_dtype(y[head] * w_rise, y.nbx_dtype)
         if p < cnt - 1:
             ax_len = int(y.shape[ax])
             tail = at(r, ax, slice(ax_len - ov, ax_len))
             w_fall = _ramp_tensor(ramp_cache, y, r, ax, ov, False, double_precision=False)
-            y[tail] = _match_dtype(y[tail] * w_fall, y.dtype)
+            y[tail] = _match_dtype(y[tail] * w_fall, y.nbx_dtype)
 
 
 def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> Any:
