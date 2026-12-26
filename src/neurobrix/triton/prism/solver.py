@@ -55,7 +55,9 @@ from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _b
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.triton.prism.plan_cache import (
     cached_device_sharing, clear_solve_caches,
-    init_solve_caches, lookup_memory_cache, store_memory_cache,
+    init_solve_caches, lookup_memory_cache, memo_flow_topology, memo_parse_blocks,
+    memo_read_defaults, memo_stored_dtypes_by_component, memo_weight_sizes_by_component,
+    store_memory_cache, with_plan_session_memo,
 )
 from neurobrix.core.runtime_values import MissingRuntimeValue
 _log = logging.getLogger(__name__)
@@ -2369,6 +2371,7 @@ class PrismSolver:
         from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
         return vae_scale_factor(container.cache_path)
 
+    @with_plan_session_memo
     def solve(
         self, container: "NBXContainer", profile: PrismProfile, input_config: Optional[InputConfig] = None,
         serve_mode: bool = False, mode: str = "compiled",
@@ -3596,6 +3599,7 @@ class PrismSolver:
             return [int(d) for d in profiler._resolve_shape(meta, smap)]
         return shape_of
 
+    @with_plan_session_memo
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
                     mode: str = "compiled", replan: bool = True, declined=(), observed=None):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
@@ -4383,11 +4387,7 @@ class PrismSolver:
         """Read defaults.json from cache; None for no container (a caller planning a graph alone)."""
         if container is None or not container.cache_path:
             return None
-        p = container.cache_path / "runtime" / "defaults.json"
-        if not p.exists():
-            return None
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
+        return memo_read_defaults(container)
 
     def _activation_widths(self, comp, container, profiler, input_config,
                            compute_dtype: str, profile, seams=None, tiling=None) -> Dict[str, int]:
@@ -8717,6 +8717,10 @@ class PrismSolver:
                     _family = str(getattr(container, "family", "") or next((m.get("family") for a in ("manifest", "_manifest") if isinstance(m := getattr(container, a, None), dict) and m.get("family")), "") or "")
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
+                # A MoE LM packaged under another family is fused by the runtime once its flow
+                # declares it (`GraphExecutor.set_moe_config`); the plan must cut that fused graph -
+                # Qwen3-Omni's thinker, 12 132 ops -> 4 300. The same rule the weight sizing applies
+                # (`_declares_moe`), so a plan sizes and cuts one graph.
                 _moe = self._moe_declaration(graph, container)
                 if _moe is not None: moe_declared[comp_name] = _moe
                 graph = _normalized[comp_name] if comp_name in _normalized else _normalized.setdefault(comp_name, self._normalized_for_cut(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, self._run_dtype(comp_name), _moe))
@@ -8933,17 +8937,9 @@ class PrismSolver:
 
     def _stored_dtypes_by_component(self, container) -> Dict[str, set]:
         """Per-component {stored floating dtypes} from the weights index (what a load converts FROM)."""
-        out: Dict[str, set] = {}
-        base = getattr(container, "cache_path", None)
-        if base is None:
-            return out
-        import json as _json
-        from pathlib import Path as _P
-        for index in (_P(base) / "components").glob("*/weights_index.json"):
-            tensors = (_json.loads(index.read_text(encoding="utf-8")).get("tensors") or {})
-            out[index.parent.name] = {str(v.get("dtype")) for v in tensors.values()
-                                      if isinstance(v, dict) and str(v.get("dtype", "")).startswith(("float", "bfloat"))}
-        return out
+        if getattr(container, "cache_path", None) is None:
+            return {}
+        return memo_stored_dtypes_by_component(container)
 
     def _kv_reserve_beside(self, container, sorted_comps, streamed, resident_beside: int, cost=None):
         """(bytes reserved for the KV cache beside the streamed segments, the cache's bytes inside the
@@ -9020,9 +9016,8 @@ class PrismSolver:
     def _flow_topology(self, container) -> Dict[str, Any]:
         """The container's topology.json (its flow) as the request runs it, read from its cache - the NBXContainer object
         carries only the flags from it. Empty when the container has no cache path or no topology."""
-        from neurobrix.core.runtime.speech_model import topology_as_asked
         flow = getattr(getattr(self, "_input_config", None), "flow", None)
-        return topology_as_asked(getattr(container, "cache_path", None), getattr(flow, "asked", None))
+        return memo_flow_topology(container, getattr(flow, "asked", None))
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.
@@ -9031,29 +9026,9 @@ class PrismSolver:
         or unreadable means the partitioner sizes from the graph's own
         shape/dtype instead, which it already knows how to do.
         """
-        out: Dict[str, Dict[str, int]] = {}
-        base = getattr(container, "cache_path", None)
-        if base is None:
-            return out
-        import json as _json
-        from pathlib import Path as _P
-        comp_dir = _P(base) / "components"
-        if not comp_dir.is_dir():
-            return out
-        for entry in comp_dir.iterdir():
-            index = entry / "weights_index.json"
-            if not index.is_file():
-                continue
-            try:
-                data = _json.loads(index.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            tensors = data.get("tensors")
-            if isinstance(tensors, dict):
-                out[entry.name] = {
-                    k: int(v.get("size_bytes", 0))
-                    for k, v in tensors.items() if isinstance(v, dict)}
-        return out
+        if getattr(container, "cache_path", None) is None:
+            return {}
+        return memo_weight_sizes_by_component(container)
 
     def _try_cpu_streaming(
         self, sorted_comps, comp_mem, devices, shard_sizes, profile, container
@@ -9109,10 +9084,9 @@ class PrismSolver:
 
     def _parse_blocks(self, container: "NBXContainer", comp_name: str) -> Dict:
         """Parse weight keys to identify transformer block structure."""
-        from neurobrix.triton.prism.block_parser import parse_blocks, parse_blocks_from_index
-        if getattr(container, "has_preloaded_plan_metadata", False):
-            return parse_blocks_from_index(container, comp_name, _itemsize)
-        return parse_blocks(container, comp_name, _itemsize)
+        from neurobrix.triton.prism import block_parser
+        return memo_parse_blocks(container, comp_name, block_parser.parse_blocks,
+                                 block_parser.parse_blocks_from_index, _itemsize)
 
     def _component_beyond_float16(self, container: "NBXContainer", name: str) -> Optional[str]:
         """The first weight of component `name` past the float16 range, named with its magnitude; None when every one

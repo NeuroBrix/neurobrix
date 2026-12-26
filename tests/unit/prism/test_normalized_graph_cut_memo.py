@@ -445,3 +445,155 @@ def test_scale_activations_tensor_symbols_memoized_and_purged(branch, monkeypatc
     plain.solve_smart(SimpleNamespace(cache_path=None), SimpleNamespace(), ic_a, mode=mods["mode_a"], replan=False)
     assert tensors.values_calls == 2
     assert "_declared_tensor_symbols" not in plain.__dict__
+
+
+
+def _build_chain_graph(layer_w_mbs, act_mb: float = 6.0, seam_mb: float = 3.0):
+    """Build a torch-free linear chain graph with `len(layer_w_mbs)` transformer blocks."""
+    mib = 1 << 20
+    bytes_per_el = 2  # float16
+    ops, tensors, order, ws = {}, {}, [], {}
+    seam_els = int(seam_mb * mib) // bytes_per_el
+    act_els = int(act_mb * mib) // bytes_per_el
+    tensors["x_in"] = {"shape": [1, seam_els], "dtype": "float16", "is_weight": False}
+    prev = "x_in"
+    for i, w_mb in enumerate(layer_w_mbs):
+        w_key = f"model.layers.{i}.mlp.weight"
+        w_bytes = int(w_mb * mib)
+        ws[w_key] = w_bytes
+        w_tid = f"param::{w_key}"
+        tensors[w_tid] = {"shape": [w_bytes // bytes_per_el], "dtype": "float16", "is_weight": True,
+                          "is_parameter": True, "weight_name": w_key}
+        h_tid = f"h_{i}"
+        out_tid = f"s_{i}"
+        tensors[h_tid] = {"shape": [1, act_els], "dtype": "float16", "is_weight": False}
+        tensors[out_tid] = {"shape": [1, seam_els], "dtype": "float16", "is_weight": False}
+        u1, u2 = f"l{i}_op0", f"l{i}_op1"
+        ops[u1] = {
+            "op_type": "aten::linear",
+            "input_tensor_ids": [prev, w_tid],
+            "output_tensor_ids": [h_tid],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": prev}, {"type": "tensor", "tensor_id": w_tid}], "kwargs": {}},
+        }
+        ops[u2] = {
+            "op_type": "aten::relu",
+            "input_tensor_ids": [h_tid],
+            "output_tensor_ids": [out_tid],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": h_tid}], "kwargs": {}},
+        }
+        order.extend([u1, u2])
+        prev = out_tid
+    return {
+        "component_name": "model.language_model",
+        "input_tensor_ids": ["x_in"],
+        "output_tensor_ids": [prev],
+        "execution_order": order,
+        "tensors": tensors,
+        "ops": ops,
+    }, ws
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+@pytest.mark.parametrize("keep", [False, True])
+def test_cut_wiring_reuses_normalized_graph_across_streaming_cuts(branch, keep, monkeypatch):
+    """Hold _cut wiring: _try_layer_streaming_against cuts the normalized (non-raw) graph and reuses it."""
+    import importlib
+    from neurobrix import branch_door
+
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    monkeypatch.setattr(branch_door, "_CHOSEN", [branch])
+    MIB = 1 << 20
+
+    m = importlib.import_module(f"neurobrix.{branch}.prism.solver")
+    struct = importlib.import_module(f"neurobrix.{branch}.prism.structure")
+    prof_mod = importlib.import_module(f"neurobrix.{branch}.prism.profiler")
+    norm_mod = importlib.import_module(f"neurobrix.{branch}.core.optim.passes.normalize")
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    graph, ws = _build_chain_graph([17] * 10, act_mb=6, seam_mb=3)
+    volta = struct.DeviceSpec(
+        index=0, name="Tesla V100-SXM2-32GB", memory_mb=32501, compute_capability="7.0",
+        supports_dtypes=["float32", "float16"], architecture="volta", brand=struct.DeviceBrand.NVIDIA,
+    )
+    comp_name = "model.language_model"
+    norm_calls = []
+    orig_nfc = norm_mod.normalize_for_container
+
+    def spy_nfc(*a, **k):
+        norm_calls.append((a, k))
+        return orig_nfc(*a, **k)
+
+    monkeypatch.setattr(norm_mod, "normalize_for_container", spy_nfc)
+    made = []
+    orig_norm_for_cut = m.PrismSolver._normalized_for_cut
+
+    def spy_norm_for_cut(self, *a, **k):
+        r = orig_norm_for_cut(self, *a, **k)
+        made.append(r)
+        return r
+
+    monkeypatch.setattr(m.PrismSolver, "_normalized_for_cut", spy_norm_for_cut)
+
+    def _mk(moe_decl=None):
+        s = m.PrismSolver.__new__(m.PrismSolver)
+        if keep:
+            s.keeps_fusions = True
+        s._needs_kv_cache = False
+        s.ssd_stream_budget_mb = 0
+        s._mode = "compiled" if branch == "pytorch" else "triton"
+        s._input_config = prof_mod.InputConfig(batch_size=1, seq_len=16)
+        s._request_sizing = {comp_name: ({}, 2, None)}
+        s._component_graphs = lambda c: {comp_name: graph}
+        s._flow_topology = lambda c: {"flow": {"type": "llm"}, "components": {comp_name: {}}}
+        s._reentered_components = lambda c: {comp_name}
+        s._resident_beside_streamed = lambda *a, **k: 0
+        s._constants_store_fp64 = lambda t: False
+        s._run_dtype = lambda n: "float16"
+        s._attention_scratch = lambda *a, **k: None
+        s._kv_min_bytes = lambda *a, **k: 0
+        s._resolve_component_dtypes = lambda *a, **k: {comp_name: "float16"}
+        s._moe_topology = lambda *a, **k: None
+        s._moe_declaration = lambda g, c: moe_decl
+        s._whole_component_mb = lambda c, n, mm, d: mm.total_bytes / MIB
+        return s
+
+    def _run(s, mb):
+        cm = {comp_name: m.ComponentMemory(component_name=comp_name, weight_bytes=sum(ws.values()),
+                                           activation_bytes=12 * MIB, overhead_bytes=0)}
+        dev = m.DeviceState(spec=volta, device_string="cuda:0", capacity_mb=mb, budget_mb=mb)
+        c = SimpleNamespace(
+            get_manifest=lambda: {"model_name": "fake", "family": "llm", "components": {comp_name: {}}},
+            get_shard_sizes=lambda: {comp_name: ws},
+            get_neural_components=lambda: [SimpleNamespace(name=comp_name, graph=graph)],
+            cache_path=None,
+        )
+        r = s._try_layer_streaming_against([(comp_name, cm[comp_name])], cm, [dev], {comp_name: ws},
+                                           SimpleNamespace(devices=[volta]), c, usable_mb=mb)
+        assert r is not None, s._layer_streaming_declined
+        return repr(s._layer_stream_partitions[comp_name])
+
+    # Dense case: 1 normalization across 3 budgets, never raw graph, identical to fresh solvers
+    s = _mk(moe_decl=None)
+    shared = [_run(s, x) for x in (90.0, 70.0, 120.0)]
+    assert len(norm_calls) == 1
+    assert made[0] is not graph
+    assert len(made) >= 3 and len({id(g) for g in made}) == 1
+    assert shared == [_run(_mk(moe_decl=None), x) for x in (90.0, 70.0, 120.0)]
+    assert len(set(shared)) > 1
+
+    # Declared-MoE case: _fused_as_declared is used once and normalize_for_container runs once with family=""
+    norm_calls.clear()
+    made.clear()
+    fused_calls = []
+    fused_marker = copy.deepcopy(graph)
+    fused_marker["_fused_moe_marker"] = True
+    s_moe = _mk(moe_decl=True)
+    monkeypatch.setattr(s_moe, "_fused_as_declared", lambda g, d: (fused_calls.append(d) or fused_marker))
+    moe_shared = [_run(s_moe, x) for x in (90.0, 70.0, 120.0)]
+    assert len(norm_calls) == 1
+    assert norm_calls[0][0][0] is fused_marker
+    assert norm_calls[0][0][2] == ""
+    assert len(fused_calls) >= 1
+    assert made[0] is not graph
+    assert len(made) >= 3 and len({id(g) for g in made}) == 1
+    assert len(set(moe_shared)) > 1
