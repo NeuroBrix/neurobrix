@@ -914,8 +914,11 @@ class LayerStreamingStrategy(TritonStrategy):
         before = dict(getattr(executor, "_op_interceptors", None) or {})
         if before:
             register_op_types_on_segments(before)
-        LayerStreamingStrategy._follow(executor, component_name, triton=register_on_segments,
-                                       op=register_op_types_on_segments)
+        LayerStreamingStrategy._follow(
+            executor, component_name, triton=register_on_segments,
+            triton_drop=_segment_drop_follower(segments, component_name, "drop_triton_interceptors"),
+            op=register_op_types_on_segments,
+            op_drop=_segment_drop_follower(segments, component_name, "drop_op_interceptors"))
 
         _log.debug(f"   [layer_streaming] '{component_name}': {len(segments)} "
                    f"segments, one resident at a time")
@@ -1029,3 +1032,15 @@ def _evict_piece_weights(seg_exec: Any) -> None:
         seg_exec.unload_weights(keep_compiled=True)
     else:
         seg_exec.unload_weights()
+
+
+def _segment_drop_follower(segments, component_name: str, method: str):
+    def _drop(op_types, *, owner):
+        for seg_exec in segments:
+            fn = getattr(seg_exec, method, None)
+            if fn is None:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: layer_streaming: '{component_name}' segment "
+                    f"{type(seg_exec).__name__} lacks {method}")
+            fn(op_types, owner=owner)
+    return _drop

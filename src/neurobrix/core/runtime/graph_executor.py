@@ -311,10 +311,9 @@ class GraphExecutor(_GraphReloadMixin):
         # Followers of the interceptor registrations (`follow_interceptor_registrations`): a
         # strategy whose executors run this executor's ops (layer_streaming's pieces) is told
         # every later registration through this explicit hook.
-        self._op_uid_followers: Dict[str, Callable] = {}
-        self._op_uid_drop_followers: Dict[str, Callable] = {}
-        self._op_followers: Dict[str, Callable] = {}
-        self._triton_followers: Dict[str, Callable] = {}
+        self._op_uid_followers, self._op_uid_drop_followers = {}, {}
+        self._op_followers, self._op_drop_followers = {}, {}
+        self._triton_followers, self._triton_drop_followers = {}, {}
         self._component_name = "unknown"
         # POINT 2bis - cache_path of the .nbx archive this executor's
         # component lives in. Set by ExecutorFactory.create after
@@ -470,6 +469,12 @@ class GraphExecutor(_GraphReloadMixin):
     def drop_op_uid_interceptors(self, op_uids) -> int:
         """Remove per-op_uid interceptors (preserving `_op_uid_planned`), invalidate sequences, and notify drop followers."""
         return _held_interceptors.drop_uid_interceptors(self, op_uids)
+
+    def drop_op_interceptors(self, op_types, *, owner: Any = None) -> int:
+        return _held_interceptors.drop_op_interceptors(self, op_types, owner=owner)
+
+    def drop_triton_interceptors(self, op_types, *, owner: Any = None) -> int:
+        return _held_interceptors.drop_triton_interceptors(self, op_types, owner=owner)
 
 
     def execute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -2146,23 +2151,20 @@ class GraphExecutor(_GraphReloadMixin):
         for follow in list(self._triton_followers.values()):
             follow(interceptors)
 
-    def follow_interceptor_registrations(self, key: str, *, op_uid: Optional[Callable] = None,
-                                         op_uid_drop: Optional[Callable] = None,
-                                         op: Optional[Callable] = None,
-                                         triton: Optional[Callable] = None) -> None:
+    def follow_interceptor_registrations(self, key: str, *, op_uid: Optional[Callable] = None, op_uid_drop: Optional[Callable] = None, op: Optional[Callable] = None, op_drop: Optional[Callable] = None, triton: Optional[Callable] = None, triton_drop: Optional[Callable] = None) -> None:
         """The explicit hook a strategy whose executors run this executor's ops subscribes to:
         `op_uid(interceptors, groups=, planned=)` after every later
         `register_op_uid_interceptors`, `op_uid_drop(op_uids)` after every later
         `drop_op_uid_interceptors`, `op(interceptors)` after every later
-        `register_op_interceptors` / `register_op_interceptor` (the compiled engine's KV cache,
-        keyed by op type), `triton(interceptors)` after every later
-        `register_triton_interceptors`, in subscription order. A follower is held under its
+        `register_op_interceptors` / `register_op_interceptor`, `op_drop(op_types, owner=)` after
+        every later `drop_op_interceptors`, `triton(interceptors)` after every later
+        `register_triton_interceptors`, and `triton_drop(op_types, owner=)` after every later
+        `drop_triton_interceptors`, in subscription order. A follower is held under its
         `key`: subscribing again under the same key replaces it (a strategy re-installed on the
         same executor forwards once, to its current executors). Registrations made before the
         subscription are read by the follower itself (`_op_uid_interceptors`, `_op_interceptors`,
         `_pending_triton_interceptors`). `LayerStreamingStrategy` forwards all of them to its pieces."""
-        _held_interceptors.follow_registrations(
-            self, key, op_uid=op_uid, op_uid_drop=op_uid_drop, op=op, triton=triton)
+        _held_interceptors.follow_registrations(self, key, op_uid=op_uid, op_uid_drop=op_uid_drop, op=op, op_drop=op_drop, triton=triton, triton_drop=triton_drop)
 
     def _triton_device_index(self) -> int:
         """The card index the Triton engine runs this executor's sequence on (its `device`)."""
@@ -2774,9 +2776,13 @@ class GraphExecutor(_GraphReloadMixin):
         capture it. The same protection `enable_hidden_states_capture` gives the pre-head
         tensor, for a tid chosen by the caller - a `layer_streaming` piece is told which of the
         tensors it produces its component's base protects."""
+        triton_tid = (getattr(self, "_triton_detach_rewire", None) or {}).get(tid, tid)
+        was_new = tid not in self._persistent_tensor_ids and triton_tid not in self._persistent_tensor_ids
         self._persistent_tensor_ids.add(tid)
         if self._compiled_seq is not None:
             self._compiled_seq.protect_tensor(tid)
+        if was_new and getattr(self, "_triton_seq", None) is not None and triton_tid not in (getattr(self._triton_seq, "_output_ids", None) or ()):
+            self._drop_triton_sequence()
 
     def accumulation_dtype(self, dtype):
         """The dtype this executor's DtypeEngine sums the partials of a contraction in, for a
@@ -2832,7 +2838,8 @@ class GraphExecutor(_GraphReloadMixin):
             captured = getattr(self, "_tritonseq_captured", None) or {}
             return {t: captured[t] for t in tids if captured.get(t) is not None}
         store = self._ctx.tensor_store if self._ctx is not None else {}
-        return {t: store[t] for t in tids if store.get(t) is not None}
+        rewire = getattr(self, "_compiled_detach_rewire", None) or {}
+        return {t: v for t in tids if (v := store.get(t, store.get(rewire.get(t)))) is not None}
 
     def get_hidden_states(self, expected_hidden_dim: int, expected_batch_size: int) -> Optional[Any]:
         """The decoder's rows of the last run as [batch, sequence, `expected_hidden_dim`], in the branch's own tensor:

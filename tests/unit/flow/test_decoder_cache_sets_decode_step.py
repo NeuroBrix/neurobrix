@@ -272,3 +272,94 @@ def test_decode_steps_context_manager_disarms_on_exception_and_advances_on_succe
         ex.run()
     assert ex.decode_step is False
     assert steps.runs == 2
+
+
+def test_triton_open_decoder_cache_and_decode_steps_arm_and_disarm(monkeypatch):
+    """QA #4026-1: triton/flow/decoder_cache mirrors core/flow/decoder_cache:
+    - open_decoder_cache resets executor.decode_step = False (including early None return)
+      and binds interceptor.decode_executor_ref = weakref.ref(executor) without a strong cycle.
+    - Triton DecodeSteps arms decode_step=1 on steps >= 1 and after_run() disarms before runs += 1."""
+    import gc
+    import weakref
+    from neurobrix.triton.flow import decoder_cache as tdc
+
+    # Early None return still clears stale decode_step
+    ex_empty = _FakeExecutor(dag=None)
+    ex_empty.decode_step = 1
+    assert tdc.open_decoder_cache(SimpleNamespace(executors={"lm": ex_empty}, scope=None), "lm", max_tokens=8) is None
+    assert ex_empty.decode_step is False
+
+    # Patch decoder_kv + recurrent state for warm open
+    monkeypatch.setattr("neurobrix.core.flow.decoder_kv.positions_are_offset_by", lambda _plan: True)
+    monkeypatch.setattr(
+        "neurobrix.core.flow.decoder_kv.decoder_self_attention_plan",
+        lambda _dag: {
+            "self_attn_uids": ["aten.scaled_dot_product_attention::0"],
+            "cross_attn_uids": [],
+            "arange_uids": [],
+            "position_slice_uids": [],
+            "position_cumsum_uids": [],
+            "positions_input": "input::position_ids",
+            "num_layers": 1,
+            "num_heads": 4,
+            "head_dim": 16,
+        },
+    )
+    monkeypatch.setattr("neurobrix.triton.recurrent_state.attach_triton_recurrent_state", lambda _ex, _dag: None)
+
+    class _FakeTritonItc:
+        def __init__(self):
+            self.reset_calls = 0
+            self.decode_mode_calls = 0
+            self.offset_calls = 0
+        def reset(self):
+            self.reset_calls += 1
+        def set_decode_mode(self):
+            self.decode_mode_calls += 1
+        def update_position_offset(self):
+            self.offset_calls += 1
+
+    ex = _FakeExecutor(_minimal_dag())
+    ex.decode_step = 1
+    itc = _FakeTritonItc()
+    ex._decoder_kv_interceptor = itc
+    ctx = SimpleNamespace(executors={"lm": ex}, scope=None, plan=SimpleNamespace(kv_cache_plan=None))
+
+    got = tdc.open_decoder_cache(ctx, "lm", max_tokens=16)
+    assert got is itc
+    assert ex.decode_step is False
+    assert itc.decode_executor_ref() is ex
+    assert not hasattr(itc, "decode_executor")
+
+    steps = tdc.DecodeSteps(got)
+    # Step 0 (prefill)
+    with steps:
+        assert ex.decode_step is False
+        ex.run()
+    assert ex.decode_step is False
+    assert steps.runs == 1
+    assert itc.decode_mode_calls == 1
+
+    # Step 1 (decode)
+    with steps:
+        assert ex.decode_step == 1 and type(ex.decode_step) is int
+        ex.run()
+    assert ex.decode_step is False
+    assert steps.runs == 2
+
+    # Exception inside with block disarms without incrementing runs
+    with pytest.raises(RuntimeError, match="boom"):
+        with steps:
+            assert ex.decode_step == 1
+            raise RuntimeError("boom")
+    assert ex.decode_step is False
+    assert steps.runs == 2
+
+    # Weakref cycle check under gc.disable()
+    ex_ref = weakref.ref(ex)
+    gc.disable()
+    try:
+        del ctx, ex, got, itc, steps
+        assert ex_ref() is None
+    finally:
+        gc.enable()

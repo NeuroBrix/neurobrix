@@ -148,6 +148,15 @@ class ChunkedPiece:
                 f"keeps its own state across calls, and a slice is not the call it was written for")
         self._holder.register_op_interceptors(interceptors)
 
+    def drop_op_interceptors(self, op_types, *, owner: Any = None) -> int:
+        """Drop per-op_type compiled interceptors from this piece's holder."""
+        drop_fn = getattr(self._holder, "drop_op_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"lacks drop_op_interceptors")
+        return drop_fn(op_types, owner=owner)
+
     def register_op_uid_interceptors(self, interceptors: Dict[str, Any], groups=(),
                                      planned=()) -> None:
         """Op-level interceptors for ops of the stretch, which runs in PASSES over slices.

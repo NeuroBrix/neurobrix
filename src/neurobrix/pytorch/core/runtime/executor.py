@@ -114,37 +114,71 @@ def _drop_pytorch_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
 
 
 def _drop_wrapper_interceptors(ex, ex_dict: dict, wrapper) -> None:
+    from neurobrix.core.runtime.held_interceptors import owned_op_types
     _drop_pytorch_uid_owner(ex, ex_dict, wrapper)
-    op_itc = ex_dict.get("_op_interceptors")
-    if not isinstance(op_itc, dict):
-        return
-    rm_types = [t for t, fn in op_itc.items() if getattr(fn, "__self__", None) is wrapper]
-    for t in rm_types:
-        del op_itc[t]
+    rm_types = owned_op_types(ex_dict, "_op_interceptors", "_compiled_seq", wrapper)
     if rm_types:
-        cseq = ex_dict.get("_compiled_seq")
-        if cseq is not None:
-            getattr(cseq, "drop_slots", lambda **_: None)(weights=True)
-            ex_dict["_compiled_seq"] = None
-        ex_dict["_interceptors_dirty"] = True
+        drop_fn = getattr(ex, "drop_op_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(f"ZERO FALLBACK: executor {type(ex).__name__} holds op_type interceptor(s) {rm_types[:4]} for {type(wrapper).__name__} but lacks drop_op_interceptors")
+        drop_fn(rm_types, owner=wrapper)
 
 
-def _release_executor_recurrent_states(ex, ex_dict: dict, devices: set) -> bool:
+def release_kv_wrapper_on_executor(ex, wrapper, *, kv_tier=None, devices: Optional[set] = None) -> int:
+    """Single PyTorch release path for a KV wrapper on `ex`."""
+    from neurobrix.core.runtime.held_interceptors import park_kv_holder, retire_kv_owner
+    cache = getattr(wrapper, "cache", None)
+    park_kv_holder(kv_tier, cache, _wrapper_holder(wrapper), wrapper)
+    retire_kv_owner(ex, owner=wrapper, cache=cache)
+    if cache is not None and devices is not None:
+        devices.update(_cache_devices(cache))
+    released = int(cache.release() or 0) if (cache is not None and hasattr(cache, "release")) else 0
+    _drop_wrapper_interceptors(ex, ex.__dict__, wrapper)
+    return released
+
+
+def _release_executor_recurrent_states(ex, ex_dict: dict, devices: set, attrs=("_decoder_recurrent_state", "_recurrent_state")) -> bool:
     dropped = False
-    for rec_attr in ("_decoder_recurrent_state", "_recurrent_state"):
+    for rec_attr in attrs:
         rec = ex_dict.pop(rec_attr, None)
         if rec is None:
             continue
         dropped = True
         if hasattr(rec, "reset"):
             rec.reset()
-        extra = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
-        _drop_pytorch_uid_owner(ex, ex_dict, rec, extra)
-        dev = getattr(ex, "device", None)
-        if dev is not None:
-            devices.add(str(dev))
+        _drop_pytorch_uid_owner(ex, ex_dict, rec, list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else [])
+        if getattr(ex, "device", None) is not None:
+            devices.add(str(ex.device))
     return dropped
 
+
+def release_decoder_kv_on_executor(ex) -> int:
+    """Hand off from `open_decoder_cache` on `ex` through the single PyTorch release path."""
+    ex_dict = getattr(ex, "__dict__", None)
+    if ex_dict is None:
+        return 0
+    wrapper = ex_dict.pop("_decoder_kv_wrapper", None)
+    released = release_kv_wrapper_on_executor(ex, wrapper) if wrapper is not None else 0
+    _release_executor_recurrent_states(ex, ex_dict, set(), attrs=("_decoder_recurrent_state",))
+    return released
+
+
+def release_autoregressive_kv_on_executor(ex, *, kv_tier=None) -> int:
+    """Hand off from `autoregressive_generation` on `ex` through the single PyTorch release path."""
+    ex_dict = getattr(ex, "__dict__", None)
+    if ex_dict is None:
+        return 0
+    wrappers = [ex_dict.pop("_kv_served_wrapper", None)]
+    memo = ex_dict.get(KV_MEMO)
+    if isinstance(memo, dict):
+        wrappers.extend(memo.pop(k) for k in list(memo.keys()))
+    seen, released = set(), 0
+    for w in wrappers:
+        if w is not None and id(w) not in seen:
+            seen.add(id(w))
+            released += release_kv_wrapper_on_executor(ex, w, kv_tier=kv_tier)
+    _release_executor_recurrent_states(ex, ex_dict, set(), attrs=("_recurrent_state",))
+    return released
 
 
 def _release_kept_kv_caches_of(runtime) -> int:
@@ -154,27 +188,28 @@ def _release_kept_kv_caches_of(runtime) -> int:
         if ex_dict is None:
             continue
         taken = ex_dict.get(KV_TAKEN)
-        for wrapper in (ex_dict.get(KV_MEMO) or {}).values():
-            if wrapper is taken or _wrapper_holder(wrapper) is not None:
-                continue
-            cache = getattr(wrapper, "cache", None)
-            if cache is not None:
-                devices.update(_cache_devices(cache))
-                released += int(cache.release())
+        seen: set = set()
+        memo = ex_dict.get(KV_MEMO)
+        if isinstance(memo, dict):
+            for key, wrapper in list(memo.items()):
+                if wrapper is taken or _wrapper_holder(wrapper) is not None:
+                    continue
+                memo.pop(key, None)
+                if id(wrapper) not in seen:
+                    seen.add(id(wrapper))
+                    dropped_any = True
+                    released += release_kv_wrapper_on_executor(ex, wrapper, devices=devices)
         for attr in ("_decoder_kv_wrapper", "_kv_served_wrapper"):
             wrapper = ex_dict.get(attr)
             if wrapper is None or wrapper is taken or _wrapper_holder(wrapper) is not None:
                 continue
             ex_dict.pop(attr, None)
-            dropped_any = True
-            cache = getattr(wrapper, "cache", None)
-            if cache is not None:
-                devices.update(_cache_devices(cache))
-                if hasattr(cache, "release"):
-                    released += int(cache.release())
-            _drop_wrapper_interceptors(ex, ex_dict, wrapper)
+            if id(wrapper) not in seen:
+                seen.add(id(wrapper))
+                dropped_any = True
+                released += release_kv_wrapper_on_executor(ex, wrapper, devices=devices)
         has_held = (
-            taken is not None
+            ex_dict.get(KV_TAKEN) is not None
             or any(_wrapper_holder(w) is not None for w in (ex_dict.get(KV_MEMO) or {}).values())
             or any(_wrapper_holder(ex_dict.get(a)) is not None for a in ("_decoder_kv_wrapper", "_kv_served_wrapper"))
         )

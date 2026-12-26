@@ -233,6 +233,14 @@ def compile_execution_sequence(self) -> None:
     self._compiled_seq.compile()
     self._interceptors_dirty = False
 
+    detach_rewire = {
+        **getattr(self, "_compiled_detach_rewire", {}),
+        **(getattr(self._compiled_seq, "detach_rewire", None) or {}),
+    }
+    if detach_rewire:
+        self._compiled_detach_rewire = detach_rewire
+        self._compiled_seq.detach_rewire = dict(detach_rewire)
+
     # Apply persistent tensor protections registered before compilation (lazy compile)
     for tid in self._persistent_tensor_ids:
         self._compiled_seq.protect_tensor(tid)

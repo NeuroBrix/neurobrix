@@ -99,36 +99,66 @@ def _kv_on_card(executor, card) -> dict:
 
 
 def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
-    uids = list(extra_uids)
-    for mapping in (
-        ex_dict.get("_op_uid_interceptors"),
-        ex_dict.get("_pending_triton_uid_interceptors"),
-        getattr(ex_dict.get("_triton_seq"), "_op_uid_interceptors", None),
-    ):
-        for u, fn in (mapping or {}).items():
-            if getattr(fn, "__self__", None) is owner and u not in uids:
-                uids.append(u)
-    if uids:
-        drop_fn = getattr(ex, "drop_op_uid_interceptors", None)
-        if drop_fn is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: executor {type(ex).__name__} holds op_uid interceptor(s) "
-                f"{uids[:4]} for {type(owner).__name__} but lacks drop_op_uid_interceptors")
-        drop_fn(uids)
+    from neurobrix.core.runtime.held_interceptors import drop_uid_owner
+    drop_uid_owner(ex, ex_dict, owner, extra_uids)
 
 
-def _release_triton_recurrent_states(ex, ex_dict: dict) -> bool:
+def _drop_triton_cache_interceptors(ex, ex_dict: dict, owner=None, cache=None) -> None:
+    from neurobrix.core.runtime.held_interceptors import drop_type_owner
+    if owner is not None:
+        _drop_triton_uid_owner(ex, ex_dict, owner)
+    drop_type_owner(ex, ex_dict, map_attr="_pending_triton_interceptors", seq_attr="_triton_seq", drop_method="drop_triton_interceptors", owner=owner, cache=cache)
+
+
+def release_triton_kv_on_executor(ex, *, owner=None, cache=None, kv_tier=None) -> int:
+    """Single Triton release path for a KV cache/interceptor on `ex`."""
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.core.runtime.held_interceptors import park_kv_holder, retire_kv_owner
+    from neurobrix.triton import replay as _replay
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    cache = cache if cache is not None else (getattr(owner, "cache", None) if owner is not None else None)
+    park_kv_holder(kv_tier, cache, getattr(cache, "holder", None), owner)
+    retire_kv_owner(ex, owner=owner, cache=cache)
+    released = 0
+    if cache is not None:
+        released = int(nbx_memory.weight_bytes(_kv_table([cache])))
+        if getattr(cache, "uid", None) is not None:
+            _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
+        if hasattr(cache, "release"):
+            cache.release()
+    _drop_triton_cache_interceptors(ex, ex.__dict__, owner=owner, cache=cache)
+    return released
+
+
+def _release_triton_recurrent_states(ex, ex_dict: dict, attrs=("_decoder_recurrent_state", "_recurrent_state")) -> bool:
     dropped = False
-    for rec_attr in ("_decoder_recurrent_state", "_recurrent_state"):
+    for rec_attr in attrs:
         rec = ex_dict.pop(rec_attr, None)
         if rec is None:
             continue
         dropped = True
         if hasattr(rec, "reset"):
             rec.reset()
-        extra = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
-        _drop_triton_uid_owner(ex, ex_dict, rec, extra)
+        _drop_triton_uid_owner(ex, ex_dict, rec, list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else [])
     return dropped
+
+
+def release_decoder_kv_on_executor(ex) -> int:
+    """Hand off from `open_decoder_cache` on `ex` through the single Triton release path."""
+    ex_dict = getattr(ex, "__dict__", None) or {}
+    dec_itc = ex_dict.pop("_decoder_kv_interceptor", None)
+    released = release_triton_kv_on_executor(ex, owner=dec_itc) if dec_itc is not None else 0
+    _release_triton_recurrent_states(ex, ex_dict, attrs=("_decoder_recurrent_state",))
+    return released
+
+
+def release_autoregressive_kv_on_executor(ex, *, kv_tier=None) -> int:
+    """Hand off from `autoregressive_generation` on `ex` through the single Triton release path."""
+    ex_dict = getattr(ex, "__dict__", None) or {}
+    memo = ex_dict.get(KV_MEMO)
+    released = sum(release_triton_kv_on_executor(ex, cache=c, kv_tier=kv_tier) for c in ([memo.pop(k) for k in list(memo)] if isinstance(memo, dict) else []) if c is not None)
+    _release_triton_recurrent_states(ex, ex_dict, attrs=("_recurrent_state",))
+    return released
 
 
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
@@ -140,9 +170,6 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 
 
 def _release_kept_kv_caches_of(runtime) -> int:
-    from nbxtensor import memory as nbx_memory
-    from neurobrix.triton import replay as _replay
-    from neurobrix.triton.flow.private_cache import retire_predicate
     released, dropped_any = 0, False
     for ex in (runtime.executors or {}).values():
         ex_dict = getattr(ex, "__dict__", None)
@@ -153,25 +180,17 @@ def _release_kept_kv_caches_of(runtime) -> int:
         for key, cache in list(memo.items()):
             if cache is taken or getattr(cache, "holder", None) is not None:
                 continue
-            released += int(nbx_memory.weight_bytes(_kv_table([cache])))
-            _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
-            held = ex_dict.get("_pending_triton_interceptors") or {}
-            for op_type in [o for o, f in held.items() if getattr(getattr(f, "__self__", None), "cache", None) is cache]:
-                del held[op_type]
             del memo[key]
+            released += release_triton_kv_on_executor(ex, cache=cache)
             dropped_any = True
         dec_itc = ex_dict.get("_decoder_kv_interceptor")
         dec_cache = getattr(dec_itc, "cache", None) if dec_itc is not None else None
         if dec_itc is not None and dec_itc is not taken and getattr(dec_cache, "holder", None) is None:
             ex_dict.pop("_decoder_kv_interceptor", None)
             dropped_any = True
-            if dec_cache is not None:
-                released += int(nbx_memory.weight_bytes(_kv_table([dec_cache])))
-                if getattr(dec_cache, "uid", None) is not None:
-                    _replay.drop_plans_by_contribution(retire_predicate(dec_cache.uid))
-            _drop_triton_uid_owner(ex, ex_dict, dec_itc)
+            released += release_triton_kv_on_executor(ex, owner=dec_itc, cache=dec_cache)
         has_held = (
-            taken is not None
+            ex_dict.get(KV_TAKEN) is not None
             or any(getattr(c, "holder", None) is not None for c in memo.values())
             or getattr(getattr(ex_dict.get("_decoder_kv_interceptor"), "cache", None), "holder", None) is not None
         )
