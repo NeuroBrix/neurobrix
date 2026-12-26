@@ -570,8 +570,9 @@ class TritonSequence(SequenceSteps):
         if not detach_uids:
             return
 
-        self._apply_rewire_to_remaining_ops(
-            rewire, detach_uids, ops_metadata, execution_order)
+        self._apply_rewire_to_remaining_ops(rewire, detach_uids, ops_metadata, execution_order)
+
+        self.detach_rewire = {**getattr(self, "detach_rewire", {}), **rewire}
 
         # Rewire DAG-level outputs.
         if self.dag.get("output_tensor_ids"):
@@ -3052,7 +3053,7 @@ class TritonSequence(SequenceSteps):
         ids = output_ids or self._output_ids
         outputs = {}
         for tid in ids:
-            slot = self._tid_to_slot.get(tid)
+            slot = self._tid_to_slot.get(getattr(self, "detach_rewire", {}).get(tid, tid))
             if slot is not None and self._arena[slot] is not None:
                 outputs[tid] = self._arena[slot]
         return outputs

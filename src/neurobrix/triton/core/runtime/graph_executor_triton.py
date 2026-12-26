@@ -1344,7 +1344,15 @@ def _ensure_triton_compiled(self, device_idx: int):
     # persistent tids stay protected in the arena for tensors_of_last_run.
     compiled_dag_outputs = list(dag_for_triton.get("output_tensor_ids") or [])
     self._triton_declared_output_ids = compiled_dag_outputs[:n_declared] if n_declared else []
-    self._triton_persistent_extras = frozenset(extras)
+    if n_declared and self._dag.get("output_tensor_ids") != self._triton_declared_output_ids:
+        self._dag["output_tensor_ids"] = list(self._triton_declared_output_ids)
+    detach_rewire = {**getattr(self, "_triton_detach_rewire", {}), **(getattr(self._triton_seq, "detach_rewire", None) or {})}
+    if detach_rewire:
+        self._triton_detach_rewire = detach_rewire
+        self._triton_seq.detach_rewire = dict(detach_rewire)
+        if self._persistent_tensor_ids:
+            self._persistent_tensor_ids = {detach_rewire.get(t, t) for t in self._persistent_tensor_ids}
+    self._triton_persistent_extras = frozenset(detach_rewire.get(t, t) for t in extras)
 
     # Weights already loaded as NBXTensor by load_weights(). The constants
     # every consumer computes in fp32 are bound in fp32 here, under the

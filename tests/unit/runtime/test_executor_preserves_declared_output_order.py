@@ -313,3 +313,114 @@ def test_output_order_deduplicates_and_appends_extra_is_output():
     seq.compile()
 
     assert seq._output_ids == ["last_out", "early_out", "mid_tid"]
+
+
+@pytest.mark.parametrize("how", ["pin_fp32_ops", "unload_weights"])
+def test_run_triton_compiled_preserves_detach_rewired_outputs_across_recompilation(
+    _triton_cpu_env, monkeypatch, how
+):
+    from nbxtensor import Tensor
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.triton.core.runtime import graph_executor_triton as g
+
+    monkeypatch.setattr(g._nbx_memory, "release_store", lambda *a, **k: None)
+
+    dag = _reversed_order_dag(with_detach=True)
+    ex = GraphExecutor(
+        family="tts",
+        vendor="nvidia",
+        arch="volta",
+        device="cpu",
+        dtype="float32",
+        mode="triton",
+    )
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._weights = {}
+    ex._component_name = "toy_multi_out"
+    ex.protect_tensor_id("mid_tid")
+    ex.register_triton_interceptors({"aten::add": _host_add, "aten::mul": _host_mul})
+
+    x_np = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
+    l_np = np.array([249.0], dtype=np.float32)
+
+    def _inputs():
+        return {
+            "x": Tensor.from_numpy(x_np, device="cpu"),
+            "l": Tensor.from_numpy(l_np, device="cpu"),
+        }
+
+    first = ex._run_triton(_inputs())
+    assert list(first.keys()) == ["output", "output_1"]
+
+    if how == "pin_fp32_ops":
+        ex.pin_fp32_ops(["op::1"])
+    else:
+        ex.unload_weights()
+        ex._weights = {}
+    assert ex._triton_seq is None
+
+    second = ex._run_triton(_inputs())
+    assert list(second.keys()) == ["output", "output_1"]
+    np.testing.assert_allclose(second["output"].numpy(), x_np * 2.0 + 3.0)
+    np.testing.assert_allclose(second["output_1"].numpy(), l_np + 1.0)
+    persisted = ex.tensors_of_last_run(["mid_tid"])
+    assert list(persisted.keys()) == ["mid_tid"]
+    np.testing.assert_allclose(persisted["mid_tid"].numpy(), x_np * 2.0)
+
+
+def test_run_triton_compiled_persistent_tid_on_detach_output_readable_across_recompilation(
+    _triton_cpu_env,
+):
+    from nbxtensor import Tensor
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    dag = _reversed_order_dag(with_detach=True)
+    dag["output_tensor_ids"] = ["early_out"]
+    dag["tensors"]["last_detach_out"].pop("is_output")
+
+    ex = GraphExecutor(
+        family="tts",
+        vendor="nvidia",
+        arch="volta",
+        device="cpu",
+        dtype="float32",
+        mode="triton",
+    )
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._weights = {}
+    ex._component_name = "toy_multi_out"
+    ex.protect_tensor_id("last_detach_out")
+    ex.register_triton_interceptors({"aten::add": _host_add, "aten::mul": _host_mul})
+
+    x_np = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
+    l_np = np.array([249.0], dtype=np.float32)
+
+    def _inputs():
+        return {
+            "x": Tensor.from_numpy(x_np, device="cpu"),
+            "l": Tensor.from_numpy(l_np, device="cpu"),
+        }
+
+    for _pass in range(2):
+        out = ex._run_triton(_inputs())
+        assert list(out.keys()) == ["output_1"]
+        persisted = ex.tensors_of_last_run(["last_detach_out"])
+        assert list(persisted.keys()) == ["last_detach_out"]
+        np.testing.assert_allclose(persisted["last_detach_out"].numpy(), x_np * 2.0 + 3.0)
+        ex._triton_seq = None
+        ex._triton_declared_output_ids = None
+
+
+def test_compiled_sequence_transfers_output_name_across_detach():
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+
+    dag = _reversed_order_dag(with_detach=True)
+    assert "output_name" not in dag["tensors"]["last_src"]
+    assert dag["tensors"]["last_detach_out"]["output_name"] == "output"
+
+    seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
+    seq.compile()
+
+    assert dag["output_tensor_ids"] == ["last_src", "early_out"]
+    assert dag["tensors"]["last_src"]["output_name"] == "output"
