@@ -57,7 +57,7 @@ def _container(tmp_path, guidance_input=False):
     for name, g in (("text_encoder", te), ("transformer", tr)):
         (tmp_path / "components" / name).mkdir(parents=True)
         (tmp_path / "components" / name / "graph.json").write_text(json.dumps(g))
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"latent_packing": None}}))
     _tokenizer(tmp_path)
     return topo, te, tr
 

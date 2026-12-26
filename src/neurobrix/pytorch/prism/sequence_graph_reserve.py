@@ -64,10 +64,10 @@ from __future__ import annotations
 import itertools
 import math
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from neurobrix.core.runtime.op_arguments import optional_argument
+from neurobrix.core.runtime.op_arguments import VIEW_ARGS, view_arguments
 from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIXES, ZERO_ALLOC_OP_TYPES
 
@@ -95,6 +95,7 @@ class CapturedStepPrice:
     note: str = ""
     input_copy_bytes: int = 0
     unmeasured_on: Tuple[str, ...] = ()
+    phases: Tuple[str, ...] = ()      # the runs priced (`sequence_graph.DECODE`, `PREFILL`; `captured_reserve`)
 
     @property
     def total_bytes(self) -> int:
@@ -128,41 +129,6 @@ def eager_rule() -> Callable[[str, Dict[str, Any], set], bool]:
     return eager
 
 
-#: where each view's layout arguments sit: (name, position in the op's schema, default; None where the schema has none)
-VIEW_ARGS = {"aten::slice": (("dim", 1, 0), ("step", 4, 1)), "aten::narrow": (("dim", 1, None),),
-             "aten::split": (("dim", 2, 0),), "aten::split_with_sizes": (("dim", 2, 0),), "aten::chunk": (("dim", 2, 0),),
-             "aten::select": (("dim", 1, None),), "aten::unbind": (("dim", 1, 0),),
-             "aten::transpose": (("dim0", 1, None), ("dim1", 2, None)), "aten::permute": (("dims", 1, None),),
-             "aten::as_strided": (("stride", 2, None),)}
-
-
-def _number(v):
-    """An argument as the graph writes it (a bare value, `{"type": "scalar", "value": ...}`, `{"type": "list", ...}`)
-    as an int or a list of ints; None where it is not one (a symbol, a tensor)."""
-    if isinstance(v, dict):
-        v = v.get("value") if v.get("type") in ("scalar", "list") else None
-    if isinstance(v, list):
-        items = [_number(x) for x in v]
-        return items if all(isinstance(x, int) for x in items) else None
-    return v if isinstance(v, int) and not isinstance(v, bool) else None
-
-
-def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
-    """The layout arguments of the view `kind`, read where the graph keeps the op's call: its positional `args`, then
-    its `kwargs`, then the named attribute; an argument absent everywhere takes its schema default. One that is absent
-    with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
-    said: Dict[str, Any] = {}
-    for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = optional_argument(attrs, name, pos)
-        if raw is None:
-            raw = default
-        said[name] = _number(raw)
-        if said[name] is None:
-            raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "
-                               f"number: its layout, and the copy an fp32 operand of it gets, is not priced")
-    return said
-
-
 def _dense(shape) -> List[int]:
     strides, acc = [], 1
     for n in reversed(shape):
@@ -171,12 +137,12 @@ def _dense(shape) -> List[int]:
     return strides
 
 
-def _view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
+def view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
     """The strides of the view `op`'s output `out` (its shape at the request), from its input's (`src`, `src_strides`)
-    and the op's own arguments (`_view_args`, which refuses a view whose arguments do not settle its layout); None where
+    and the op's own arguments (`view_arguments`, which refuses a view whose arguments do not settle its layout); None where
     they cannot be followed: a reshape of a strided input, or an input whose strides are not known."""
     kind = op.get("op_type")
-    a = _view_args(uid, kind, op.get("attributes") or {})      # refused by name whatever the input's layout
+    a = view_arguments(uid, kind, op.get("attributes") or {})      # refused by name whatever the input's layout
     if src_strides is None:
         return None
     if not (kind in VIEW_ARGS or kind in BROADCAST_VIEWS or kind == "aten::t"):
@@ -231,7 +197,7 @@ def _layout_kind(shape, strides: Optional[List[int]]) -> Optional[str]:
 def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], Dict[str, str]]:
     """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, {a view
     that is not contiguous: its layout, `_layout_kind`}): a view lives in its input's buffer, a captured op's other
-    outputs in their own and dense. A view's strides follow its chain of views (`_view_strides`): a later view that
+    outputs in their own and dense. A view's strides follow its chain of views (`view_strides`): a later view that
     gives a dense layout back is read dense."""
     seg_of: Dict[str, Optional[int]] = {}
     root: Dict[str, Optional[str]] = {}
@@ -251,7 +217,7 @@ def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Di
             if view:
                 src = profiler.tensor_shape(ins[0], symbol_map)
                 out = profiler.tensor_shape(t, symbol_map)
-                strides[t] = _view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
+                strides[t] = view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
                 if kind := _layout_kind(out, strides[t]):
                     layout[t] = kind
         made.update(outs)
@@ -408,14 +374,63 @@ def prefill_reserve(profiler, input_config, is_decode: bool, profile, mode: str,
 
 
 def captured_reserve(profiler, input_config, is_decode: bool, profile, mode: str, widths,
-                     served: bool = False) -> CapturedStepPrice:
+                     served: bool = False, captures: Optional["KeptCaptures"] = None, name: str = "") -> CapturedStepPrice:
     """What the keys the engine keeps hold together (module docstring): `sequence_graph.STEPS_KEPT` decode steps and,
     for a served request (`served`), `sequence_graph.PREFILL_KEYS_KEPT` prefill runs, each priced alone
-    (`decode_reserve`, `prefill_reserve`)."""
-    from neurobrix.pytorch.core.runtime.graph.sequence_graph import PREFILL_KEYS_KEPT, STEPS_KEPT
+    (`decode_reserve`, `prefill_reserve`). `captures`: the only ones the plan being solved keeps, and where the ones
+    priced here are noted under the component's `name` (`solve_keeping_captures`; None: all, noted nowhere)."""
+    from neurobrix.pytorch.core.runtime.graph.sequence_graph import DECODE, PREFILL, PREFILL_KEYS_KEPT, STEPS_KEPT
     args = (profiler, input_config, is_decode, profile, mode, widths)
-    prefills = [prefill_reserve(*args)] * PREFILL_KEYS_KEPT if served else []
-    return kept_together([decode_reserve(*args)] * STEPS_KEPT + prefills)
+    phases = captures.phases if captures is not None else None
+    asked = [(DECODE, STEPS_KEPT, decode_reserve)] + ([(PREFILL, PREFILL_KEYS_KEPT, prefill_reserve)] if served else [])
+    kept = [(phase, count, price(*args)) for phase, count, price in asked if phases is None or phase in phases]
+    held = tuple(phase for phase, _, price in kept if price.note)
+    if held and captures is not None:
+        captures.priced[name] = held
+    return replace(kept_together([price for _, count, price in kept for _ in range(count)]), phases=held)
+
+
+@dataclass
+class KeptCaptures:
+    """The captured runs one solve may keep (`phases`; None: every one), and those it priced, by component."""
+    phases: Optional[Tuple[str, ...]] = None
+    priced: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+
+
+def solve_keeping_captures(solver, solve: Callable[[], Any]) -> Any:
+    """The plan of `solve()` with the captured runs it can keep. A captured run spares launches and holds memory: a
+    decoder that fits its card without one is held there without it, never streamed from the host to keep it. The
+    prefill's capture is given up first, then the decode step's, and only while the decoder is not held whole. The plan
+    states what it keeps on the decoder's allocation (`ComponentAllocation.captured_phases`), which the engine obeys.
+    Where nothing holds the decoder whole, one streamed at each pass keeps no capture - its passes replay none - and
+    any other is planned as first asked."""
+    name, phases, first = None, None, None
+    while True:
+        solver.captures, refusal = KeptCaptures(phases), None
+        try:
+            plan = solve()
+        except RuntimeError as exc:
+            plan, refusal = None, exc
+        name, priced = next(iter(solver.captures.priced.items()), (name, ()))
+        if name is not None and plan is not None:
+            plan.components[name].captured_phases = priced
+        if not priced or _place(plan, name) == "whole":
+            break
+        first, phases = first or plan, priced[:-1]
+    if first is not None and _place(plan, name) == "elsewhere":
+        return first
+    if refusal is not None:
+        raise refusal
+    return plan
+
+
+def _place(plan, name: str) -> str:
+    """How `plan` holds the component `name`: "whole" on its cards, "streamed" from the host at each pass, or
+    "elsewhere" (the host, an expert store, no plan)."""
+    alloc = plan.components[name] if plan is not None else None
+    if alloc is None or alloc.is_cpu or alloc.strategy == "expert_store":
+        return "elsewhere"
+    return "streamed" if alloc.strategy == "zero3" or name in (plan.layer_stream_plan or {}) else "whole"
 
 
 def kept_together(prices: List[CapturedStepPrice]) -> CapturedStepPrice:

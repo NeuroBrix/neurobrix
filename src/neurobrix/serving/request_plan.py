@@ -65,15 +65,17 @@ def flow_of(params: Mapping[str, Any], topology: Mapping[str, Any], cache_path: 
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
-                    cache_path: Any, decode_session: bool) -> Optional[Any]:
+                    cache_path: Any, decode_session: bool, max_cache_len: Optional[int] = None) -> Optional[Any]:
     """The `InputConfig` the request is planned with, None when `planned` holds it."""
     from neurobrix.cli.commands.run import planned_size
     asked = request_of(params)
     request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
     batch_size, guidance_passes = request_batch(asked, defaults, 1, topology, cache_path)
     fields = {"batch_size": batch_size, "guidance_passes": guidance_passes}
+    if hasattr(planned, "lora_path") or params.get("lora_path") is not None:
+        fields["lora_path"] = params.get("lora_path")
     if decode_session:
-        spoken = _spoken_config(params, planned, defaults, topology, cache_path)
+        spoken = _spoken_config(params, planned, defaults, topology, cache_path, max_cache_len=max_cache_len)
         rf = params.get("rope_factor")
         if rf is not None:
             from neurobrix.core.runtime.long_context import effective_long_context_window, parse_long_context
@@ -84,7 +86,9 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
                     return dataclasses.replace(spoken or planned, rope_factor=float(rf), **fields)
         if spoken is not None:
             return dataclasses.replace(spoken, **fields)
-        return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None
+        return (dataclasses.replace(planned, **fields)
+                if batch_size > planned.batch_size or fields.get("lora_path") != getattr(planned, "lora_path", None)
+                else None)
     from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
     clip = vace_video_geometry(cache_path, topology, defaults, asked.video, asked.mask_image) if asked.video else None
     if clip is not None:
@@ -129,33 +133,57 @@ def _flow_of(voice, planned, topology, cache_path, sound: Optional[str] = None) 
     return flow
 
 
-def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[Any]:
+def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_len: Optional[int] = None) -> Optional[Any]:
     """`planned` with the voice and the prompt of a request to speak, or the media and the turns of a request about them;
     None when the plan in force already holds them."""
     from neurobrix.core.flow.speech_cfm import causal_ar_bucket
     from neurobrix.core.runtime.prompt_length import model_context_window, run_prompt_tokens
     from neurobrix.core.flow.base import requests_speech
-    kind = topology["flow"].get("type")
-    read, rows = params.get(READ) or (None, None)
-    if read is not None and not (read.seen or read.heard or read.messages):
+    flow_cfg = topology["flow"]
+    kind = flow_cfg.get("type")
+    is_conversing = bool(flow_cfg.get("vlm")) or kind in ("vlm", "audio_llm")
+    orig_read, orig_rows = params.get(READ) or (None, None)
+    read, rows = orig_read, orig_rows
+    req_decode = params.get("max_tokens")
+    eff_decode = int(req_decode or getattr(planned, "decode_tokens", None) or defaults.get("max_tokens") or 0)
+    has_cache = is_conversing and max_cache_len is not None and int(max_cache_len) > 0
+    exceeds_cache = has_cache and (int(orig_rows or 0) + eff_decode) > int(max_cache_len)
+    if read is not None and not (read.seen or read.heard or read.messages) and not exceeds_cache:
         read = rows = None                                                 # a text alone is prefilled as the plan has it
     one_pass = kind in ONE_PASS and params.get("prompt")
     # an answer said aloud is as long as its tokens and the voice named make it
-    if not (read or one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
+    if not (read or one_pass or exceeds_cache or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
     voice = {f"global.{name}": params[name] for name in VOICE if params.get(name)}
-    flow = read or _flow_of(voice, planned, topology, cache_path, params.get("audio_path") if kind == "tts_llm" else None)
-    flow.graph = planned.flow.graph                                      # read once a load, not once a request
-    asked = dataclasses.replace(planned, flow=flow, decode_tokens=params.get("max_tokens") or planned.decode_tokens)
+    if read is not None:
+        flow = read
+    elif one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode")):
+        flow = _flow_of(voice, planned, topology, cache_path, params.get("audio_path") if kind == "tts_llm" else None)
+    else:
+        flow = planned.flow
+    if flow is not None and planned.flow is not None:
+        flow.graph = planned.flow.graph                                    # read once a load, not once a request
+    planned_decode = int(getattr(planned, "decode_tokens", None) or 0)
+    next_decode = (max(planned_decode, eff_decode) or None) if exceeds_cache else (req_decode or planned.decode_tokens)
+    asked = dataclasses.replace(planned, flow=flow, decode_tokens=next_decode)
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
+    elif has_cache and not exceeds_cache:
+        rows = None                                                        # decoder prefills in planned chunks within the cache
     if rows:
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again; within
         # the window of a model that declares one (a voice is held by its tables of positions, checked where they are read)
         held = causal_ar_bucket(rows)
         asked = dataclasses.replace(asked, seq_len=max(planned.seq_len or 0, min(held, model_context_window(defaults) or held)))
-    return asked if _another_decoder(asked, planned) or _outgrows(asked, planned, topology) else None
+    grew_kv = exceeds_cache and (
+        int(asked.decode_tokens or 0) > planned_decode
+        or int(asked.seq_len or 0) > int(planned.seq_len or 0)
+    )
+    if grew_kv or _another_decoder(asked, planned):
+        _warm_flow_bindings(asked, topology)
+        return asked
+    return asked if _outgrows(asked, planned, topology) else None
 
 
 def _another_decoder(asked: Any, planned: Any) -> bool:
@@ -165,6 +193,19 @@ def _another_decoder(asked: Any, planned: Any) -> bool:
     return decoder is not None and decoder != decode_lm_component(planned.flow.topology)
 
 
+def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
+    """Populate per-instance FlowBindings media caches while ephemeral spool files of `config` still exist."""
+    flow = getattr(config, "flow", None)
+    if flow is None:
+        return
+    if hasattr(flow, "freeze_media"):
+        flow.freeze_media(config)
+        return
+    profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
+    for comp in topology["components"]:
+        profiler(flow.graph(comp)).build_symbol_map(config, placement_floor=True)
+
+
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
@@ -172,6 +213,7 @@ def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
+            _warm_flow_bindings(asked, topology)
             return True
     return False
 

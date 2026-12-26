@@ -174,6 +174,13 @@ def _safe_dropout(val: Any) -> float:
     return 0.0
 
 
+# Public exports shared by torch-side SDPA dispatchers (compiled_ops, sequential_dispatcher).
+cast_attn_mask = _cast_attn_mask
+k_is_pre_transposed = _k_is_pre_transposed
+safe_dropout = _safe_dropout
+safe_is_causal = _safe_is_causal
+
+
 def _tensor_to_int(val: Any) -> Any:
     """Convert 0-d tensor to Python int if needed."""
     if isinstance(val, torch.Tensor) and val.ndim == 0:

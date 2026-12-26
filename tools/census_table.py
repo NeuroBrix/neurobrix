@@ -14,8 +14,9 @@ tree's revision is the `tool` column; `ops` is [None] for these rows (the shadow
 
     python tools/census_table.py migrate <table.jsonl> [...]
 
-converts a table written one row per (op, key) - the schema before 2026-09-29 - to one row per key
-with its `ops` list, in place, under the table's lock; a table already converted is left as it is.
+converts a table written one row per (op, key), or one whose `ops` column lists every uid, to one row
+per key with one `ops` entry per uid name (`kernels/census_table.encode_ops`), in place, under the
+table's lock; a table already converted is left as it is.
 
     python tools/census_table.py retire-absent <table.jsonl> [...] --record DIR [--apply]
 
@@ -175,7 +176,8 @@ def consolidate(a) -> int:
 
 
 def migrate(a) -> int:
-    """One row per (op, key) -> one row per key with its ops list; the rungs merged as `write` merges them."""
+    """One row per (op, key), or a list of every uid -> one row per key, its ops coded; the rungs merged as `write`
+    merges them."""
     from neurobrix.kernels import census_table as T
     for p in map(Path, a.table):
         if not p.exists():
@@ -191,12 +193,16 @@ def migrate(a) -> int:
                     old += 1
                 elif "ops" not in row:
                     raise SystemExit(f"{p}:{n}: a row with neither op nor ops")
+                elif T.ops_are_coded(row["ops"]):
+                    row["ops"] = T.decode_ops(row["ops"])
+                else:
+                    old += 1
                 rows.append(row)
             if not old:
-                print(f"[census-table] {p}: already one row per key ({len(rows)} rows)", flush=True)
+                print(f"[census-table] {p}: already converted ({len(rows)} rows)", flush=True)
                 continue
             n = T.write(p, rows)
-        print(f"[census-table] {p}: {len(rows)} rows (one per op) -> {n} (one per key)", flush=True)
+        print(f"[census-table] {p}: {old} of {len(rows)} rows converted -> {n} (one per key)", flush=True)
     return 0
 
 
@@ -233,7 +239,7 @@ def retire_absent(a) -> int:
                 continue
             record.mkdir(parents=True, exist_ok=True)
             out = record / f"{p.parent.parent.name}_{p.parent.name}_{p.stem}.retired.{stamp}.jsonl"
-            out.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in gone), encoding="utf-8")
+            T.write(out, gone)
             n = T.write(p, [r for r in rows if r["model"] not in absent])
         print(f"[census-table] {p}: {len(gone)} row(s) of {len(absent)} model(s) retired -> {n} rows; "
               f"record {out}", flush=True)
@@ -250,7 +256,7 @@ def main(argv=None) -> int:
     c.add_argument("--source", action="append", required=True, help="<census dir>@<tool tree revision>, oldest first")
     c.add_argument("--root", default=None, help="the table root (default: the engine package's config/census)")
     m = sub.add_parser("migrate")
-    m.add_argument("table", nargs="+", help="a census table file written one row per (op, key)")
+    m.add_argument("table", nargs="+", help="a census table file of an earlier schema")
     r = sub.add_parser("retire-absent", help="remove the rows of models whose container left the cache")
     r.add_argument("table", nargs="+", help="a census table file")
     r.add_argument("--record", required=True, help="where the retired rows are written before the table changes")

@@ -32,8 +32,16 @@ from neurobrix.triton.prism.chunked_region import TokenAxis
 
 from neurobrix.triton.strategies.value_parking import to_device
 from neurobrix.triton.strategies.tiled_norm import group_norm_apply, norm_statistics
-from neurobrix.core.runtime.graph_executor import output_key
+from neurobrix.core.runtime.graph_executor import GraphExecutor, output_key
 from neurobrix.core.runtime.symexpr import SHAPE, evaluate
+
+
+def _unload_executor_weights(ex: Any, *, keep_compiled: bool) -> None:
+    """Evict `ex`'s weights, preserving its compiled sequence when `keep_compiled` is requested on a real executor."""
+    if keep_compiled and isinstance(ex, (GraphExecutor, ChunkedPiece)):
+        ex.unload_weights(keep_compiled=True)
+    else:
+        ex.unload_weights()
 
 
 class ChunkedPiece:
@@ -145,6 +153,31 @@ class ChunkedPiece:
                 f"keeps its own state across calls, and a slice is not the call it was written for")
         self._holder.register_op_interceptors(interceptors)
 
+    def drop_triton_interceptors(self, op_types, *, owner: Any = None) -> int:
+        """Drop per-op_type Triton interceptors from this piece, its holder, and its built passes."""
+        from neurobrix.core.runtime.held_interceptors import owned_by
+        for t in list(op_types):
+            if t in self._interceptors and (owner is None or owned_by(self._interceptors[t], owner)):
+                del self._interceptors[t]
+        drop_fn = getattr(self._holder, "drop_triton_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"lacks drop_triton_interceptors")
+        dropped = drop_fn(op_types, owner=owner)
+        for ex in self._passes or ():
+            dropped += ex.drop_triton_interceptors(op_types, owner=owner)
+        return dropped
+
+    def drop_op_interceptors(self, op_types, *, owner: Any = None) -> int:
+        """Drop per-op_type compiled interceptors from this piece's holder."""
+        drop_fn = getattr(self._holder, "drop_op_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"lacks drop_op_interceptors")
+        return drop_fn(op_types, owner=owner)
+
     def register_op_uid_interceptors(self, interceptors: Dict[str, Any], groups=(),
                                      planned=()) -> None:
         """Op-level interceptors for ops of the stretch, which runs in PASSES over slices.
@@ -170,21 +203,42 @@ class ChunkedPiece:
                 outside, groups=[g for g in groups if g and g[0] not in inside],
                 planned=[u for u in planned if u in outside])
 
+    def drop_op_uid_interceptors(self, op_uids) -> int:
+        """Drop per-op_uid interceptors from this piece's holder (mirroring `register_op_uid_interceptors`)."""
+        inside = set(self._axis.order[self._first:self._last + 1])
+        outside = [u for u in op_uids if u not in inside]
+        if not outside:
+            return 0
+        drop_fn = getattr(self._holder, "drop_op_uid_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"holds op_uid interceptor(s) {outside[:4]} but lacks drop_op_uid_interceptors")
+        return drop_fn(outside)
+
     def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
         self._nbx = (nbx_path, component)
         self._holder.load_weights(nbx_path, component, *args, **kwargs)
         self._loaded = True
 
-    def unload_weights(self) -> None:
+    def unload_weights(self, *, keep_compiled: bool = False) -> None:
         for ex in self._passes or ():
-            ex.unload_weights()
-        self._holder.unload_weights()
+            _unload_executor_weights(ex, keep_compiled=keep_compiled)
+        _unload_executor_weights(self._holder, keep_compiled=keep_compiled)
         self._loaded = False
         # What the last run kept is read BEFORE the unload (`tensors_of_last_run`, the executor's contract: the
         # unload drops the arena and the capture both). Kept past it, every sliced stretch held its assembled output on
         # the device for the rest of the run: HAT-S at 2048 px on 32 GB, four stretches' 2 304 MB outputs beside the
         # ninth piece (2026-10-22).
         self._last_run = {}
+
+    def reload_from_source_graph(self) -> None:
+        """Drop compiled pass executors and reload the holder under the component's new contract."""
+        for ex in self._passes or ():
+            ex.unload_weights()
+        self._passes = None
+        self._plan = None
+        self._holder.reload_from_source_graph()
 
     def sliced_input_names(self) -> Set[str]:
         """The fed names this stretch reads only in slices (`chunked_region.sliced_reads`): with the values between
@@ -348,7 +402,7 @@ class ChunkedPiece:
             try:
                 self._run_pass(cp, ex, names, given, reads, done, total, inner, sliced_in, args, kwargs)
             finally:
-                ex.unload_weights()
+                _unload_executor_weights(ex, keep_compiled=True)
         self._last_run = {t: done[t] for t in plan.outputs if t in done}
         self._norm_stats = {}
         meta = self._dag.get("tensors") or {}

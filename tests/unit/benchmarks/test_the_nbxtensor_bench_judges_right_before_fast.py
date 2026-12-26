@@ -184,7 +184,8 @@ def test_an_instance_computes_at_the_plan_s_dtype_never_the_stored_one(monkeypat
     import derived_census as DC
     root = installed_container("TinyLlama-1.1B-Chat-v1.0")
     import json
-    assert json.loads((root / "manifest.json").read_text())["dtype"] == "bfloat16"
+    # the stored weights' dtype as the v0.2 contract writes it per component (`graph.json` `stored_dtypes`: dtype -> bytes)
+    assert set(json.loads((root / "components" / "model" / "graph.json").read_text())["stored_dtypes"]) == {"bfloat16"}
     comps = sorted(p.name for p in (root / "components").iterdir() if (p / "graph.json").exists())
     asked = []
     monkeypatch.setattr(DC, "plan_record", lambda model, request, mode, hardware, rung: asked.append(

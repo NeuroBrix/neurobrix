@@ -218,7 +218,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     monkeypatch.setattr(ar_mod, "max_tokens_of", lambda *a, **k: 16)
     monkeypatch.setattr(ar_mod, "session_kv_params", lambda *a, **k: {"num_layers": 1, "num_kv_heads": 2, "k_head_dim": 64, "v_head_dim": 64, "max_cache_len": 128, "dtype": DType.float16})
     h_ok = object.__new__(ar_mod.TritonAutoregressiveHandler)
-    h_ok.ctx = SimpleNamespace(kv_quant="int4_asymmetric", mode="triton", kv_session=None, kv_tier=None, scope=None, plan=None, pkg=SimpleNamespace(defaults={}), variable_resolver=SimpleNamespace(resolved={}))
+    h_ok.ctx = SimpleNamespace(kv_quant="int4_asymmetric", mode="triton", kv_session=None, kv_tier=None, scope=None, plan=None, pkg=SimpleNamespace(defaults={}, topology={}), variable_resolver=SimpleNamespace(resolved={}))
     fake_exec = SimpleNamespace(vendor=None, arch=None, register_triton_interceptors=lambda _i: None)
     h_ok._setup_kv_interceptor(fake_exec, {"max_position_embeddings": 128}, 8, True, True, {"aten::scaled_dot_product_attention"}, None)
     assert seen_kv_params["kv_quant"] == "int4_asymmetric"

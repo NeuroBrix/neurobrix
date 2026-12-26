@@ -332,7 +332,7 @@ def test_a_view_is_strided_as_torch_reads_its_layout(kind, attrs, src, out, stri
     writes the call (`args`, then the named attributes); its layout kind is the one torch's cast reads (a permuted
     layout kept by `.float()`, a row-major one compacted)."""
     import torch
-    strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
+    strides = cgr.view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
     layout = cgr._layout_kind(out, strides)
     view = real(torch.zeros(src, dtype=torch.float16))       # half: its `.float()` is a real cast
     assert list(view.shape) == out and view.is_contiguous() is not strided and (layout is not None) is strided
@@ -360,7 +360,7 @@ def test_a_view_whose_arguments_the_graph_records_by_keyword_is_read_at_them(kin
     gives for those arguments, never the schema default's (a slice read at dim 0 and step 1 would be dense) and never
     a refusal of a transpose whose dims sit in `kwargs`."""
     import torch
-    strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
+    strides = cgr.view_strides("u", {"op_type": kind, "attributes": attrs}, src, cgr._dense(src), out)
     view = real(torch.zeros(src, dtype=torch.float16))
     assert list(view.shape) == out and not view.is_contiguous() and cgr._layout_kind(out, strides) is not None
     assert [st for n, st in zip(out, strides) if n != 1] == [st for n, st in zip(out, view.stride()) if n != 1]
@@ -372,18 +372,18 @@ def test_a_split_reads_its_dim_at_its_own_slot_past_the_split_size():
     refused by name, as its layout is not settled."""
     import torch
     size = {"type": "symbol", "id": "s3"}
-    strides = cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(size, 1)}, [4, 1024],
+    strides = cgr.view_strides("u", {"op_type": "aten::split", "attributes": _call(size, 1)}, [4, 1024],
                                 cgr._dense([4, 1024]), [4, 512])
     assert strides == list(torch.zeros(4, 1024).split(512, 1)[0].stride())
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::split\) has the dim"):
-        cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(512, size)}, [4, 1024],
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the view u \(aten::split\) has the dim"):
+        cgr.view_strides("u", {"op_type": "aten::split", "attributes": _call(512, size)}, [4, 1024],
                           cgr._dense([4, 1024]), [4, 512])
 
 def _chain(src, views):
-    """Each view of the chain applied to the strides of the last (`_view_strides`): (its shape, its strides)."""
+    """Each view of the chain applied to the strides of the last (`view_strides`): (its shape, its strides)."""
     shape, strides = list(src), cgr._dense(src)
     for kind, attrs, out in views:
-        strides = cgr._view_strides("u", {"op_type": kind, "attributes": attrs}, shape, strides, out)
+        strides = cgr.view_strides("u", {"op_type": kind, "attributes": attrs}, shape, strides, out)
         shape = list(out)
     return shape, strides
 
@@ -422,17 +422,17 @@ def test_a_chain_of_views_is_read_at_the_strides_its_last_view_gives(src, views,
 
 
 def test_a_view_whose_layout_its_attributes_do_not_settle_is_refused_by_name():
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::slice\) has the step "
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the view u \(aten::slice\) has the step "
                                            r"\{'type': 'symbol'"):
-        cgr._view_strides("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
+        cgr.view_strides("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
                           [8, 4], [4, 1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::slice\) has the step \{'type': 'symbol', 'id': 's0'"):
-        cgr._view_strides("u", {"op_type": "aten::slice", "attributes": _call(0, 0, 4, {"type": "symbol", "id": "s0"})},
+        cgr.view_strides("u", {"op_type": "aten::slice", "attributes": _call(0, 0, 4, {"type": "symbol", "id": "s0"})},
                           [8, 4], [4, 1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::as_strided\) has the stride None, not a number"):
-        cgr._view_strides("u", {"op_type": "aten::as_strided", "attributes": {}}, [16], [1], [4, 4])
+        cgr.view_strides("u", {"op_type": "aten::as_strided", "attributes": {}}, [16], [1], [4, 4])
     with pytest.raises(RuntimeError, match=r"\(aten::transpose\) has the dim0 None, not a number"):
-        cgr._view_strides("u", {"op_type": "aten::transpose", "attributes": {"args": []}}, [2, 8], [8, 1], [8, 2])
+        cgr.view_strides("u", {"op_type": "aten::transpose", "attributes": {"args": []}}, [2, 8], [8, 1], [8, 2])
 
 
 @pytest.mark.parametrize("kind, attrs, wide, copied", [

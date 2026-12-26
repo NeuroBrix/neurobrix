@@ -10,7 +10,7 @@ No device, no model: the two tuples are read and compared.
 Run: python -m pytest tests/unit/triton/test_the_engine_s_triton_kv_modes_are_the_library_s.py
 """
 from neurobrix.core.state.price import ALLOWED_TRITON_KV_QUANT_MODES
-from nbxtensor._impl.ops.paged_kv_quant import VALID_KV_QUANT_MODES
+from nbxtensor.memory import VALID_KV_QUANT_MODES
 
 
 def test_the_engine_refuses_exactly_the_modes_the_library_does_not_store():

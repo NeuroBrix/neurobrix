@@ -263,3 +263,474 @@ def test_pinned_sdpa_runs_in_fp32_without_nan_when_q_exceeds_fp16_max():
     out = wrapped(q, k, v)
     assert out.dtype == torch.float32
     assert torch.isfinite(out).all()
+
+
+# ---------------------------------------------------------------------------
+# Signed graph degrees and degree-scaled FP32 island bounds
+# ---------------------------------------------------------------------------
+
+
+def _op(op_type, ins, outs, attrs=None):
+    d = {"op_type": op_type, "input_tensor_ids": list(ins), "output_tensor_ids": list(outs)}
+    if attrs is not None:
+        d["attributes"] = attrs
+    return d
+
+
+def _make_dag(ops, tensors=None):
+    return {
+        "execution_order": list(ops),
+        "ops": ops,
+        "tensors": tensors or {},
+    }
+
+
+def test_newgelu_pow3_bound_1023_5_and_output_stays_16376():
+    """(a) NewGELU: pow(x, 3) has degree 3 (bound 1023.5), while 0.5 * x * (1 + tanh(...))
+    stays degree 1 (bound 16376.0) because tanh is bounded (degree 0)."""
+    dag = _make_dag({
+        "aten.pow::0": _op("aten::pow", ["input::x"], ["p3"], {"exponent": 3.0}),
+        "aten.mul::0": _op("aten::mul", ["p3"], ["c_p3"], {"args": [{"type": "tensor", "tensor_id": "p3"}, {"type": "scalar", "value": 0.044715}]}),
+        "aten.add::0": _op("aten::add", ["input::x", "c_p3"], ["inner"]),
+        "aten.tanh::0": _op("aten::tanh", ["inner"], ["th"]),
+        "aten.add::1": _op("aten::add", ["th"], ["one_plus_th"]),
+        "aten.mul::1": _op("aten::mul", ["input::x"], ["half_x"], {"args": [{"type": "tensor", "tensor_id": "input::x"}, {"type": "scalar", "value": 0.5}]}),
+        "aten.mul::2": _op("aten::mul", ["half_x", "one_plus_th"], ["gelu_out"]),
+    })
+    degs = cal.op_degrees(dag)
+    assert degs["aten.pow::0"] == pytest.approx(3.0)
+    assert degs["aten.tanh::0"] == pytest.approx(0.0)
+    assert degs["aten.add::1"] == pytest.approx(0.0)
+    assert degs["aten.mul::1"] == pytest.approx(1.0)
+    assert degs["aten.mul::2"] == pytest.approx(1.0)
+
+    bound = cal.island_bound("float16", 2)  # 16376.0
+    # Just below 1023.5 -> not pinned; just above 1023.5 -> pinned
+    base_obs = {u: 1.0 for u in dag["ops"]}
+    base_obs["aten.pow::0"] = 1023.0
+    base_obs["aten.mul::2"] = 16000.0
+    assert "aten.pow::0" not in cal.islands_from_calibration(dag, base_obs, bound)
+    assert "aten.mul::2" not in cal.islands_from_calibration(dag, base_obs, bound)
+
+    over_pow = dict(base_obs, **{"aten.pow::0": 1024.0})
+    pins = cal.islands_from_calibration(dag, over_pow, bound)
+    assert "aten.pow::0" in pins
+    assert "aten.mul::0" in pins  # immediate reader of over-range pow output
+    assert "aten.mul::2" not in pins
+
+    over_out = dict(base_obs, **{"aten.mul::2": 16377.0})
+    assert "aten.mul::2" in cal.islands_from_calibration(dag, over_out, bound)
+
+
+def test_silu_stays_degree_1_and_bound_16376():
+    """(b) Decomposed SiLU (x * sigmoid(x)) and fused silu(x) both stay degree 1 (bound 16376)."""
+    dag = _make_dag({
+        "aten.sigmoid::0": _op("aten::sigmoid", ["input::x"], ["s"]),
+        "aten.mul::0": _op("aten::mul", ["input::x", "s"], ["silu_decomp"]),
+        "aten.silu::0": _op("aten::silu", ["input::x"], ["silu_fused"]),
+    })
+    degs = cal.op_degrees(dag)
+    assert degs["aten.sigmoid::0"] == pytest.approx(0.0)
+    assert degs["aten.mul::0"] == pytest.approx(1.0)
+    assert degs["aten.silu::0"] == pytest.approx(1.0)
+
+    bound = cal.island_bound("float16", 2)
+    assert cal.islands_from_calibration(
+        dag, {"aten.sigmoid::0": 1.0, "aten.mul::0": 16375.0, "aten.silu::0": 16375.0}, bound
+    ) == frozenset()
+    pins = cal.islands_from_calibration(
+        dag, {"aten.sigmoid::0": 1.0, "aten.mul::0": 16377.0, "aten.silu::0": 16377.0}, bound
+    )
+    assert "aten.mul::0" in pins and "aten.silu::0" in pins
+
+
+def test_geglu_and_projection_bound_4094():
+    """(c) GeGLU product and its down projection have degree 2 (bound 4094.0):
+    pinned at 4864.5 and 9649.1, free at 456.7."""
+    dag = _make_dag({
+        "aten.t::0": _op("aten::t", ["param::wi_0.weight"], ["w0_t"]),
+        "aten.t::1": _op("aten::t", ["param::wi_1.weight"], ["w1_t"]),
+        "aten.t::2": _op("aten::t", ["param::wo.weight"], ["wo_t"]),
+        "aten.mm::0": _op("aten::mm", ["input::x", "w0_t"], ["h0"]),
+        "aten.mm::1": _op("aten::mm", ["input::x", "w1_t"], ["h1"]),
+        "aten.gelu::0": _op("aten::gelu", ["h0"], ["g0"]),
+        "aten.mul::0": _op("aten::mul", ["g0", "h1"], ["gated"]),
+        "aten.mm::2": _op("aten::mm", ["gated", "wo_t"], ["down"]),
+        "aten.view::0": _op("aten::view", ["down"], ["down_v"]),
+        "aten.add::0": _op("aten::add", ["input::x", "down_v"], ["res"]),
+    })
+    degs = cal.op_degrees(dag)
+    assert degs["aten.mm::0"] == pytest.approx(1.0)
+    assert degs["aten.mm::1"] == pytest.approx(1.0)
+    assert degs["aten.mul::0"] == pytest.approx(2.0)
+    assert degs["aten.mm::2"] == pytest.approx(2.0)
+
+    bound = cal.island_bound("float16", 2)  # 16376.0 -> deg 2 bound = 4094.0
+    obs_free = {u: 1.0 for u in dag["ops"]}
+    obs_free["aten.mm::2"] = 456.7
+    assert "aten.mm::2" not in cal.islands_from_calibration(dag, obs_free, bound)
+
+    for val in (4864.5, 9649.1):
+        obs_over = dict(obs_free, **{"aten.mm::2": val})
+        pins = cal.islands_from_calibration(dag, obs_over, bound)
+        assert "aten.mm::2" in pins
+        assert "aten.add::0" in pins  # over propagates through view to reader
+        assert "aten.view::0" not in pins
+
+
+def test_rms_norm_fused_and_decomposed_reset_downstream_to_degree_1():
+    """(d) Fused rms_norm and decomposed variants (rsqrt, pow -0.5, div by sqrt)
+    all cancel back to degree 1 so the next block stays at bound 16376."""
+    # 1. Fused custom::rms_norm on a degree-2 input
+    dag_fused = _make_dag({
+        "aten.mul::0": _op("aten::mul", ["input::a", "input::b"], ["d2"]),
+        "custom.rms_norm::0": _op("custom::rms_norm", ["d2", "param::norm.w"], ["n_out"]),
+        "aten.mm::0": _op("aten::mm", ["n_out", "param::w"], ["next_mm"]),
+    })
+    assert cal.op_degrees(dag_fused)["custom.rms_norm::0"] == pytest.approx(1.0)
+    assert cal.op_degrees(dag_fused)["aten.mm::0"] == pytest.approx(1.0)
+
+    # 2. Decomposed with rsqrt: x * rsqrt(mean(pow(x, 2)) + eps) on degree-4 input
+    dag_rsqrt = _make_dag({
+        "aten.pow::in": _op("aten::pow", ["input::x"], ["x4"], {"exponent": 4.0}),
+        "aten.pow::sq": _op("aten::pow", ["x4"], ["x_sq"], {"exponent": 2.0}),
+        "aten.mean::0": _op("aten::mean", ["x_sq"], ["m"]),
+        "aten.add::0": _op("aten::add", ["m"], ["m_eps"]),
+        "aten.rsqrt::0": _op("aten::rsqrt", ["m_eps"], ["inv_rms"]),
+        "aten.mul::norm": _op("aten::mul", ["x4", "inv_rms"], ["n_out"]),
+        "aten.mm::next": _op("aten::mm", ["n_out", "param::w"], ["next_mm"]),
+    })
+    degs_r = cal.op_degrees(dag_rsqrt)
+    assert degs_r["aten.pow::sq"] == pytest.approx(4.0)  # returned degree capped at 4.0
+    assert degs_r["aten.mul::norm"] == pytest.approx(1.0)  # 4 + (-4) -> max(1, 0) = 1.0
+    assert degs_r["aten.mm::next"] == pytest.approx(1.0)
+
+    # 3. Decomposed with pow(-0.5)
+    dag_pow_neg = _make_dag({
+        "aten.mul::in": _op("aten::mul", ["input::a", "input::b"], ["x2"]),
+        "aten.square::0": _op("aten::square", ["x2"], ["x_sq"]),
+        "aten.mean::0": _op("aten::mean", ["x_sq"], ["m"]),
+        "aten.pow::neg": _op("aten::pow", ["m"], ["inv_rms"], {"exponent": -0.5}),
+        "aten.mul::norm": _op("aten::mul", ["x2", "inv_rms"], ["n_out"]),
+        "aten.mm::next": _op("aten::mm", ["n_out", "param::w"], ["next_mm"]),
+    })
+    degs_p = cal.op_degrees(dag_pow_neg)
+    assert degs_p["aten.pow::neg"] == pytest.approx(-2.0)
+    assert degs_p["aten.mul::norm"] == pytest.approx(1.0)
+    assert degs_p["aten.mm::next"] == pytest.approx(1.0)
+
+    # 4. Decomposed with div by sqrt: x / sqrt(mean(x**2) + eps)
+    dag_div = _make_dag({
+        "aten.mul::in": _op("aten::mul", ["input::a", "input::b"], ["x2"]),
+        "aten.pow::sq": _op("aten::pow", ["x2"], ["x_sq"], {"exponent": 2.0}),
+        "aten.mean::0": _op("aten::mean", ["x_sq"], ["m"]),
+        "aten.sqrt::0": _op("aten::sqrt", ["m"], ["rms"]),
+        "aten.div::norm": _op("aten::div", ["x2", "rms"], ["n_out"]),
+        "aten.mm::next": _op("aten::mm", ["n_out", "param::w"], ["next_mm"]),
+    })
+    degs_d = cal.op_degrees(dag_div)
+    assert degs_d["aten.sqrt::0"] == pytest.approx(2.0)
+    assert degs_d["aten.div::norm"] == pytest.approx(1.0)
+    assert degs_d["aten.mm::next"] == pytest.approx(1.0)
+
+    # 5. Decomposed with reciprocal(sqrt(...))
+    dag_recip = _make_dag({
+        "aten.pow::sq": _op("aten::pow", ["input::x"], ["x_sq"], {"exponent": 2.0}),
+        "aten.sqrt::0": _op("aten::sqrt", ["x_sq"], ["rms"]),
+        "aten.reciprocal::0": _op("aten::reciprocal", ["rms"], ["inv_rms"]),
+        "aten.mul::norm": _op("aten::mul", ["input::x", "inv_rms"], ["n_out"]),
+    })
+    assert cal.op_degrees(dag_recip)["aten.reciprocal::0"] == pytest.approx(-1.0)
+    assert cal.op_degrees(dag_recip)["aten.mul::norm"] == pytest.approx(1.0)
+
+    # Downstream mm at 10000 (< 16376) is NOT pinned in any of the decomposed norms
+    bound = cal.island_bound("float16", 2)
+    for d in (dag_fused, dag_rsqrt, dag_pow_neg, dag_div):
+        obs = {u: 1.0 for u in d["ops"]}
+        next_uid = "aten.mm::0" if "aten.mm::0" in obs else "aten.mm::next"
+        obs[next_uid] = 10000.0
+        assert next_uid not in cal.islands_from_calibration(d, obs, bound)
+
+
+def test_bf16_fp32_and_headroom_zero_are_unchanged():
+    """(e) bf16, fp32 and float16 with headroom_bits=0 have margin=1.0 (no degree tightening)."""
+    dag = _make_dag({
+        "aten.pow::0": _op("aten::pow", ["input::x"], ["p3"], {"exponent": 3.0}),
+    })
+    for bound in (
+        cal.island_bound("bfloat16", 2),
+        cal.island_bound("float32", 2),
+        cal.island_bound("float16", 0),
+    ):
+        assert cal.islands_from_calibration(dag, {"aten.pow::0": 60000.0}, bound) == frozenset()
+    assert "aten.pow::0" in cal.islands_from_calibration(
+        dag, {"aten.pow::0": 65505.0}, cal.island_bound("float16", 0)
+    )
+
+
+def test_mul_self_square_both_representations():
+    """(f) x * x has degree 2 whether listed as [x, x] or deduplicated [x] with 2 tensor args,
+    while x * scalar has degree 1."""
+    dag = _make_dag({
+        "aten.mul::dup": _op("aten::mul", ["input::x", "input::x"], ["sq1"]),
+        "aten.mul::dedup": _op(
+            "aten::mul",
+            ["input::x"],
+            ["sq2"],
+            {"args": [{"type": "tensor", "tensor_id": "input::x"}, {"type": "tensor", "tensor_id": "input::x"}]},
+        ),
+        "aten.mul::scalar": _op(
+            "aten::mul",
+            ["input::x"],
+            ["scaled"],
+            {"args": [{"type": "tensor", "tensor_id": "input::x"}, {"type": "scalar", "value": 2.0}]},
+        ),
+    })
+    degs = cal.op_degrees(dag)
+    assert degs["aten.mul::dup"] == pytest.approx(2.0)
+    assert degs["aten.mul::dedup"] == pytest.approx(2.0)
+    assert degs["aten.mul::scalar"] == pytest.approx(1.0)
+
+    bound = cal.island_bound("float16", 2)
+    pins = cal.islands_from_calibration(
+        dag,
+        {"aten.mul::dup": 5000.0, "aten.mul::dedup": 5000.0, "aten.mul::scalar": 5000.0},
+        bound,
+    )
+    assert "aten.mul::dup" in pins
+    assert "aten.mul::dedup" in pins
+    assert "aten.mul::scalar" not in pins
+
+
+def test_addmm_baddbmm_projections_attention_and_pow_non_scalar():
+    """Verify added-term ops (addmm, baddbmm, addbmm, addmv), projections (linear, conv2d,
+    dynamic mm), attention reset, bounded ops, leaf metadata, and non-scalar pow."""
+    tensors = {
+        "w_param": {"is_parameter": True},
+        "c_const": {"constant": 1.0},
+        "w_src": {"source": "weight"},
+        "input::x": {"dtype": "float16"},
+        "input::y": {"dtype": "float16"},
+    }
+    dag = _make_dag({
+        # addmm: bias (added, deg 0) + x (1) * w (0) -> 1; with dynamic bias (deg 3) -> max(3, 1) = 3
+        "aten.pow::b3": _op("aten::pow", ["input::x"], ["b3"], {"args": [{"type": "tensor", "tensor_id": "input::x"}, {"type": "scalar", "value": 3.0}]}),
+        "aten.addmm::w": _op("aten::addmm", ["c_const", "input::x", "w_param"], ["am1"]),
+        "aten.addmm::dyn_bias": _op("aten::addmm", ["b3", "input::x", "w_param"], ["am2"]),
+        "aten.baddbmm::dyn": _op("aten::baddbmm", ["c_const", "input::x", "input::y"], ["bm1"]),
+        "aten.baddbmm::dyn_bias": _op("aten::baddbmm", ["b3", "input::x", "input::y"], ["bm2"]),
+        "aten.addmv::w": _op("aten::addmv", ["w_src", "input::x", "w_param"], ["amv1"]),
+        # Projections with weight vs two dynamic factors
+        "aten.linear::w": _op("aten::linear", ["input::x", "w_param", "c_const"], ["lin_w"]),
+        "aten.linear::dyn": _op("aten::linear", ["input::x", "input::y", "c_const"], ["lin_d"]),
+        "aten.conv2d::w": _op("aten::conv2d", ["input::x", "w_param", "c_const"], ["conv_w"]),
+        "aten.conv2d::dyn": _op("aten::conv2d", ["input::x", "input::y"], ["conv_d"]),
+        "aten.mm::dyn": _op("aten::mm", ["input::x", "input::y"], ["mm_d"]),
+        # Non-scalar pow keeps base degree
+        "aten.pow::tensor_exp": _op("aten::pow", ["input::x"], ["p_ns"], {"exponent": {"type": "tensor", "tensor_id": "input::y"}}),
+        # Attention op from _PINNABLE_ATTENTION_OPS resets degree to 1
+        "aten._scaled_dot_product_efficient_attention::0": _op(
+            "aten::_scaled_dot_product_efficient_attention", ["b3", "bm1", "bm2"], ["attn_out"]
+        ),
+        # Normalization resets degree to 1
+        "aten.native_layer_norm::0": _op("aten::native_layer_norm", ["b3", "w_param"], ["ln_out"]),
+        # Bounded op resets degree to 0
+        "aten._safe_softmax::0": _op("aten::_safe_softmax", ["b3"], ["sm_out"]),
+    }, tensors=tensors)
+
+    degs = cal.op_degrees(dag)
+    assert degs["aten.pow::b3"] == pytest.approx(3.0)
+    assert degs["aten.addmm::w"] == pytest.approx(1.0)
+    assert degs["aten.addmm::dyn_bias"] == pytest.approx(3.0)
+    assert degs["aten.baddbmm::dyn"] == pytest.approx(2.0)
+    assert degs["aten.baddbmm::dyn_bias"] == pytest.approx(3.0)
+    assert degs["aten.addmv::w"] == pytest.approx(1.0)
+    assert degs["aten.linear::w"] == pytest.approx(1.0)
+    assert degs["aten.linear::dyn"] == pytest.approx(2.0)
+    assert degs["aten.conv2d::w"] == pytest.approx(1.0)
+    assert degs["aten.conv2d::dyn"] == pytest.approx(2.0)
+    assert degs["aten.mm::dyn"] == pytest.approx(2.0)
+    assert degs["aten.pow::tensor_exp"] == pytest.approx(1.0)
+    assert degs["aten._scaled_dot_product_efficient_attention::0"] == pytest.approx(1.0)
+    assert degs["aten.native_layer_norm::0"] == pytest.approx(1.0)
+    assert degs["aten._safe_softmax::0"] == pytest.approx(0.0)
+
+
+def test_aten_aliases_multiply_divide_and_true_divide_use_product_and_quotient_rules():
+    """_bare_op_name resolves ATen aliases via canonical_aten: multiply behaves like mul,
+    and divide / true_divide behave like div."""
+    tensors = {
+        "c_const": {"constant": 1.0},
+        "input::x": {"dtype": "float16"},
+        "input::y": {"dtype": "float16"},
+    }
+    dag = _make_dag({
+        "aten.multiply::0": _op("aten::multiply", ["input::x", "input::y"], ["m1"]),
+        "aten.multiply::t": _op("aten::multiply.Tensor", ["input::x", "input::y"], ["m2"]),
+        "aten.pow::p3": _op("aten::pow", ["input::x"], ["p3"], {"exponent": 3.0}),
+        "aten.divide::q": _op("aten::divide", ["p3", "input::x"], ["q1"]),
+        "aten.true_divide::q": _op("aten::true_divide", ["p3", "input::x"], ["q2"]),
+        "aten.divide::norm": _op("aten::divide", ["input::x", "input::y"], ["n1"]),
+        "aten.true_divide::inv": _op("aten::true_divide", ["c_const", "input::x"], ["inv1"]),
+    }, tensors=tensors)
+    degs = cal.op_degrees(dag)
+    assert degs["aten.multiply::0"] == pytest.approx(2.0)
+    assert degs["aten.multiply::t"] == pytest.approx(2.0)
+    assert degs["aten.divide::q"] == pytest.approx(2.0)
+    assert degs["aten.true_divide::q"] == pytest.approx(2.0)
+    assert degs["aten.divide::norm"] == pytest.approx(1.0)
+    assert degs["aten.true_divide::inv"] == pytest.approx(-1.0)
+
+    bound = cal.island_bound("float16", 2)  # 16376.0 -> deg 2 bound is 4094.0
+    pins = cal.islands_from_calibration(
+        dag,
+        {
+            "aten.multiply::0": 5000.0,
+            "aten.multiply::t": 5000.0,
+            "aten.divide::q": 5000.0,
+            "aten.true_divide::q": 5000.0,
+            "aten.divide::norm": 5000.0,
+        },
+        bound,
+    )
+    assert "aten.multiply::0" in pins
+    assert "aten.multiply::t" in pins
+    assert "aten.divide::q" in pins
+    assert "aten.true_divide::q" in pins
+    assert "aten.divide::norm" not in pins
+
+
+def test_degree_below_one_keeps_the_linear_16376_threshold():
+    """Ops with degree < 1 (0, 0.5, -0.5, -1) keep bound = 16376.0 (never relaxed above or
+    tightened below the base bound)."""
+    dag = _make_dag({
+        "aten.tanh::0": _op("aten::tanh", ["input::x"], ["t"]),
+        "aten.sqrt::0": _op("aten::sqrt", ["input::x"], ["sq"]),
+        "aten.rsqrt::0": _op("aten::rsqrt", ["input::x"], ["rsq"]),
+        "aten.reciprocal::0": _op("aten::reciprocal", ["input::x"], ["rec"]),
+    })
+    degs = cal.op_degrees(dag)
+    assert degs["aten.tanh::0"] == pytest.approx(0.0)
+    assert degs["aten.sqrt::0"] == pytest.approx(0.5)
+    assert degs["aten.rsqrt::0"] == pytest.approx(-0.5)
+    assert degs["aten.reciprocal::0"] == pytest.approx(-1.0)
+
+    bound = cal.island_bound("float16", 2)
+    assert bound == pytest.approx(16376.0)
+    under = {uid: 16375.0 for uid in dag["ops"]}
+    over = {uid: 16377.0 for uid in dag["ops"]}
+    assert cal.islands_from_calibration(dag, under, bound) == frozenset()
+    assert cal.islands_from_calibration(dag, over, bound) == frozenset(dag["ops"])
+
+
+def test_constant_and_source_weight_leaves_have_degree_zero():
+    """Leaves marked constant (not False/None) or source='weight' carry degree 0, while
+    constant=False is still a dynamic leaf (degree 1)."""
+    tensors = {
+        "c_val": {"constant": 2.5},
+        "c_true": {"constant": True},
+        "c_false": {"constant": False},
+        "w_src": {"source": "weight"},
+        "input::x": {"dtype": "float16"},
+    }
+    dag = _make_dag({
+        "aten.mul::const_val": _op("aten::mul", ["input::x", "c_val"], ["mc1"]),
+        "aten.mul::const_true": _op("aten::mul", ["input::x", "c_true"], ["mc2"]),
+        "aten.mul::const_false": _op("aten::mul", ["input::x", "c_false"], ["mc3"]),
+        "aten.mul::src_weight": _op("aten::mul", ["input::x", "w_src"], ["mw"]),
+        "aten.add::both_zero": _op("aten::add", ["c_val", "w_src"], ["z"]),
+    }, tensors=tensors)
+    degs = cal.op_degrees(dag)
+    assert degs["aten.mul::const_val"] == pytest.approx(1.0)
+    assert degs["aten.mul::const_true"] == pytest.approx(1.0)
+    assert degs["aten.mul::const_false"] == pytest.approx(2.0)
+    assert degs["aten.mul::src_weight"] == pytest.approx(1.0)
+    assert degs["aten.add::both_zero"] == pytest.approx(0.0)
+
+
+def test_generic_op_takes_max_of_inputs_regardless_of_order():
+    """Generic ops take the max of dynamic input degrees, not the first input or the min."""
+    tensors = {
+        "w_param": {"is_parameter": True},
+        "input::x": {"dtype": "float16"},
+    }
+    dag = _make_dag({
+        "aten.pow::p3": _op("aten::pow", ["input::x"], ["p3"], {"exponent": 3.0}),
+        "aten.add::low_high": _op("aten::add", ["input::x", "p3"], ["lh"]),
+        "aten.add::high_low": _op("aten::add", ["p3", "input::x"], ["hl"]),
+        "aten.add::zero_only": _op("aten::add", ["w_param", "w_param"], ["zz"]),
+    }, tensors=tensors)
+    degs = cal.op_degrees(dag)
+    assert degs["aten.add::low_high"] == pytest.approx(3.0)
+    assert degs["aten.add::high_low"] == pytest.approx(3.0)
+    assert degs["aten.add::zero_only"] == pytest.approx(0.0)
+
+
+def test_conv_bias_and_native_batch_norm_degrees():
+    """Convolution combines a dynamic bias with max(bias, product), and native_batch_norm
+    resets degree to 1."""
+    tensors = {
+        "w_param": {"is_parameter": True},
+        "c_const": {"constant": 1.0},
+        "input::x": {"dtype": "float16"},
+    }
+    dag = _make_dag({
+        "aten.pow::b3": _op("aten::pow", ["input::x"], ["b3"], {"exponent": 3.0}),
+        "aten.conv2d::dyn_bias": _op("aten::conv2d", ["input::x", "w_param", "b3"], ["c1"]),
+        "aten.convolution::dyn_bias": _op("aten::convolution", ["input::x", "w_param", "b3"], ["c2"]),
+        "aten.conv2d::const_bias": _op("aten::conv2d", ["input::x", "w_param", "c_const"], ["c3"]),
+        "aten.native_batch_norm::0": _op("aten::native_batch_norm", ["b3", "w_param", "w_param"], ["bn"]),
+    }, tensors=tensors)
+    degs = cal.op_degrees(dag)
+    assert degs["aten.conv2d::dyn_bias"] == pytest.approx(3.0)
+    assert degs["aten.convolution::dyn_bias"] == pytest.approx(3.0)
+    assert degs["aten.conv2d::const_bias"] == pytest.approx(1.0)
+    assert degs["aten.native_batch_norm::0"] == pytest.approx(1.0)
+
+
+def test_op_degrees_follows_execution_order_not_dict_order():
+    """op_degrees walks dag['execution_order'] even when ops dict keys are in reverse order."""
+    ops = {
+        "aten.mul::consumer": _op("aten::mul", ["sq", "input::x"], ["cube"]),
+        "aten.pow::producer": _op("aten::pow", ["input::x"], ["sq"], {"exponent": 2.0}),
+    }
+    dag = {
+        "ops": ops,
+        "execution_order": ["aten.pow::producer", "aten.mul::consumer"],
+        "tensors": {"input::x": {"dtype": "float16"}, "sq": {"dtype": "float16"}, "cube": {"dtype": "float16"}},
+    }
+    degs = cal.op_degrees(dag)
+    assert degs["aten.pow::producer"] == pytest.approx(2.0)
+    assert degs["aten.mul::consumer"] == pytest.approx(3.0)
+
+
+def test_islands_from_calibration_follows_execution_order():
+    """When `ops` dict order disagrees with `execution_order`, propagation follows `execution_order`."""
+    from neurobrix.core.dtype import calibration as cal
+    dag = {
+        "tensors": {
+            "t_in": {"dtype": "float16"},
+            "t_mid": {"dtype": "float16"},
+            "t_out": {"dtype": "float16"},
+        },
+        # Consumer intentionally listed BEFORE producer in `ops` dict:
+        "ops": {
+            "aten.add::consumer": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["t_mid", "t_in"],
+                "output_tensor_ids": ["t_out"],
+            },
+            "aten.mm::producer": {
+                "op_type": "aten::mm",
+                "input_tensor_ids": ["t_in"],
+                "output_tensor_ids": ["t_mid"],
+            },
+        },
+        "execution_order": ["aten.mm::producer", "aten.add::consumer"],
+    }
+    max_abs = {"aten.mm::producer": 50000.0, "aten.add::consumer": 1.0}
+    pinned = cal.islands_from_calibration(dag, max_abs, bound=16376.0)
+    assert "aten.mm::producer" in pinned
+    assert "aten.add::consumer" in pinned, (
+        "Consumer reading an over-range tensor must be pinned when execution_order places producer first"
+    )

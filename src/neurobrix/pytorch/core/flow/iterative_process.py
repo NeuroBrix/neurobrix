@@ -18,8 +18,9 @@ from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.pytorch.core.runtime.resolution import i2v_conditioning
 from neurobrix.pytorch.core.runtime.resolution import vace_control_conditioning
-from neurobrix.pytorch.core.runtime.resolution import flux_video_conditioning
-from neurobrix.core.runtime.resolution.flux_video_spec import declared_packing
+from neurobrix.pytorch.core.runtime.resolution import packed_video_conditioning
+from neurobrix.core.runtime.resolution.packed_latent_spec import latent_packing_spec
+from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import size_text_position_ids
 from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.runtime.progress import StepProgress
 from neurobrix.core.runtime.resolution.negative_pooled_condition import pooled_text_outputs
@@ -170,6 +171,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # 1. Pre-loop execution
             pre_loop = flow.get("pre_loop", [])
             self._execute_pre_loop(pre_loop, do_cfg)
+            # The text position ids pair with the text states token for token: sized on the states the pre-loop made.
+            size_text_position_ids(self.ctx)
 
             # 2. Main loop
             loop_def = flow.get("loop", {})
@@ -374,7 +377,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             self._frame_start_clean = (fs, clean_slices)
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
-        if getattr(self, "_pixart_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
+        if getattr(self, "_masked_start_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
                 self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name, req_mode):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
@@ -382,12 +385,12 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         vae_enc, vae_latent, first_step, strength = latent_start(self.ctx.pkg, self.ctx.variable_resolver, req_mode,
                                                        len(driver.timesteps))
         if current_state.dim() == 3 and vae_latent.dim() == 4:
-            vae_latent = self._pack_latents(vae_latent)
+            vae_latent = self._pack_latents(vae_latent, int(self._packing_info["patch_size"]))
         elif current_state.dim() == 3 and vae_latent.dim() == 5:
-            vae_latent = self._pack_latents_5d(vae_latent)
+            vae_latent = self._pack_latents_5d(vae_latent, int(self._packing_info["patch_size"]))
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
-        if getattr(self, "_pixart_mode", None) in ("inpaint", "reference"):
-            return self._condition_pixart_masked_latents(vae_latent, current_state, driver, strength, scale, state_key)
+        if getattr(self, "_masked_start_mode", None) in ("inpaint", "reference"):
+            return self._condition_masked_start_latents(vae_latent, current_state, driver, strength, scale, state_key)
         from neurobrix.core.runtime.resolution.axis_alignment import latent_axis_roles_from_variables
         dst_roles = latent_axis_roles_from_variables(getattr(self.ctx.pkg, "variables", None) or {})
         src_roles = ["batch", "channels", "time", "height", "width"]
@@ -436,6 +439,31 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         from neurobrix.core.cfg_steps import component_guides
         return component_guides(self.ctx.pkg.cache_path, comp_name, scale)
 
+
+
+    def _advance_loop_state_pt(self, comp_name, state_key, current_state, model_output, driver, dual,
+                               do_cfg, step_cfg_scale, step_idx, timestep, num_steps, short_snaps):
+        def _pt_is_finite(t):
+            return (not isinstance(t, torch.Tensor)) or (not t.is_floating_point()) or bool(torch.isfinite(t).all())
+        if short_snaps is None:
+            return model_output, self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
+        prev_state, driver_snap, apg_snap = short_snaps
+        next_state = None if not _pt_is_finite(model_output) else self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
+        def _retry(state_in):
+            r_out, _, r_fc = self._run_one_loop_component(
+                comp_name, state_key, state_in, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply)
+            self.ctx.variable_resolver.set(state_key, state_in)
+            r_mo = self._signed_prediction(self._kept_prediction(comp_name, self._extract_primary_output(comp_name, r_out), state_in), r_fc)
+            tf = getattr(self.ctx.strategy, "transfer_model_output", None) if self.ctx.strategy is not None else None
+            if tf is not None:
+                r_mo = tf(r_mo, state_in)
+            elif r_mo.device != state_in.device:
+                r_mo = r_mo.to(state_in.device)
+            return r_mo, self._step_with_masked_keep(driver, r_mo, state_in, step_idx, num_steps)
+        return self._retry_non_finite_short_step(
+            comp_name, step_idx, timestep, state_key, driver, prev_state, driver_snap, apg_snap,
+            model_output, next_state, _pt_is_finite, _retry, _gate_loop_state_finite)
+
     def _execute_main_loop(
         self,
         driver_name: str,
@@ -474,8 +502,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # that the builder does not directly allocate; alias it to the allocated 5D
         # latent so the loop state resolves. Gated on the denoiser taking an img_ids
         # input (FLUX-family only) - inert for every other model.
-        self._flux_family = flux_video_conditioning.is_flux_family(self.ctx, components)
-        if self._flux_family:
+        self._latent_packing = latent_packing_spec(self.ctx.pkg.cache_path, components, self.ctx.pkg.manifest.get('model_name'))
+        if self._latent_packing:
             try:
                 _st = self.ctx.variable_resolver.get(state_key)
             except Exception:
@@ -488,7 +516,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         current_state = self._resolve_loop_state(state_key).to(getattr(torch, driver.latents_dtype))
         self.ctx.variable_resolver.set(state_key, current_state)
 
-        current_state = self._pack_loop_state(current_state, state_key, components, flux_video_conditioning.prepare)
+        current_state = self._pack_loop_state(current_state, state_key, components, packed_video_conditioning.prepare)
 
         self._join_image_condition(components, i2v_conditioning.build_condition)
         loop_comp0 = components[0] if components else None
@@ -548,6 +576,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         _resume_from = self._checkpoint_resume(_ckpt, state_key, driver)
         if _resume_from:
             current_state = self.ctx.variable_resolver.get(state_key)
+        _short_cal_checked = set()
         for step_idx, timestep in enumerate(driver.timesteps):
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
@@ -586,24 +615,14 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
                     model_output = _sc.prev_pred
-                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
+                    current_state = self._step_with_masked_keep(driver, model_output, current_state, step_idx, num_steps)
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
                     self.ctx.variable_resolver.set(state_key, current_state)
                     continue
 
-                # Scale model input
-                scaled_state = driver.scale_model_input(current_state)
-                self.ctx.variable_resolver.set(state_key, scaled_state)
-
-                (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
-                scaled_state, scaled_timestep = self._build_step_timestep(comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep)
-                self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
-                output = self._run_loop_step_component(
-                    comp_name, state_key, scaled_state, scaled_timestep, self._step_uses_cfg(do_cfg, dual, comp_name, _step_cfg_scale),
-                    self._step_guidance(_flow_conv, _step_cfg_scale, step_idx, timestep, num_steps),
-                    _list_spec, _flow_conv, i2v_conditioning.apply,
-                    self._image_pull(comp_name, step_idx, num_steps))
+                _short_snaps, output, scaled_timestep, _flow_conv = self._prepare_and_run_loop_component(
+                    comp_name, state_key, current_state, driver, dual, do_cfg, guidance_scale, _step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply, _short_cal_checked)
 
                 # Update state via driver step
                 if output is not None:
@@ -675,10 +694,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     if DEBUG:
                         self._print_step_diagnostics(step_idx, timestep, model_output, current_state)
 
-                    # F1 step-cache signal capture on the final processed
-                    # prediction (post-split, post-transfer).
-                    if _sc is not None and self._is_loop_component(comp_name):
-                        _sc.observe(model_output)
+                    # Step-cache observe runs after finiteness gate / short-calibration retry.
 
                     _dump_dir = os.environ.get("NBX_DUMP_STEP0")
                     if _dump_dir and step_idx == 0 and isinstance(model_output, torch.Tensor):
@@ -702,7 +718,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                                    f"absmax {_mo.abs().max().item():.3f} shape {tuple(_mo.shape)} "
                                    f"ch-mean[:4] {[round(v, 3) for v in _mo.mean(dim=_axm).tolist()[:4]]} "
                                    f"ch-std[:4] {[round(v, 3) for v in _mo.std(dim=_axm).tolist()[:4]]}")
-                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
+                    model_output, current_state = self._advance_loop_state_pt(
+                        comp_name, state_key, current_state, model_output, driver, dual,
+                        do_cfg, _step_cfg_scale, step_idx, timestep, num_steps, _short_snaps)
 
                     # Lightweight trajectory probe (NBX_TRAJ): per-step latent std,
                     # to compare collapse-vs-recover against the vendor U-curve
@@ -734,6 +752,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     # step boundary; raises with step context).
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
+
+                    # F1 step-cache signal capture on the final finite processed
+                    # prediction (post-split, post-transfer).
+                    if _sc is not None and self._is_loop_component(comp_name):
+                        _sc.observe(model_output)
 
                     self.ctx.variable_resolver.set(state_key, current_state)
             self._checkpoint_save(_ckpt, step_idx, num_steps, state_key, driver)
@@ -970,11 +993,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 if pi.get('ndim') == 5:
                     # FLUX-video: 3D packed -> 5D [B, C, T, H, W]
                     current_state = self._restored_images(
-                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels']),
-                        flux_video_conditioning.restored)
+                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels'], int(pi['patch_size'])),
+                        packed_video_conditioning.restored)
                 else:
                     current_state = self._unpack_latents(
-                        current_state, pi['height'], pi['width'], pi['channels']
+                        current_state, pi['height'], pi['width'], pi['channels'], int(pi['patch_size'])
                     )
                 self.ctx.variable_resolver.set(state_key, current_state)
 
@@ -1052,30 +1075,39 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         (`resolution.resolution_binning.restore_fold` / `restore_plan`); the compute is this branch's own.
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
         under several names is restored once); none at that extent is refused."""
-        if getattr(self, "_pixart_mode", None) == "reference":
-            self._crop_pixart_reference_if_needed(post_loop)
+        if getattr(self, "_masked_start_mode", None) == "reference":
+            self._crop_reference_if_needed(post_loop)
             return
         br = self.ctx.binned_request
         if br is None or not br.contract.restores or not post_loop:
             return
         import torch.nn.functional as F
-        from neurobrix.core.runtime.resolution.resolution_binning import restore_fold, restore_plan
+        from neurobrix.core.runtime.resolution.resolution_binning import (
+            output_layout_for_manifest, restore_fold, restore_plan,
+        )
         comp = post_loop[-1]
         resolved = self.ctx.variable_resolver.resolved
+        output_layout = output_layout_for_manifest(self.ctx.pkg.manifest)
         restored: Dict[int, Any] = {}
         for key in [k for k in resolved if k.startswith(f"{comp}.")]:
             v = resolved[key]
-            fold = restore_fold(tuple(v.shape), br.binned) if isinstance(v, torch.Tensor) else None
+            fold = restore_fold(tuple(v.shape), br.binned, output_layout) if isinstance(v, torch.Tensor) else None
             if fold is None:
                 continue
             if id(v) not in restored:
                 plan = restore_plan(v.shape[-2], v.shape[-1], br.requested[0], br.requested[1], br.contract)
                 out = v
                 if plan is not None:
-                    out = F.interpolate(v.reshape(fold), size=(plan.resized_h, plan.resized_w), mode=plan.mode,
-                                        align_corners=plan.align_corners)
-                    out = out[:, :, plan.top:plan.bottom, plan.left:plan.right].contiguous()
-                    out = out.reshape(tuple(v.shape[:-2]) + tuple(out.shape[-2:]))
+                    folded = (v.permute(*fold.to_planes).contiguous() if fold.to_planes is not None else v).reshape(fold.folded)
+                    resized = F.interpolate(folded, size=(plan.resized_h, plan.resized_w), mode=plan.mode,
+                                            align_corners=plan.align_corners)
+                    del folded
+                    cropped = resized[:, :, plan.top:plan.bottom, plan.left:plan.right].contiguous()
+                    del resized
+                    out = cropped.reshape(fold.unfold_prefix + tuple(cropped.shape[-2:]))
+                    del cropped
+                    if fold.from_planes is not None:
+                        out = out.permute(*fold.from_planes).contiguous()
                 restored[id(v)] = out
             resolved[key] = restored[id(v)]
         if not restored:
@@ -1162,48 +1194,25 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     _log.debug(f"[SPATIAL] state    grad_h={_sg_h:.6f} std={_cs_std:.6f} "
                                f"smoothness={_cs_std/_sg_h:.2f}x")
 
-    def _detect_packing(self, loop_components: List[str]) -> Optional[Dict[str, int]]:
-        """
-        Detect if Flux-style latent packing is needed.
-
-        DATA-DRIVEN: Compares topology's hidden_states shape (3D packed)
-        vs the allocated state variable shape (4D spatial).
-
-        Returns packing info dict if needed, None otherwise.
-        The dict contains: {'channels': C, 'height': H, 'width': W}
-        where C, H, W are the original 4D spatial dimensions.
-        """
-        return declared_packing(self.ctx.pkg.topology, loop_components)
-
-
     @staticmethod
-    def _pack_latents_5d(latents: torch.Tensor) -> torch.Tensor:
-        """Pack a 5D video latent to 3D for FLUX-style video transformers.
-
-        [B, C, T, H, W] -> [B, T*(H/2)*(W/2), C*4]
-
-        Matches the Open-Sora-v2 vendor `pack`:
-            rearrange("b c t (h ph) (w pw) -> b (t h w) (c ph pw)", ph=2, pw=2)
-        Token order (t h w) matches the FLUX img_ids grid; channel block (c ph pw).
-        H, W are the LATENT spatial dims.
-        """
+    def _pack_latents_5d(latents: torch.Tensor, patch_size: int) -> torch.Tensor:
+        """Pack 5D video latents to 3D patch tokens: [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]."""
         b, c, t, h, w = latents.shape
-        latents = latents.view(b, c, t, h // 2, 2, w // 2, 2)
-        latents = latents.permute(0, 2, 3, 5, 1, 4, 6)  # b t (h/2) (w/2) c ph pw
-        latents = latents.reshape(b, t * (h // 2) * (w // 2), c * 4)
+        p = int(patch_size)
+        latents = latents.view(b, c, t, h // p, p, w // p, p)
+        latents = latents.permute(0, 2, 3, 5, 1, 4, 6)
+        latents = latents.reshape(b, t * (h // p) * (w // p), c * p * p)
         return latents
 
     @staticmethod
     def _unpack_latents_5d(
-        latents: torch.Tensor, frames: int, height: int, width: int, channels: int
+        latents: torch.Tensor, frames: int, height: int, width: int, channels: int, patch_size: int
     ) -> torch.Tensor:
-        """Unpack 3D back to 5D video latent (inverse of _pack_latents_5d).
-
-        [B, T*(H/2)*(W/2), C*4] -> [B, C, T, H, W]   (H, W = latent spatial)
-        """
+        """Unpack 3D patch tokens back to 5D video latents: [B, T*(H/p)*(W/p), C*p^2] -> [B, C, T, H, W]."""
         b = latents.shape[0]
-        hh, ww = height // 2, width // 2
-        latents = latents.view(b, frames, hh, ww, channels, 2, 2)
-        latents = latents.permute(0, 4, 1, 2, 5, 3, 6)  # b c t (h/2) ph (w/2) pw
+        p = int(patch_size)
+        hh, ww = height // p, width // p
+        latents = latents.view(b, frames, hh, ww, channels, p, p)
+        latents = latents.permute(0, 4, 1, 2, 5, 3, 6)
         latents = latents.reshape(b, channels, frames, height, width)
         return latents

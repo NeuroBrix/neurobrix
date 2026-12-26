@@ -148,15 +148,16 @@ def _rel(path: Path) -> str:
     """A path as the record writes it: relative to the installed library's directory (`lib:`), to the repository
     (`repo:`), to the catalogue (`cache:`), to the
     engine's home (`home:`, the calibration records and hardware profiles of ~/.neurobrix) or to the workshop's
-    communication directory (`comm:`, the catalogue), absolute otherwise - a
-    committed record never names a machine's home directory (the owner, 2026-11-07)."""
+    communication directory (`comm:`, the catalogue). A file under none of them (a request's own medium) is
+    `file:` and its name alone, its fingerprint beside it: a committed record never names a machine's directory
+    (the owner, 2026-11-07)."""
     from neurobrix.core.paths import cache_dir, neurobrix_home
     rp = path.resolve()
     for tag, root in (("lib", LIBRARY.parent), ("repo", REPO), ("cache", Path(cache_dir()).resolve()), ("home", Path(neurobrix_home()).resolve()),
                       ("comm", _communication_root())):
         if rp.is_relative_to(root):
             return f"{tag}:{rp.relative_to(root)}"
-    return str(rp)
+    return f"file:{rp.name}"
 
 
 def _abs(name: str, repo: Path = REPO, lib: Path = None) -> Path:

@@ -402,6 +402,34 @@ class PagedKVCache:
             return None, None
         return self._read(layer_idx, self.lens[layer_idx], get_torch_dtype(self.config.dtype))
 
+    def copy_from(self, src: "PagedKVCache") -> None:
+        """Copy every populated position (host-spilled blocks and card pages) from `src` into this empty cache."""
+        length = src.get_seq_len()
+        if length <= 0:
+            return
+        spilled = int(src.spilled)
+        if spilled > 0:
+            if self.host_spill is None:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: cloning a KV branch with {spilled} spilled positions into a cache without host_spill"
+                )
+            for layer_idx in range(self.config.num_layers):
+                for kb, vb in src.host_spill.blocks(layer_idx, self.page_tokens):
+                    self.host_spill.append(layer_idx, kb[None, ...], vb[None, ...])
+            self.spilled = spilled
+            self._seq_len = spilled
+            for layer_idx in range(self.config.num_layers):
+                self.lens[layer_idx] = spilled
+        card_len = length - spilled
+        if card_len > 0:
+            for layer_idx in range(self.config.num_layers):
+                k, v = src.card_tensors(layer_idx, card_len)
+                self.update(layer_idx, k.clone(), v.clone())
+
+    def card_tensors(self, layer_idx: int, card_len: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Read the card's first `card_len` positions of `layer_idx` in the cache dtype (spilled positions apart)."""
+        return self._read(layer_idx, card_len, get_torch_dtype(self.config.dtype))
+
     def truncate(self, length: int) -> None:
         """Keep the first `length` positions of every layer (a session's matched prefix, or a padded chunk's real end):
         the pages stay granted and the dropped slots are overwritten next."""
@@ -460,10 +488,29 @@ class PagedKVCache:
     def _host_rows(self, host, host_pages) -> np.ndarray:
         return np.stack([host.page_view(hp) for hp in host_pages])
 
+    @staticmethod
+    def _tier_groups(host, pages, host_pages) -> List[Tuple[list, list]]:
+        """The pages of one host-tier copy in groups the staging bound holds (`kv_pages.kv_stage_bytes`, the
+        Triton twin's library rule): at least one page, at most the whole pages of every layer that fit in
+        `KV_STAGE_BYTES`. The card gathers (or receives) one group of a pool at a time and the host stages one group's
+        rows, so neither holds a second copy of the whole prefix."""
+        from neurobrix.pytorch.kv_pages import kv_stage_bytes
+        pages, host_pages = [int(p) for p in pages], list(host_pages)
+        if len(pages) != len(host_pages):
+            raise ValueError(f"PagedKVCache: {len(pages)} device pages, {len(host_pages)} host pages")
+        if not pages:
+            return []
+        group = kv_stage_bytes(host.num_layers, host.k_page_bytes, host.v_page_bytes, len(pages)) // host.page_bytes
+        return [(pages[a:a + group], host_pages[a:a + group]) for a in range(0, len(pages), group)]
+
     @torch.inference_mode()        # the pools are the compiled flow's inference tensors
     def tier_offload(self, pages, host, host_pages) -> None:
         """Each layer's K and V of `pages` gathered by one index per pool and copied to the host once per pool (a page
-        at a time cost a call each: 5 500 copies for 125 TinyLlama pages)."""
+        at a time cost a call each: 5 500 copies for 125 TinyLlama pages), group by group (`_tier_groups`)."""
+        for group, host_group in self._tier_groups(host, pages, host_pages):
+            self._offload_group(group, host, host_group)
+
+    def _offload_group(self, pages, host, host_pages) -> None:
         rows = np.empty((len(pages), host.page_bytes), dtype=np.uint8)
         for layer in range(self.config.num_layers):
             off = layer * (host.k_page_bytes + host.v_page_bytes)
@@ -485,6 +532,11 @@ class PagedKVCache:
 
     @torch.inference_mode()
     def tier_restore(self, host, host_pages, pages) -> None:
+        """The host pages copied back into `pages`, group by group (`_tier_groups`)."""
+        for group, host_group in self._tier_groups(host, pages, host_pages):
+            self._restore_group(host, host_group, group)
+
+    def _restore_group(self, host, host_pages, pages) -> None:
         rows = torch.from_numpy(self._host_rows(host, host_pages))
         for layer in range(self.config.num_layers):
             off = layer * (host.k_page_bytes + host.v_page_bytes)

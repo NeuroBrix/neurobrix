@@ -337,7 +337,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         'dag', 'op_resolver', 'device', 'dtype',
         '_ops', '_arena', '_release_from',
         '_tensor_id_to_slot', '_slot_to_tensor_id',
-        '_weight_tensor_ids', '_input_tensor_ids', '_output_tensor_ids',
+        '_weight_tensor_ids', '_input_tensor_ids', '_output_tensor_ids', 'detach_rewire',
         '_num_weights', '_num_inputs', '_num_intermediates',
         '_compiled', '_next_slot',
         '_shape_resolver',  # SymbolicShapeResolver for runtime symbol resolution
@@ -361,7 +361,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_generic_dispatch',  # every op's compile-time (args, kwargs) resolvers, built at the first run (`dispatch`)
         '_dispatch_seen',     # bindings of the shape symbols run once, kept to tell a repeated one (`dispatch`)
         '_dispatch_plans',    # {binding: resolvers with its symbols as constants} of the repeated bindings
-        '_sequence_graph', '_prefill_sequence_graph',  # the SequenceGraph of the decode steps and of the prefill
+        'captured_phases', '_sequence_graph', '_prefill_sequence_graph',  # the runs the plan keeps captured; the SequenceGraph of the decode steps and of the prefill
                               # runs (sequence_graph.py), each made at its phase's first run (`sequence_graph_of`)
         '_weights_placed',    # the weights dict, its keys and value ids, and the slots the last bind placed:
                               # an unchanged rebind is skipped
@@ -538,7 +538,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             return
         patched = 0
         for op in self._ops:
-            if op.op_type in interceptors:
+            if op.op_type in interceptors and op.op_uid not in self._op_uid_interceptors:
                 op.func = self._given(op.op_uid, interceptors[op.op_type])
                 patched += 1
 
@@ -809,24 +809,24 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 if new_input_tids != input_tids:
                     op_data["input_tensor_ids"] = new_input_tids
 
-        # Rewire output_tensor_ids of the DAG itself
-        dag_outputs = self.dag.get("output_tensor_ids", [])
-        if dag_outputs:
-            new_dag_outputs = [rewire.get(t, t) for t in dag_outputs]
-            if new_dag_outputs != dag_outputs:
-                self.dag["output_tensor_ids"] = new_dag_outputs
+        self.detach_rewire = {**getattr(self, "detach_rewire", {}), **rewire}
 
-        # Rewire tensor metadata: if output_tid had is_output=True, transfer to input_tid
+        # Rewire output_tensor_ids of the DAG itself
+        if self.dag.get("output_tensor_ids"):
+            self.dag["output_tensor_ids"] = [rewire.get(t, t) for t in self.dag["output_tensor_ids"]]
+
+        # Rewire tensor metadata: transfer is_output and semantic output_name to input_tid
         for out_tid, in_tid in rewire.items():
-            out_meta = tensors.get(out_tid, {})
-            if out_meta.get("is_output"):
-                if in_tid in tensors:
-                    tensors[in_tid]["is_output"] = True
+            out_meta, in_meta = tensors.get(out_tid, {}), tensors.get(in_tid)
+            if in_meta is not None:
+                if out_meta.get("is_output"):
+                    in_meta["is_output"] = True
+                if out_meta.get("output_name") and not in_meta.get("output_name"):
+                    in_meta["output_name"] = out_meta["output_name"]
 
         # Remove detach ops from execution_order
         new_order = [uid for uid in execution_order if uid not in detach_uids]
-        execution_order.clear()
-        execution_order.extend(new_order)
+        execution_order[:] = new_order
 
     def _apply_cse_plan(
         self,
@@ -1179,48 +1179,28 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         - input:: → runtime input
         - Everything else → intermediate (computed during execution)
         """
-        if graph_output_ids is None:
-            graph_output_ids = set()
+        graph_output_ids = graph_output_ids or set()
+        weights, inputs, intermediates, extra_outputs = [], [], [], []
+        for tid, tdata in tensors.items():
+            # folded_const tensors (const_fold frontier) arrive at bind time like weights.
+            (weights if tid.startswith(("param::", "buffer::")) or tdata.get("folded_const")
+             else inputs if tid.startswith("input::") else intermediates).append(tid)
+            if tdata.get("is_output") or tid in graph_output_ids:
+                extra_outputs.append(tid)
 
-        # First pass: categorize all tensors by ID prefix
-        weights = []
-        inputs = []
-        intermediates = []
-
-        for tensor_id, tensor_data in tensors.items():
-            # Categorize by tensor_id prefix (NeuroBrix convention).
-            # folded_const tensors (const_fold frontier) lost their
-            # producer - their value arrives at bind time like a weight.
-            if tensor_id.startswith("param::") or tensor_id.startswith("buffer::") \
-                    or tensor_data.get("folded_const"):
-                weights.append(tensor_id)
-            elif tensor_id.startswith("input::"):
-                inputs.append(tensor_id)
-            else:
-                intermediates.append(tensor_id)
-
-            # Check for outputs: both is_output flag AND graph-declared outputs
-            if tensor_data.get("is_output") or tensor_id in graph_output_ids:
-                if tensor_id not in self._output_tensor_ids:
-                    self._output_tensor_ids.append(tensor_id)
-
-        # Check ops for additional output tensors (may not be marked in tensors dict)
-        for _, op_data in ops_metadata.items():
-            for out_id in op_data.get("output_tensor_ids", []):
-                if out_id not in tensors and out_id not in self._tensor_id_to_slot:
-                    intermediates.append(out_id)
-                # An op output that IS a graph output but is absent from the
-                # `tensors` dict - e.g. a pattern-reassembled custom::rms_norm
-                # whose output keeps the ORIGINAL `aten.mul::N::out_0` tid (the
-                # tensors entry belongs to the eliminated mul) - never reached the
-                # is_output/graph_output_ids branch above, so it was assigned a
-                # slot but NOT registered as a protected output. Liveness GC then
-                # frees its slot before gather_outputs (component output never
-                # consumed by a downstream op). Register it here so its slot joins
-                # protected_slots. Surfaced by Wan UMT5 text_encoder (final_norm
-                # = custom.rms_norm::48 -> aten.mul::266::out_0).
-                if out_id in graph_output_ids and out_id not in self._output_tensor_ids:
-                    self._output_tensor_ids.append(out_id)
+        # Include op outputs absent from tensors (e.g. pattern-reassembled custom::rms_norm
+        # keeping an eliminated op tid) and preserve exact declared order of
+        # dag["output_tensor_ids"] before any extra is_output / graph_output_ids tensors.
+        op_outputs = list(dict.fromkeys(
+            oid for op in ops_metadata.values() for oid in op.get("output_tensor_ids", ())))
+        intermediates.extend(oid for oid in op_outputs if oid not in tensors and oid not in self._tensor_id_to_slot)
+        extra_outputs.extend(oid for oid in op_outputs if oid in graph_output_ids)
+        known = set(tensors) | set(op_outputs)
+        self._output_tensor_ids = list(dict.fromkeys([
+            *self._output_tensor_ids,
+            *(t for t in (self.dag.get("output_tensor_ids") or ()) if t in known),
+            *extra_outputs,
+        ]))
 
         # Assign slots in order: weights, inputs, intermediates
         slot = 0
@@ -3561,10 +3541,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
     def gather_outputs(self, output_ids: Optional[List[str]] = None) -> Dict[str, torch.Tensor]:
         """Gather output tensors from the arena."""
         assert self._arena is not None, "compile() must be called before gather_outputs()"
-        ids_to_gather = output_ids or self._output_tensor_ids
         outputs = {}
-        for tensor_id in ids_to_gather:
-            slot = self._tensor_id_to_slot.get(tensor_id)
+        for tensor_id in (output_ids or self._output_tensor_ids):
+            slot = self._tensor_id_to_slot.get(getattr(self, "detach_rewire", {}).get(tensor_id, tensor_id))
             if slot is not None and self._arena[slot] is not None:
                 outputs[tensor_id] = self._arena[slot]
         return outputs
@@ -3586,18 +3565,19 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Returns:
             True if the tensor was found and protected
         """
-        slot = self._tensor_id_to_slot.get(tensor_id)
+        target_id = getattr(self, "detach_rewire", {}).get(tensor_id, tensor_id)
+        slot = self._tensor_id_to_slot.get(target_id)
         if slot is None:
             return False
 
-        self._persistent_tensor_ids.add(tensor_id)
+        self._persistent_tensor_ids.add(target_id)
 
         # Remove this slot from any op's kill_slots
         self._remove_slot_from_kill_slots(slot)
 
         # Protect storage chain: trace back through view-like ops to protect
         # source tensors that share the same underlying storage.
-        self._protect_storage_chain(tensor_id)
+        self._protect_storage_chain(target_id)
 
         return True
 

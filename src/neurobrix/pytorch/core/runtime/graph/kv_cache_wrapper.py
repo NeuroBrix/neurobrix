@@ -207,17 +207,23 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
         return PagedKVCache(self.config, self.config.page_tokens, self.config.async_release)
 
     def new_branch(self) -> "KVBranch":
-        return KVBranch(self._new_cache(), True, 0, 0, None)
+        cache = self._new_cache()
+        from neurobrix.core.state.kv_tier import clone_spill_policy
+        clone_spill_policy(self.cache, cache)
+        return KVBranch(cache, True, 0, 0, None)
 
     def clone_branch(self, src: "KVBranch") -> "KVBranch":
-        """Clone a live KV branch and its populated pages for beam search (`rearrange_kv_cache`)."""
+        """Clone a live KV branch and its populated pages (card and host spill) for beam search (`rearrange_kv_cache`)."""
         self._sync_branch()
         dst = self.new_branch()
-        length = src.cache.get_seq_len()
-        if length > 0:
-            for layer_idx in range(self.config.num_layers):
-                k, v = src.cache.get_cache(layer_idx)
-                dst.cache.update(layer_idx, k.clone(), v.clone())
+        if hasattr(dst.cache, "copy_from"):
+            dst.cache.copy_from(src.cache)
+        else:
+            length = src.cache.get_seq_len()
+            if length > 0:
+                for layer_idx in range(self.config.num_layers):
+                    k, v = src.cache.get_cache(layer_idx)
+                    dst.cache.update(layer_idx, k.clone(), v.clone())
         dst.is_prefill = src.is_prefill
         dst.call_count = src.call_count
         dst.position_offset = src.position_offset
@@ -371,7 +377,7 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
         k_full, v_full = self.cache.update(layer_idx, k, v)
 
         # A stale mask gives way to causal masking; a mask over the whole prompt is handed on.
-        attn_mask, mask_dropped = self._prefill_mask(attn_mask, int(q.shape[2]), int(k_full.shape[2]), layer_idx)
+        attn_mask, mask_dropped = self._prefill_mask(attn_mask, int(q.shape[2]), int(k_full.shape[2]), layer_idx, k_full.dtype)
 
         # Determine causal masking (prefill: a decode step attends in the cache above)
         # Prefill with a dropped mask: causal masking replaces it. Pattern-reassembled
@@ -413,16 +419,20 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
             **({"enable_gqa": True} if k_full.shape[1] != q.shape[1] else {}),
         )
 
-    def _prefill_mask(self, attn_mask, rows: int, kv_seq: int, layer_idx: int):
+    def _prefill_mask(self, attn_mask, rows: int, kv_seq: int, layer_idx: int, dtype=None):
         """(the mask the prefill's attention reads, whether the graph's own was dropped for the causal flag). The
         cached keys grow past the graph's static mask dimensions: such a mask is dropped, and only the exact causal
-        pattern may be."""
+        pattern may be. When two-way image `spans` apply and the graph carries the causal+window mask without `spans`,
+        the cached additive `readable_keys` mask with `spans` replaces it for SDPA."""
         window, spans = self.mask_of(layer_idx)
         covers = attn_mask is not None and int(attn_mask.shape[-1]) == kv_seq
         if covers:
-            # the graph's own mask over the whole prompt, handed on as it is: the steps after it apply the declared
-            # pattern, so it must be that pattern
-            self._require_declared(attn_mask, rows, layer_idx, "prefill", window, whole_spans(spans, 0, rows), 0)
+            active_spans = whole_spans(spans, 0, rows)
+            has_spans = self._require_declared(attn_mask, rows, layer_idx, "prefill", window, active_spans, 0)
+            if active_spans and not has_spans:
+                mask_dtype = dtype if dtype is not None else (
+                    attn_mask.dtype if attn_mask.dtype != torch.bool else torch.float32)
+                return self._chunk_mask(attn_mask.device, mask_dtype, 0, rows, kv_seq, window, active_spans), False
             return attn_mask, False
         if not reads_every_key(window, spans, kv_seq):
             refuse_a_missing_mask(f"KV interceptor (layer {layer_idx}, prefill)", window, spans, kv_seq)
@@ -435,13 +445,31 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
                                    align_lengths=True)
         return None, True
 
-    def _require_declared(self, mask, rows: int, layer_idx: int, phase: str, window, spans, start: int) -> None:
-        """`require_declared_mask`, read once for a mask object several layers share in one prefill."""
+    def _require_declared(self, mask, rows: int, layer_idx: int, phase: str, window, spans, start: int) -> bool:
+        """`require_declared_mask`, read once for a mask object several layers share in one prefill.
+        Returns True when `mask` already matches `(window, spans)` (or `spans` is empty), False when `spans` is
+        non-empty and `mask` matches the graph's causal+window pattern `(window, ())` without two-way image spans."""
         held = self._chunk_masks.get(("graph_mask", id(mask), window, spans))
         if held is not None and held() is mask:
-            return
-        require_declared_mask(mask, rows, f"KV interceptor (layer {layer_idx}, {phase})", window, spans, start)
+            return True
+        if spans:
+            held_base = self._chunk_masks.get(("graph_mask", id(mask), window, ()))
+            if held_base is not None and held_base() is mask:
+                return False
+        where = f"KV interceptor (layer {layer_idx}, {phase})"
+        try:
+            require_declared_mask(mask, rows, where, window, spans, start)
+        except RuntimeError as err:
+            if not spans:
+                raise
+            try:
+                require_declared_mask(mask, rows, where, window, (), start)
+            except RuntimeError:
+                raise err from None
+            self._chunk_masks[("graph_mask", id(mask), window, ())] = weakref.ref(mask)
+            return False
         self._chunk_masks[("graph_mask", id(mask), window, spans)] = weakref.ref(mask)
+        return True
 
     def _prefill_over_pages(self, q, k, v, attn_mask, dropout_p, scale, layer_idx: int) -> torch.Tensor:
         """A prefill chunk's attention over the session's keys gathered as WHOLE PAGES (R30 mirror of the Triton

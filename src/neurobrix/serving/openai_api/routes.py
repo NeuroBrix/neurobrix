@@ -54,7 +54,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
-               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps", "lora_path", "lora_scale"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
@@ -1248,6 +1248,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     cfg = _number(body, "guidance_scale", float, 0)
     if cfg is not None:
         params["cfg"] = cfg
+    _parse_lora_opts(body, params)
     _negative_prompt(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
     check_strength(door, params)
@@ -1299,6 +1300,16 @@ _VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "
                 ("mask_image", "mask_path", "image", ".png"))
 
 
+def _parse_lora_opts(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    if body.get("lora_path") is not None:
+        lp = body["lora_path"]
+        if not (isinstance(lp, str) or (isinstance(lp, list) and all(isinstance(x, str) for x in lp))):
+            raise errors.ApiError(400, "`lora_path` must be a string or list of strings", param="lora_path")
+        params["lora_path"] = lp
+    if body.get("lora_scale") is not None:
+        params["lora_scale"] = _number(body, "lora_scale", float, None)
+
+
 def _parse_video_lot2a_opts(body: Dict[str, Any], params: Dict[str, Any]) -> Optional[List[Any]]:
     for key in ("scheduler", "guidance_type", "apg_mode", "step_spacing"):
         if body.get(key) is not None:
@@ -1307,13 +1318,7 @@ def _parse_video_lot2a_opts(body: Dict[str, Any], params: Dict[str, Any]) -> Opt
         params["stg_layers"] = body["stg_layers"]
     if body.get("motion_score") is not None:
         params["motion_score"] = body["motion_score"]
-    if body.get("lora_path") is not None:
-        lp = body["lora_path"]
-        if not (isinstance(lp, str) or (isinstance(lp, list) and all(isinstance(x, str) for x in lp))):
-            raise errors.ApiError(400, "`lora_path` must be a string or list of strings", param="lora_path")
-        params["lora_path"] = lp
-    if body.get("lora_scale") is not None:
-        params["lora_scale"] = _number(body, "lora_scale", float, None)
+    _parse_lora_opts(body, params)
     raw_refs = body.get("reference_images")
     if raw_refs is None and body.get("reference_image") is not None:
         raw_refs = [body["reference_image"]]
@@ -1430,12 +1435,12 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         params["reference_text"] = words if len(words) > 1 else words[0]
 
 
-def _sound_as_it_is_made(door, handler, defaults, params) -> None:
+def _sound_as_it_is_made(door, handler, package, params) -> None:
     """The WAV sent piece by piece, as the voice makes them; a request that fails before the first is answered by its error."""
-    from neurobrix.core.config.container_contract import read_count
-    from neurobrix.core.module.audio.sound_as_made import SoundAsMade
+    from neurobrix.core.module.audio.sound_as_made import SoundAsMade, sound_sample_rate
+    rate = sound_sample_rate(package.topology, package.defaults, model=package.manifest.get("model_name") or "")
     answer = handler.start_sound()
-    sound = SoundAsMade(answer.send, read_count(defaults, "sample_rate", "runtime/defaults.json"))
+    sound = SoundAsMade(answer.send, rate)
     _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav", hear=sound.hear)
     sound.tell()
     answer.done()
@@ -1491,7 +1496,7 @@ def audio_speech(door, handler, body) -> Any:
             (folder := spool / "again").mkdir()
             params["audio_path"] = str(spool_data_url(params["audio_path"], folder, kind="audio", param="input_audio", default_ext=".wav"))
         if params.pop("as_made", None):
-            return _sound_as_it_is_made(door, handler, served.package.defaults, params)
+            return _sound_as_it_is_made(door, handler, served.package, params)
         if not (params.get("phonemes_only") or params.get("word_timestamps")):
             return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
         sound, answer = _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav")

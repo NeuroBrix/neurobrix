@@ -42,6 +42,7 @@ before the latents are prepared, and the decoded image is restored before post-p
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from neurobrix.core.config import get_output_processing
 from neurobrix.core.config.container_contract import read_fact
 
 # The vocabularies the engine executes. the container builder writes what it SAW; a word outside these is a
@@ -62,6 +63,22 @@ class BinningContract:
     mode: str
     align_corners: bool
     restores: bool = True      # False: the creator hands the picture out at the bin
+
+
+@dataclass(frozen=True)
+class RestoreFold:
+    """How a decoder output at the bin is folded to 4-D [images, channels, H, W] for the 2-D
+    restore, and unfolded back to its original axis order after cropping.
+
+    `to_planes` is the axis permutation applied before reshaping to `folded` (None when the tensor
+    is already in [..., C, H, W] order: a 4-D image [N, C, H, W] or a 5-D video [N, T, C, H, W]).
+    After resizing and cropping to (new_h, new_w), the tensor is reshaped to
+    `unfold_prefix + (new_h, new_w)` and permuted by `from_planes` (None when `to_planes` is None).
+    """
+    to_planes: Optional[Tuple[int, ...]]
+    folded: Tuple[int, int, int, int]
+    unfold_prefix: Tuple[int, ...]
+    from_planes: Optional[Tuple[int, ...]]
 
 
 @dataclass(frozen=True)
@@ -158,21 +175,41 @@ def classify(height: int, width: int, contract: BinningContract) -> Tuple[int, i
     return best[1], best[2]
 
 
-def restore_fold(shape: Tuple[int, ...], binned: Tuple[int, int]) -> Optional[Tuple[int, int, int, int]]:
-    """How a decoder output at the bin is handed to the 2-D restore, or None when it is not one.
+def output_layout_for_manifest(manifest: Mapping[str, Any]) -> Optional[str]:
+    """The decoded output layout declared for the container's family, read through the same door
+    as `save_video` (`get_output_processing(family)['layout']`)."""
+    family = read_fact(manifest, "family", where="manifest.json", kind=str)
+    layout = get_output_processing(family).get("layout")
+    return str(layout) if layout is not None else None
 
-    The restore acts on the last two axes alone, plane by plane; every earlier axis only names a plane.
-    An image [N, C, H, W] is its own fold; a video - [N, C, T, H, W] as diffusers' VideoProcessor returns
-    it, or any other order of its leading axes - folds those axes into [planes, last leading axis, H, W]
-    without moving a value, which is the vendor's `VideoProcessor.resize_and_crop_tensor` (permute to
-    [N*T, C, H, W], the same resize and crop, permute back) frame for frame. An output of fewer than four
-    axes, or whose last two extents are not the bin, is not a decoded picture at the bin."""
+
+def restore_fold(shape: Tuple[int, ...], binned: Tuple[int, int],
+                 output_layout: Optional[str] = None) -> Optional[RestoreFold]:
+    """How a decoder output at the bin is folded to [images, channels, H, W] for the 2-D restore,
+    and unfolded back to its original axis order, or None when it is not a decoded picture at the bin.
+
+    An image [N, C, H, W] keeps its exact 4-D path without permutation. A 5-D video follows the
+    vendor's `VideoProcessor.resize_and_crop_tensor` (`[N*T, C, H, W]`): `CTHW` ([N, C, T, H, W])
+    permutes `(0, 2, 1, 3, 4)` before folding and back after cropping; `TCHW` ([N, T, C, H, W])
+    already has channels next to (H, W) and folds without permutation. The channel axis comes from
+    the declared family `output_processing.layout` (never guessed from extent 3)."""
     if len(shape) < 4 or (int(shape[-2]), int(shape[-1])) != (int(binned[0]), int(binned[1])):
         return None
-    planes = 1
-    for d in shape[:-3]:
-        planes *= int(d)
-    return (planes, int(shape[-3]), int(shape[-2]), int(shape[-1]))
+    if len(shape) == 4:
+        n, c, h, w = (int(d) for d in shape)
+        return RestoreFold(None, (n, c, h, w), (n, c), None)
+    if len(shape) == 5:
+        if output_layout == "CTHW":
+            n, c, t, h, w = (int(d) for d in shape)
+            return RestoreFold((0, 2, 1, 3, 4), (n * t, c, h, w), (n, t, c), (0, 2, 1, 3, 4))
+        if output_layout == "TCHW":
+            n, t, c, h, w = (int(d) for d in shape)
+            return RestoreFold(None, (n * t, c, h, w), (n, t, c), None)
+        raise _refuse(
+            f"cannot fold 5-D output of shape {tuple(int(d) for d in shape)} without a known "
+            f"video output_processing.layout ('CTHW' or 'TCHW'), got {output_layout!r}"
+        )
+    raise _refuse(f"cannot fold {len(shape)}-D output of shape {tuple(int(d) for d in shape)} for 2-D restore")
 
 
 def restore_plan(orig_h: int, orig_w: int, new_h: int, new_w: int,

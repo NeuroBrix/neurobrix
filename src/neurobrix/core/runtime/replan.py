@@ -17,7 +17,7 @@ UNTYPED_OOM_KEY = "compiled_untyped_oom_message"
 
 # what of a plan decides how a component executes: its allocation, and the plan's per-component entries
 _ALLOCATION = ("devices", "dtype", "sharded", "shard_map", "strategy", "resident_weight_mb", "deferred_drain_cliff_bytes",
-               "attention_scores_budget_bytes", "expert_cache_mb", "expert_files", "expert_cards",
+               "attention_scores_budget_bytes", "captured_phases", "expert_cache_mb", "expert_files", "expert_cards",
                "expert_host_pinned_mb", "expert_host_homes", "expert_frequency")
 _PER_COMPONENT = ("component_tiling", "component_stream", "runtime_op_tiling", "batch_split_components",
                   "layer_stream_plan", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
@@ -44,7 +44,7 @@ class Replan:
     # needs none or the user gave it, else asks or raises the named question (None: not asked)
     consent: Optional[Callable[[Any], None]] = None
     # persists a component's observed activation floor (MB) at a device OOM so the next run plans with the record
-    record_observed: Optional[Callable[[str, float], Optional[float]]] = None
+    record_observed: Optional[Callable[..., Optional[float]]] = None
 
 
 def in_chain(exc: Optional[BaseException], test: Callable[[BaseException], bool]) -> bool:
@@ -96,3 +96,178 @@ def held_state(executor, plan, component: str) -> list:
     g = getattr(executor, "graph_executor", None) or executor
     own = "_op_uid_interceptors" if (getattr(plan, "runtime_op_tiling", None) or {}).get(component) else None
     return [k for k in _HELD if k != own and getattr(g, k, None)]
+
+
+def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any],
+                              retire_cache_fn: Optional[Callable[[str], None]] = None) -> None:
+    """Reload `comp_name` from its source graph under the current precision contract. Replans `comp_name`
+    alone when its planned normalized graph (`layer_stream_graph`) or `runtime_op_tiling` differs and
+    `runtime_exec.replan` is armed; otherwise reloads in place keeping weights in VRAM."""
+    executor = runtime_exec.executors.get(comp_name)
+    if executor is None:
+        return
+    needs_replan = False
+    if runtime_exec.replan is not None:
+        planned_graphs = getattr(runtime_exec.plan, "layer_stream_graph", None) or {}
+        if comp_name in planned_graphs:
+            from neurobrix.core.optim.passes.normalize import graph_fingerprint
+            norm = normalize_fn(
+                executor.source_graph(), runtime_exec.mode, runtime_exec.family,
+                runtime_exec.pkg, comp_name, executor.compute_dtype_name(),
+            )
+            if planned_graphs[comp_name] != graph_fingerprint(norm):
+                needs_replan = True
+        elif comp_name in (getattr(runtime_exec.plan, "runtime_op_tiling", None) or {}):
+            needs_replan = True
+    if needs_replan and runtime_exec.replan is not None:
+        import gc
+        executor.unload_for_replan()
+        if retire_cache_fn is not None:
+            retire_cache_fn(comp_name)
+        gc.collect()
+        new_plan = runtime_exec.replan.solve()
+        if signature(runtime_exec.plan, comp_name) != signature(new_plan, comp_name):
+            runtime_exec.adopt_component_plan(new_plan, comp_name)
+            return
+    executor.reload_from_source_graph()
+    runtime_exec.refresh_component_tiling(comp_name)
+
+
+def read_source_graph(cache_path: Optional[str], component_name: Optional[str], saved_dag: Optional[dict]) -> dict:
+    """Return a fresh copy of the unrewritten source DAG (from disk `graph.json`, or the saved initial copy)."""
+    import copy, json
+    from pathlib import Path
+    if cache_path and component_name:
+        p = Path(cache_path) / "components" / component_name / "graph.json"
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+    if saved_dag is not None:
+        return copy.deepcopy(saved_dag)
+    raise RuntimeError(f"reload_from_source_graph: no source graph for {component_name!r}")
+
+
+def maybe_keep_source_dag(cache_path: Optional[str], dag: dict, existing: Optional[dict]) -> Optional[dict]:
+    """Keep an initial deep copy of `dag` only when no on-disk `graph.json` exists for it."""
+    if existing is not None:
+        return existing
+    import copy
+    from pathlib import Path
+    comp = dag.get("component_name")
+    if cache_path and comp and (Path(cache_path) / "components" / comp / "graph.json").exists():
+        return None
+    return copy.deepcopy(dag)
+
+
+class GraphReloadMixin:
+    """Source-graph reload and short-calibration helpers inherited by `GraphExecutor`."""
+
+    def compute_dtype_name(self) -> str:
+        cd = self._dtype_engine.compute_dtype if self._dtype_engine is not None else self.dtype
+        return str(cd or "").replace("torch.", "")
+
+    def unload_for_replan(self) -> None:
+        prev = self._persistent
+        self._persistent = False
+        try:
+            getattr(self, "strategy_uninstall", lambda: None)()
+            if self._weights_loaded or getattr(self, "_weights", None):
+                self.unload_weights()
+        finally:
+            self._persistent = prev
+
+    def source_graph(self) -> dict:
+        cache_path = None if self._contract_from is not None else self._cache_path
+        return read_source_graph(cache_path, self._component_name, getattr(self, "_source_dag", None))
+
+    def uses_short_calibration(self) -> bool:
+        if self._contract_from is not None:
+            return self._contract_from.uses_short_calibration()
+        if getattr(self, "_contract_is_short", None) is not None:
+            return bool(self._contract_is_short)
+        from neurobrix.core.runtime.precision_contract import is_short_record
+        return is_short_record(self._cache_path, self._component_name, self._dag, self.compute_dtype_name())
+
+    def load_graph_from_dict(self, dag: dict) -> None:
+        cache_path = None if self._contract_from is not None else self._cache_path
+        self._source_dag = maybe_keep_source_dag(cache_path, dag, getattr(self, "_source_dag", None))
+        self._dag = dag
+        self._init_from_dag()
+
+    def _drop_compiled_sequences_and_caches(self, *, restore_triton_constants: bool = False) -> None:
+        """Drop pre-compiled sequences (PyTorch and Triton) and stale graph/contract caches."""
+        from neurobrix import branch_door as _bd
+        cseq = getattr(self, "_compiled_seq", None)
+        if cseq is not None:
+            cseq.drop_slots(weights=True)
+            self._compiled_seq = None
+        if getattr(self, "mode", None) in _bd.TRITON_MODES:
+            tside = self._triton_side()
+            tside.end_triton_run_tensors(self)
+            if getattr(self, "_triton_seq", None) is not None:
+                self._drop_triton_sequence()
+            tside.retire_size_cache(self)
+            if restore_triton_constants:
+                tside.restore_fp32_constants(self)
+        self._sequential_dispatcher = self._weight_map_held = self._ctx = self._resolver = self._contract_is_short = None
+        if hasattr(self, "_tritonseq_captured"):
+            self._tritonseq_captured = {}
+        for k in ("_tseq_loader_consumers", "_triton_seq_view", "_contract_at_first_compile", "_unpinned"):
+            self.__dict__.pop(k, None)
+
+    def _patch_fused_moe_norm_topk(self, norm_topk_prob: bool) -> None:
+        if not self._dag:
+            return
+        for _uid, op in self._dag.get("ops", {}).items():
+            if op.get("op_type") != "custom::moe_fused":
+                continue
+            _a = op.setdefault("attributes", {})
+            if _a.get("routing_from_graph"):
+                if bool(_a.get("norm_topk_prob")) != bool(norm_topk_prob):
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: {_uid}: the registry declares "
+                        f"norm_topk_prob={bool(norm_topk_prob)} but the container's graph "
+                        f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} - "
+                        "fix the data at its source.")
+                continue
+            if _a.get("routing_rewritten"):
+                continue
+            _a["norm_topk_prob"] = norm_topk_prob
+
+    def _refresh_contract_after_moe_fusion(self) -> None:
+        """After late declared MoE fusion rewrote self._dag (and patched norm_topk_prob):
+        discard any unfused measurement enrolled by this load, re-resolve the precision contract
+        on the fused graph, re-plan aliases without stale keys, and drop pre-compiled sequences."""
+        enrolled = getattr(self, "_enrolled_measurement", None)
+        if enrolled is not None:
+            from neurobrix.core.dtype import calibration as _cal
+            cache_path = getattr(self, "_cache_path", None)
+            comp_name = getattr(self, "_component_name", None)
+            if _cal.current_census(comp_name, cache_path) is enrolled:
+                _cal.discard_component_measurement(cache_path, comp_name)
+            self._enrolled_measurement = None
+        if getattr(self, "_dtype_engine", None) is not None:
+            self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = (
+                self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)
+            )
+            self._dtype_engine.set_precision_contract(
+                self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids
+            )
+        self._plan_aliased_ops()
+        self._drop_compiled_sequences_and_caches()
+
+    def reload_from_source_graph(self) -> None:
+        """Reload normally from source graph under current precision contract, keeping weights in VRAM."""
+        is_sub = self._contract_from is not None
+        prev_comp = self._component_name
+        raw_dag = self.source_graph()
+        self._drop_compiled_sequences_and_caches(restore_triton_constants=True)
+        self._weights_bound = self._devices_computed = False
+        self.load_graph_from_dict(raw_dag)
+        if is_sub and prev_comp:
+            self._component_name = prev_comp
+        if self._weights_loaded:
+            self._compute_computable_buffers()
+            self._load_what_the_rewrite_added()
+        reload_hook = getattr(self, "strategy_reload_contract", None)
+        if callable(reload_hook):
+            reload_hook()

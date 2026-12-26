@@ -425,6 +425,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if base is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: no executor for '{component_name}'")
+        declared_moe = (getattr(self.context, "layer_moe", None) or {}).get(component_name)
+        if declared_moe is not None:
+            base.set_moe_config(bool(declared_moe))
         dag = self._graph_prism_cut(component_name, base)
 
         bounds = self._segments_for(component_name)
@@ -522,12 +525,27 @@ class LayerStreamingStrategy(ExecutionStrategy):
                         mine, groups=[g for g in groups if g[0] in ops],
                         planned=[u for u in planned if u in mine])
 
+        def drop(op_uids) -> None:
+            uid_set = set(op_uids)
+            for piece, ops in zip(pieces, held):
+                mine = [u for u in uid_set if u in ops]
+                if mine:
+                    drop_fn = getattr(piece, "drop_op_uid_interceptors", None)
+                    if drop_fn is None:
+                        raise RuntimeError(
+                            f"ZERO FALLBACK: layer_streaming: '{component_name}' piece "
+                            f"{type(piece).__name__} holds op_uid interceptor(s) {mine[:4]} "
+                            f"but lacks drop_op_uid_interceptors")
+                    drop_fn(mine)
+
         forward(dict(getattr(base, "_op_uid_interceptors", None) or {}),
                 list(getattr(base, "_op_uid_groups", None) or []),
                 set(getattr(base, "_op_uid_planned", None) or ()))
         LayerStreamingStrategy._follow(
-            base, component_name, op_uid=lambda interceptors, groups=(), planned=(): forward(
-                interceptors, groups, set(planned)))
+            base, component_name,
+            op_uid=lambda interceptors, groups=(), planned=(): forward(
+                interceptors, groups, set(planned)),
+            op_uid_drop=drop)
 
     @staticmethod
     def _follow(executor: Any, component_name: str, **followers: Callable) -> None:
@@ -604,6 +622,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # Unset, a streamed transformer's pieces reached their attention with no budget and were refused on Apple
         # silicon (Allegro 720x1280, 2026-10-15 16:02).
         seg_exec._attention_scores_budget_bytes = getattr(base, "_attention_scores_budget_bytes", None)
+        seg_exec.captured_phases = getattr(base, "captured_phases", None)
         # A piece loads what its own ops consume, and BORROWS any key it consumes that its
         # lender holds: the base's non-block weights, resident for the flow's by-name reads
         # (`_ensure_flow_reads`) - one copy; before, every piece reloaded every non-block weight
@@ -654,6 +673,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if component_name not in self._segment_executors:
             self._segment_executors[component_name] = \
                 self._build_segment_executors(component_name)
+            _base = self.context.component_executors.get(component_name)
+            if _base is not None:
+                _base.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
+                _base.strategy_reload_contract = lambda: self.reload_contract_for_executor(component_name, _base)
         self._ensure_flow_reads(component_name,
                                 self.context.component_executors.get(component_name))
         if component_name not in self._cut_verified:
@@ -802,10 +825,30 @@ class LayerStreamingStrategy(ExecutionStrategy):
         finds it (`install_for_executor` is idempotent) and the held pieces load again at their first run."""
         for seg_exec in [*(self._segment_executors.get(component_name) or ()),
                          *(self._installed_pieces.get(component_name) or ())]:
-            if getattr(seg_exec, "_weights_loaded", False):
+            if (getattr(seg_exec, "_weights_loaded", False)
+                    or getattr(seg_exec, "_compiled_seq", None) is not None
+                    or getattr(seg_exec, "_triton_seq", None) is not None):
                 seg_exec.unload_weights()
         if not getattr(self.context, "keep_host_tier", False):
             self.release_host_tier(component_name)
+
+    def reload_contract_for_executor(self, component_name: str, executor: Any) -> None:
+        """Reload every built piece executor of `component_name` under `executor`'s new precision contract."""
+        seen: set = set()
+        pieces: List[Any] = []
+        for seg in [*(self._segment_executors.get(component_name) or ()),
+                    *(self._installed_pieces.get(component_name) or ())]:
+            if id(seg) not in seen:
+                seen.add(id(seg))
+                pieces.append(seg)
+        for seg in pieces:
+            seg.reload_from_source_graph()
+        base_weights = getattr(executor, "_weights", None)
+        if isinstance(base_weights, dict) and base_weights and pieces:
+            held = {n for seg in pieces for n in (getattr(seg, "_weights", None) or {})}
+            for name in [n for n in base_weights if n in held]:
+                base_weights.pop(name, None)
+        self._ensure_flow_reads(component_name, executor)
 
     def release_host_tier(self, component_name: str) -> None:
         """The host memory of the component's pieces held in host RAM (`layer_stream_host_held`) given back: the next
@@ -1033,7 +1076,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             if i in held:
                 pieces[i].release_run_tensors()
             else:
-                pieces[i].unload_weights()
+                _evict_piece_weights(pieces[i])
 
         transfer = _TransferStream.on(getattr(pieces[0], "device", None)) if depth > 1 and pieces else None
         return _PieceWindow(lambda i: self._load_piece(component_name, i, pieces[i], nbx_path), free, needs,
@@ -1064,6 +1107,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             return False
         # The executor's own `cleanup()` releases the held pieces too, before it frees the base they borrow from.
         executor.strategy_uninstall = lambda: self.uninstall_for_executor(component_name, None)
+        executor.strategy_reload_contract = lambda: self.reload_contract_for_executor(component_name, executor)
         if component_name in self._installed:
             self._ensure_flow_reads(component_name, executor)   # a base unloaded between phases
             return True
@@ -1136,7 +1180,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
         before = dict(getattr(executor, "_op_interceptors", None) or {})
         if before:
             register_op_types_on_segments(before)
-        LayerStreamingStrategy._follow(executor, component_name, op=register_op_types_on_segments)
+        LayerStreamingStrategy._follow(
+            executor, component_name, op=register_op_types_on_segments,
+            op_drop=_segment_drop_follower(segments, component_name, "drop_op_interceptors"))
 
         _log.debug(f"   [layer_streaming] '{component_name}': {len(segments)} "
                    f"segments, one resident at a time")
@@ -1146,3 +1192,25 @@ class LayerStreamingStrategy(ExecutionStrategy):
                        inputs: Dict[str, Any]) -> Dict[str, Any]:
         return self.transfer_dict(inputs, self.context.get_device(component_name))
 
+
+
+def _evict_piece_weights(seg_exec: Any) -> None:
+    """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece
+    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece)):
+        seg_exec.unload_weights(keep_compiled=True)
+    else:
+        seg_exec.unload_weights()
+
+
+def _segment_drop_follower(segments, component_name: str, method: str):
+    def _drop(op_types, *, owner):
+        for seg_exec in segments:
+            fn = getattr(seg_exec, method, None)
+            if fn is None:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: layer_streaming: '{component_name}' segment "
+                    f"{type(seg_exec).__name__} lacks {method}")
+            fn(op_types, owner=owner)
+    return _drop

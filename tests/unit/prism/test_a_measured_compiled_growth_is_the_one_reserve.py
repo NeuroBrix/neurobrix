@@ -52,5 +52,6 @@ def test_the_private_reserve_is_not_taken_beside_a_measured_growth(monkeypatch):
 def test_a_device_without_a_growth_fact_is_planned_as_before(monkeypatch):
     _measured(monkeypatch, None)
     s = _solver()
-    spec = profile(V100_16GB).devices[0]
+    turing = {**V100_16GB, "devices": [{**V100_16GB["devices"][0], "architecture": "turing"}]}   # volta states its own
+    spec = profile(turing).devices[0]
     assert s._part_of_rung_mb(12288.0, spec) == pytest.approx(12288.0 * s.whole_component_fraction)

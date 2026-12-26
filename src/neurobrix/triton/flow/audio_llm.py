@@ -71,9 +71,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             pos = Tensor.from_numpy(np.arange(s_len - int(feed.shape[1]), s_len, dtype=np.int64).reshape(1, -1))
             res["global.inputs_embeds"] = res["inputs_embeds"] = feed
             res["global.position_ids"] = res["position_ids"] = pos
-            st.before_run()
-            self._execute_component(lm_name, "forward", None)
-            st.after_run()
+            with st:
+                self._execute_component(lm_name, "forward", None)
             lg = logits_of(self._get_component_output(lm_name)[:, -1:, :])
             return np.asarray((lg.to(_NbxDType.float32) if lg.nbx_dtype != _NbxDType.float32 else lg).numpy(), dtype=np.float32).reshape(-1)
 
@@ -238,9 +237,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             res["global.inputs_embeds"] = res["inputs_embeds"] = feed_embeds
             res["global.position_ids"] = res["position_ids"] = position_ids
 
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
 
             output = self._get_component_output(lm_name)
             if output is None:

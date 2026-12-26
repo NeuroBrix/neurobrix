@@ -69,6 +69,8 @@ inputs:
     - flag: "--frame-sampling"
     - flag: "--stack-frames"
     - flag: "--video-sound"
+    - flag: "--lora-path"
+    - flag: "--lora-scale"
 
 modes:
   supported: ["text", "image", "audio"]

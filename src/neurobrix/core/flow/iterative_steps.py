@@ -153,23 +153,27 @@ class IterativeSteps:
         return True
 
     def _pack_loop_state(self, state, state_key: str, components, prepare):
-        """The latents as the loop's denoiser reads them, folded in patches when it reads tokens, with what `_packing_info`
-        keeps to unfold them. A video folded so is given its positions and its image condition by the branch's `prepare`
-        (`flux_video_conditioning`); a picture of the same family has its own built path for them."""
+        """The latents as the loop's denoiser reads them, folded in patches when `config.latent_packing`
+        declares `packed: true`, with what `_packing_info` keeps to unfold them."""
         self._packing_info = None
-        if self._flux_family and state.dim() == 5:               # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
+        packing = getattr(self, "_latent_packing", None)
+        if not packing:
+            return state
+        p = int(packing["patch_size"])
+        if state.dim() == 5:                                     # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
             _, channels, frames, height, width = state.shape
-            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5}
-            state = self._pack_latents_5d(state)
-        elif state.dim() == 4 and self._detect_packing(components) is not None:
+            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5, "patch_size": p}
+            state = self._pack_latents_5d(state, p)
+        elif state.dim() == 4:                                   # [B, C, H, W] -> [B, (H/p)*(W/p), C*p^2]
             _, channels, height, width = state.shape
-            self._packing_info = {"channels": channels, "height": height, "width": width}
-            state = self._pack_latents(state)
+            self._packing_info = {"channels": channels, "height": height, "width": width, "patch_size": p}
+            state = self._pack_latents(state, p)
         else:
             return state
         self.ctx.variable_resolver.set(state_key, state)
         if "frames" in self._packing_info:
-            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
+            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {},
+                    lambda x: self._pack_latents_5d(x, p))
         return state
 
     def _restored_images(self, latents, restore):
@@ -242,31 +246,21 @@ class IterativeSteps:
         return {"high": high, "low": low, "boundary": ratio * driver.num_train_timesteps}
 
     @staticmethod
-    def _pack_latents(latents):
-        """
-        Pack 4D latents to 3D for Flux-style transformers.
-
-        [B, C, H, W] -> [B, (H/2)*(W/2), C*4]
-
-        Matches diffusers FluxPipeline._pack_latents.
-        """
+    def _pack_latents(latents, patch_size: int):
+        """Pack 4D latents to 3D patch tokens: [B, C, H, W] -> [B, (H/p)*(W/p), C*p^2]."""
         batch_size, channels, height, width = latents.shape
-        latents = latents.view(batch_size, channels, height // 2, 2, width // 2, 2)
+        p = int(patch_size)
+        latents = latents.view(batch_size, channels, height // p, p, width // p, p)
         latents = latents.permute(0, 2, 4, 1, 3, 5)
-        latents = latents.reshape(batch_size, (height // 2) * (width // 2), channels * 4)
+        latents = latents.reshape(batch_size, (height // p) * (width // p), channels * p * p)
         return latents
 
     @staticmethod
-    def _unpack_latents(latents, height: int, width: int, channels: int):
-        """
-        Unpack 3D latents back to 4D spatial form.
-
-        [B, seq, packed_dim] -> [B, C, H, W]
-
-        Matches diffusers FluxPipeline._unpack_latents.
-        """
+    def _unpack_latents(latents, height: int, width: int, channels: int, patch_size: int):
+        """Unpack 3D patch tokens back to 4D spatial latents: [B, seq, C*p^2] -> [B, C, H, W]."""
         batch_size = latents.shape[0]
-        latents = latents.view(batch_size, height // 2, width // 2, channels, 2, 2)
+        p = int(patch_size)
+        latents = latents.view(batch_size, height // p, width // p, channels, p, p)
         latents = latents.permute(0, 3, 1, 4, 2, 5)
         latents = latents.reshape(batch_size, channels, height, width)
         return latents
@@ -460,22 +454,22 @@ class IterativeSteps:
                 vr.set("global.guidance_scale", d_cfg)
         guidances = defaults.get("guidances")
         if isinstance(guidances, dict) and guidances.get("default") == "embedded" and isinstance(guidances.get("classifier_free"), dict):
-            from neurobrix.core.module.vision.image_guidance import resolve_flex_guidance
-            asked_flex = dict(vr.resolved)
+            from neurobrix.core.module.vision.image_guidance import resolve_embedded_or_cfg_guidance
+            asked_guidance = dict(vr.resolved)
             if not exp_cfg:
-                asked_flex.pop("global.guidance_scale", None)
+                asked_guidance.pop("global.guidance_scale", None)
             if not exp_steps:
-                asked_flex.pop("global.num_inference_steps", None)
-            flex = resolve_flex_guidance(defaults, asked_flex)
-            if flex["mode"] == "classifier_free":
-                if not exp_cfg and flex.get("guidance_scale") is not None:
-                    vr.set("global.guidance_scale", float(flex["guidance_scale"]))
-                if not exp_steps and flex.get("num_inference_steps") is not None:
-                    vr.set("global.num_inference_steps", int(flex["num_inference_steps"]))
-                self._override_do_cfg = bool(flex["do_cfg"])
-                if getattr(self, "_cfg_engine", None) is not None and flex.get("guidance_scale") is not None:
-                    self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", flex["guidance_scale"]))
-        self._init_pixart_masked_start()
+                asked_guidance.pop("global.num_inference_steps", None)
+            g_spec = resolve_embedded_or_cfg_guidance(defaults, asked_guidance)
+            if g_spec["mode"] == "classifier_free":
+                if not exp_cfg and g_spec.get("guidance_scale") is not None:
+                    vr.set("global.guidance_scale", float(g_spec["guidance_scale"]))
+                if not exp_steps and g_spec.get("num_inference_steps") is not None:
+                    vr.set("global.num_inference_steps", int(g_spec["num_inference_steps"]))
+                self._override_do_cfg = bool(g_spec["do_cfg"])
+                if getattr(self, "_cfg_engine", None) is not None and g_spec.get("guidance_scale") is not None:
+                    self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", g_spec["guidance_scale"]))
+        self._init_masked_start()
 
     def _finish_main_loop(self, progress, ckpt, sc) -> None:
         progress.done()
@@ -498,14 +492,30 @@ class IterativeSteps:
         self._apg_state = None
         self._frame_start_clean = None
 
-    def _init_pixart_masked_start(self) -> None:
+    def _find_masked_start(self):
+        """Return `(masked_start_dict, where)` from the first loop component declaring it, else `(None, "")`."""
+        from pathlib import Path
+        from neurobrix.core.config.container_contract import component_config, read_fact
+        if self.ctx.pkg.cache_path is None:
+            return None, ""
+        loop_comps = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+        for c in loop_comps:
+            if not (Path(self.ctx.pkg.cache_path) / "components" / c / "profile.json").is_file():
+                continue
+            cfg, comp_where = component_config(self.ctx.pkg.cache_path, c)
+            if "masked_start" in cfg:
+                cand = read_fact(cfg, "masked_start", where=comp_where, kind=dict)
+                return cand, f"{comp_where}.masked_start"
+        return None, ""
+
+    def _init_masked_start(self) -> None:
         """Arm C11 PixArt-XL inpaint/reference state with real container `resolution_binning` on `(H, 2*W)`."""
-        self._pixart_mode = None
-        self._pixart_unguided_state = None
-        self._pixart_mask = None
-        self._pixart_init_latents = None
-        self._pixart_noise = None
-        self._pixart_req_hw = None
+        self._masked_start_mode = None
+        self._masked_start_unguided_state = None
+        self._masked_start_mask = None
+        self._masked_start_init_latents = None
+        self._masked_start_noise = None
+        self._masked_start_req_hw = None
         vr = self.ctx.variable_resolver
         has_img = (vr.resolved.get("global.image") is not None) or bool(
             vr.resolved.get("global.input_image") or vr.resolved.get("global.image_path")
@@ -514,24 +524,15 @@ class IterativeSteps:
         has_ref = bool(vr.resolved.get("global.reference_image"))
         if not (has_img or has_mask or has_ref):
             return
-        from neurobrix.core.config.container_contract import ContractRefusal, component_config
-        loop_comps = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
-        ms_cfg = None
-        for c in loop_comps:
-            try:
-                cfg, _ = component_config(self.ctx.pkg.cache_path, c)
-            except (ContractRefusal, FileNotFoundError, KeyError):
-                continue
-            if isinstance(cfg, dict) and isinstance(cfg.get("masked_start"), dict):
-                ms_cfg = cfg["masked_start"]
-                break
+        from neurobrix.core.config.container_contract import read_fact
+        ms_cfg, ms_where = self._find_masked_start()
         if ms_cfg is None:
             return
         from PIL import Image
-        from neurobrix.core.module.vision.pixart_modes import (
-            prepare_pixart_mask, prepare_pixart_reference_canvas, resolve_pixart_image_mode,
+        from neurobrix.core.module.vision.masked_start_modes import (
+            prepare_inpaint_mask, prepare_reference_canvas, resolve_masked_start_mode,
         )
-        self._pixart_mode = resolve_pixart_image_mode(
+        self._masked_start_mode = resolve_masked_start_mode(
             has_input_image=has_img, has_mask_image=has_mask, has_reference_image=has_ref,
         )
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
@@ -541,28 +542,32 @@ class IterativeSteps:
         elif br is not None and getattr(br, "requested", None) is not None:
             h, w = int(br.requested[0]), int(br.requested[1])
         else:
-            h = int(vr.resolved.get("global.height") or defaults.get("height") or 1024)
-            w = int(vr.resolved.get("global.width") or defaults.get("width") or 1024)
-        self._pixart_req_hw = (h, w)
-        bucket_fn = self._pixart_bucket_fn()
-        thr = float((ms_cfg.get("mask") or {}).get("threshold", 0.5))
-        if self._pixart_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
-            c_col = int((ms_cfg.get("reference") or {}).get("canvas_color", 255))
+            raw_h = vr.resolved.get("global.height")
+            raw_w = vr.resolved.get("global.width")
+            h = int(raw_h) if raw_h else int(read_fact(defaults, "height", where="runtime/defaults.json", kind=int))
+            w = int(raw_w) if raw_w else int(read_fact(defaults, "width", where="runtime/defaults.json", kind=int))
+        self._masked_start_req_hw = (h, w)
+        bucket_fn = self._masked_start_bucket_fn()
+        mask_cfg = read_fact(ms_cfg, "mask", where=ms_where, kind=dict)
+        thr = float(read_fact(mask_cfg, "threshold", where=f"{ms_where}.mask", kind=(int, float)))
+        if self._masked_start_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
+            ref_cfg = read_fact(ms_cfg, "reference", where=ms_where, kind=dict)
+            c_col = int(read_fact(ref_cfg, "canvas_color", where=f"{ms_where}.reference", kind=int))
             ref_im = Image.open(vr.resolved["global.reference_image"]).convert("RGB")
-            canvas, mask_pil, bhw = prepare_pixart_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
-            self._pixart_mask = prepare_pixart_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
-            self._pixart_canvas = canvas
-            self._stage_pixart_encoder_image(canvas, bhw)
-            self._rebind_pixart_reference_size(vr, bhw)
-        elif self._pixart_mode == "inpaint" and isinstance(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"), str):
+            canvas, mask_pil, bhw = prepare_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
+            self._masked_start_mask = prepare_inpaint_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
+            self._masked_start_canvas = canvas
+            self._stage_masked_start_encoder_image(canvas, bhw)
+            self._rebind_reference_size(vr, bhw)
+        elif self._masked_start_mode == "inpaint" and isinstance(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"), str):
             bhw = bucket_fn(h, w)
             m_im = Image.open(vr.resolved.get("global.mask_image") or vr.resolved.get("global.mask_path"))
-            self._pixart_mask = prepare_pixart_mask(m_im, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
+            self._masked_start_mask = prepare_inpaint_mask(m_im, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
             img_src = vr.resolved.get("global.input_image") or vr.resolved.get("global.image_path")
             if isinstance(img_src, str):
-                self._stage_pixart_encoder_image(Image.open(img_src).convert("RGB"), bhw)
+                self._stage_masked_start_encoder_image(Image.open(img_src).convert("RGB"), bhw)
 
-    def _rebind_pixart_reference_size(self, vr, bhw) -> None:
+    def _rebind_reference_size(self, vr, bhw) -> None:
         vr.set("global.height", bhw[0])
         vr.set("global.width", bhw[1])
         for attr in ("defaults", "runtime_defaults"):
@@ -574,7 +579,7 @@ class IterativeSteps:
         if existing is not None and hasattr(existing, "shape") and len(existing.shape) == 4 and (int(existing.shape[2]) != bhw[0] // 8 or int(existing.shape[3]) != bhw[1] // 8):
             vr.resolved.pop(state_key, None)
 
-    def _stage_pixart_encoder_image(self, pil_img, bhw) -> None:
+    def _stage_masked_start_encoder_image(self, pil_img, bhw) -> None:
         """Resize `pil_img` to `(bhw[0], bhw[1])` with LANCZOS, normalize to [-1, 1], and stage for `vae_encoder`."""
         import numpy as np
         from PIL import Image
@@ -583,7 +588,7 @@ class IterativeSteps:
         nchw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
         self.ctx.variable_resolver.set("global.image", self._numpy_to_branch_tensor(nchw))
 
-    def _condition_pixart_masked_latents(self, vae_latent, current_state, driver, strength: float, scale, state_key: str):
+    def _condition_masked_start_latents(self, vae_latent, current_state, driver, strength: float, scale, state_key: str):
         """PixArt-XL `masked_start` conditioning (Amendment 59 C: `steps_less_kept`, save `init_latents` and `noise`)."""
         from neurobrix.core.runtime.resolution.latent_statistics import encoded_latents
         num_steps = len(driver.timesteps)
@@ -596,13 +601,13 @@ class IterativeSteps:
             c = int(scale.channels)
             vae_latent = vae_latent.narrow(1, 0, c) if hasattr(vae_latent, "narrow") else vae_latent[:, :c]
         scaled = encoded_latents(vae_latent, scale)
-        self._pixart_init_latents = scaled
-        self._pixart_noise = current_state
+        self._masked_start_init_latents = scaled
+        self._masked_start_noise = current_state
         out = (current_state * driver.init_noise_sigma) if float(strength) >= 1.0 else driver.add_noise(scaled, current_state)
         self.ctx.variable_resolver.set(state_key, out)
         return out, len(driver.timesteps)
 
-    def _pixart_bucket_fn(self):
+    def _masked_start_bucket_fn(self):
         """Return `(h, w) -> (bucket_h, bucket_w)` using the container's `resolution_binning` table when declared."""
         from neurobrix.core.runtime.resolution.resolution_binning import classify, read_contract
         contract = read_contract(self.ctx.pkg.topology)
@@ -610,38 +615,38 @@ class IterativeSteps:
             return lambda bh, bw: (bh, bw)
         return lambda bh, bw: classify(bh, bw, contract)
 
-    def _step_with_pixart_keep(self, driver, model_output, current_state, step_idx: int, num_steps: int):
+    def _step_with_masked_keep(self, driver, model_output, current_state, step_idx: int, num_steps: int):
         """Run `driver.step` and, when PixArt `masked_start` is active, apply `keep: after_each_step` AFTER step (C11)."""
         nxt = driver.step(model_output, current_state)
         nxt = self._restore_frame_start(nxt)
-        if getattr(self, "_pixart_mode", None) is None or getattr(self, "_pixart_mask", None) is None:
+        if getattr(self, "_masked_start_mode", None) is None or getattr(self, "_masked_start_mask", None) is None:
             return nxt
-        from neurobrix.core.module.vision.pixart_modes import blend_masked_latents
-        if self._pixart_mode == "reference":
-            self._pixart_unguided_state = nxt
-        init_lat = getattr(self, "_pixart_init_latents", None)
+        from neurobrix.core.module.vision.masked_start_modes import blend_masked_latents
+        if self._masked_start_mode == "reference":
+            self._masked_start_unguided_state = nxt
+        init_lat = getattr(self, "_masked_start_init_latents", None)
         if init_lat is None:
             return nxt
-        noise = getattr(self, "_pixart_noise", None)
+        noise = getattr(self, "_masked_start_noise", None)
         target = driver.add_noise(init_lat, noise) if (step_idx < num_steps - 1 and noise is not None) else init_lat
-        blended = blend_masked_latents(self._to_numpy_f32(nxt), self._to_numpy_f32(target), self._pixart_mask)
+        blended = blend_masked_latents(self._to_numpy_f32(nxt), self._to_numpy_f32(target), self._masked_start_mask)
         out = self._from_numpy_on_device(blended, nxt)
         return self._restore_frame_start(out)
 
-    def _crop_pixart_reference_if_needed(self, post_loop: List[str]) -> None:
+    def _crop_reference_if_needed(self, post_loop: List[str]) -> None:
         """Crop right half of double-width PixArt reference image after decoding (C11)."""
-        if getattr(self, "_pixart_mode", None) != "reference" or not post_loop or self._pixart_req_hw is None:
+        if getattr(self, "_masked_start_mode", None) != "reference" or not post_loop or self._masked_start_req_hw is None:
             return
         import numpy as np
         from PIL import Image
-        from neurobrix.core.module.vision.pixart_modes import crop_pixart_reference_right_half
+        from neurobrix.core.module.vision.masked_start_modes import crop_reference_right_half
         key = f"{post_loop[-1]}.output_0"
         t = self.ctx.variable_resolver.resolved.get(key)
         if t is None:
             return
         arr = self._to_numpy_f32(t)
         img_u8 = np.round(np.clip((arr[0].transpose(1, 2, 0) * 0.5 + 0.5) * 255.0, 0, 255)).astype(np.uint8)
-        cropped = np.asarray(crop_pixart_reference_right_half(Image.fromarray(img_u8), requested_hw=self._pixart_req_hw), dtype=np.float32)
+        cropped = np.asarray(crop_reference_right_half(Image.fromarray(img_u8), requested_hw=self._masked_start_req_hw), dtype=np.float32)
         out_nchw = ((cropped / 255.0) * 2.0 - 1.0).transpose(2, 0, 1)[None].astype(np.float32)
         self.ctx.variable_resolver.resolved[key] = self._from_numpy_on_device(out_nchw, t)
 
@@ -720,21 +725,21 @@ class IterativeSteps:
         from neurobrix.core.config.container_contract import component_config, read_fact
         from neurobrix.core.module.vision.image_guidance import (
             build_skip_self_attention_mask, guidance_interval_active,
-            parse_guidance_interval, resolve_flex_guidance, resolve_pag_config,
+            parse_guidance_interval, resolve_embedded_or_cfg_guidance, resolve_pag_config,
         )
         vr = self.ctx.variable_resolver
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
         cfg, comp_where = component_config(self.ctx.pkg.cache_path, comp_name)
         batch = int(scaled_state.shape[0])
         solver, sched_name, step_i, sigma_t = self._step_sigma_and_sched(vr, defaults)
-        sw = cfg.get("guidance_embedding_switch") if isinstance(cfg, dict) else None
-        flex_flag = None
+        sw = read_fact(cfg, "guidance_embedding_switch", where=comp_where, kind=dict) if "guidance_embedding_switch" in cfg else None
+        embed_guidance_flag = None
         if isinstance(sw, dict) and sw.get("input"):
-            flex = resolve_flex_guidance(defaults, vr.resolved)
-            flex_flag = int(flex["use_guidance_embedding"])
-            if flex["mode"] == "classifier_free":
-                do_cfg = bool(flex["do_cfg"])
-        cfg_above = cfg.get("cfg_active_above") if isinstance(cfg, dict) else None
+            g_spec = resolve_embedded_or_cfg_guidance(defaults, vr.resolved)
+            embed_guidance_flag = int(g_spec["use_guidance_embedding"])
+            if g_spec["mode"] == "classifier_free":
+                do_cfg = bool(g_spec["do_cfg"])
+        cfg_above = read_fact(cfg, "cfg_active_above", where=comp_where, kind=(int, float)) if "cfg_active_above" in cfg else None
         if do_cfg and cfg_above is not None and float(guidance_scale) <= float(cfg_above):
             do_cfg = False
         trunc = vr.resolved.get("global.cfg_truncation", defaults.get("cfg_truncation"))
@@ -745,7 +750,7 @@ class IterativeSteps:
             if (n_train - t_raw) / n_train > float(trunc):
                 do_cfg = False
         pag_scale, pag_skip_spec = None, None
-        skip_decl = cfg.get("self_attention_skip") if isinstance(cfg, dict) else None
+        skip_decl = read_fact(cfg, "self_attention_skip", where=comp_where, kind=dict) if "self_attention_skip" in cfg else None
         pag = resolve_pag_config(defaults, vr.resolved, scheduler_name=sched_name) if (isinstance(skip_decl, dict) and skip_decl.get("input")) else None
         gi_decl = defaults.get("guidance_interval")
         req_gi = vr.resolved.get("global.guidance_interval")
@@ -767,9 +772,9 @@ class IterativeSteps:
                     pag_skip_spec = (skip_decl["input"], zeros)
                 else:
                     self._stage_switch_var(vr, skip_decl["input"], self._from_numpy_on_device(zeros, scaled_state))
-        if flex_flag is not None and isinstance(sw, dict) and sw.get("input"):
+        if embed_guidance_flag is not None and isinstance(sw, dict) and sw.get("input"):
             n_rows = (3 if (pag_scale is not None or image_pull is not None) else 2) * batch if do_cfg else batch
-            self._stage_switch_var(vr, sw["input"], self._from_numpy_on_device(np.full((n_rows,), flex_flag, dtype=np.int64), scaled_state))
+            self._stage_switch_var(vr, sw["input"], self._from_numpy_on_device(np.full((n_rows,), embed_guidance_flag, dtype=np.int64), scaled_state))
         self._step_apg_ctx = apg_ctx
         self._step_stg_spec = stg_spec
         return do_cfg, pag_scale, pag_skip_spec
@@ -780,17 +785,15 @@ class IterativeSteps:
             return False
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
         vr = self.ctx.variable_resolver
-        from neurobrix.core.module.vision.pixart_modes import consistency_decode_loop, resolve_decoder_choice
+        from neurobrix.core.module.vision.masked_start_modes import consistency_decode_loop, resolve_decoder_choice
         if resolve_decoder_choice(defaults, vr.resolved) != "consistency_decoder":
             return False
-        from neurobrix.core.config.container_contract import ContractRefusal, component_config
+        from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
         if "consistency_decoder" not in (self.ctx.pkg.topology.get("components") or {}):
             raise ContractRefusal("ZERO FALLBACK (red line 23): --decoder consistency_decoder requested, but topology declares no consistency_decoder component.")
         import numpy as np
         cfg, where = component_config(self.ctx.pkg.cache_path, "consistency_decoder")
-        cd_cfg = cfg.get("consistency_decode") if isinstance(cfg, dict) else None
-        if not isinstance(cd_cfg, dict):
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares no consistency_decode block for consistency_decoder.")
+        cd_cfg = read_fact(cfg, "consistency_decode", where=where, kind=dict)
         lat = vr.get(state_key)
         lat_np = self._to_numpy_f32(lat)
 
@@ -811,6 +814,222 @@ class IterativeSteps:
             self._unload_component(comp_name)
         return True
 
+    @staticmethod
+    def _short_calibration_probe_steps(comp_steps: List[int]) -> List[int]:
+        """Probe step indices for short fp16 diffusion calibration within `comp_steps`."""
+        return [comp_steps[0], comp_steps[-1]]
+
+    @staticmethod
+    def _snapshot_driver_state(driver: Any) -> Dict[str, Any]:
+        """Snapshot mutable scheduler/stepper state without copying device tensors."""
+        return driver.snapshot_state() if hasattr(driver, "snapshot_state") else {}
+
+    @staticmethod
+    def _restore_driver_state(driver: Any, snap: Dict[str, Any]) -> None:
+        """Restore mutable scheduler/stepper state captured by `_snapshot_driver_state`."""
+        if snap and hasattr(driver, "restore_state_snapshot"):
+            driver.restore_state_snapshot(snap)
+
+    def _snapshot_apg_state(self) -> Dict[str, Any]:
+        """Snapshot APG/STG per-step mutable state."""
+        apg = getattr(self, "_apg_state", None)
+        apg_copy = None
+        if apg is not None:
+            apg_copy = type(apg).__new__(type(apg))
+            for k, v in apg.__dict__.items():
+                if hasattr(v, "clone"):
+                    setattr(apg_copy, k, v.clone())
+                elif hasattr(v, "copy"):
+                    setattr(apg_copy, k, v.copy())
+                else:
+                    setattr(apg_copy, k, v)
+        return {
+            "apg_state": apg_copy,
+            "step_apg_ctx": getattr(self, "_step_apg_ctx", None),
+            "step_stg_spec": getattr(self, "_step_stg_spec", None),
+        }
+
+    def _restore_apg_state(self, snap: Dict[str, Any]) -> None:
+        """Restore APG/STG per-step mutable state captured by `_snapshot_apg_state`."""
+        self._apg_state = snap["apg_state"]
+        self._step_apg_ctx = snap["step_apg_ctx"]
+        self._step_stg_spec = snap["step_stg_spec"]
+
+    def _reload_component_contract(self, comp_name: str) -> None:
+        """Reload `comp_name` from its source graph under its current precision contract."""
+        reloader = getattr(self.ctx, "reload_component_contract", None)
+        if callable(reloader):
+            reloader(comp_name)
+            return
+        executor = self.ctx.executors.get(comp_name)
+        if executor is not None and hasattr(executor, "reload_from_source_graph"):
+            executor.reload_from_source_graph()
+
+    def _component_uses_short_calibration(self, comp_name: str) -> bool:
+        """Whether `comp_name` is currently running under a `short=True` calibration contract."""
+        executor = self.ctx.executors.get(comp_name)
+        if executor is None or not hasattr(executor, "uses_short_calibration"):
+            return False
+        return bool(executor.uses_short_calibration())
+
+    def _short_calibration_plan(self, comp_name: str, step_idx: int, driver: Any, dual: Optional[dict]) -> Optional[List[int]]:
+        """Probe step indices for `comp_name` if short fp16 calibration applies at `step_idx`, else None."""
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime import precision_contract as _pc
+        if not (_cal.request_measures() and not _cal.calibrating()):
+            return None
+        timesteps = driver.timesteps
+        if dual is None:
+            comp_steps = list(range(step_idx, len(timesteps)))
+        else:
+            comp_steps = [
+                i for i in range(step_idx, len(timesteps))
+                if (dual["high"] if timesteps[i] >= dual["boundary"] else dual["low"]) == comp_name
+            ]
+        if len(comp_steps) <= 2:
+            return None
+        executor = self.ctx.executors.get(comp_name)
+        if executor is None:
+            return None
+        cache_path = getattr(self.ctx.pkg, "cache_path", None)
+        cdtype = executor.compute_dtype_name() if hasattr(executor, "compute_dtype_name") else str(getattr(executor, "dtype", "") or "")
+        if not _pc.measured_by_this_run(cache_path, comp_name, getattr(executor, "dag", None), cdtype):
+            return None
+        return self._short_calibration_probe_steps(comp_steps)
+
+    def _maybe_short_calibrate_loop_component(
+        self, comp_name: str, step_idx: int, num_steps: int, driver: Any, dual: Optional[dict],
+        state_key: str, current_state: Any, do_cfg: bool, guidance_scale: float,
+        i2v_apply_fn: Any, checked: set,
+    ) -> None:
+        """Measure a loop component on a short set of timesteps at its first activation when running
+        in float16 without a usable calibration record and with more than 2 remaining active steps."""
+        if comp_name in checked or not self._is_loop_component(comp_name):
+            return
+        checked.add(comp_name)
+        probe_steps = self._short_calibration_plan(comp_name, step_idx, driver, dual)
+        if not probe_steps:
+            return
+        vr = self.ctx.variable_resolver
+        saved_resolved = dict(vr.resolved)
+        has_loop_ts, saved_loop_ts = self.ctx.loop_id in vr.loop_state, vr.loop_state.get(self.ctx.loop_id)
+        saved_driver, saved_apg = self._snapshot_driver_state(driver), self._snapshot_apg_state()
+        try:
+            for probe_idx in probe_steps:
+                probe_ts = driver.timesteps[probe_idx]
+                solver = getattr(driver, "solver", None)
+                if solver is not None and hasattr(solver, "set_probe_offset"):
+                    solver.set_probe_offset(probe_idx)
+                probe_state = current_state.clone() if hasattr(current_state, "clone") else current_state
+                scaled_state = driver.scale_model_input(probe_state)
+                vr.set(state_key, scaled_state)
+                (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, probe_ts)
+                scaled_state, scaled_timestep = self._build_step_timestep(
+                    comp_name, scaled_state, state_key, driver, _t, _t_dtype, probe_ts)
+                vr.loop_state[self.ctx.loop_id] = scaled_timestep
+                probe_cfg_scale = self._step_cfg_scale(dual, probe_ts, guidance_scale)
+                self._run_loop_step_component(
+                    comp_name, state_key, scaled_state, scaled_timestep,
+                    self._step_uses_cfg(do_cfg, dual, comp_name, probe_cfg_scale),
+                    self._step_guidance(_flow_conv, probe_cfg_scale, probe_idx, probe_ts, num_steps),
+                    _list_spec, _flow_conv, i2v_apply_fn, self._image_pull(comp_name, probe_idx, num_steps),
+                )
+        finally:
+            vr.resolved.clear(); vr.resolved.update(saved_resolved)
+            if has_loop_ts:
+                vr.loop_state[self.ctx.loop_id] = saved_loop_ts
+            else:
+                vr.loop_state.pop(self.ctx.loop_id, None)
+            self._restore_driver_state(driver, saved_driver)
+            self._restore_apg_state(saved_apg)
+        from neurobrix.core.dtype import calibration as _cal
+        if _cal.end_component_measurement(getattr(self.ctx.pkg, "cache_path", None), comp_name, self.ctx.mode, short=True) is not None:
+            self._reload_component_contract(comp_name)
+
+    def _retry_non_finite_short_step(
+        self,
+        comp_name: str,
+        step_idx: int,
+        timestep: Any,
+        state_key: str,
+        driver: Any,
+        prev_state: Any,
+        driver_snap: Dict[str, Any],
+        apg_snap: Dict[str, Any],
+        model_output: Any,
+        next_state: Any,
+        is_finite_fn: Any,
+        run_step_fn: Any,
+        gate_fn: Any,
+    ):
+        """Safety net for a step run under a `short=True` calibration contract: if `model_output` or
+        `next_state` is non-finite, replay the step ONCE on the conservative path under census from
+        `prev_state` and restored `driver` state. If finite, merge into the stored record, log an INFO
+        line, and reload calibrated; if still non-finite, raise via `gate_fn` unchanged."""
+        if is_finite_fn(model_output) and (next_state is None or is_finite_fn(next_state)):
+            return model_output, next_state
+
+        from neurobrix.core.dtype import calibration as _cal
+        cache_path = getattr(self.ctx.pkg, "cache_path", None)
+        executor = self.ctx.executors.get(comp_name)
+        raw_dag = executor.source_graph() if (executor is not None and hasattr(executor, "source_graph")) else (getattr(executor, "dag", None) or {})
+
+        self.ctx.variable_resolver.set(state_key, prev_state)
+        self._restore_driver_state(driver, driver_snap)
+        self._restore_apg_state(apg_snap)
+
+        _cal.enroll(cache_path, comp_name, raw_dag)
+        self._reload_component_contract(comp_name)
+
+        retry_output, retry_state = run_step_fn(prev_state)
+        if not (is_finite_fn(retry_output) and is_finite_fn(retry_state)):
+            _cal.discard_component_measurement(cache_path, comp_name)
+            gate_fn(retry_state, step_idx, timestep, comp_name)
+            gate_fn(retry_output, step_idx, timestep, comp_name)
+
+        merged = _cal.merge_component_measurement(cache_path, comp_name, self.ctx.mode)
+        ts_val = timestep.item() if hasattr(timestep, "item") else timestep
+        passes_txt = merged.passes if merged is not None else "?"
+        _log.info(
+            f"[DtypeEngine] {comp_name}: non-finite step {step_idx + 1} (t={float(ts_val):g}) under short "
+            f"calibration recovered on conservative retry; calibration record updated (passes={passes_txt}) "
+            f"-> reloading calibrated contract (output may differ from a subsequent warm request)"
+        )
+        self._reload_component_contract(comp_name)
+        return retry_output, retry_state
+
+    def _run_one_loop_component(
+        self, comp_name: str, state_key: str, state_in: Any, driver: Any, dual: Optional[dict],
+        do_cfg: bool, step_cfg_scale: float, step_idx: int, timestep: Any, num_steps: int,
+        i2v_apply_fn: Any,
+    ):
+        """Scale state, build step timestep, and run one loop component (shared across both branches)."""
+        sc_state = driver.scale_model_input(state_in)
+        self.ctx.variable_resolver.set(state_key, sc_state)
+        (_t, _t_dtype), _ls, _fc = self._step_timestep_and_convention(comp_name, timestep)
+        sc_state, sc_ts = self._build_step_timestep(comp_name, sc_state, state_key, driver, _t, _t_dtype, timestep)
+        self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = sc_ts
+        out = self._run_loop_step_component(
+            comp_name, state_key, sc_state, sc_ts, self._step_uses_cfg(do_cfg, dual, comp_name, step_cfg_scale),
+            self._step_guidance(_fc, step_cfg_scale, step_idx, timestep, num_steps),
+            _ls, _fc, i2v_apply_fn, self._image_pull(comp_name, step_idx, num_steps))
+        return out, sc_ts, _fc
+
+    def _prepare_and_run_loop_component(
+        self, comp_name: str, state_key: str, current_state: Any, driver: Any, dual: Optional[dict],
+        do_cfg: bool, guidance_scale: float, step_cfg_scale: float, step_idx: int, timestep: Any,
+        num_steps: int, i2v_apply_fn: Any, checked: set,
+    ):
+        """Trigger short fp16 calibration on first activation, snapshot if short-armed, and run the component."""
+        self._maybe_short_calibrate_loop_component(
+            comp_name, step_idx, num_steps, driver, dual, state_key, current_state,
+            do_cfg, guidance_scale, i2v_apply_fn, checked)
+        armed = self._is_loop_component(comp_name) and self._component_uses_short_calibration(comp_name)
+        snaps = (current_state, self._snapshot_driver_state(driver), self._snapshot_apg_state()) if armed else None
+        out, sc_ts, fc = self._run_one_loop_component(
+            comp_name, state_key, current_state, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_apply_fn)
+        return snaps, out, sc_ts, fc
+
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
         do_cfg: bool, guidance_scale: float, list_spec, flow_conv,
@@ -824,7 +1043,7 @@ class IterativeSteps:
                 comp_name, scaled_state, scaled_timestep, step_do_cfg, guidance_scale, list_spec, flow_conv,
             )
         if step_do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
-            unguided = getattr(self, "_pixart_unguided_state", None)
+            unguided = getattr(self, "_masked_start_unguided_state", None)
             apg_ctx = getattr(self, "_step_apg_ctx", None)
             stg_spec = getattr(self, "_step_stg_spec", None)
             if pag_scale is None and pag_skip_spec is None and unguided is None and apg_ctx is None and stg_spec is None:

@@ -146,11 +146,32 @@ def release_triton_store(self) -> None:
         _nbx_memory.release_store(seq.slot_store)
 
 
+def release_triton_weights(self) -> None:
+    """Evict a compiled Triton sequence's arena slots and frozen replay plans while keeping the compiled sequence.
+
+    Synchronizes the device via `release_store` before dropping NBXTensor references so `__del__` -> `free_device`
+    cannot race an async kernel still reading the memory, retires all recorded replay plans (slabs + captured graphs)
+    so `would_replay` cannot skip `bind_weights` on freed GPU pointers at the next run, and clears any parked
+    `_deferred_weight_bind` reference and weight-bind signatures.
+    """
+    seq = getattr(self, "_triton_seq", None)
+    if seq is None:
+        return
+    from neurobrix.triton.replay import retire_sequence_plans
+    if seq.slot_store is not None:
+        _nbx_memory.release_store(seq.slot_store)
+    retire_sequence_plans(seq)
+    for _attr in ("_deferred_weight_bind", "_const_fold_sig", "_bound_sig"):
+        if _attr in seq.__dict__:
+            seq.__dict__[_attr] = None
+
+
 def drop_triton_sequence(self) -> None:
     from neurobrix.triton.replay import retire_sequence_plans
     _nbx_memory.release_store(self._triton_seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
     retire_sequence_plans(self._triton_seq)
     self._triton_seq = None
+    self._triton_declared_output_ids = None
 
 
 def _call_named(op_uid, fn, args, kwargs):
@@ -354,6 +375,9 @@ def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
         w = self._weights.get(key)
         if isinstance(w, Tensor) and w.nbx_dtype in (DType.float16, DType.bfloat16) \
                 and not w.is_cpu:
+            pre_bind = self.__dict__.setdefault("_fp32_pre_bind", {})
+            if key not in pre_bind:
+                pre_bind[key] = w
             self._weights[key] = w.to(DType.float32)
             n += 1
             bound.add(name)
@@ -553,6 +577,12 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
         _first_bound = getattr(self, "_fp32_bound_names", None)
         if _first_bound is not None:
             self._bind_fp32_constants(names=_first_bound)
+        else:
+            _eng = getattr(self._triton_seq, "_dtype_engine", None)
+            self._bind_fp32_constants(
+                narrow=getattr(_eng, "_narrow_op_uids", None),
+                islands=getattr(_eng, "_fp32_op_uids", None),
+            )
     # Re-bind weights EVERY run - exact mirror of
     # _execute_compiled_graph, which rebuilds its weight_map and calls
     # bind_weights per execution (R30). The triton bind previously
@@ -608,7 +638,14 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     # the run's end: a decode step marks its request as decoding, and while the request measures, the census may end
     # its measurement here (its record written, the component out of the session), as on the PyTorch branch
     _cal.end_of_run(census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
-    return self._triton_seq.gather_outputs()
+    declared_output_ids = getattr(self, "_triton_declared_output_ids", None)
+    if declared_output_ids is None:
+        declared_output_ids = list((getattr(self, "_dag", None) or {}).get("output_tensor_ids") or [])
+    if declared_output_ids:
+        return self._triton_seq.gather_outputs(declared_output_ids)
+    outputs = self._triton_seq.gather_outputs()
+    extra_persistent = getattr(self, "_triton_persistent_extras", ())
+    return {k: v for k, v in outputs.items() if k not in extra_persistent} if extra_persistent else outputs
 
 
 def _run_triton_sequential(self, input_map: dict, device_idx: int,
@@ -1273,13 +1310,17 @@ def _ensure_triton_compiled(self, device_idx: int):
     # `gather_outputs([hidden_tid])` returns nothing. Native's
     # CompiledSequence uses a separate _persistent_tensor_ids set +
     # protect_tensor() hook; triton gets there via the dag outputs path.
+    known_rewire = getattr(self, "_triton_detach_rewire", None) or {}
+    declared_existing = list(self._dag.get("output_tensor_ids") or [])
+    n_declared = len(declared_existing)
+    extras = []
     dag_for_triton = self._dag
     if self._persistent_tensor_ids:
         dag_for_triton = dict(self._dag)
-        existing = list(self._dag.get("output_tensor_ids", []))
-        extras = [t for t in self._persistent_tensor_ids if t not in existing]
+        resolved_persistent = [known_rewire.get(t, t) for t in self._persistent_tensor_ids]
+        extras = [t for t in dict.fromkeys(resolved_persistent) if t not in declared_existing]
         if extras:
-            dag_for_triton["output_tensor_ids"] = existing + extras
+            dag_for_triton["output_tensor_ids"] = declared_existing + extras
 
     self._triton_seq = TritonSequence(
         dag_for_triton, device_idx=device_idx,
@@ -1299,6 +1340,22 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
     self._triton_seq.compile()
 
+    # Record exact declared outputs after compile-time rewiring (e.g.
+    # _eliminate_detach_ops), excluding persistent extras appended above so
+    # executor.run() returns only declared outputs in declared order while
+    # persistent tids stay protected in the arena for tensors_of_last_run.
+    compiled_dag_outputs = list(dag_for_triton.get("output_tensor_ids") or [])
+    self._triton_declared_output_ids = compiled_dag_outputs[:n_declared] if n_declared else []
+    if n_declared and self._dag.get("output_tensor_ids") != self._triton_declared_output_ids:
+        self._dag["output_tensor_ids"] = list(self._triton_declared_output_ids)
+    detach_rewire = {**getattr(self, "_triton_detach_rewire", {}), **(getattr(self._triton_seq, "detach_rewire", None) or {})}
+    if detach_rewire:
+        self._triton_detach_rewire = detach_rewire
+        self._triton_seq.detach_rewire = dict(detach_rewire)
+        if self._persistent_tensor_ids:
+            self._persistent_tensor_ids = {detach_rewire.get(t, t) for t in self._persistent_tensor_ids}
+    self._triton_persistent_extras = frozenset(detach_rewire.get(t, t) for t in extras)
+
     # Weights already loaded as NBXTensor by load_weights(). The constants
     # every consumer computes in fp32 are bound in fp32 here, under the
     # dict's keys as they are - reconciling the keys here, earlier than the
@@ -1314,10 +1371,32 @@ def _ensure_triton_compiled(self, device_idx: int):
             self._triton_seq.register_op_interceptor(op_type, func)
     self._bind_triton_uid_interceptors()
 
+def _restore_fp32_constants(self) -> None:
+    """Restore original pre-promotion NBXTensor views saved by `_bind_fp32_constants` so a
+    subsequent compile binds exactly the new precision contract's fp32 constants."""
+    pre_bind = self.__dict__.pop("_fp32_pre_bind", None)
+    if pre_bind and isinstance(getattr(self, "_weights", None), dict):
+        for key, orig_w in pre_bind.items():
+            if key in self._weights:
+                self._weights[key] = orig_w
+    self._fp32_constants_bound = False
+    self.__dict__.pop("_fp32_bound_names", None)
+
+
+def _retire_size_cache(self) -> None:
+    """Retire cached Triton replay size entries for this component before recompiling on a new contract."""
+    comp = getattr(self, "_component_name", None)
+    if comp:
+        from neurobrix.triton import replay as _triton_replay
+        _triton_replay.retire_component_size_cache(comp)
+
+
 # Public entrypoints for core.runtime.graph_executor._triton_side()
 krsc_loader_keys = _krsc_loader_keys
 load_weights_triton = _load_weights_triton
 bind_fp32_constants = _bind_fp32_constants
+restore_fp32_constants = _restore_fp32_constants
+retire_size_cache = _retire_size_cache
 triton_stores_fp64 = holds_fp64 = _triton_stores_fp64
 host_table_tools = _host_table_tools
 load_stored_constant = _load_stored_constant_triton

@@ -450,7 +450,7 @@ def test_the_media_of_a_request_are_read_once_for_its_length_and_its_plan(tmp_pa
     flow = SimpleNamespace(prompt_rows=lambda inputs: 7)
     monkeypatch.setattr(request_plan, "flow_of", lambda *a: flow)
     asked = {"audio_path": "a.wav"}
-    engine._check_generate_context(None, asked, {})
+    engine._check_generate_context(None, asked, {"global.audio_path": "a.wav"})
     assert asked[request_plan.READ] == (flow, 7)
 
 

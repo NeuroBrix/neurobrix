@@ -7,8 +7,9 @@ container's (contract 2.7 `sample_rate`). No card, no torch for the shared rules
   rule (guided above 1.0) ran it unguided.
 - A diffusion loop's denoisers that declare different `config.guidance_mode` are refused by name: one run guides its
   whole loop one way (QA lot 2 survivor: no test turned red when the disagreement passed).
-- `save_audio` writes at the container's `runtime/defaults.json` `sample_rate`, on each branch, and refuses a
-  container that declares none, whatever rate a flow block carries (QA lot 2 survivor, both twins).
+- `save_audio` writes at the container's rate (Amendment 85: `topology.json :: flow.speech.vocoder.sample_rate`
+  when that block exists, else `runtime/defaults.json :: sample_rate`), on each branch, and refuses a container
+  that declares none at its expected place (never falling back from one to the other or to `flow.audio`).
 """
 from __future__ import annotations
 
@@ -154,10 +155,12 @@ PROCESSORS = {"neurobrix.pytorch.core.runtime.output_dispatch": "neurobrix.pytor
               "neurobrix.triton.core.runtime.output_dispatch": "neurobrix.triton.core.module.audio.output_processor"}
 
 
-def _pkg(defaults):
-    # flow blocks that carry other rates: the written rate is never theirs
-    topo = {"flow": {"audio": {"sample_rate": 16000}, "speech": {"vocoder": {"sample_rate": 44100}}}}
-    return SimpleNamespace(topology=topo, defaults=defaults, manifest={"model_name": "m"})
+def _pkg(defaults, *, speech_vocoder=None):
+    # flow.audio carries an input rate: the written output rate is never theirs
+    flow = {"audio": {"sample_rate": 16000}}
+    if speech_vocoder is not None:
+        flow["speech"] = {"vocoder": speech_vocoder}
+    return SimpleNamespace(topology={"flow": flow}, defaults=defaults, manifest={"model_name": "m"})
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -171,7 +174,8 @@ def test_save_audio_writes_at_the_container_s_rate(branch, monkeypatch, tmp_path
                         staticmethod(lambda wave, path, rate: seen.append(rate)))
     out = str(tmp_path / "a.wav")
     assert dispatch.save_audio({"global.output_audio": [0.0]}, out, _pkg({"sample_rate": 22050})) == out
-    assert seen == [22050]
+    assert dispatch.save_audio({"global.output_audio": [0.0]}, out, _pkg({}, speech_vocoder={"sample_rate": 44100})) == out
+    assert seen == [22050, 44100]
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -181,8 +185,11 @@ def test_save_audio_refuses_a_container_without_its_rate(branch, monkeypatch, tm
     dispatch = importlib.import_module(branch)
     proc = importlib.import_module(PROCESSORS[branch])
     monkeypatch.setattr(proc.AudioOutputProcessor, "save_waveform", staticmethod(lambda *a: None))
-    with pytest.raises(ContractRefusal, match="sample_rate"):
+    with pytest.raises(ContractRefusal, match="runtime/defaults.json.*sample_rate"):
         dispatch.save_audio({"global.output_audio": [0.0]}, str(tmp_path / "a.wav"), _pkg({}))
+    with pytest.raises(ContractRefusal, match="topology.json flow.speech.vocoder.*sample_rate"):
+        dispatch.save_audio({"global.output_audio": [0.0]}, str(tmp_path / "a.wav"),
+                            _pkg({"sample_rate": 22050}, speech_vocoder={}))
 
 
 # ── a next-token diffusion: its prediction head's formula sets the neutral scale ─────────────────────────────────

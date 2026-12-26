@@ -35,13 +35,41 @@ import pytest
 # (a model installed on this machine) and writes nothing.
 # ---------------------------------------------------------------------------------------------------------------------
 import contextlib as _contextlib
+import json as _json
 import os as _os
 import shutil as _shutil
 import tempfile as _tempfile
 
 #: the variables that place the engine's per-user state, as the caller set them (None: unset)
 HOME_VARIABLES = ("NEUROBRIX_HOME", "NEUROBRIX_CACHE", "NEUROBRIX_STORE", "NEUROBRIX_REPLAY_CACHE")
-REAL_ENV = {k: _os.environ.get(k) for k in HOME_VARIABLES}
+#: master -> xdist workers carrier so workers inherit the caller's original variables, not the master's `_SESSION_HOME`
+_REAL_ENV_CARRIER = "_NBX_TEST_REAL_ENV"
+
+
+def _capture_real_env() -> dict:
+    raw = _os.environ.get(_REAL_ENV_CARRIER)
+    if raw and "PYTEST_XDIST_WORKER" in _os.environ:
+        try:
+            payload = _json.loads(raw)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict) and _os.environ.get("NEUROBRIX_HOME") == payload.get("session_home"):
+            env = payload.get("env")
+            if isinstance(env, dict):
+                return {k: env.get(k) for k in HOME_VARIABLES}
+    return {k: _os.environ.get(k) for k in HOME_VARIABLES}
+
+
+def _apply_env(env: dict) -> None:
+    for k, v in env.items():
+        if v is None:
+            _os.environ.pop(k, None)
+        else:
+            _os.environ[k] = v
+
+
+REAL_ENV = _capture_real_env()
+_apply_env(REAL_ENV)
 from neurobrix.core import paths as _paths  # noqa: E402
 REAL_CONFIG_FILE = _paths.CONFIG_FILE
 #: every root the real per-user state can sit under: the default home, the configured one, the caller's variables
@@ -68,6 +96,7 @@ def _point_home_at(home: Path, setenv, delenv) -> None:
     delenv("NEUROBRIX_STORE")
 
 
+_os.environ[_REAL_ENV_CARRIER] = _json.dumps({"env": REAL_ENV, "session_home": str(_SESSION_HOME)})
 _point_home_at(_SESSION_HOME, _os.environ.__setitem__, lambda k: _os.environ.pop(k, None))
 
 
@@ -331,6 +360,33 @@ def _branch_door_unchosen():
     branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None     # nor any prism loader's declaration (`declare_facts`)
     yield
     branch_door._CHOSEN[0] = loader._DECLARED_TO[0] = None
+
+
+@pytest.fixture(autouse=True)
+def _library_bindings_restored():
+    """Each test leaves the library's process bindings as it found them, whatever its outcome and whatever file it sits
+    in: the hardware profile and the kernels' float64 declared to the library (`nbxtensor.tuning.bind_hardware`, which
+    restores them and the ladder cache at its exit), the compile target unbound (`backend.launcher.bind_target(None)`:
+    the host's driver answers again, what the first test of a process starts from) and the device description in force
+    forgotten (`nbxtensor.backend.device_files.forget`: read again under that target at its next use).
+
+    A census, a benchmark or a tool binds them for a one-shot process and keeps them; a test process is not one-shot.
+    Before 2026-12-24 only the census and tools directories restored the target: the benchmark's `bind_profile` left
+    the V100 target bound for every file after it in the worker, and the vendor-tile convolution cell priced a small
+    convolution as lighter in chunks (red after it, green alone; `tests/unit/test_suite_order_isolation.py`). In 2026-09
+    the same leak compiled every later kernel test for NVIDIA on a Mac (about 412 reds in an in-order run). Without the
+    library there is nothing to restore."""
+    if importlib.util.find_spec("nbxtensor") is None:
+        yield
+        return
+    from nbxtensor import tuning
+    from nbxtensor.backend import device_files, launcher     # the modules, not a door a test may have replaced
+    with tuning.bind_hardware(None):
+        try:
+            yield
+        finally:
+            launcher.bind_target(None)
+            device_files.forget()
 
 
 @pytest.fixture

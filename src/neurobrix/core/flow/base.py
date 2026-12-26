@@ -74,6 +74,10 @@ class FlowContext:
     # `open_stream(component, (first chunk's frames, each later chunk's))`, a context manager)
     open_stream: Any = None
 
+    # Reload a component from its source graph under its current precision contract (and replan if its
+    # layer-streaming graph or tiling plan changed). Provided by RuntimeExecutor on both branches.
+    reload_component_contract: Any = None
+
     # Resolution binning (`resolution.resolution_binning.BinnedRequest`): set when the request
     # runs at a trained bin instead of its own size; the flow restores the requested size after
     # the decoder. None when the request is not binned.

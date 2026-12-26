@@ -133,8 +133,8 @@ ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
 ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "_convolution", "conv1d", "conv2d", "conv3d", "conv_tbc", "convolution",
     "conv_transpose1d", "conv_transpose2d", "conv_transpose3d",
-    "addmm", "addmv", "addr", "matmul", "einsum",
-    "mm", "mv", "bmm", "addbmm", "baddbmm",
+    "addmm", "addmm_epilogue", "addmv", "addr", "matmul", "einsum",
+    "mm", "mm_epilogue", "mv", "bmm", "addbmm", "baddbmm",
     "linalg_vecdot", "linear", "chain_matmul", "linalg_multi_dot",
     "_thnn_fused_lstm_cell", "_thnn_fused_gru_cell",
     "lstm_cell", "gru_cell", "rnn_tanh_cell", "rnn_relu_cell",
@@ -224,7 +224,21 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     c = str(compute_dtype).replace("torch.", "")
     from neurobrix.core.dtype import calibration as _cal
-    pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
+    if dag is not None:
+        from neurobrix.triton.prism.plan_cache import plan_memo_bucket
+        _bucket = plan_memo_bucket("fp32_contract_op_uids")
+        _ops = dag.get("ops", {})
+        if _bucket is not None:
+            _hit = _bucket.get(id(dag))
+            if _hit is not None and _hit[0] is dag and _hit[1] is _ops and _hit[2] == len(_ops):
+                pins = _hit[3]
+            else:
+                pins = _cal.fp32_contract_op_uids(dag)
+                _bucket[id(dag)] = (dag, _ops, len(_ops), pins)
+        else:
+            pins = _cal.fp32_contract_op_uids(dag)
+    else:
+        pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
     if c != "float16":                                   # precision_contract.py:231-233
         return conservative_contract(f"compute dtype {c}: the contract exists for float16 only",
                                      pins if c == "bfloat16" else frozenset())
@@ -232,6 +246,8 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     forced = _pc._env_force()                            # :234-236
     if forced is False:
         return conservative_contract(f"{_pc.FLAG_ENV}=0", pins)
+    if _cal.census_exists(component_name, cache_path) and forced is not True:
+        return PrecisionContract(False, pins, frozenset(), "active calibration census", unmeasured=True)
     record = _pc.load_calibration(cache_path, component_name, None)
     why_none = "no calibration record"
     if record is not None and (record.passes < 1 or not record.max_abs):
@@ -399,14 +415,16 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    tiling: Optional[TilingView] = None, shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
                    seams: Optional[Mapping[str, str]] = None,
-                   operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None) -> Dict[str, str]:
+                   operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None,
+                   handed: Optional[Dict[str, List[Tuple[str, str]]]] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}; `operand_reads`: {op uid: {input tid: the dtype the op READS it at}} where
     the runtime hands an op another buffer than the graph's producer wrote - a decode step's self-attention reads its
     keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
     `casts`, when given, is filled with each op's operand casts
-    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`). `seams`: {seam input tid: the dtype its producer
-    runs at}, from the caller that priced the producing graph - a seam enters in that dtype; absent, its built
-    one. `shape_of(tid)` answers a tensor's shape at the
+    ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`); `handed`, when given, with those the engine makes
+    BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them.
+    `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a
+    seam enters in that dtype; absent, its built one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
     whether the engine priced holds float64 / complex128 on the profile, read by its OWN branch
     (`triton.dtype.triton_stores_fp64` for the Triton engines, `core.dtype.config.
@@ -488,10 +506,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if each is None:
                 each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
             out[tid] = each[i]
-        if casts is not None:
-            made = rule.operand_casts(uid, op, ins, seen)
-            if made:
-                casts[uid] = made
+        rule.record_casts(uid, op, ins, seen, casts, handed)
     if engine in ATEN_ENGINES and not stores_fp64:
         out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
     return out
@@ -545,10 +560,20 @@ class _Rules:
             if len(cons) == 1 and "convolution" in self.ops[cons[0]].get("op_type", ""):
                 self.fusable.setdefault(cons[0], u)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """The copies the engine makes of this op's operands while it runs: [(tensor id, dtype)], each a buffer of
-        that tensor's numel at that dtype. Each engine answers with its own rules."""
+        that tensor's numel at that dtype. Each engine answers with its own rules. `own` False leaves out the copies a
+        self-managed wrapper makes of its own operands: what stays is the dtypes the wrapper is CALLED with, from which
+        it decides its launch and its store (`launch_keys.bmm_out`)."""
         raise NotImplementedError
+
+    def record_casts(self, uid, op, ins, w, casts, handed) -> None:
+        """Writes this op's `operand_casts` in the tables the caller gave: every copy in `casts`, the ones made before
+        the wrapper is called in `handed`. An op that makes none has no entry."""
+        for table, own in ((casts, True), (handed, False)):
+            made = self.operand_casts(uid, op, ins, w, own=own) if table is not None else None
+            if made:
+                table[uid] = made
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
@@ -821,7 +846,7 @@ class _TritonRules(_Rules):
             r = _wider(r, self.remap_explicit(explicit))
         return r
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes - `_wrap_fp32`
         and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
         not at C, `_wrap_promote` widens the narrower ones (no wrapper reads its loads wide today:
@@ -851,11 +876,11 @@ class _TritonRules(_Rules):
             if is_built_fp32_island(op, self.graph_dtype):
                 return self._copies(fl, "float32")
             outer = self._copies(fl, c)                              # the one precision contract: operands at C
-            if c == "float16" and not self.native_bf16 and name == "bmm":
+            if own and c == "float16" and not self.native_bf16 and name == "bmm":
                 return outer + self._aligned(name, [(t, c) for t, _d in fl], ins)
             return outer
         if name in _tdt._SELF_MANAGED_OPS:
-            return self._aligned(name, fl, ins)
+            return self._aligned(name, fl, ins) if own else []
         if not self.half:
             return []
         if name in _tdt.AMP_FP32_OPS:
@@ -998,10 +1023,10 @@ class _TritonRules(_Rules):
         return c
 
     def _unwrapped(self, uid, op, name, fl, ins) -> str:
-        if name in ("mm", "addmm", "bmm", "matmul", "linear") or name in _MATMUL_OTHER:
+        if name in ("mm", "mm_epilogue", "addmm", "addmm_epilogue", "bmm", "matmul", "linear") or name in _MATMUL_OTHER:
             # C fp32: no AMP; the wrappers store as their operands (fp32 in -> fp32).
             return self._self_managed(uid, op, name, fl, ins) if name in (
-                "mm", "addmm", "bmm") else (self.widest(fl) or self.c)
+                "mm", "mm_epilogue", "addmm", "addmm_epilogue", "bmm") else (self.widest(fl) or self.c)
         if name in _CONV:
             return self._conv_out(uid, op, fl)
         if name in _CAT:
@@ -1055,7 +1080,7 @@ class _AtenRules(_Rules):
             return compiled_constant_dtype(built, self.c, self.graph_dtype)
         return compiled_weight_dtype(built, self.c)
 
-    def operand_casts(self, uid, op, ins, w) -> List[Tuple[str, str]]:
+    def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`DtypeEngine.compile_op`'s wrapper for this op, in its order, and the operand copies it makes: an fp32
         wrapper `.float()`s every half operand, the lower-precision one `.to(C)`s every operand not at C, the
         promote one widens every narrower operand, the fp16 squaring guard upcasts both of `x * x`; the

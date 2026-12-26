@@ -115,3 +115,84 @@ def test_the_runtime_reader_still_reads_an_unambiguous_shape():
     q = _T([1, 32, 63, 64])
     assert _compiled_k_is_pre_transposed(q, _T([1, 32, 64, 63]), {}, "sdpa") is True
     assert _compiled_k_is_pre_transposed(q, _T([1, 32, 63, 64]), {}, "sdpa") is False
+
+
+_SDPA_OPS = (
+    "aten::_scaled_dot_product_flash_attention_for_cpu",
+    "aten::_scaled_dot_product_efficient_attention",
+    "aten::_scaled_dot_product_flash_attention",
+    "aten::scaled_dot_product_attention",
+)
+
+
+def _sdpa_out(op_type, result):
+    if op_type == "aten::scaled_dot_product_attention":
+        return result
+    return result[0]
+
+
+@pytest.mark.parametrize("op_type", _SDPA_OPS)
+def test_sequential_dispatcher_reads_recorded_k_and_v_layout_at_square_shape(op_type):
+    """NativeATenDispatcher honors nbx_k_pre_transposed / nbx_v_pre_transposed at seq == head_dim
+    instead of guessing from shapes, and refuses the unannotated square case."""
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
+
+    gen = torch.Generator().manual_seed(17)
+    q = torch.randn((1, 4, 64, 64), generator=gen, dtype=torch.float32)
+    k = torch.randn((1, 4, 64, 64), generator=gen, dtype=torch.float32)
+    v = torch.randn((1, 4, 64, 64), generator=gen, dtype=torch.float32)
+
+    disp = NativeATenDispatcher(device="cpu", compute_dtype=torch.float32)
+
+    # 1. K pre-transposed, V plain
+    out_kt = _sdpa_out(
+        op_type,
+        disp.dispatch(op_type, [q, k, v], {"nbx_k_pre_transposed": True, "nbx_v_pre_transposed": False}),
+    )
+    ref_kt = F.scaled_dot_product_attention(q, k.transpose(-2, -1).contiguous(), v)
+    ref_plain = F.scaled_dot_product_attention(q, k, v)
+    assert torch.allclose(out_kt, ref_kt, atol=1e-5, rtol=1e-5)
+    assert not torch.allclose(out_kt, ref_plain, atol=1e-2)
+
+    # 2. Both plain
+    out_plain = _sdpa_out(
+        op_type,
+        disp.dispatch(op_type, [q, k, v], {"nbx_k_pre_transposed": False, "nbx_v_pre_transposed": False}),
+    )
+    assert torch.allclose(out_plain, ref_plain, atol=1e-5, rtol=1e-5)
+
+    # 3. K plain, V pre-transposed
+    out_vt = _sdpa_out(
+        op_type,
+        disp.dispatch(op_type, [q, k, v], {"nbx_k_pre_transposed": False, "nbx_v_pre_transposed": True}),
+    )
+    ref_vt = F.scaled_dot_product_attention(q, k, v.transpose(-2, -1).contiguous())
+    assert torch.allclose(out_vt, ref_vt, atol=1e-5, rtol=1e-5)
+    assert not torch.allclose(out_vt, ref_plain, atol=1e-2)
+
+    # 4. Missing K layout at square shape -> refused
+    with pytest.raises(RuntimeError, match="square"):
+        disp.dispatch(op_type, [q, k, v], {})
+
+    # 5. Missing V layout at square shape -> refused
+    with pytest.raises(RuntimeError, match="square"):
+        disp.dispatch(op_type, [q, k, v], {"nbx_k_pre_transposed": False})
+
+
+def test_fix_sdpa_kv_layout_unambiguous_non_square_without_attributes():
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import _fix_sdpa_kv_layout
+
+    gen = torch.Generator().manual_seed(23)
+    q = torch.randn((1, 4, 16, 64), generator=gen, dtype=torch.float32)
+    k_t = torch.randn((1, 4, 64, 16), generator=gen, dtype=torch.float32)
+    v_t = torch.randn((1, 4, 64, 16), generator=gen, dtype=torch.float32)
+
+    q_out, k_out, v_out = _fix_sdpa_kv_layout(q, k_t, v_t)
+    assert q_out is q
+    assert k_out.shape == (1, 4, 16, 64)
+    assert v_out.shape == (1, 4, 16, 64)
+    assert torch.equal(k_out, k_t.transpose(-2, -1))
+    assert torch.equal(v_out, v_t.transpose(-2, -1))

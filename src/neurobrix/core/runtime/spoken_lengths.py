@@ -8,6 +8,8 @@ sound ever repeats one, so its sound is counted at the slowest pace of the voice
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional
 
@@ -16,6 +18,16 @@ import numpy as np
 from neurobrix.core.config.container_contract import read_count, read_fact
 
 SPEECH = "topology.json flow.speech"
+_MEDIA_CACHE: ContextVar[Optional[Dict[str, Any]]] = ContextVar("spoken_media_cache", default=None)
+
+
+@contextmanager
+def use_media_cache(cache: Optional[Dict[str, Any]]):
+    token = _MEDIA_CACHE.set(cache)
+    try:
+        yield
+    finally:
+        _MEDIA_CACHE.reset(token)
 
 
 class SpokenAnswer(NamedTuple):
@@ -39,12 +51,19 @@ def spoken_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Cal
     role = next((name for name, held in parts.items() if held == comp and name in handed), None)
     if role is None or not (draws or voice.get("global.mode") in (None, "audio")):
         return {}
+    media_cache = _MEDIA_CACHE.get()
     if flow["type"] == VOICE_CONVERSION:
-        from neurobrix.core.runtime.heard_sounds import codes_said_again
-        said = SpokenAnswer(None, codes_said_again(topology, graph, voice["global.audio_path"]))
+        if media_cache is not None and "voice_conversion_codes" in media_cache:
+            vc_codes = media_cache["voice_conversion_codes"]
+        else:
+            from neurobrix.core.runtime.heard_sounds import codes_said_again
+            vc_codes = codes_said_again(topology, graph, voice["global.audio_path"])
+            if media_cache is not None:
+                media_cache["voice_conversion_codes"] = vc_codes
+        said = SpokenAnswer(None, vc_codes)
     else:
         said = _answer(speech, cache_path, draws, decode_tokens)
-    return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows), comp)
+    return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows, media_cache), comp)
 
 
 def next_token_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
@@ -116,6 +135,7 @@ class _Speech(NamedTuple):
     voice: Mapping[str, Any]
     said: SpokenAnswer
     prompt_rows: Optional[int]
+    media_cache: Optional[Dict[str, Any]] = None
 
 
 def _answer(speech, cache_path, draws: bool, decode_tokens: Optional[int]) -> SpokenAnswer:
@@ -173,6 +193,8 @@ def _backbone(s: _Speech, comp: str):
 def _prompt(s: _Speech):
     """(codes, mel frames) of the voice spoken in: the sound to copy, the voice asked, or, when the request names none, the
     longest of the container's."""
+    if s.media_cache is not None and "prompt" in s.media_cache:
+        return s.media_cache["prompt"]
     from neurobrix.core.flow.audio_utils import reference_audio_path
     from neurobrix.core.flow.speech_cfm import constant_shapes, speaker_key
     from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice
@@ -182,7 +204,10 @@ def _prompt(s: _Speech):
         voice = ReferenceVoice(path, s.topology, s.cache_path)
         codes = voice.joined_tokens([np.zeros((1, n), np.int64) for n in code_counts(s.topology, s.graph, voice)])
         mel, codes = voice.fitted_mel(codes)
-        return codes.shape[1], len(mel)
+        res = (codes.shape[1], len(mel))
+        if s.media_cache is not None:
+            s.media_cache["prompt"] = res
+        return res
     shapes = constant_shapes(s.cache_path)
     default = read_fact(s.speech, "default_speaker", where=SPEECH, kind=str, nullable=True)
     if s.voice.get("global.speaker") or default:

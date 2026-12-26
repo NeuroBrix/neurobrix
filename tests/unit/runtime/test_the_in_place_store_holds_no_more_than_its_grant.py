@@ -59,13 +59,13 @@ def _host_experts(tmp_path, layer, rng):
 def _held(spans):
     """(bound ranges, pinned ranges) over this test's mappings `spans` [(start, end)], as {page start: bytes}, read from
     the driver's own tables. Only this test's pages: a pin another test left in the same process is not this store's."""
-    from nbxtensor.backend.metal_device import runtime, _MappedView
+    from nbxtensor.backend.metal_device import runtime
     from nbxtensor.backend import triton_ext_driver as drv
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     rt = runtime()
     page = os.sysconf("SC_PAGESIZE")
     ours = lambda a: any(s // page * page <= a < e for s, e in spans)
-    bound = {s: e[2] for s, e in rt._host_buffers.items() if isinstance(e[1], _MappedView) and ours(s)}
+    bound = {s: e[2] for s, e in rt._host_buffers.items() if type(e[1]).__name__ == "_MappedView" and ours(s)}
     pinned = {}
     for b in [b for b in drv._PIN_COUNTS if ours(b)]:              # the pins are keyed by their allocation's base
         hit = DA.containing(b)

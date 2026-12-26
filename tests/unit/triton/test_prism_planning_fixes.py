@@ -116,7 +116,7 @@ def test_kv_dtype_and_work_use_decoder_component_dtype(tmp_path):
 
     solver._serve_mode = False
 
-    kv = solver._compute_kv_cache_plan(container, remaining_vram_bytes=10 * 1024**2, growth_reserve_bytes=0)
+    kv = solver._compute_kv_cache_plan(container, remaining_vram_bytes=10 * 1024**2)
     assert kv is not None
     assert kv.dtype == "float16"
     assert kv.per_token_bytes == 1024

@@ -29,7 +29,7 @@ def _denoiser_cache(tmp_path, guidance_mode):
     comp = tmp_path / "components" / "transformer"
     comp.mkdir(parents=True)
     (comp / "profile.json").write_text(json.dumps({"config": {
-        "guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"}}))
+        "guidance_mode": guidance_mode, "latent_packing": {"packed": True, "patch_size": 2, "packed_rank": 3, "pos_id_layout": "txt_ids_3ch_zero"} if guidance_mode == "embedded" else None, "cfg_formula": "uncond_plus_scale_diff"}}))
     return tmp_path
 
 
@@ -97,10 +97,11 @@ def test_guidance_conditioning_synthesizes_even_at_guidance_scale_le_1(branch, g
     g = ctx.variable_resolver.get("global.guidance")
     g_arr = g.numpy() if hasattr(g, "numpy") else np.asarray(g)
     assert np.allclose(g_arr, np.array([guidance_scale], dtype=np.float32))
-    txt_ids = ctx.variable_resolver.get("global.txt_ids")
     img_ids = ctx.variable_resolver.get("global.img_ids")
-    assert tuple(txt_ids.shape) == (1, 16, 3)
     assert tuple(img_ids.shape) == (1, 64, 3)
+    # txt_ids wait for the pre-loop: their length is the text states', never the build-time stimulus (#3963).
+    with pytest.raises(KeyError):
+        ctx.variable_resolver.get("global.txt_ids")
 
 
 def test_cfg_engines_have_no_coordinate_grid_synthesis():

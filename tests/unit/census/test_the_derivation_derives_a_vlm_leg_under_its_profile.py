@@ -94,7 +94,7 @@ def test_the_tower_and_the_projection_are_derived_under_the_profile(creator, nat
 @ALL
 def test_the_tower_is_fed_the_picture_the_flow_feeds_it(creator, tmp_path, monkeypatch):
     census = Census(creator, tmp_path, monkeypatch)
-    ((label, _, _, steps), (head, *_)) = census.sites()
+    (label, _, _, steps), *_sizes, (head, *_) = census.sites()
     assert (label, head) == ("vision tower and projection" if census.projects else "vision tower", "head last position")
     for inputs in (inputs for comp, inputs, *_ in census.seen if comp == PROJ):         # as many axes as its graph declares
         assert {name: np.ndim(np.empty(one) if isinstance(one, list) else one) for name, one in inputs.items()} == {
@@ -153,9 +153,9 @@ def test_a_tower_that_gives_its_patches_first_is_counted_by_the_merged_ones(tmp_
 
 
 def test_a_request_runs_its_tower_its_projection_its_decoder_and_its_head(tmp_path, monkeypatch):
-    assert D.vlm_runs("M", Census("gemma", tmp_path, monkeypatch).topology) == {VISION, PROJ, LM, "head"}
+    assert D.vlm_runs(Census("gemma", tmp_path, monkeypatch).topology) == {VISION, PROJ, LM, "head"}
     (tmp_path / "bare").mkdir()
-    assert D.vlm_runs("M", Census("glm", tmp_path / "bare", monkeypatch).topology) == {VISION, LM, "head"}
+    assert D.vlm_runs(Census("glm", tmp_path / "bare", monkeypatch).topology) == {VISION, LM, "head"}
 
 
 def test_places_that_do_not_share_out_among_the_passes_are_refused(tmp_path, monkeypatch):
@@ -163,7 +163,7 @@ def test_places_that_do_not_share_out_among_the_passes_are_refused(tmp_path, mon
     (one,) = census.visual.passes
     two = census.visual._replace(passes=(one, one), groups=(census.visual.groups[0]._replace(runs=(5,)),))
     assert two.count == 5
-    with pytest.raises(SystemExit, match="2 pass.es. are to fill the 5 places"):
+    with pytest.raises(SystemExit, match="2 passes are to fill the 5 places the image takes"):
         D._visual_steps("M", census.topology, census.plan, two)
 
 

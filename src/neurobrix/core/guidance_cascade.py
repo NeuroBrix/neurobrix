@@ -67,8 +67,8 @@ def diffusion_passes(cache_path: Any, topology: Mapping[str, Any], defaults: Map
     """The passes a diffusion step makes at the scales of `resolved`, then the container's: the count of the engines, of
     their plans and of what a request may say (`cfg_steps.guidance_passes_of`)."""
     if two_pass_guidance(defaults):
-        from neurobrix.core.module.vision.image_guidance import resolve_flex_guidance
-        return 2 if resolve_flex_guidance(defaults, resolved)["do_cfg"] else 1
+        from neurobrix.core.module.vision.image_guidance import resolve_embedded_or_cfg_guidance
+        return 2 if resolve_embedded_or_cfg_guidance(defaults, resolved)["do_cfg"] else 1
     scale = resolved.get("global.guidance_scale")
     passes = guidance_passes_of(cache_path, topology, defaults.get("guidance_scale") if scale is None else scale, image,
                                 low_noise_scale_of(cache_path, topology, defaults, resolved))
@@ -118,8 +118,8 @@ def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         image = any((resolved or {}).get(variable) is not None for variable in PLACES.values())
         guided = diffusion_passes(cache_path, topology, defaults, resolved or {}, image) > 1
         if two_pass_guidance(defaults):
-            from neurobrix.core.module.vision.image_guidance import resolve_flex_guidance
-            two_passes = resolve_flex_guidance(defaults, resolved or {})
+            from neurobrix.core.module.vision.image_guidance import resolve_embedded_or_cfg_guidance
+            two_passes = resolve_embedded_or_cfg_guidance(defaults, resolved or {})
             scale = two_passes["guidance_scale"] if two_passes["mode"] == "classifier_free" else scale
         return scale, guided
     component = guided_decode_component(topology)

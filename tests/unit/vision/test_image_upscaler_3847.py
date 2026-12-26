@@ -125,10 +125,10 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
 
 def test_c9_c10_c27_c28_c30_image_guidance_helpers():
     from neurobrix.core.module.vision.image_guidance import (
-        apply_prompt_style, apply_zimage_cfg,
+        apply_prompt_style, apply_truncated_norm_cfg,
         build_skip_self_attention_mask, combine_pag_guidance,
         guidance_interval_active, parse_guidance_interval,
-        resolve_flex_guidance, resolve_pag_config,
+        resolve_embedded_or_cfg_guidance, resolve_pag_config,
     )
 
     # C9: Sana PAG (at root of defaults)
@@ -161,17 +161,17 @@ def test_c9_c10_c27_c28_c30_image_guidance_helpers():
             "classifier_free": {"guidance_scale": 7.0, "num_inference_steps": 28, "off_at_most": 1.00001, "formula": "uncond_plus_scale_diff"},
         }
     }
-    emb = resolve_flex_guidance(flex_defaults, {})
+    emb = resolve_embedded_or_cfg_guidance(flex_defaults, {})
     assert emb["mode"] == "embedded" and emb["use_guidance_embedding"] == 1 and emb["do_cfg"] is False
-    cf = resolve_flex_guidance(flex_defaults, {"global.guidance_mode": "classifier_free"})
+    cf = resolve_embedded_or_cfg_guidance(flex_defaults, {"global.guidance_mode": "classifier_free"})
     assert cf["mode"] == "classifier_free" and cf["use_guidance_embedding"] == 0 and cf["do_cfg"] is True and cf["guidance_scale"] == 7.0
 
     # C28: Z-Image-Turbo CFG norm & truncation (t_norm = (1000 - t)/1000 increasing 0 -> 1)
     pos = np.array([[3.0, 4.0]], dtype=np.float32)
     neg = np.array([[0.0, 0.0]], dtype=np.float32)
-    guided = apply_zimage_cfg(pos, neg, guidance_scale=4.0, cfg_normalization=1.0, cfg_truncation=0.8, t_norm=0.5)
+    guided = apply_truncated_norm_cfg(pos, neg, guidance_scale=4.0, cfg_normalization=1.0, cfg_truncation=0.8, t_norm=0.5)
     np.testing.assert_allclose(np.linalg.norm(guided), 5.0, rtol=1e-5)
-    trunc = apply_zimage_cfg(pos, neg, guidance_scale=4.0, cfg_normalization=1.0, cfg_truncation=0.8, t_norm=0.9)
+    trunc = apply_truncated_norm_cfg(pos, neg, guidance_scale=4.0, cfg_normalization=1.0, cfg_truncation=0.8, t_norm=0.9)
     np.testing.assert_allclose(trunc, pos)
 
     # C30: Sana guidance_interval (strict lo < sigma < hi)
@@ -187,25 +187,25 @@ def test_c9_c10_c27_c28_c30_image_guidance_helpers():
     assert p_out == "a cat, anime style" and n_out == "blurry, ugly"
 
 
-def test_c11_c12_pixart_modes_and_consistency_decoder():
-    from neurobrix.core.module.vision.pixart_modes import (
-        blend_masked_latents, consistency_decode_loop, crop_pixart_reference_right_half,
-        prepare_pixart_mask, prepare_pixart_reference_canvas, resolve_decoder_choice,
-        resolve_pixart_image_mode, squared_cosine_alphas_cumprod,
+def test_c11_c12_masked_start_modes_and_consistency_decoder():
+    from neurobrix.core.module.vision.masked_start_modes import (
+        blend_masked_latents, consistency_decode_loop, crop_reference_right_half,
+        prepare_inpaint_mask, prepare_reference_canvas, resolve_decoder_choice,
+        resolve_masked_start_mode, squared_cosine_alphas_cumprod,
     )
 
-    assert resolve_pixart_image_mode(has_input_image=True, has_mask_image=True, has_reference_image=False) == "inpaint"
-    assert resolve_pixart_image_mode(has_input_image=False, has_mask_image=False, has_reference_image=True) == "reference"
+    assert resolve_masked_start_mode(has_input_image=True, has_mask_image=True, has_reference_image=False) == "inpaint"
+    assert resolve_masked_start_mode(has_input_image=False, has_mask_image=False, has_reference_image=True) == "reference"
     with pytest.raises(ValueError):
-        resolve_pixart_image_mode(has_input_image=True, has_mask_image=False, has_reference_image=False)
+        resolve_masked_start_mode(has_input_image=True, has_mask_image=False, has_reference_image=False)
 
     raw_mask = np.zeros((32, 32), dtype=np.uint8)
     raw_mask[:, 16:] = 255
-    lat_mask = prepare_pixart_mask(raw_mask, bucket_hw=(32, 32), latent_hw=(4, 4), threshold=0.5)
+    lat_mask = prepare_inpaint_mask(raw_mask, bucket_hw=(32, 32), latent_hw=(4, 4), threshold=0.5)
     assert lat_mask.shape == (1, 1, 4, 4) and lat_mask[0, 0, 0, 0] == 0.0 and lat_mask[0, 0, 0, 3] == 1.0
 
     ref_img = np.full((16, 16, 3), 120, dtype=np.uint8)
-    canvas_pil, ref_mask_pil, bhw = prepare_pixart_reference_canvas(ref_img, requested_hw=(16, 16), bucket_fn=lambda h, w: (h, w), canvas_color=255)
+    canvas_pil, ref_mask_pil, bhw = prepare_reference_canvas(ref_img, requested_hw=(16, 16), bucket_fn=lambda h, w: (h, w), canvas_color=255)
     canvas, ref_mask = np.asarray(canvas_pil), np.asarray(ref_mask_pil)
     assert bhw == (16, 32) and int(canvas[0, 0, 0]) == 120 and int(canvas[0, 20, 0]) == 255
     assert int(ref_mask[0, 0]) == 0 and int(ref_mask[0, 20]) == 255
@@ -215,7 +215,7 @@ def test_c11_c12_pixart_modes_and_consistency_decoder():
 
     wide = np.zeros((16, 32, 3), dtype=np.uint8)
     wide[:, 16:, :] = 200
-    right = np.asarray(crop_pixart_reference_right_half(wide, requested_hw=(16, 16)))
+    right = np.asarray(crop_reference_right_half(wide, requested_hw=(16, 16)))
     assert right.shape == (16, 16, 3) and int(right.min()) == 200
 
     # C12: consistency decoder at root of defaults
@@ -471,7 +471,7 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     assert s1.shape == base_16ch.shape and not np.array_equal(s0, s1)
     assert not np.allclose(s0, s1)
 
-    # 3. C11 real path: _init_pixart_masked_start -> _condition_pixart_masked_latents -> _step_with_pixart_keep -> _crop_pixart_reference_if_needed
+    # 3. C11 real path: _init_masked_start -> _condition_masked_start_latents -> _step_with_masked_keep -> _crop_reference_if_needed
     ref_path = tmp_path / "ref.png"
     Image.fromarray(np.full((64, 64, 3), 120, dtype=np.uint8)).save(ref_path)
     (tmp_path / "components" / "dit").mkdir(parents=True)
@@ -482,8 +482,8 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     pix_vr = types.SimpleNamespace(resolved=pix_res, get=lambda k, default=None: pix_res.get(k, default), set=lambda k, v: pix_res.__setitem__(k, v))
     pix_pkg = types.SimpleNamespace(defaults={"strength": 1.0}, topology={"flow": {"loop": {"components": ["dit"]}}}, cache_path=tmp_path)
     ph = _FakeHandler(pix_vr, pix_pkg)
-    ph._init_pixart_masked_start()
-    assert ph._pixart_mode == "reference" and pix_res["global.height"] == 64 and pix_res["global.width"] == 128
+    ph._init_masked_start()
+    assert ph._masked_start_mode == "reference" and pix_res["global.height"] == 64 and pix_res["global.width"] == 128
     assert pix_res["global.image"].shape == (1, 3, 64, 128)
     fake_drv = types.SimpleNamespace(
         timesteps=[100, 50], init_noise_sigma=1.0,
@@ -496,13 +496,13 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     vae_lat = np.zeros((1, 8, 8, 16), dtype=np.float32)
     noise = np.ones((1, 4, 8, 16), dtype=np.float32)
     ls = LatentScale(channels=4, scale=0.18215, shift=None, mean=None, std=None)
-    ph._condition_pixart_masked_latents(vae_lat, noise, fake_drv, strength=1.0, scale=ls, state_key="global.latents")
-    assert ph._pixart_init_latents.shape == (1, 4, 8, 16)
-    stepped = ph._step_with_pixart_keep(fake_drv, None, noise, step_idx=0, num_steps=2)
-    assert float(ph._pixart_unguided_state[0, 0, 0, 0]) == 5.0
+    ph._condition_masked_start_latents(vae_lat, noise, fake_drv, strength=1.0, scale=ls, state_key="global.latents")
+    assert ph._masked_start_init_latents.shape == (1, 4, 8, 16)
+    stepped = ph._step_with_masked_keep(fake_drv, None, noise, step_idx=0, num_steps=2)
+    assert float(ph._masked_start_unguided_state[0, 0, 0, 0]) == 5.0
     assert float(stepped[0, 0, 0, 0]) == 0.0 and float(stepped[0, 0, 0, 15]) == 5.0
     pix_res["vae.output_0"] = np.full((1, 3, 64, 128), 0.5, dtype=np.float32)
-    ph._crop_pixart_reference_if_needed(["vae"])
+    ph._crop_reference_if_needed(["vae"])
     assert pix_res["vae.output_0"].shape == (1, 3, 64, 64)
 
     # 4. Real HTTP upscaler advanced path -> InferenceEngine.save_output writes 3x PNG on disk

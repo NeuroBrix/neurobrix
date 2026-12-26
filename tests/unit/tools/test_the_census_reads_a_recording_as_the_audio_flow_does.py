@@ -85,14 +85,16 @@ def container(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("seconds,windows", [(0.5, 1), (1.0, 1), (2.5, 3)])
-def test_the_prompt_is_the_ids_and_every_window_s_vectors(container, seconds, windows):
+def test_the_prompt_is_the_ids_and_every_window_s_vectors(container, seconds, windows, monkeypatch):
     sound, fed = container
+    decoder, prompts = D._decoder_sites, []
+    monkeypatch.setattr(D, "_decoder_sites", lambda model, lm, plan, L0, feed: (prompts.append(L0), decoder(model, lm, plan, L0, feed))[1])
     defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 7], "lm_config": {"audio_token_id": 9}}
     tower, prefill, decode = D._audio_llm_sites("m", TOPO, defaults, PLAN, sound(seconds))
     assert fed == [("tower", "float16", {"input_features": [1, 8, 100]})]
     assert tower[3](1) == [("tower", {"input_features": [1, 8, 100]})]
-    prompt = 3 + 5 * windows + 2
-    assert decode[1:3] == (prompt + 1, 640) and prefill[1:3] == (1, 639)
+    assert prompts == [3 + 5 * windows + 2]
+    assert decode[1:3] == (2, 640) and prefill[1:3] == (1, 639)
     assert prefill[3](9)[0][1]["inputs_embeds"] == [1, 9, 24]
 
 
@@ -113,23 +115,26 @@ def test_a_generation_with_no_number_is_bounded_by_its_window(declared, asked, b
 def test_a_voice_s_frames_are_walked_to_the_window_its_prompt_leaves(tmp_path, monkeypatch):
     """A dual-AR voice whose container fixes no bound draws until its window is full: the prompt's columns are out of it
     once, in the codec's walk as in the decoder's."""
-    from neurobrix.core.flow import audio_utils
-    from neurobrix.core.module.tokenizer import contract, sp_tokenizer
+    from neurobrix.core.flow import dual_ar
+    from neurobrix.core.module.tokenizer import sp_tokenizer
     root = tmp_path / "M" / "components" / "model"
     root.mkdir(parents=True)
-    (tmp_path / "M" / "topology.json").write_text("{}")
+    reference = {"component": "codec.encoder", "frame_samples": 20, "max_frames": 50}
+    (tmp_path / "M" / "topology.json").write_text(json.dumps({"flow": {"type": "dual_ar", "dual_ar": {"reference": reference}}}))
     (root / "graph.json").write_text(json.dumps({"tensors": {"input::inp": {"shape": [1, 9, 4]}}}))
+    graphs = {"codec.quantizer": {"tensors": {"input::indices": {"shape": [1, 9, 4]}}},
+              "codec.encoder": {"tensors": {"input::wave": {"input_name": "audio"}}, "input_tensor_ids": ["input::wave"]}}
     monkeypatch.setattr(D, "CACHE", tmp_path)
-    monkeypatch.setattr(D, "raw_graph", lambda model, comp: {"tensors": {"input::indices": {"shape": [1, 9, 4]}}})
+    monkeypatch.setattr(D, "raw_graph", lambda model, comp: graphs[comp])
     monkeypatch.setattr(sp_tokenizer, "load_tokenizer_from_path", lambda *a: "tok")
-    monkeypatch.setattr(contract, "facts_of", lambda *a: SimpleNamespace(bos_token_id=1))
-    monkeypatch.setattr(audio_utils, "dual_ar_ids", lambda *a: (0, 5, 0))
-    monkeypatch.setattr(audio_utils, "tts_llm_token_ids", lambda tok, text, templated: [ord(c) for c in text])
-    monkeypatch.setattr(audio_utils, "dual_ar_prompt_ids", lambda ids, bos, modality, *a, **k: [bos, *ids, modality])
+    monkeypatch.setattr(dual_ar, "prompt_length", lambda topo, declared, tok, asked: len(asked["global.prompt"])
+                        + len(asked["global.reference_text"]))
     decoded = []
     monkeypatch.setattr(D, "_decoder_sites", lambda model, lm, plan, P, feed: decoded.append((P, feed(3))) or [])
     declared = {"max_tokens": None, "lm_config": {"max_position_embeddings": 40}}
-    (name, lo, hi, chain), = D.extent_sites("M", {"flow": {"type": "dual_ar"}}, declared,
-                                            {"components": [{"name": "codec.quantizer"}, {"name": "model"}]}, "abcde")
+    (name, lo, hi, chain), sound = D.extent_sites(
+        "M", {"flow": {"type": "dual_ar"}}, declared, {"components": [{"name": "codec.quantizer"}, {"name": "model"}]},
+        "abcde", voice={"global.reference_text": "fg"})     # the words a voice says are columns of the prompt too
     assert (name, lo, hi) == ("codec frames", 1, 33) and chain(6) == [("codec.quantizer", {"indices": [1, 9, 6]})]
     assert decoded == [(7, {"inp": [1, 9, 3]})]
+    assert sound[1:3] == (1, 50) and sound[3](6) == [("codec.encoder", {"audio": [1, 1, 120]})]

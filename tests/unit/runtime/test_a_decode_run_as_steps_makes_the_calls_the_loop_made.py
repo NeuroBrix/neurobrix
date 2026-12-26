@@ -134,7 +134,7 @@ def test_the_triton_flow_drops_its_prefill_rows_before_it_drains_the_decode():
     import neurobrix
     tree = ast.parse((Path(neurobrix.__file__).parent / "triton/flow/autoregressive.py").read_text(encoding="utf-8"))
     execute = next(n for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "TritonAutoregressiveHandler"
-                   for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "execute_steps")
+                   for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "_request_steps")
     lines = {}
     for n in ast.walk(execute):
         if isinstance(n, ast.Delete) and any(getattr(t, "id", "") == "hidden" for t in n.targets):

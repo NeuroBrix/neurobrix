@@ -736,7 +736,20 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     if _generates(flow) == 'autoregressive_image' and not answers_in_words({"flow": runs}, mode):
         from neurobrix.core.flow.autoregressive import image_token_count
         return read + image_token_count(defaults)
-    most = asked or defaults.get('max_tokens')
+    if asked:
+        return read + int(asked)
+    if not defaults:
+        return None
+    from neurobrix.core.runtime.lm_facts import defaults_of_the_request
+    req_asked = {
+        "global.mode": mode,
+        "global.prompt": getattr(args, "prompt", None),
+        "global.system": getattr(args, "system", None),
+        "global.audio_path": getattr(args, "audio", None),
+        "global.messages": getattr(args, "messages", None),
+    }
+    req_defaults = defaults_of_the_request(defaults or {}, {"flow": runs}, req_asked)
+    most = req_defaults.get('max_tokens')
     return most and read + int(most)
 
 
@@ -990,11 +1003,33 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
     rows = flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
-    if rows is not None and defaults is not None:
+    if rows is not None and defaults:
+        from neurobrix.core.runtime.lm_facts import defaults_of_the_request
         from neurobrix.core.runtime.prompt_length import refuse_past_window
-        refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
-                           max_context=getattr(args, "max_context", None),
-                           rope_factor=getattr(args, "rope_factor", None))
+        req_asked = {
+            **flow.voice,
+            **{name: given for name, given in asked.items() if given is not None},
+            "global.audio_path": getattr(args, "audio", None),
+        }
+        if flow.messages is not None:
+            req_asked["global.messages"] = flow.messages
+        elif getattr(args, "messages", None) is not None:
+            req_asked["global.messages"] = getattr(args, "messages")
+        if "global.mode" not in req_asked and getattr(args, "mode", None) is not None:
+            req_asked["global.mode"] = getattr(args, "mode")
+        topology = flow.topology
+        gen = ((topology.get("flow") or {}).get("generation") or {}).get("type")
+        if gen == "autoregressive_image" and not answers_in_words(topology, req_asked.get("global.mode")):
+            from neurobrix.core.flow.autoregressive import image_token_count
+            refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
+                               max_context=getattr(args, "max_context", None),
+                               rope_factor=getattr(args, "rope_factor", None),
+                               fixed_decode_tokens=image_token_count(defaults))
+        else:
+            req_defaults = defaults_of_the_request(defaults, topology, req_asked)
+            refuse_past_window(rows, req_defaults, getattr(args, "max_tokens", None),
+                               max_context=getattr(args, "max_context", None),
+                               rope_factor=getattr(args, "rope_factor", None))
     return rows
 
 
@@ -1051,8 +1086,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     from neurobrix.core.runtime.speech_model import ASKED
     seq_len = longest_segment(_topology, cache_path)
-    _voice = {f"global.{name}": getattr(args, name, None)
-              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}
+    _mode = resolve_mode(family, args)
+    _voice = {"global.mode": _mode, **{f"global.{n}": getattr(args, n, None) for n in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
@@ -1064,7 +1099,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), detail=asked_detail(args),
                           sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
-                          voice={"global.mode": resolve_mode(family, args), **_voice})
+                          voice=_voice)
              if _topo_path.exists() else None)
 
     if seq_len is None:
@@ -1076,26 +1111,17 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
     input_config = InputConfig(
-        batch_size=batch_size,
-        height=height,
-        width=width,
-        seq_len=seq_len,
-        max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
+        batch_size=batch_size, height=height, width=width, seq_len=seq_len,
+        max_tokens=request_decode_bound(args, cached_defaults, _flow, _mode, seq_len),
         rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
-        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
-        decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
+        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None), lora_path=getattr(args, "lora_path", None),
+        decode_tokens=_request_decode_tokens(args, _flow, _mode),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
-        flow=_flow, speculative=getattr(args, "speculative", None),
-        scoring=scoring_request(args),
-        guidance_passes=guidance_passes,
-        mode=resolve_mode(family, args),
-        inputs=_inputs_carried(args),
-        vae_scale=vae_scale,
-        num_frames=num_frames,
-        told_frames=told_frames,
-        temporal_compression=temporal_compression,
+        flow=_flow, speculative=getattr(args, "speculative", None), scoring=scoring_request(args),
+        guidance_passes=guidance_passes, mode=_mode, inputs=_inputs_carried(args),
+        vae_scale=vae_scale, num_frames=num_frames, told_frames=told_frames, temporal_compression=temporal_compression,
         resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
 
@@ -1123,34 +1149,38 @@ def _record_compiled_growth(sampler, cache_path, hw_profile, stop: bool = True):
     return None
 
 
-def _record_triton_growth(growth, cache_path, hw_profile):
-    """What the Triton runtime grew to outside its allocator during this run, recorded for Prism (runtime_growth)."""
+def record_process_growth(growth, cache_path, hw_profile):
+    """What the engine's runtime grew to outside its allocator since `growth_baseline`, recorded for Prism
+    (runtime_growth); None when nothing was measured."""
     if growth is None:
         return None
+    from neurobrix.core.runtime import runtime_growth as _rg
     from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
-    (_rg, _rg_triton), _gdevs, _before = growth
-    grown = _rg.record(_rmn(cache_path), "triton", hw_profile.devices[0].architecture,
-                       _before, _rg_triton.untracked_mb(_gdevs))
+    engine, reader, devices, before = growth
+    grown = _rg.record(_rmn(cache_path), engine, hw_profile.devices[0].architecture, before,
+                       reader.untracked_mb(devices), method=getattr(reader, "METHOD", None))
     if grown is not None:
-        log.debug(f"[RuntimeGrowth] the triton runtime grew {grown:.0f} MB outside the allocator during this run "
+        log.debug(f"[RuntimeGrowth] the {engine} runtime grew {grown:.0f} MB outside the allocator during this run "
                   f"(recorded for Prism)")
     return grown
 
 
 def growth_baseline(execution_mode, hw_profile):
-    """What the runtime itself grows to outside every allocator (core/runtime/runtime_growth.py), read before the
-    executor exists, on the Triton engine with discrete accelerators; None elsewhere (a census shadow measures nothing)."""
-    if execution_mode in ("compiled", "sequential"):
-        return None              # the PyTorch branch records its own reading (`compiled_sampler`); no Triton import here
-    from neurobrix.kernels import census as _census_g
-    if _census_g.active() or not getattr(hw_profile, "devices", None) or any(
+    """What the runtime itself holds outside every allocator (core/runtime/runtime_growth.py), read before the executor
+    exists, on either engine with discrete accelerators; None on unified memory (`compiled_sampler` reads it there) and
+    under a census shadow, which measures nothing."""
+    if not getattr(hw_profile, "devices", None) or any(
             getattr(d, "has_unified_memory", False) for d in hw_profile.devices):
         return None
-    from neurobrix.core.runtime import runtime_growth as _rg
-    _rg_triton = _branch_door.module("core.runtime", "runtime_growth", mode=execution_mode)
+    engine = "compiled" if execution_mode in ("compiled", "sequential") else "triton"
+    if engine == "triton":
+        from neurobrix.kernels import census as _census_g      # the Triton dispatch's shadow: no such import in PyTorch
+        if _census_g.active():
+            return None
+    reader = _branch_door.module("core.runtime", "runtime_growth", mode=execution_mode)
     # the PROFILE's cards (rule 1): reading every visible card made the run open a context on each of them
-    _gdevs = _branch_door.module("cli", "commands.run", mode=execution_mode).device_indices(hw_profile)
-    return ((_rg, _rg_triton), _gdevs, _rg_triton.untracked_mb(_gdevs)) if _gdevs else None
+    devices = _branch_door.module("cli", "commands.run", mode=execution_mode).device_indices(hw_profile)
+    return (engine, reader, devices, reader.untracked_mb(devices)) if devices else None
 
 
 def run_device_peak(execution_mode, sampled_peak):
@@ -1187,10 +1217,12 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
     from neurobrix.core.runtime.replan import Replan, in_chain
     if execution_mode in ("compiled", "sequential"):
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test(hw_profile)
-        record = lambda: _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
+        def record():
+            process = record_process_growth(growth, cache_path, hw_profile)
+            return process if process is not None else _record_compiled_growth(sampler, cache_path, hw_profile, stop=False)
     else:
         is_oom = _branch_door.module("cli", "commands.run", mode=execution_mode).device_oom_test()
-        record = lambda: _record_triton_growth(growth, cache_path, hw_profile)
+        record = lambda: record_process_growth(growth, cache_path, hw_profile)
     # a daemon's plan is priced as it was at its load (`solve_served`: every component it serves warm held at once), on
     # either engine, so its re-plan reads the room the load read; a run's is priced as a run
     served = persistent is not None
@@ -1204,14 +1236,14 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
             raise RuntimeError(plan.execution_door)
         return plan
 
-    def record_observed(comp_name: str, activation_mb: float):
+    def record_observed(comp_name: str, activation_mb: float, split: bool = False):
         if not getattr(hw_profile, "devices", None):
             return None
         from neurobrix.core.memory import observed_demand as _od
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
         engine = _branch_door.engine_of(execution_mode)     # the entry the branch's Prism reads (`engine_of(mode)`)
         return _od.record_persisted(_rmn(cache_path), engine, hw_profile.devices[0].architecture,
-                                    comp_name, activation_mb)
+                                    comp_name, activation_mb, split=split)
 
     executor.replan = Replan(is_device_oom=lambda e: in_chain(e, is_oom), record_growth=record, solve=solve,
                              persistent=persistent, consented=consented, consent=consent,
@@ -1325,7 +1357,12 @@ def _apply_cold_yarn(executor, pkg, seq_len: Optional[int], args, inputs: Option
         executor.set_yarn_plan(plan)
     if inputs is not None and active_window is not None:
         inputs["global.active_window"] = active_window
-        if seq_len and inputs.get("global.max_tokens") is None and pkg.defaults.get("max_tokens") is not None:
+        from neurobrix.core.config.container_contract import read_fact
+        has_default_max_tokens = (
+            "max_tokens" in pkg.defaults
+            and read_fact(pkg.defaults, "max_tokens", where="runtime/defaults.json", kind=int, nullable=True) is not None
+        )
+        if seq_len and inputs.get("global.max_tokens") is None and has_default_max_tokens:
             clamped = clamp_turn_max_tokens(pkg.defaults, int(seq_len), getattr(args, "max_tokens", None), active_window)
             if clamped is not None:
                 inputs["global.max_tokens"] = clamped
@@ -1566,7 +1603,12 @@ def _execute(executor, inputs, args):
     from neurobrix.core.module.audio.sound_as_made import written_as_made
     from neurobrix.core.runtime.output_dispatch import resolve_mode, resolve_output_path
     family = executor.pkg.manifest["family"]
-    with written_as_made(resolve_output_path(args.output, args.model, family, resolve_mode(family, args)), executor.pkg.defaults):
+    with written_as_made(
+        resolve_output_path(args.output, args.model, family, resolve_mode(family, args)),
+        executor.pkg.topology,
+        executor.pkg.defaults,
+        model=executor.pkg.manifest.get("model_name") or "",
+    ):
         return _run_the_request(executor, inputs, args)
 
 
@@ -1884,7 +1926,7 @@ def cmd_run(args):
     # worker may run on (engine_choice.run_cards; qa 24/11: never every visible card).
     declare_for(execution_mode, hw_profile, plan=execution_plan, proof_card=getattr(args, "proof_card", None))
     # What the runtime itself grows to during the run, outside every allocator (core/runtime/runtime_growth.py): read
-    # before the executor exists and at the run's end, on the Triton engine with accelerators; recorded per model.
+    # before the executor exists and at the run's end, on either engine with discrete accelerators; recorded per model.
     _growth = growth_baseline(execution_mode, hw_profile)
     executor = _apply_cold_yarn(_create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args), pkg, getattr(input_config, "seq_len", None), args, inputs)
 
@@ -1922,7 +1964,7 @@ def cmd_run(args):
     _peak = run_device_peak(execution_mode, _sampled_peak)
     log.debug(run_timings.format_peak(None if _peak is None else _peak / 2**20))
     _record_compiled_growth(_sampled_peak, cache_path, hw_profile)
-    _record_triton_growth(_growth, cache_path, hw_profile)
+    record_process_growth(_growth, cache_path, hw_profile)
 
     # 7. Save output - DATA-DRIVEN by family YAML output_format
     family = pkg.manifest.get("family")

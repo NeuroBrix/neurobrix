@@ -44,14 +44,18 @@ class StepCache:
         Explicit `is not None` checks - a --set value of 0/0.0 is a
         legitimate override, never a fall-through. Returns None when no
         channel opts in; raises on a partial config (ZERO FALLBACK)."""
-        cfg = ctx.pkg.defaults.get("step_cache")
+        from neurobrix.core.config.container_contract import read_fact
+        raw_cfg = (
+            read_fact(ctx.pkg.defaults, "step_cache", where="runtime/defaults.json", kind=dict)
+            if "step_cache" in ctx.pkg.defaults else None
+        )
         resolved = ctx.variable_resolver.resolved
         thr_override = resolved.get("global.step_cache_threshold")
         if thr_override is None:
             thr_override = os.environ.get("NBX_STEP_CACHE_THRESHOLD")
-        if cfg is None and thr_override is None:
+        if raw_cfg is None and thr_override is None:
             return None
-        cfg = dict(cfg or {})
+        cfg = dict(raw_cfg or {})
         if thr_override is not None:
             cfg["threshold"] = float(thr_override)
         mcs_override = resolved.get("global.step_cache_max_skips")

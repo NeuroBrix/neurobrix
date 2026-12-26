@@ -82,7 +82,8 @@ def test_the_m4_pro_plans_a_chunk_on_its_chip_s_tables(monkeypatch, tmp_path):
     kv, asked = _plan(monkeypatch, tmp_path, APPLE_M4_PRO, "apple", "apple_m4_pro", 18)
     assert kv.prefill_chunk in (64, 128), kv.prefill_chunk_reason
     assert "cpu" not in kv.prefill_chunk_reason
-    assert asked == [("apple", "apple_m4_pro", 18)]
+    # read once per plan priced: a second one is, where the positions a whole plan holds are compared with another's
+    assert asked and set(asked) == {("apple", "apple_m4_pro", 18)}
 
 
 def test_a_discrete_card_with_a_host_tier_still_refuses_by_name(monkeypatch, tmp_path):

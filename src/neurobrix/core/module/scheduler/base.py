@@ -83,6 +83,24 @@ class StepperBase:
     def noise_blend(self) -> Tuple[float, float]:
         return self.solver.noise_blend()
 
+    def snapshot_state(self) -> dict:
+        """Snapshot mutable stepper and solver position without copying device tensors."""
+        return {
+            "history": list(self._history),
+            "last_sample": self._last_sample,
+            "last_noise": self._last_noise,
+            "solver_ckpt": self.solver.checkpoint(),
+        }
+
+    def restore_state_snapshot(self, snap: Mapping[str, Any]) -> None:
+        """Restore stepper and solver state captured by `snapshot_state`."""
+        self._history = list(snap["history"])
+        self._last_sample = snap["last_sample"]
+        self._last_noise = snap["last_noise"]
+        self.solver.restore(snap["solver_ckpt"])
+
+
+
 
 def linear_quadratic_sigmas(
     num_steps: int,

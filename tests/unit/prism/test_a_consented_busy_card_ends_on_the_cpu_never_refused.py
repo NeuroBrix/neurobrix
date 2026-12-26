@@ -82,7 +82,9 @@ def _solver(branch, monkeypatch, free_mb=FREE_MB):
 
     def _prepare_devices(_profile):
         busy = (getattr(solver, "_busy_caps", None) or {}).get("cuda:0")
-        cap = DECLARED_MB if busy is None else min(DECLARED_MB, busy)
+        # as the real one: under a busy cap the rung holds the runtime's growth and the whole-component headroom once
+        cap = DECLARED_MB if busy is None else mod.busy_rung_mb(
+            busy, DECLARED_MB, solver._runtime_growth_fact(spec), solver.whole_component_fraction)
         d = mod.DeviceState(device_string="cuda:0", capacity_mb=cap, used_mb=0.0, live_free_mb=free_mb,
                             budget_mb=cap, recommended_mb=DECLARED_MB, spec=spec)
         d.live_held_mb = DECLARED_MB - free_mb

@@ -193,6 +193,21 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                  else vectors[sense][:, start:end].to(device=device, dtype=dtype) for sense, start, end in turn.pieces()]
         return torch.cat(parts, dim=1) if len(parts) > 1 else parts[0]
 
+    def _configure_moe(self, defaults: Dict[str, Any], lm_exec) -> Dict[str, Any]:
+        """Read optional `lm_config` via `read_fact` and configure MoE normalization on `lm_exec` when declared."""
+        lm_cfg = (
+            read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict)
+            if "lm_config" in defaults else {}
+        )
+        n_exp = (
+            read_fact(lm_cfg, "num_experts", where=LM_CONFIG, kind=int, nullable=True)
+            if "num_experts" in lm_cfg else None
+        )
+        if n_exp is not None and n_exp > 1 and lm_exec is not None:
+            norm_topk = read_fact(lm_cfg, "norm_topk_prob", where=LM_CONFIG, kind=bool)
+            lm_exec.set_moe_config(norm_topk_prob=norm_topk)
+        return lm_cfg
+
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
         vlm = flow.get("vlm", {})
@@ -265,15 +280,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # wall-5 class: without it only the build-fired experts of a
         # 128-expert MoE run and the logits go near-uniform ⇒ degenerate
         # single-token repetition; proven again on the first vlm-path run).
-        lm_cfg = self.ctx.pkg.defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        if _n_exp is not None and _n_exp > 1 and lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        self._configure_moe(self.ctx.pkg.defaults, lm_exec)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -369,9 +376,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     resolved[f"global.deepstack_visual_embeds.{_i}"] = _t
 
             _was_whole = not _steps.one_token
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -561,15 +567,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             "vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
         # Declared-MoE fusion mirror (data-driven; no-op on dense builds).
-        lm_cfg = defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        if _n_exp is not None and _n_exp > 1 and lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        self._configure_moe(defaults, lm_exec)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -632,9 +630,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 resolved[f"global.{_key}"] = _value
 
             _was_whole = not _steps.one_token
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -776,15 +773,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # Declared-MoE fusion (data-driven; no-op on dense builds) - same
         # call as every other branch of this engine.
-        lm_cfg = defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        if _n_exp is not None and _n_exp > 1 and lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        lm_cfg = self._configure_moe(defaults, lm_exec)
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -931,9 +920,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 resolved[_key] = _value
                 resolved[f"global.{_key}"] = _value
 
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -1066,9 +1054,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             self._bind_step(feed_embeds, _ctx_buf.seq_len, ple, _steps.one_token)
 
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break

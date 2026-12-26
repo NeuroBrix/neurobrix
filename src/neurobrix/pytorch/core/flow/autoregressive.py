@@ -1099,20 +1099,30 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         generator.set_generation_params(device=torch.device(device))
         generator.set_prompt_ids(prompt_ids)
         _dev_sync()
-        # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the
-        # rest is prefilled, in the plan's chunks when it plans one (KVCachePlan.prefill_chunk)
-        # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
-        # prefills in one pass
+        # Served single-sequence requests (session or stateless) and `run --turns` sessions prefill in the plan's
+        # chunks (`KVCachePlan.prefill_chunk`); a one-shot `run` or multi-sequence request prefills in one pass.
+        kv_plan = getattr(self.ctx.plan, "kv_cache_plan", None)
         chunk = (
-            getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
-            if kv_session is not None else None
+            getattr(kv_plan, "prefill_chunk", None)
+            if (kv_session is not None or (getattr(kv_plan, "served", False) and batch_size == 1)) else None
         )
-        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_type)
-        with reset_recurrent_on_error(session):
-            yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
-        _dev_sync()
-        # ── OUTPUT + CLEANUP ───────────────────────────────
-        return self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+        cleaned = False
+        try:
+            start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_type)
+            with reset_recurrent_on_error(session):
+                yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
+            _dev_sync()
+            # ── OUTPUT + CLEANUP ───────────────────────────────
+            out = self._finalize_execute(gen_info, session, strategy, generator, input_ids, prompt_ids, kv_session, start)
+            cleaned = True
+            return out
+        finally:
+            if not cleaned:
+                if not getattr(self.ctx, "persistent_mode", True):
+                    self._unload_component_weights(lm_component(self.ctx.pkg.topology))
+                session.cleanup(keep_cache=False)
+                self._unload_non_lm_weights(gen_info)
+            self._active_session = None
 
     def _resolved_with_the_prefilled_ids(self, input_ids: torch.Tensor) -> Dict[str, Any]:
         """The flow's outputs (`resolve_all`), the contract's `global.input_ids` / `global.attention_mask` stated first as
@@ -1227,8 +1237,15 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         KV_MEMO never stays co-resident beside _kv_served_wrapper on the same device."""
         from dataclasses import astuple
         from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
-        from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
+        from neurobrix.pytorch.core.runtime.executor import (
+            KV_MEMO, KV_TAKEN, release_decoder_kv_on_executor, release_kv_wrapper_on_executor,
+        )
         alone = self.ctx.scope is None or self.ctx.scope.alone()
+        if alone and (
+            executor.__dict__.get("_decoder_kv_wrapper") is not None
+            or executor.__dict__.get("_decoder_recurrent_state") is not None
+        ):
+            release_decoder_kv_on_executor(executor)
         served = executor.__dict__.get("_kv_served_wrapper")
         if kv_wrapper is None and served is not None and (kv_session is not None or alone):
             prev = served.cache.holder
@@ -1236,6 +1253,7 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                 self.ctx.kv_tier.park(prev.token_ids, served.cache)
             served.reset_for_new_sequence()
             served.cache.holder = None
+            executor.__dict__[KV_TAKEN] = served
             kv_wrapper = served
         _key = astuple(StateCacheFactory.config(self.ctx, lm_config, hardware))
         _memo = executor.__dict__.setdefault(KV_MEMO, {})
@@ -1247,8 +1265,7 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                 if kv_wrapper is not None:
                     kv_wrapper.reset_for_new_sequence()
                 for stale in list(_memo.values()):
-                    if hasattr(getattr(stale, "cache", None), "release"):
-                        stale.cache.release()
+                    release_kv_wrapper_on_executor(executor, stale)
                 _memo.clear()
                 if kv_wrapper is not None:
                     self._bind_served_wrapper(executor, kv_wrapper, lm_config)
@@ -1275,7 +1292,9 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                               getattr(self.ctx.plan, 'kv_cache_plan', None),
                               effective_long_context_window({"lm_config": lm_config}, serve_mode=True) or 0))
         kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
+        from neurobrix.core.runtime.held_interceptors import KV_TAKEN
         executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        executor.__dict__[KV_TAKEN] = kv_wrapper
 
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
@@ -1454,12 +1473,9 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
             cfg_weight, guided = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
                                                   self.ctx.pkg.cache_path)
             # VQ token offset
-            lm_vocab_size = defaults.get("lm_vocab_size")
-            codebook_size = defaults.get("codebook_size")
-            if lm_vocab_size is None or codebook_size is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: lm_vocab_size or codebook_size not in defaults."
-                )
+            from neurobrix.core.config.container_contract import read_fact
+            lm_vocab_size = read_fact(defaults, "lm_vocab_size", where="runtime/defaults.json", kind=int)
+            codebook_size = read_fact(defaults, "codebook_size", where="runtime/defaults.json", kind=int)
             vq_token_offset = lm_vocab_size - codebook_size
 
             return ImageStrategy(

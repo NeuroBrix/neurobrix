@@ -21,10 +21,8 @@ Three pieces:
     reads a stale record. Home: the engine store
     ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``, the
     part of the branch that measured it (RED_LINES A.3: the other branch never
-    reads it; `core/state/engine_stores`). Where the record
-    travels with a distributed artifact (a container field under R18, or a
-    hub side channel) is the owner's format decision, tracked in DETTE
-    D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT - no container field is read here.
+    reads it; `core/state/engine_stores`). Calibration records live solely in
+    each branch's local store: no container field is ever read.
   * ``islands_from_calibration`` - the rule: a compute op is pinned fp32
     when its output, or any input it reads, exceeds the bound
     ``finfo(compute_dtype).max / 2**headroom_bits`` (policy in
@@ -53,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
-from neurobrix.core.aten_names import is_metadata_op
+from neurobrix.core.aten_names import canonical_aten, is_metadata_op
 from neurobrix.core.dtype.weight_free import weight_free_op_uids
 from neurobrix import branch_door
 
@@ -210,20 +208,217 @@ def fp32_contract_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     return frozenset(pinned) | weight_free_op_uids(dag)
 
 
+_MAX_OP_DEGREE = 4.0
+_INTERNAL_DEGREE_CAP = 1024.0
+
+_BOUNDED_OPS: FrozenSet[str] = frozenset({
+    "tanh",
+    "sigmoid",
+    "erf",
+    "sin",
+    "cos",
+    "hardtanh",
+    "hardsigmoid",
+    "softmax",
+    "_softmax",
+    "_safe_softmax",
+})
+
+_NORM_AND_ATTENTION_OPS: FrozenSet[str] = frozenset({
+    "layer_norm",
+    "native_layer_norm",
+    "rms_norm",
+    "group_norm",
+    "native_group_norm",
+    "batch_norm",
+    "native_batch_norm",
+    "cudnn_batch_norm",
+    "instance_norm",
+}) | _PINNABLE_ATTENTION_OPS
+
+_FIXED_EXPONENT_OPS: Dict[str, float] = {
+    "square": 2.0,
+    "sqrt": 0.5,
+    "rsqrt": -0.5,
+    "reciprocal": -1.0,
+}
+
+_ADD_AND_PRODUCT_OPS: FrozenSet[str] = frozenset({
+    "baddbmm",
+    "addbmm",
+    "addmm",
+    "addmv",
+})
+
+_PURE_PRODUCT_OPS: FrozenSet[str] = frozenset({
+    "bmm",
+    "matmul",
+    "mm",
+    "mv",
+})
+
+_BIASED_PROJECTION_OPS: FrozenSet[str] = frozenset({
+    "linear",
+    "conv1d",
+    "conv2d",
+    "conv3d",
+    "convolution",
+    "_convolution",
+    "conv_transpose1d",
+    "conv_transpose2d",
+    "conv_transpose3d",
+})
+
+
+def _bare_op_name(op_type: str) -> str:
+    for prefix in ("aten::", "custom::"):
+        if op_type.startswith(prefix):
+            op_type = op_type[len(prefix):]
+            break
+    return canonical_aten(op_type.split(".", 1)[0])
+
+
+def _leaf_degree(tid: str, tensors: Dict[str, Any]) -> float:
+    meta = tensors.get(tid)
+    if isinstance(meta, dict):
+        if meta.get("is_parameter"):
+            return 0.0
+        const = meta.get("constant")
+        if const is not None and const is not False:
+            return 0.0
+        if meta.get("source") == "weight":
+            return 0.0
+    if tid.startswith("param::"):
+        return 0.0
+    return 1.0
+
+
+def _pow_scalar_exponent(op: Dict[str, Any]) -> Optional[float]:
+    attrs = op.get("attributes") or {}
+    p = attrs.get("exponent")
+    if isinstance(p, (int, float)) and not isinstance(p, bool):
+        return float(p)
+    args = attrs.get("args")
+    if isinstance(args, (list, tuple)) and len(args) > 1:
+        arg1 = args[1]
+        if isinstance(arg1, dict) and arg1.get("type") == "scalar":
+            val = arg1.get("value")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+        elif isinstance(arg1, (int, float)) and not isinstance(arg1, bool):
+            return float(arg1)
+    return None
+
+
+def _mul_is_self_square(op: Dict[str, Any], ins: list) -> bool:
+    if len(ins) != 1:
+        return False
+    args = (op.get("attributes") or {}).get("args")
+    if not isinstance(args, (list, tuple)):
+        return False
+    tensor_args = [a for a in args if isinstance(a, dict) and a.get("type") == "tensor"]
+    return len(tensor_args) >= 2
+
+
+def _product_degree(factors: list) -> float:
+    r = sum(factors)
+    if any(x < 0.0 for x in factors) and any(x > 0.0 for x in factors):
+        r = max(1.0, r)
+    return r
+
+
+def _combine_added(added: float, prod: float) -> float:
+    terms = [x for x in (added, prod) if x != 0.0]
+    return max(terms) if terms else 0.0
+
+
+def op_degrees(dag: Dict[str, Any]) -> Dict[str, float]:
+    """Signed scaling degree of every op in ``dag``, walked in execution order.
+
+    An input amplitude variation by factor M scales a degree-d output by M**d.
+    Signed propagation lets hand-written normalizations (e.g.
+    ``x * rsqrt(mean(x**2))`` or ``x / sqrt(mean(x**2))``) cancel back to
+    degree 1 instead of inflating downstream thresholds. Returned degrees are
+    capped above at ``_MAX_OP_DEGREE`` (4.0)."""
+    ops = (dag or {}).get("ops") or {}
+    tensors = (dag or {}).get("tensors") or {}
+    order = (dag or {}).get("execution_order") or list(ops)
+    tensor_deg: Dict[str, float] = {}
+    degrees: Dict[str, float] = {}
+
+    def _deg_of(tid: str) -> float:
+        if tid in tensor_deg:
+            return tensor_deg[tid]
+        return _leaf_degree(tid, tensors)
+
+    for uid in order:
+        op = ops.get(uid)
+        if op is None:
+            continue
+        name = _bare_op_name(op.get("op_type", ""))
+        ins = [_deg_of(tid) for tid in (op.get("input_tensor_ids") or ())]
+
+        if name in _BOUNDED_OPS:
+            r = 0.0
+        elif name in _NORM_AND_ATTENTION_OPS:
+            r = 1.0
+        elif name in _FIXED_EXPONENT_OPS:
+            base = ins[0] if ins else 1.0
+            r = base * _FIXED_EXPONENT_OPS[name]
+        elif name == "pow":
+            base = ins[0] if ins else 1.0
+            exp = _pow_scalar_exponent(op)
+            r = base * exp if exp is not None else base
+        elif name == "mul":
+            factors = [ins[0], ins[0]] if _mul_is_self_square(op, ins) else ins
+            r = _product_degree(factors)
+        elif name == "div":
+            a = ins[0] if ins else 1.0
+            b = ins[1] if len(ins) > 1 else 0.0
+            r = a - b
+            if a > 0.0 and b > 0.0:
+                r = max(1.0, r)
+        elif name in _ADD_AND_PRODUCT_OPS:
+            if len(ins) >= 2:
+                r = _combine_added(ins[0], _product_degree(ins[1:3]))
+            else:
+                r = ins[0] if ins else 0.0
+        elif name in _PURE_PRODUCT_OPS:
+            r = _product_degree(ins[:2])
+        elif name in _BIASED_PROJECTION_OPS or name.startswith("conv"):
+            prod = _product_degree(ins[:2])
+            r = _combine_added(ins[2], prod) if len(ins) > 2 else prod
+        else:
+            dyn = [x for x in ins if x != 0.0]
+            r = max(dyn) if dyn else 0.0
+
+        r_internal = max(-_INTERNAL_DEGREE_CAP, min(_INTERNAL_DEGREE_CAP, r))
+        for tid in op.get("output_tensor_ids") or ():
+            tensor_deg[tid] = r_internal
+        degrees[uid] = min(r_internal, _MAX_OP_DEGREE)
+    return degrees
+
+
 def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
                              bound: float) -> FrozenSet[str]:
     """op_uids to compute AND store in fp32 under the contract.
 
-    Walks the graph in execution order. A tensor is over range when its
-    producer's recorded magnitude exceeds the bound; a metadata op with an
-    over-range input passes that state to its outputs even when it was not
-    itself recorded. A compute op is pinned when its own output exceeds the
-    bound, when any input it reads is over range (casting that input to
-    the compute dtype would overflow before the op even runs), or when a
-    floating/unknown-dtype compute op has no observation in max_abs."""
+    Walks the graph in execution order. Each op's threshold scales with its
+    graph degree so a headroom factor M = 65504 / bound on inputs maps to a
+    threshold ``bound / M**(max(1, deg) - 1)`` (unchanged for deg <= 1, bf16,
+    fp32, or headroom_bits == 0). A tensor is over range when its producer's
+    recorded magnitude exceeds its threshold; a metadata op with an over-range
+    input passes that state to its outputs even when it was not itself
+    recorded. A compute op is pinned when its own output exceeds its threshold,
+    when any input it reads is over range (casting that input to the compute
+    dtype would overflow before the op even runs), or when a floating/unknown-
+    dtype compute op has no observation in max_abs."""
     ops = dag.get("ops") or {}
     tensors = dag.get("tensors") or {}
     order = dag.get("execution_order") or list(ops)
+    fp16_max = _FINITE_MAX["float16"]
+    margin = (fp16_max / bound) if 0.0 < bound <= fp16_max else 1.0
+    degrees = op_degrees(dag)
     over: set = set()
     pinned: set = set()
     for uid in order:
@@ -235,7 +430,9 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
         ins = op.get("input_tensor_ids") or []
         reads_over = any(t in over for t in ins)
         unobserved = uid not in max_abs and has_floating_output(outs, tensors)
-        own = _exceeds(max_abs.get(uid), bound)
+        deg = degrees.get(uid, 1.0)
+        bound_uid = bound / (margin ** (max(1.0, deg) - 1.0)) if margin != 1.0 else bound
+        own = _exceeds(max_abs.get(uid), bound_uid)
         if own or (reads_over and not pinnable(op_type)):
             over.update(outs)
         if pinnable(op_type) and (own or reads_over or unobserved):
@@ -406,8 +603,13 @@ def request_measures() -> bool:
     return not _UNMEASURED.get()
 
 
+def _norm_container(container: Any) -> Optional[str]:
+    return str(container) if container is not None else None
+
+
 def _key(component_name: str, container: Optional[str]) -> Tuple[Optional[str], str]:
-    return (container if container is not None else _CONTAINER.get(), component_name)
+    c = container if container is not None else _CONTAINER.get()
+    return (_norm_container(c), component_name)
 
 
 def begin_calibration() -> Dict[Tuple[Optional[str], str], RangeCensus]:
@@ -438,6 +640,14 @@ def active_census(component_name: Optional[str], container: Optional[str] = None
     if census is None and _EVERY:
         census = _ACTIVE[key] = RangeCensus()
     return census
+
+
+def current_census(component_name: Optional[str], container: Optional[str] = None) -> Optional[RangeCensus]:
+    """Return the currently registered `RangeCensus` for `(container, component_name)` without installing one,
+    or None when none is registered."""
+    if _ACTIVE is None or not component_name:
+        return None
+    return _ACTIVE.get(_key(component_name, container))
 
 
 def census_exists(component_name: Optional[str], container: Optional[str] = None) -> bool:
@@ -491,11 +701,12 @@ def take_enrolled(container: Optional[str]) -> Dict[str, RangeCensus]:
     taken: the censuses are emptied of what that request observed and stay enrolled."""
     if _EVERY or _ACTIVE is None:
         return {}
-    mine = {key: census for key, census in _ACTIVE.items() if key[0] == container}
+    norm = _norm_container(container)
+    mine = {key: census for key, census in _ACTIVE.items() if key[0] == norm}
     if not request_measures():
         for census in mine.values():
             census.discard()
-        _DECODING.discard(container)
+        _DECODING.discard(norm)
         return {}
     _release(mine)
     return {component: census for (_, component), census in mine.items()}
@@ -506,8 +717,9 @@ def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
     their records will name."""
     if _EVERY or _ACTIVE is None:
         return
+    norm = _norm_container(container)
     for key, census in _ACTIVE.items():
-        if key[0] == container:
+        if key[0] == norm:
             census.stimulus = dict(stimulus)
 
 
@@ -594,31 +806,109 @@ def end_measurement(before: Dict[str, int], engine: str) -> None:
         write_measured(owner, component, census, engine)
 
 
-def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str) -> None:
+def end_component_measurement(container: Optional[str], component_name: str, engine: str, *,
+                              short: bool = False) -> Optional["CalibrationRecord"]:
+    """Close measurement for one enrolled component (`component_name` of `container`), remove it from the
+    active session, and write its record (`short=True` marks a short diffusion measurement). Returns the
+    written CalibrationRecord, or None when nothing was enrolled or observed."""
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return None
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
+    if census is None:
+        return None
+    _release([key])
+    return write_measured(key[0], component_name, census, engine, short=short)
+
+
+def discard_component_measurement(container: Optional[str], component_name: str) -> None:
+    """Remove one enrolled component census from the active session without writing a record."""
+    if _EVERY or _ACTIVE is None:
+        return
+    key = _key(component_name, container)
+    if key in _ACTIVE:
+        _release([key])
+
+
+def merge_component_measurement(container: Optional[str], component_name: str, engine: str) -> Optional["CalibrationRecord"]:
+    """Close a conservative retry census for `component_name` and merge it into the stored record by per-op
+    max(`max_abs`), union(`non_finite`), and summed `passes`/`decode_steps`. Writes atomically and returns
+    the updated record."""
+    if _EVERY or _ACTIVE is None or not request_measures():
+        return None
+    key = _key(component_name, container)
+    census = _ACTIVE.get(key)
+    if census is None:
+        return None
+    _release([key])
+    from neurobrix.core.runtime.precision_contract import registry_model_name
+    model_name = registry_model_name(key[0])
+    new_rec = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine, short=True)
+    if new_rec is None or new_rec.observed_nothing():
+        return None
+    side = branch_door.side_of(engine)
+    path = store_path(model_name, component_name, side)
+    old_rec = CalibrationRecord.load(path) if path.exists() else None
+    if old_rec is not None and old_rec.graph_signature == new_rec.graph_signature:
+        merged_max = dict(old_rec.max_abs)
+        for uid, val in new_rec.max_abs.items():
+            prev = merged_max.get(uid)
+            merged_max[uid] = val if prev is None else max(prev, val)
+        merged = CalibrationRecord(
+            model_name=old_rec.model_name,
+            component=old_rec.component,
+            graph_signature=old_rec.graph_signature,
+            max_abs=merged_max,
+            stimulus=dict(old_rec.stimulus or new_rec.stimulus),
+            passes=old_rec.passes + new_rec.passes,
+            decode_steps=old_rec.decode_steps + new_rec.decode_steps,
+            reference=old_rec.reference or new_rec.reference,
+            engine_version=new_rec.engine_version or old_rec.engine_version,
+            created_at=new_rec.created_at,
+            non_finite=sorted(set(old_rec.non_finite) | set(new_rec.non_finite)),
+            timing=dict(old_rec.timing),
+            prefer=dict(old_rec.prefer),
+            short=bool(old_rec.short),
+        )
+    else:
+        merged = new_rec
+    try:
+        merged.save(path)
+    except OSError as exc:
+        _log.warning(f"[DtypeEngine] {component_name}: merged precision record could not be written to "
+                     f"{path} ({type(exc).__name__}: {exc})")
+        return None
+    return merged
+
+
+def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str, *,
+                   short: bool = False) -> Optional["CalibrationRecord"]:
     """A model run's measured record of `component_name`, written to the `engine` branch's part of the engine store by the builder
     `neurobrix calibrate` uses (`record_of`), its request's fields as the stimulus; the next load reads it.
     A census that observed no op is a gap of the census: said by name, nothing written, the next run
     measures again. A store that cannot be written is said by name and the run goes on."""
     from neurobrix.core.runtime.precision_contract import registry_model_name
     model_name = registry_model_name(container)
-    record = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine)
+    record = record_of(model_name, component_name, census, stimulus=census.stimulus, engine=engine, short=short)
     if record is None:
-        return
+        return None
     if record.observed_nothing():
         _log.warning(f"[DtypeEngine] {model_name}/{component_name}: the census could not see this component's "
                      f"run ({record.passes} pass(es), no op observed) - no precision record written; the next run "
                      f"measures it again")
-        return
+        return None
     path = store_path(model_name, component_name, branch_door.side_of(engine))
     try:
         record.save(path)
     except OSError as exc:
         _log.warning(f"[DtypeEngine] {component_name}: the precision record this run measured could not be "
                      f"written to {path} ({type(exc).__name__}: {exc}) - the next run measures again")
-        return
+        return None
     _log.info(f"[DtypeEngine] {component_name}: precision record measured ({len(record.max_abs)} op(s), "
               f"{record.passes} pass(es), {census.decode_steps} decode step(s)"
+              f"{', short' if short else ''}"
               f"{', settled' if census.settled else ''}) and written -> {path}; the next load reads it")
+    return record
 
 
 # The request fields that describe the stimulus in a record; file inputs by
@@ -658,7 +948,7 @@ def stimulus_of_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulus: Dict[str, Any],
-              engine: str) -> Optional["CalibrationRecord"]:
+              engine: str, short: bool = False) -> Optional["CalibrationRecord"]:
     """The record a census measured on the `engine` reference path, None when the census never
     bound to a graph. The one builder `neurobrix calibrate` and a measuring model run share."""
     if census.dag is None:
@@ -668,7 +958,8 @@ def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulu
     return CalibrationRecord.build(model_name, component, census.dag, census.finalize(),
                                    stimulus=stimulus, passes=census.passes, decode_steps=census.decode_steps,
                                    reference=reference,
-                                   non_finite=census.non_finite_ops(), graph_signature=census.signature)
+                                   non_finite=census.non_finite_ops(), graph_signature=census.signature,
+                                   short=short)
 
 
 # ---------------------------------------------------------------------------
@@ -690,12 +981,13 @@ class CalibrationRecord:
     non_finite: list = field(default_factory=list)   # ops that produced ±inf / NaN on the reference
     timing: Dict[str, Any] = field(default_factory=dict)   # per arch: {conservative_s, calibrated_s, identical}
     prefer: Dict[str, str] = field(default_factory=dict)   # per arch: "conservative" when the record only costs
+    short: bool = False                                    # measured via short diffusion activation probe
 
     @classmethod
     def build(cls, model_name: str, component: str, dag: Dict[str, Any],
               max_abs: Dict[str, float], *, stimulus: Dict[str, Any], passes: int,
               reference: str, decode_steps: int = 0, non_finite: Optional[list] = None,
-              graph_signature: Optional[str] = None) -> "CalibrationRecord":
+              graph_signature: Optional[str] = None, short: bool = False) -> "CalibrationRecord":
         try:
             from neurobrix import __version__ as engine_version
         except Exception:  # pragma: no cover - version module absent in a bare checkout
@@ -706,7 +998,7 @@ class CalibrationRecord:
                    stimulus=dict(stimulus), passes=int(passes), decode_steps=int(decode_steps),
                    reference=reference, engine_version=str(engine_version),
                    created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                   non_finite=sorted(non_finite or []))
+                   non_finite=sorted(non_finite or []), short=bool(short))
 
     def observed_nothing(self) -> bool:
         """The census saw no op of the component (it ran on a path the census does not see, or did
@@ -722,7 +1014,7 @@ class CalibrationRecord:
                 "passes": self.passes, "decode_steps": self.decode_steps, "reference": self.reference,
                 "engine_version": self.engine_version, "created_at": self.created_at,
                 "non_finite": list(self.non_finite), "timing": dict(self.timing),
-                "prefer": dict(self.prefer), "max_abs": self.max_abs}
+                "prefer": dict(self.prefer), "short": bool(self.short), "max_abs": self.max_abs}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "CalibrationRecord":
@@ -736,7 +1028,8 @@ class CalibrationRecord:
                    engine_version=str(d.get("engine_version") or ""),
                    created_at=str(d.get("created_at") or ""),
                    non_finite=list(d.get("non_finite") or []),
-                   timing=dict(d.get("timing") or {}), prefer=dict(d.get("prefer") or {}))
+                   timing=dict(d.get("timing") or {}), prefer=dict(d.get("prefer") or {}),
+                   short=bool(d.get("short", False)))
 
     def save(self, path: Path) -> None:
         """Written whole or not at all (`write_whole`)."""
@@ -772,35 +1065,6 @@ def store_dir(model_name: str, branch: Optional[str] = None) -> Path:
 
 def store_path(model_name: str, component: str, branch: Optional[str] = None) -> Path:
     return store_dir(model_name, branch) / f"{component}.json"
-
-
-EMBED_KEY = "precision_calibration"     # the section of components/<name>/profile.json
-
-
-def embedded_record_path(cache_path, component: str) -> Optional[Path]:
-    """The component's profile.json inside the extracted container, or None."""
-    if not cache_path:
-        return None
-    p = Path(cache_path) / "components" / component / "profile.json"
-    return p if p.exists() else None
-
-
-def load_embedded_record(cache_path, component: str) -> Optional[CalibrationRecord]:
-    """The record the ARTIFACT carries (the `precision_calibration` section of
-    the component's profile.json - the same file as its memory profile, a
-    measured property of the artifact written by the build), or None. The
-    project decision of 2026-09-06 on D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT:
-    the record travels with the container; the engine store is the local
-    measurement that precedes a rebuild."""
-    p = embedded_record_path(cache_path, component)
-    if p is None:
-        return None
-    with open(p, encoding="utf-8") as fh:
-        profile = json.load(fh)
-    section = (profile or {}).get(EMBED_KEY)
-    if not section:
-        return None
-    return CalibrationRecord.from_dict(section)
 
 
 def load_record(model_name: Optional[str], component: str) -> Optional[CalibrationRecord]:

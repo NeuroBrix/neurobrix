@@ -334,6 +334,30 @@ def cpu_fp32_wrapper(func):
     return wrapper
 
 
+def _cast_preserving_broadcast(a: torch.Tensor, to_fp32: bool) -> torch.Tensor:
+    """Upcast to fp32 (when `to_fp32`) and normalise layout WITHOUT materialising zero-stride
+    broadcast axes or destroying aligned strides (e.g. constant_pad_nd -> slice -> expand on
+    attention biases where stride(-2) > shape[-1] for 16-byte CUTLASS alignment)."""
+    if a.dim() > 0 and any(st == 0 and sz > 1 for sz, st in zip(a.shape, a.stride())):
+        if not to_fp32 and a.stride(-1) == 1:
+            return a
+        full_shape = a.shape
+        idx = tuple(slice(0, 1) if st == 0 and sz > 1 else slice(None)
+                    for sz, st in zip(full_shape, a.stride()))
+        base = a[idx]
+        if base.stride(-1) == 1 and base.dim() >= 2 and any(s > base.shape[-1] for s in base.stride()[:-1]):
+            # Preserve aligned row/batch stride (e.g. 44784 > 44775) instead of compacting with .contiguous().
+            out = torch.empty_strided(base.shape, base.stride(), dtype=torch.float32 if to_fp32 else base.dtype,
+                                      device=base.device)
+            out.copy_(base)
+            return out.expand(full_shape)
+        base = base.float().contiguous() if to_fp32 else (base.contiguous() if not base.is_contiguous() else base)
+        return base.expand(full_shape)
+    if to_fp32:
+        return a.float().contiguous()
+    return a.contiguous() if not a.is_contiguous() else a
+
+
 def _dtype_name(dt) -> Optional[str]:
     """A torch dtype (or None) as the plain name the rule reads."""
     return None if dt is None else str(dt).replace("torch.", "")
@@ -890,10 +914,8 @@ class DtypeEngine:
         """
         def complex_out_func(*args, **kwargs):
             new_args = tuple(
-                a.float().contiguous() if isinstance(a, torch.Tensor)
-                and a.dtype in (torch.float16, torch.bfloat16)
-                else (a.contiguous() if isinstance(a, torch.Tensor)
-                      and not a.is_contiguous() else a)
+                _cast_preserving_broadcast(a, a.dtype in (torch.float16, torch.bfloat16))
+                if isinstance(a, torch.Tensor) else a
                 for a in args
             )
             return func(*new_args, **kwargs)
@@ -941,9 +963,8 @@ class DtypeEngine:
 
         def fp32_func(*args, **kwargs):
             new_args = tuple(
-                a.float().contiguous() if isinstance(a, torch.Tensor) and a.is_floating_point()
-                    and a.dtype != torch.float32
-                else (a.contiguous() if isinstance(a, torch.Tensor) and not a.is_contiguous() else a)
+                _cast_preserving_broadcast(a, a.is_floating_point() and a.dtype != torch.float32)
+                if isinstance(a, torch.Tensor) else a
                 for a in args
             )
             return func(*new_args, **kwargs)

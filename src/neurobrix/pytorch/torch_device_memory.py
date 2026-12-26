@@ -49,7 +49,7 @@ def card_memory(index: int) -> Tuple[int, int]:
     return int(free), int(total)
 
 
-def _pci_bus_id(index: int) -> Optional[str]:
+def pci_bus_id(index: int) -> Optional[str]:
     """The PCI bus id of device `index` ("0000:3b:00.0", NVML's name of the card), None when torch does not give it."""
     props = _device_module().get_device_properties(int(index))
     try:
@@ -61,7 +61,7 @@ def _pci_bus_id(index: int) -> Optional[str]:
 def context_rise(index: int) -> Optional[Tuple[int, int]]:
     """(torch's total, the card's used-memory rise across torch opening its context on device `index`) - meaningful in
     a process with no context on the card yet (the WDDM child); None when NVML cannot read the card."""
-    bus = _pci_bus_id(index)
+    bus = pci_bus_id(index)
     before = nvidia_nvml.device_used_bytes(bus) if bus else None
     _, total = card_memory(index)
     after = nvidia_nvml.device_used_bytes(bus) if bus else None
@@ -90,7 +90,7 @@ def runtime_context(index: int) -> Optional[Tuple[int, int]]:
     _, total = card_memory(index)
     if total <= 0 or torch.version.cuda is None:          # NVML is NVIDIA's: no accounting under ROCm or Intel
         return None
-    bus = _pci_bus_id(index)
+    bus = pci_bus_id(index)
     if bus is None:
         return None
     own = nvidia_nvml.process_held_bytes(bus, os.getpid())

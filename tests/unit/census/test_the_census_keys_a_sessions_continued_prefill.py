@@ -13,8 +13,9 @@ What this test does if the code is wrong (TinyLlama, the 16 GB profile, its top 
    graph and their attention at every whole-page key length up to the reach - red (red on main: no such key, no
    record). A turn running its own 28 rows in one chunk is NOT keyed (the crossed grid of every turn length with every
    key length is not derived): its turn-2 key stays absent, said;
-2. the plan's chunk C = 128: the continuation is keyed at 128 rows only - the 64-row key absent, the 128-row softmax
-   over 192 keys present.
+2. the plan's chunk C = 128: the 128-row softmax over 192 keys is absent, or the 64-row one - the chunk a served card
+   runs once its older pages lie in host memory (`price.spilled_chunk_rows`) - or the largest score and the sum by
+   which the two parts of that chunk merge. The record keeps its candidates: a spill is not a size Prism chooses.
 
 Run: python -m pytest tests/unit/census/test_the_census_keys_a_sessions_continued_prefill.py
 """
@@ -33,6 +34,8 @@ TURN2 = ("baddbmm", "(32, 192, 64, True, False, False, 'fp32', 'fp32', 'fp32', '
 # two of 256 columns, 32 heads x 128 rows) is the keyed launch
 AT128 = ("softmax.forward", "(4096, 256, False, 'fp32', 'fp32')")
 AT64 = ("softmax.forward", "(2048, 256, False, 'fp32', 'fp32')")
+# the log-sum-exp of the parts of a chunk cut by a spill: 32 heads x 64 rows over one page of 64 keys
+SPILLED = {("amax.forward", "(2048, 64, 'fp32', 'fp32')"), ("sum.forward", "(2048, 64, 'fp32', 'fp32')")}
 
 
 _UNPLANNED = object()
@@ -81,10 +84,64 @@ def test_the_candidates_continuation_is_derived_and_recorded(monkeypatch):
             "the chunk's graph carries the one-pass prefill's attention"
 
 
-def test_a_planned_chunk_keys_its_rows_only(monkeypatch):
+def test_a_planned_chunk_keys_its_rows_and_those_a_spill_cuts_it_to(monkeypatch):
     keys, rec = _derive(monkeypatch, chunk=128)
-    assert AT128 in keys and AT64 not in keys and TURN2 not in keys
-    assert rec["prefill_chunk"] == 128
+    assert AT128 in keys and AT64 in keys and TURN2 not in keys
+    assert SPILLED <= keys, sorted(k for k in keys if k[0] in ("amax.forward", "sum.forward"))
+    assert rec["prefill_chunk"] == 128 and [c["rows"] for c in rec["candidates"]] == [64, 128]
+    assert not any((row[1], row[2]) in SPILLED for c in rec["candidates"] for row in c["attention"])
+
+
+def _tools():
+    sys.path.insert(0, str(REPO / "tools"))
+    import derived_census as D
+    return D
+
+
+def test_a_spill_cuts_a_chunk_as_the_session_does():
+    """Every (rows, pages) `_spilled_rows` names against the session's own rule played position by position: a card
+    bounded to 1..12 pages, every part of a page already filled. Red if a row count the session runs is missing."""
+    from neurobrix.core.state.price import spilled_chunk_rows
+    D = _tools()
+    for chunk, windows in ((128, [None]), (1024, [None]), (1024, [None, 200]), (1024, [4096])):
+        want = {}
+        for held in range(1, 13):
+            for filled in range(64):
+                n = min(spilled_chunk_rows(chunk, 64, held * 64, windows), held * 64 - filled)
+                want[n] = max(held, want.get(n, 0))
+        assert D._spilled_rows(chunk, 64, 12, windows) == want, (chunk, windows)
+
+
+@pytest.mark.parametrize("route, rows", [("math", 1), ("math", 64), ("chunked", 64)])
+def test_a_spilled_part_keys_both_head_layouts_and_its_log_sum_exp(monkeypatch, route, rows):
+    """One part of a spilled chunk through `_op_launches`: the graph's heads (the card's pages) and the cache's KV
+    heads (a host block), the largest score and the sum of every query chunk, and never the one-row vector kernel,
+    which returns no log-sum-exp. The same call with nothing spilled keys the graph's heads alone."""
+    from nbxtensor import DType
+    D = _tools()
+    seen = []
+
+    class LK:
+        sdpa_operand_dtypes = staticmethod(lambda q, k, v, r: (q, k, v, None))
+        unit_flash_takes = staticmethod(lambda *a: False)
+        sdpa_route = staticmethod(lambda *a, **k: (route, 48 if route == "chunked" else None))
+        decode_vec_takes = staticmethod(lambda *a: True)
+        decode_vec_launches = staticmethod(lambda *a, **k: [("vec", ())])
+        math_attention_launches = staticmethod(lambda B, H, Hk, *a, **k: [("math", (Hk,))])
+        chunked_math_attention_launches = staticmethod(lambda B, H, Hk, *a, **k: [("math", (Hk,))])
+        row_reduce_launches = staticmethod(lambda kind, n, feat, x: [(kind, (n, feat, x.name))])
+    shapes = {"q": (1, 32, rows, 64), "k": (1, 32, rows, 64), "v": (1, 32, rows, 64)}
+    monkeypatch.setattr(D, "_mask_numel", lambda o, shape: None)
+
+    def launches(spilled):
+        return D._op_launches("aten::scaled_dot_product_attention", "s", {}, ["q", "k", "v"], shapes.get,
+                              lambda t: DType.float16, LK, types.SimpleNamespace(safe=False), None, True, 0, 0, 0, 0,
+                              seen, decode_kv={"prefill": True, "continued": 128, "spilled": spilled})
+    parts = {"math": [rows], "chunked": [16, 48]}[route]
+    got = launches(4)
+    assert sorted(got) == sorted([("math", (4,)), ("math", (32,))] + [
+        (kind, (32 * n, 128, "float32")) for kind in ("amax", "sum") for n in parts]), got
+    assert launches(None) == ([("vec", ())] if rows == 1 else [("math", (32,))])
 
 
 def test_a_chunk_reads_what_the_graph_wrote_where_a_one_pass_prefill_reads_the_cache_dtype(monkeypatch):
@@ -133,9 +190,11 @@ def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_t
     monkeypatch.setattr(D, "runtime_graph", lambda model, comp: {"ops": {
         "sdpa": {"op_type": "aten::scaled_dot_product_attention"}, "sum": {"op_type": "aten::sum"}}})
     chunk = [("sdpa", "flash", ("one-pass",)), ("sum", "reduce", ("fp32",))]
-    monkeypatch.setattr(D, "run_at_inputs", lambda *a, decode_kv=None, **k: (chunk, {}))
-    monkeypatch.setattr(D, "_continued_at", lambda m, mo, lm, cd, feed, n, keys_len, *a: frozenset(
-        {("sdpa", "flash", ("pages", keys_len))}))
+    monkeypatch.setattr(D, "run_at_inputs", lambda m, c, cd, mo, inputs, *a, decode_kv=None, **k: (
+        [*chunk, ("mm", "matmul", (inputs["input_ids"][1],))], {}))
+    monkeypatch.setattr(D, "_continued_at", lambda m, mo, lm, cd, feed, n, keys_len, bf16, sdpa, unhandled, spilled=None:
+                        frozenset({("sdpa", "amax", (n, keys_len, spilled))} if spilled else
+                                  {("sdpa", "flash", ("pages", keys_len)), ("sdpa", "plain", (n,))}))
     plan = {"kv_cache": {"num_kv_heads": 1, "k_head_dim": 8, "v_head_dim": 8, "dtype": "float16",
                          "memory_bytes": 1 << 20, "prefill_chunk": None}}
     session = {"lm": "lm", "feed": lambda n: {"input_ids": [1, n]}, "reach": 2 * page}
@@ -144,5 +203,80 @@ def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_t
     assert ("sdpa", "flash", ("one-pass",)) not in keys, "a one-pass attention a chunk never launches is keyed"
     assert {("sdpa", "flash", ("pages", j * page)) for j in (1, 2)} <= keys
     (cand,) = record["candidates"]
-    assert [r[0] for r in cand["graph"]] == ["reduce"], "the record's graph keeps the attention"
+    assert [r[0] for r in cand["graph"]] == ["matmul", "reduce"], "the record's graph keeps the attention"
     assert sorted({a[0] for a in cand["attention"]}) == [page, 2 * page]
+    assert not any(kind == "amax" for _u, kind, _k in keys), "no chunk is planned: no spill cuts one"
+    plan["kv_cache"]["prefill_chunk"] = page
+    keys, planned = D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)
+    cut = {k for _u, kind, k in keys if kind == "amax"}
+    assert {(page, page, 1), (page, 2 * page, 1)} <= cut, "a spilled chunk's parts are not keyed at every page count"
+    assert {n for n, _j, _h in cut} == set(range(1, page + 1)), "a chunk cut inside the only page is not keyed"
+    for kind in ("plain", "matmul"):     # cut before a whole page was written: the plain attention; and its own graph
+        assert {k[0] for _u, q, k in keys if q == kind} == set(range(1, page + 1)), kind
+    assert planned["candidates"] == record["candidates"], "a spill entered the record Prism prices from"
+    slides = {"layer_types": ["full_attention", "sliding_attention"], "sliding_window": 8,
+              "use_bidirectional_attention": None}
+    asked = []
+    monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, pages, windows: asked.append(set(windows)) or {page: pages})
+    D._session_chunks("m", "triton", plan, {"lm_config": slides}, session, "float32", True, (), None)
+    assert asked == [{None, 8}], "the decoder's read patterns do not size the spilled chunk"
+
+
+@pytest.mark.parametrize("apart", [16, 128])
+def test_the_page_counts_whose_keys_alternate_are_all_keyed(monkeypatch, apart):
+    """Whole pages of 24 or 64 keys on ladders that set the multiples of `apart` apart: over one step the key of j pages
+    changes with j's side and comes back, and the bisection alone sees one key at both ends. Every page count's own key
+    is in the census, in the record at that very length, and at every part of a spilled chunk; so is the graph's key of
+    every row count a spill cuts to. Red if `_session_chunks` reads a page count's keys from one of the other side."""
+    D = _tools()
+    import nbxtensor.device
+    from nbxtensor import tuning
+    from neurobrix.core.state import price as P
+    from neurobrix.kernels import census_table
+    from neurobrix.triton import census as triton_census
+    from neurobrix.triton.kernels import autotune_certify
+    page, pages, chunk = 24 if apart == 16 else 64, 33, 48 if apart == 16 else 64
+    monkeypatch.setattr(triton_census, "split_sizes", lambda: (apart,))
+    monkeypatch.setattr(tuning, "certified", lambda: types.SimpleNamespace(output_dtype=lambda t, k: "fp32",
+                                                                            key_repr=repr))
+    monkeypatch.setattr(tuning, "tiling_sizes", lambda: types.SimpleNamespace(PAGED_DECODE_TILE_CANDIDATES=(16,)))
+    monkeypatch.setattr(nbxtensor.device, "device_files", lambda: types.SimpleNamespace(
+        in_force=lambda: {"memory": {"state_page_granule_bytes": 1, "async_release": False}}))
+    monkeypatch.setattr(P, "paged_cache_params", lambda *a: (page, None))
+    monkeypatch.setattr(P, "prefill_chunk_candidates", lambda pg, rows: [chunk])
+    monkeypatch.setattr(P, "session_prefill_rows", lambda defaults: chunk)
+    monkeypatch.setattr(autotune_certify, "census_tuners", lambda names: {})
+    monkeypatch.setattr(census_table, "container_sha", lambda path: "sha")
+    monkeypatch.setattr(D, "runtime_graph", lambda model, comp: {"ops": {
+        "sdpa": {"op_type": "aten::scaled_dot_product_attention"}, "mm": {"op_type": "aten::mm"}}})
+
+    def key(n):
+        return (-(-n // 512), n % apart == 0)
+
+    def row_key(n):
+        return (n > 40, n % apart == 0)                      # the chunk's own side hides nothing of the shorter rows
+
+    def run_at_inputs(m, c, cd, mo, inputs, *a, decode_kv=None, sides=None, **k):
+        n = inputs["input_ids"][1]
+        if sides is not None:
+            sides.append((n % apart == 0,))
+            return [], {}
+        return [("mm", "matmul", row_key(n))], {}
+    monkeypatch.setattr(D, "run_at_inputs", run_at_inputs)
+
+    def continued(m, mo, lm, cd, feed, n, keys_len, bf16, sdpa, unhandled, spilled=None):
+        return frozenset({("sdpa", "part" if spilled else "pages", key(keys_len))})
+    monkeypatch.setattr(D, "_continued_at", continued)
+    monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, most, windows: dict.fromkeys(range(1, chunk), most))
+    plan = {"kv_cache": {"num_kv_heads": 1, "k_head_dim": 8, "v_head_dim": 8, "dtype": "float16",
+                         "memory_bytes": 1 << 20, "prefill_chunk": chunk}}
+    session = {"lm": "lm", "feed": lambda n: {"input_ids": [1, n]}, "reach": pages * page}
+    keys, record = D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)
+    want = {key(j * page) for j in range(1, pages + 1)}
+    assert len({side for _step, side in want}) == 2, "the case shows nothing: every page count is on one side"
+    for kind in ("pages", "part"):
+        assert {k for _u, q, k in keys if q == kind} == want, kind
+    assert {k for _u, q, k in keys if q == "matmul"} == {row_key(n) for n in range(1, chunk + 1)}
+    (cand,) = record["candidates"]
+    assert {(a[0], a[2]) for a in cand["attention"]} == {
+        (j * page, repr(key(j * page))) for j in range(chunk // page, pages + 1)}

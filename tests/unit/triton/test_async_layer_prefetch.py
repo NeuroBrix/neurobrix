@@ -370,9 +370,10 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
     assert res_none["cached_after_b0"] == [0]
     assert {t[0] for t in res_none["transfers"]} == {"to_device_sync"}
 
-    # Case B: residency_plan.prefetch_depth == 2 -> prefetches blocks 1 and 2 ahead asynchronously
-    res_d2 = _run_zero3_with_plan(rp_host, depth_expected=2)
-    assert res_d2["cached_after_b0"] == [0, 1, 2]
+    # Case B: residency_plan.prefetch_depth == 2 -> capped to 1 block ahead in Zero3Strategy
+    # (2-block GPU window priced by zero3_window_mb: current block 0 + prefetched block 1).
+    res_d2 = _run_zero3_with_plan(rp_host, depth_expected=1)
+    assert res_d2["cached_after_b0"] == [0, 1]
     assert all(t[0] == "to" and t[3] is True for t in res_d2["transfers"])
 
 

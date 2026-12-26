@@ -17,7 +17,7 @@ def _load_sharded_weights(self, component_name: str) -> None:
     if executor is None:
         return
 
-    weights_loaded = hasattr(executor, '_weights') and bool(executor._weights)
+    weights_loaded = bool(getattr(executor, '_weights_loaded', False)) or (hasattr(executor, '_weights') and bool(executor._weights))
     if weights_loaded:
         return
 
@@ -40,7 +40,7 @@ def unload_sharded_weights(self, component_name: str) -> None:
     """Unload a component spread over several cards (block scatter, pipeline parallel), both branches: each card
     synchronised, then the branch's cache released (`_release_device_cache`)."""
     executor = self.context.component_executors.get(component_name)
-    if executor is not None and hasattr(executor, '_weights') and bool(executor._weights):
+    if executor is not None and (bool(getattr(executor, '_weights_loaded', False)) or (hasattr(executor, '_weights') and bool(executor._weights))):
         devices = self.get_component_devices(component_name)
         if hasattr(executor, '_is_fgp_mode'):
             executor._is_fgp_mode = False

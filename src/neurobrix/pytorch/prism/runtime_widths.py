@@ -210,7 +210,21 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     c = str(compute_dtype).replace("torch.", "")
     from neurobrix.core.dtype import calibration as _cal
-    pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
+    if dag is not None:
+        from neurobrix.pytorch.prism.plan_cache import plan_memo_bucket
+        _bucket = plan_memo_bucket("fp32_contract_op_uids")
+        _ops = dag.get("ops", {})
+        if _bucket is not None:
+            _hit = _bucket.get(id(dag))
+            if _hit is not None and _hit[0] is dag and _hit[1] is _ops and _hit[2] == len(_ops):
+                pins = _hit[3]
+            else:
+                pins = _cal.fp32_contract_op_uids(dag)
+                _bucket[id(dag)] = (dag, _ops, len(_ops), pins)
+        else:
+            pins = _cal.fp32_contract_op_uids(dag)
+    else:
+        pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
     if c != "float16":                                   # precision_contract.py:231-233
         return conservative_contract(f"compute dtype {c}: the contract exists for float16 only",
                                      pins if c == "bfloat16" else frozenset())
@@ -218,6 +232,8 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     forced = _pc._env_force()                            # :234-236
     if forced is False:
         return conservative_contract(f"{_pc.FLAG_ENV}=0", pins)
+    if _cal.census_exists(component_name, cache_path) and forced is not True:
+        return PrecisionContract(False, pins, frozenset(), "active calibration census", unmeasured=True)
     record = _pc.load_calibration(cache_path, component_name, None)
     why_none = "no calibration record"
     if record is not None and (record.passes < 1 or not record.max_abs):

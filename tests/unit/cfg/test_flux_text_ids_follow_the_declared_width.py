@@ -19,22 +19,40 @@ fails if the sequence coordinate is no longer written into the last channel.
 
 Run: python -m pytest tests/unit/cfg/test_flux_text_ids_follow_the_declared_width.py
 """
+import json
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 
 class _Resolver:
-    def __init__(self, defaults):
-        self.defaults = dict(defaults)
-        self.values = {}
+    def __init__(self, values):
+        self.values = dict(values)
+
+    def get(self, name, default=None):
+        return self.values.get(name, default)
 
     def set(self, name, val):
         self.values[name] = val
 
 
-class _Ctx:
-    def __init__(self, defaults):
-        self.variable_resolver = _Resolver(defaults)
+def _ctx(tmp_path, layout, shape):
+    comp = tmp_path / "components" / "transformer"
+    comp.mkdir(parents=True)
+    (comp / "profile.json").write_text(json.dumps({"config": {"latent_packing": {
+        "packed": True, "patch_size": 2, "packed_rank": 3, "pos_id_layout": layout}}}))
+    topo = {
+        "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}},
+        "components": {"transformer": {
+            "interface": {"inputs": ["hidden_states", "guidance", "encoder_hidden_states", "txt_ids", "img_ids"]},
+            "shapes": {"txt_ids": shape}}},
+        "connections": [{"from": "text_encoder.last_hidden_state", "to": "transformer.encoder_hidden_states"}],
+    }
+    seq = shape[-2]
+    pkg = SimpleNamespace(topology=topo, cache_path=tmp_path, manifest={"model_name": "synth"})
+    states = SimpleNamespace(shape=(1, seq, 8))
+    return SimpleNamespace(pkg=pkg, variable_resolver=_Resolver({"text_encoder.last_hidden_state": states}))
 
 
 def _as_numpy(v):
@@ -45,18 +63,18 @@ def _as_numpy(v):
 
 def _engine(engine):
     if engine == "triton":
-        from neurobrix.triton.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
+        from neurobrix.triton.guidance_conditioning import size_text_position_ids
     else:
-        from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import synthesize_position_ids as _synthesize_position_ids
-    return _synthesize_position_ids
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.runtime.resolution.guidance_conditioning import size_text_position_ids
+    return size_text_position_ids
 
 
 @pytest.mark.parametrize("engine", ["triton", "core"])
 @pytest.mark.parametrize("shape", [[512, 3], [1, 31, 3]])
-def test_three_axis_text_ids_are_zeros(engine, shape):
-    ctx = _Ctx({"latent_height": 48, "latent_width": 64})
-    _engine(engine)(ctx, ["hidden_states", "txt_ids", "img_ids"],
-                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 3]})
+def test_three_axis_text_ids_are_zeros(engine, shape, tmp_path):
+    ctx = _ctx(tmp_path, "txt_ids_3ch_zero", shape)
+    _engine(engine)(ctx)
     ids = _as_numpy(ctx.variable_resolver.values["global.txt_ids"])
     assert list(ids.shape) == shape
     assert int(np.abs(ids).max()) == 0, "a three-axis text id carries a position"
@@ -64,10 +82,9 @@ def test_three_axis_text_ids_are_zeros(engine, shape):
 
 @pytest.mark.parametrize("engine", ["triton", "core"])
 @pytest.mark.parametrize("shape", [[512, 4], [1, 31, 4]])
-def test_four_axis_text_ids_carry_the_sequence_coordinate_last(engine, shape):
-    ctx = _Ctx({"latent_height": 48, "latent_width": 64})
-    _engine(engine)(ctx, ["hidden_states", "txt_ids", "img_ids"],
-                    {"hidden_states": [1, 768, 64], "txt_ids": shape, "img_ids": [768, 4]})
+def test_four_axis_text_ids_carry_the_sequence_coordinate_last(engine, shape, tmp_path):
+    ctx = _ctx(tmp_path, "txt_ids_4ch_sequence", shape)
+    _engine(engine)(ctx)
     ids = _as_numpy(ctx.variable_resolver.values["global.txt_ids"]).reshape(-1, 4)
     n = ids.shape[0]
     assert np.array_equal(ids[:, -1], np.arange(n)), "the fourth axis is the text sequence coordinate"

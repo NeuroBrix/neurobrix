@@ -120,6 +120,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import functools
 import hashlib
 import importlib.util
 import json
@@ -780,22 +781,196 @@ def _torch_branch_reader(p: Path, t: ast.Module, engine: Path) -> bool:
     return "torch" in roots and "nbxtensor" not in roots
 
 
-def _drift_pairs(repo: Path) -> Set[Tuple[str, str]]:
+def _resolve_relative_import(mod: str, is_pkg: bool, level: int, target: Optional[str]) -> Optional[str]:
+    """Resolve a relative import inside `mod` to an absolute `nbxtensor.*` module path."""
+    parts = mod.split(".")
+    pkg_parts = parts if is_pkg else parts[:-1]
+    if level > len(pkg_parts):
+        return None
+    base = pkg_parts[: len(pkg_parts) - (level - 1)]
+    if target:
+        base = base + target.split(".")
+    resolved = ".".join(base)
+    return resolved if resolved.startswith("nbxtensor.") else None
+
+
+def _door_symbol_targets(mod: str, library: Path, cache: Dict[str, Dict[str, Set[str]]]) -> Dict[str, Set[str]]:
+    """Map each symbol name defined or re-exported by library door `mod` to the exact `nbxtensor.*`
+    implementation module(s) that define or implement that symbol (never all imports of `mod`)."""
+    if mod in cache:
+        return cache[mod]
+    parts = mod.split(".")[1:]
+    if not parts:
+        cache[mod] = {}
+        return {}
+    rel = Path(*parts)
+    src = library / f"{rel}.py"
+    is_pkg = False
+    if not src.is_file():
+        src = library / rel / "__init__.py"
+        is_pkg = True
+    mapping: Dict[str, Set[str]] = {}
+    t = _parse(src) if src.is_file() else None
+    if t is None:
+        cache[mod] = mapping
+        return mapping
+
+    top_alias_mod: Dict[str, str] = {}
+    for stmt in t.body:
+        if isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                if a.name.startswith("nbxtensor."):
+                    bound = a.asname or a.name.split(".")[0]
+                    top_alias_mod[bound] = a.name
+                    if a.asname:
+                        mapping.setdefault(a.asname, set()).add(a.name)
+        elif isinstance(stmt, ast.ImportFrom):
+            target_mod = (
+                _resolve_relative_import(mod, is_pkg, stmt.level, stmt.module)
+                if stmt.level else (stmt.module if (stmt.module or "").startswith("nbxtensor.") else None)
+            )
+            if not target_mod:
+                continue
+            for a in stmt.names:
+                if a.name == "*":
+                    continue
+                bound = a.asname or a.name
+                top_alias_mod[bound] = target_mod
+                mapping.setdefault(bound, set()).add(target_mod)
+        elif isinstance(stmt, ast.FunctionDef) and stmt.name == "__getattr__":
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Dict):
+                    for k, v in zip(sub.keys, sub.values):
+                        if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                            continue
+                        if isinstance(v, ast.Constant) and isinstance(v.value, str) and v.value.startswith("nbxtensor."):
+                            mapping.setdefault(k.value, set()).add(v.value)
+                        elif (
+                            isinstance(v, (ast.Tuple, ast.List))
+                            and v.elts
+                            and isinstance(v.elts[0], ast.Constant)
+                            and isinstance(v.elts[0].value, str)
+                            and v.elts[0].value.startswith("nbxtensor.")
+                        ):
+                            mapping.setdefault(k.value, set()).add(v.elts[0].value)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            # Only follow thin delegating wrappers whose body reduces to (optional docstring + imports +) `return call(...)`.
+            # Full functions and classes defined in the door belong to the door itself, not to every module they import.
+            body = list(stmt.body)
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                body = body[1:]
+            if body and isinstance(body[-1], ast.Return) and isinstance(body[-1].value, ast.Call):
+                prefix = body[:-1]
+                if all(isinstance(s, (ast.Import, ast.ImportFrom)) for s in prefix):
+                    local_alias_mod = dict(top_alias_mod)
+                    for imp in prefix:
+                        if isinstance(imp, ast.Import):
+                            for a in imp.names:
+                                if a.name.startswith("nbxtensor."):
+                                    local_alias_mod[a.asname or a.name.split(".")[0]] = a.name
+                        elif isinstance(imp, ast.ImportFrom):
+                            sub_mod = (
+                                _resolve_relative_import(mod, is_pkg, imp.level, imp.module)
+                                if imp.level else (imp.module if (imp.module or "").startswith("nbxtensor.") else None)
+                            )
+                            if sub_mod:
+                                for a in imp.names:
+                                    if a.name != "*":
+                                        local_alias_mod[a.asname or a.name] = sub_mod
+                    func_node = body[-1].value.func
+                    while isinstance(func_node, ast.Attribute):
+                        func_node = func_node.value
+                    if isinstance(func_node, ast.Name) and func_node.id in local_alias_mod:
+                        mapping.setdefault(stmt.name, set()).add(local_alias_mod[func_node.id])
+        elif isinstance(stmt, ast.Assign):
+            rhs_mods: Set[str] = set()
+            for sub in ast.walk(stmt.value):
+                if isinstance(sub, ast.Name) and sub.id in top_alias_mod:
+                    rhs_mods.add(top_alias_mod[sub.id])
+            if rhs_mods:
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        mapping.setdefault(tgt.id, set()).update(rhs_mods)
+
+    cache[mod] = mapping
+    return mapping
+
+
+def _expand_symbol_targets(
+    door_mod: str,
+    sym: str,
+    library: Path,
+    cache: Dict[str, Dict[str, Set[str]]],
+) -> Set[str]:
+    """Resolve `(door_mod, sym)` to its defining `nbxtensor.*` module(s), following direct re-export chains."""
+    found: Set[str] = set()
+    frontier = [(door_mod, sym)]
+    seen = set(frontier)
+    while frontier:
+        cur_mod, cur_sym = frontier.pop()
+        targets = _door_symbol_targets(cur_mod, library, cache).get(cur_sym, set())
+        for tgt in targets:
+            found.add(tgt)
+            if (tgt, cur_sym) not in seen:
+                seen.add((tgt, cur_sym))
+                frontier.append((tgt, cur_sym))
+    return found
+
+
+def _drift_pairs(repo: Path, library: Optional[Path] = None) -> Set[Tuple[str, str]]:
     """{(neurobrix module, nbxtensor module)} that one test file under `repo/tests` imports together: the drift tests
-    an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`)."""
+    an R34 twin is held equal by (`from a.b import c` read as both `a.b` and `a.b.c`, and a public library door
+    expanded ONLY to the library modules that define the symbols actually read through that door)."""
     pairs: Set[Tuple[str, str]] = set()
     root = repo / "tests"
+    door_cache: Dict[str, Dict[str, Set[str]]] = {}
     for p in (_py_files(root) if root.is_dir() else []):
         t = _parse(p)
         if t is None:
             continue
         mods: Set[str] = set()
+        alias_to_mod: Dict[str, str] = {}
+        symbol_reads: Set[Tuple[str, str]] = set()
         for n in ast.walk(t):
             if isinstance(n, ast.Import):
-                mods |= {a.name for a in n.names}
+                for a in n.names:
+                    mods.add(a.name)
+                    if a.name == "nbxtensor" or a.name.startswith("nbxtensor."):
+                        alias_to_mod[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
             elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-                mods |= {n.module} | {f"{n.module}.{a.name}" for a in n.names}
-        pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in mods if l.startswith("nbxtensor.")}
+                mods.add(n.module)
+                for a in n.names:
+                    if a.name == "*":
+                        continue
+                    mods.add(f"{n.module}.{a.name}")
+                    if n.module == "nbxtensor" or n.module.startswith("nbxtensor."):
+                        symbol_reads.add((n.module, a.name))
+                        alias_to_mod[a.asname or a.name] = f"{n.module}.{a.name}"
+        for n in ast.walk(t):
+            if isinstance(n, ast.Attribute):
+                chain: List[str] = []
+                cur: ast.AST = n
+                while isinstance(cur, ast.Attribute):
+                    chain.append(cur.attr)
+                    cur = cur.value
+                if isinstance(cur, ast.Name) and cur.id in alias_to_mod:
+                    chain.reverse()
+                    base = alias_to_mod[cur.id]
+                    # Record every prefix (door_mod, attr) along the attribute chain
+                    for idx, attr in enumerate(chain):
+                        prefix = ".".join([base, *chain[:idx]])
+                        if prefix == "nbxtensor" or prefix.startswith("nbxtensor."):
+                            symbol_reads.add((prefix, attr))
+        lib_mods = {l for l in mods if l.startswith("nbxtensor.")}
+        if library is not None:
+            for door_mod, sym in symbol_reads:
+                lib_mods |= _expand_symbol_targets(door_mod, sym, library, door_cache)
+        pairs |= {(e, l) for e in mods if e.startswith("neurobrix.") for l in lib_mods}
     return pairs
 
 
@@ -1006,7 +1181,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                           and not (m == name and twins.twin_pair(p, q))]
                 # R34 TWIN: the PyTorch branch's own copy of a library rule, held equal by a drift test
                 if others and p.is_relative_to(ENGINE / "pytorch"):
-                    drift = _drift_pairs(repo) if drift is None else drift
+                    drift = _drift_pairs(repo, library) if drift is None else drift
                     if _r34_twin(p, eng_trees[p], others, ENGINE, LIBRARY, repo, drift):
                         continue
                 if others:
@@ -1052,7 +1227,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                 if len(node.bases) == 1 and all(isinstance(s, ast.Pass) for s in body) and node.name not in caught:
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
-                        drift = _drift_pairs(repo) if drift is None else drift
+                        drift = _drift_pairs(repo, library) if drift is None else drift
                         paired = [l for e, l in drift if e == mod and node.name in lib_classes.get(l, ())]
                         if paired and _r34_twin_modules(p, t, paired, engine_dir, library, repo, drift):
                             continue
@@ -1090,7 +1265,7 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
                         and _recomputes_the_fact(node, rel, qn, lib, facts[lib], fact_bodies[lib][1]):
                     engine_dir = repo / "src" / "neurobrix"
                     if p.is_relative_to(engine_dir / "pytorch") and not any(twins.twin_pair(p, q) for q in eng_trees):
-                        drift = _drift_pairs(repo) if drift is None else drift
+                        drift = _drift_pairs(repo, library) if drift is None else drift
                         if _r34_twin_modules(p, t, (facts[lib],), engine_dir, library, repo, drift):
                             continue
                     findings.append(("fact", _rel(p, repo, library), node.name, f"nbxtensor exposes {facts[lib]}.{lib}"))
@@ -1129,10 +1304,9 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
     return not (name in own.names and (name not in body_names or _count_name(t, name) > _count_name(node, name)))
 
 
-def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
-    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
-    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
-    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+@functools.lru_cache(maxsize=None)
+def _import_bindings(t: ast.Module) -> Tuple[Dict[str, str], Dict[str, Tuple[str, str]]]:
+    """The names the imports of file `t` bind, read once per file tree: (name -> module, name -> (module, attribute))."""
     modules: Dict[str, str] = {}                 # a name the file binds -> the module it is (`import a.b`: `a` -> `a`)
     names: Dict[str, Tuple[str, str]] = {}       # a name the file binds -> (module, attribute)
     for n in ast.walk(t):
@@ -1142,6 +1316,17 @@ def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
         elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
             for a in n.names:
                 names[a.asname or a.name] = (n.module, a.name)
+    return modules, names
+
+
+@functools.lru_cache(maxsize=None)
+def _stdlib_bases(t: ast.Module, cls: ast.ClassDef) -> List[type]:
+    """The bases of `cls` that are classes of the standard library, resolved through the imports of its file `t`
+    (`import io` then `io.RawIOBase`; `from io import RawIOBase [as B]` then `RawIOBase`). A base the file does not
+    import from a standard-library module (the engine's own, the library's, a third party's) is not one."""
+    if not cls.bases:
+        return []
+    modules, names = _import_bindings(t)
     out = []
     for b in cls.bases:
         dotted = ast.unparse(b).split(".")

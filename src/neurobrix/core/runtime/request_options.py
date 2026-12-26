@@ -101,7 +101,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
-MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
+MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",), "lora_path": ("image",), "lora_scale": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages", *(name for name in DETAIL if name != "fps"))}}
@@ -533,8 +533,8 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "stg_layers": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
     "step_spacing": lambda m, g: isinstance(m.defaults.get("step_spacings"), Mapping),
     "motion_score": lambda m, g: isinstance(m.defaults.get("motion_score"), Mapping),
-    "lora_path": lambda m, g: m.flow.get("type") == "iterative_process",
-    "lora_scale": lambda m, g: m.flow.get("type") == "iterative_process" and g.get("lora_path") is not None,
+    "lora_path": lambda m, g: m.flow.get("type") == "iterative_process" or (bool(m.flow.get("image_gen")) and g.get("mode") == "image"),
+    "lora_scale": lambda m, g: (m.flow.get("type") == "iterative_process" or (bool(m.flow.get("image_gen")) and g.get("mode") == "image")) and g.get("lora_path") is not None,
     "guidance_mode": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("classifier_free"), Mapping),
     "decoder": lambda m, g: isinstance(m.defaults.get("decoders"), Mapping),
     "scheduler": lambda m, g: isinstance(m.defaults.get("schedulers"), Mapping),
@@ -556,14 +556,16 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
 
 
 def _has_masked_start(m: Model) -> bool:
-    from neurobrix.core.config.container_contract import ContractRefusal, component_config
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    if m.cache_path is None:
+        return False
     for comp in ((m.flow or {}).get("loop") or {}).get("components") or ():
-        try:
-            cfg, _ = component_config(m.cache_path, comp)
-        except (ContractRefusal, FileNotFoundError, KeyError):
+        if not (Path(m.cache_path) / "components" / comp / "profile.json").is_file():
             continue
-        if isinstance(cfg, Mapping) and isinstance(cfg.get("masked_start"), Mapping):
-            return True
+        cfg, where = component_config(m.cache_path, comp)
+        if "masked_start" in cfg:
+            if read_fact(cfg, "masked_start", where=where, kind=dict, nullable=True) is not None:
+                return True
     return False
 
 

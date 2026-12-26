@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-from .policy import PASS_REGISTRY
+from .policy import gate_class_of
 
 REPORT_SCHEMA_VERSION = 1
 
@@ -35,7 +35,7 @@ def graph_fingerprint(raw_bytes: bytes) -> str:
 
 @dataclass
 class Finding:
-    category: str  # a PASS_REGISTRY key
+    category: str  # a PASS_REGISTRY key or an ANALYSIS_ONLY class
     op_uids: list[str]  # the site (1..n ops)
     detail: str  # human-readable, e.g. "mul by scalar 1.0"
     ops_removable: int = 0  # ops this site would eliminate
@@ -59,8 +59,7 @@ class AnalysisReport:
     schema_version: int = REPORT_SCHEMA_VERSION
 
     def add(self, finding: Finding) -> None:
-        if finding.category not in PASS_REGISTRY:
-            raise ValueError(f"unknown pass category: {finding.category}")
+        gate_class_of(finding.category)  # an unknown category is refused by name
         self.findings.append(finding)
 
     def add_suspect(self, op_uids: list[str], detail: str) -> None:
@@ -90,7 +89,7 @@ class AnalysisReport:
         d["ops_removable"] = self.ops_removable()
         d["n_suspects"] = len(self.suspects)
         d["gate_classes"] = {
-            name: PASS_REGISTRY[name].gate_class.value
+            name: gate_class_of(name).value
             for name in sorted(self.counts())
         }
         return d

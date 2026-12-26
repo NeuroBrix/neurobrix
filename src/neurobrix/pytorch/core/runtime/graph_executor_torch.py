@@ -219,6 +219,7 @@ def compile_execution_sequence(self) -> None:
         attention_budget=self._attention_scores_budget_bytes,
     )
     self._compiled_seq.op_resolver.use_quantized_weights = (getattr(self, "quantize_weights", "none") != "none")
+    self._compiled_seq.captured_phases = self.captured_phases      # the runs the plan keeps captured (`SequenceGraph`)
 
     # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
     for op_type, interceptor in self._op_interceptors.items():
@@ -231,6 +232,14 @@ def compile_execution_sequence(self) -> None:
     self._compiled_seq._consumed_input_tids = self._consumed_input_tids
     self._compiled_seq.compile()
     self._interceptors_dirty = False
+
+    detach_rewire = {
+        **getattr(self, "_compiled_detach_rewire", {}),
+        **(getattr(self._compiled_seq, "detach_rewire", None) or {}),
+    }
+    if detach_rewire:
+        self._compiled_detach_rewire = detach_rewire
+        self._compiled_seq.detach_rewire = dict(detach_rewire)
 
     # Apply persistent tensor protections registered before compilation (lazy compile)
     for tid in self._persistent_tensor_ids:

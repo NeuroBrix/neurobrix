@@ -72,7 +72,7 @@ def _handler(scope):
     h.ctx = SimpleNamespace(scope=scope, executors={"lm": EXECUTOR},
                             plan=SimpleNamespace(kv_cache_plan=SimpleNamespace(memory_bytes=1 << 20, max_cache_len=128),
                                                  component_memory={"lm": memory}),
-                            variable_resolver=SimpleNamespace(resolved={}), pkg=SimpleNamespace(defaults={}), kv_tier=None)
+                            variable_resolver=SimpleNamespace(resolved={}), pkg=SimpleNamespace(defaults={}, topology={}), kv_tier=None)
     return h
 
 

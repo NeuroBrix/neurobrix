@@ -161,13 +161,19 @@ def _served_solver(branch, monkeypatch, raw_free_mb=RAW_FREE_MB):
 
 
 def test_the_compiled_second_daemon_is_placed_off_the_card(monkeypatch):
-    """The served model on the card's 422 MB: no component on the card (the host plan, through the slow-plan consent),
-    never zero3 there with its window and activations over what the runtime's growth leaves."""
+    """The served model on the card's 422 MB: the decoder on the host (through the slow-plan consent), never zero3 there
+    with its window and activations over what the runtime's growth leaves. The growth is measured (242 MB), so the 180 MB
+    it leaves are usable: what the plan puts there stays inside them."""
     solver, container, profile, ic, _mod_ = _served_solver("pytorch", monkeypatch)
     plan = solver.solve_smart(container, profile, ic, serve_mode=True, mode="compiled")
     assert not plan.execution_door and plan.busy_replan is not None, (plan.execution_door, plan.busy_replan)
     on_card = {n: (a.strategy, a.device) for n, a in plan.components.items() if a.device != "cpu"}
-    assert not on_card, on_card
+    assert "model" not in on_card and not any(s == "zero3" for s, _ in on_card.values()), on_card
+    card = _mod_.DeviceState(device_string="cuda:0", capacity_mb=FREE_NOW_MB, used_mb=0.0, budget_mb=FREE_NOW_MB,
+                             spec=profile.devices[0])
+    held = sum(solver._held_as_planned_mb(container, n, plan.component_memory[n], card, plan.components[n])
+               for n in on_card)
+    assert held + solver._runtime_growth_fact(card.spec)[0] <= FREE_NOW_MB, (on_card, held)
 
 
 def test_the_triton_second_daemon_is_refused_at_load_by_name(monkeypatch):
@@ -184,11 +190,11 @@ def test_the_triton_second_daemon_is_refused_at_load_by_name(monkeypatch):
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_a_plan_that_fits_what_is_free_only_without_the_growth_is_not_let_through(branch, monkeypatch):
-    """2 500 MB free: the plan of the facts (the whole model on the card, ~2.1 GB) fits what is free, not with the room
+    """2 300 MB free: the plan of the facts (the whole model on the card, 2 197 MB) fits what is free, not with the room
     the runtime grows into beside it. The door shuts and the re-plan holds the card within what is free less that room
     (before, the door read the plan alone and let it run into the growth)."""
     from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
-    free_mb = 2500.0
+    free_mb = 2300.0
     solver, container, profile, ic, mod = _served_solver(branch, monkeypatch, raw_free_mb=free_mb + CONTEXT_MB)
     idle, = solver._prepare_devices(profile)
     kept = (TOTAL_MB - CONTEXT_MB) - solver._part_of_rung_mb(idle.budget_mb, idle.spec)

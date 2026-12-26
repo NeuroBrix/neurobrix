@@ -2,12 +2,11 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 269becbbd453d40f8491014bffcb6976f5a3edb3
-# engine_lines: 131368
-# findings: 121
+# nbxtensor: 72e6cd9b25b8d642f1a5eb1e2ba22b078e86beb1
+# engine_lines: 134677
+# findings: 119
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
-dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
 dead	src/neurobrix/nbx/cache.py	NBXCache.list_cached	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
 dead	src/neurobrix/pytorch/core/module/autoregressive/generator.py	AutoregressiveGenerator.num_generated	a test seam: read by tests/unit/serving/test_both_engines_read_the_stop_at_their_token_seam.py, nothing else
 dead	src/neurobrix/pytorch/core/state/mps_fence.py	MpsStateFence	a test seam: read by tests/unit/core/test_a_metal_page_comes_back_only_after_the_kernels_that_read_it.py, nothing else
@@ -15,13 +14,13 @@ dead	src/neurobrix/pytorch/neurotax/__init__.py	NeuroTaxParser.normalize_parent_
 duplicate	src/neurobrix/core/optim/passes/algebraic.py	scalar	nbxtensor's twin is a function local to its residual-chain reader: the library exposes nothing to import, and the library never imports the engine
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__call__	each sampler class's own call (the dispatch picks a class by strategy); two classes' calls coincide today
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__init__	the compiled twin of triton/samplers.py's, which imports no torch (R33) and so cannot inherit from this module
-duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
+duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_masked_latent` / `_channel_padded_latent` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/pytorch/kernels/ops/fusion_store_torch.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/core/module/tiling_engine.py	_compute_axis_positions	the library's tile_starts is not yet public (nbxtensor _impl/ops/tiles.py): the next library lot exposes it and this calls it
 duplicate	src/neurobrix/triton/fusion_store.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/i2v_conditioning.py	_to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
-duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
+duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_masked_latent` / `_channel_padded_latent` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of core/module/autoregressive/samplers.py, which imports torch at module level (R33)
 fact	src/neurobrix/core/dtype/creator.py	dtype size table at line 29	the widths of the three number types the contract lets a creator state; core serves both branches and the PyTorch one never imports the library (R34), so it cannot ask it
 wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (the build stamp a comparison ignores), pinned by its test
@@ -78,7 +77,6 @@ wrapper	src/neurobrix/pytorch/core/module/autoregressive/factory.py	Autoregressi
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/generator.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/text/processor.py	_prompt_facts	three steps of the processor read the same facts under the same refusal, written once
-wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	get_cache_len	the KV cache wrapper's protocol shared with the Triton cache, called by name on either
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	intercept_attention(enable_gqa)	the graph's own SDPA kwarg, handed in by the op dispatch from the graph op's kwargs (chatterbox t3) - the scan sees no Python caller
 wrapper	src/neurobrix/pytorch/core/runtime/graph/sequence_graph.py	new_pool	in pytorch/core/runtime/graph/sequence_graph.py, which the quantized twin translation branch rewrites (its one shared pool): cured there

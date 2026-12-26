@@ -365,6 +365,8 @@ class ExecutorFactory:
         executor._deferred_drain_cliff_bytes = getattr(allocation, "deferred_drain_cliff_bytes", None)
         # The attention scores budget Prism priced this component at (compiled engine, a device writing full scores).
         executor._attention_scores_budget_bytes = getattr(allocation, "attention_scores_budget_bytes", None)
+        # The runs of this component the plan keeps captured (compiled engine, the decoder).
+        executor.captured_phases = getattr(allocation, "captured_phases", None)
 
         # Load DAG directly (NO reconstruction)
         executor.load_graph_from_dict(dag)

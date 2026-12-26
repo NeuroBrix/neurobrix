@@ -18,7 +18,11 @@ one JSON object per line, one line per (model, mode, kernel, key), sorted, with 
     ops        the graph ops that formed it (op uids), sorted; a None among them for a key formed
                outside any graph op (a flow's own call) or consolidated from a census taken before the
                shadow recorded ops. One row per key with the LIST, never one row per (op, key): a
-               transformer forms one key in every layer, and a row per op made a class table ~15 MB
+               transformer forms one key in every layer, and a row per op made a class table ~15 MB.
+               In the file the numbered uids of one name are ONE entry, `aten.mm::0-14,100` for
+               `aten.mm::0` to `aten.mm::14` and `aten.mm::100` (a list of them passed 100 MB a class
+               table); None and a uid without a number are written as they are. `write` codes the
+               list and `read` gives the uids back: no caller sees an entry
     kernel     the kernel's qualified name
     key        the key tuple as the certifier reads it (`key_repr`) - the bucketed shape class
     dtype      the dtypes the key names, in order
@@ -33,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -98,6 +103,10 @@ def read(path: Path) -> List[Dict]:
         missing = [c for c in COLUMNS if c not in row]
         if missing:
             raise ValueError(f"{path}:{n}: a row without {missing}")
+        if not ops_are_coded(row["ops"]):
+            raise ValueError(f"{path}:{n}: an ops column that lists every uid of a name - convert the table once with "
+                             f"`python tools/census_table.py migrate {path}`")
+        row["ops"] = decode_ops(row["ops"])
         rows.append(row)
     return rows
 
@@ -109,6 +118,54 @@ def _sort_key(row: Dict) -> Tuple:
 def _ops(ops: Iterable[Optional[str]]) -> List[Optional[str]]:
     """The ops column's canonical form: distinct, None first, then by uid."""
     return sorted(set(ops), key=lambda o: (o is not None, o or ""))
+
+
+#: A numbered entry of the ops column: a uid's name, then its numbers as ascending ranges.
+_NUMBERS = r"(?:0|[1-9][0-9]*)"
+_ENTRY = re.compile(rf"(.*)::({_NUMBERS}(?:-{_NUMBERS})?(?:,{_NUMBERS}(?:-{_NUMBERS})?)*)", re.DOTALL)
+
+
+def encode_ops(ops: Iterable[Optional[str]]) -> List[Optional[str]]:
+    """The ops column as the file holds it: one entry per uid name, its numbers as ranges, in `_ops` order."""
+    numbers: Dict[str, List[int]] = {}
+    out: List[Optional[str]] = []
+    for op in set(ops):
+        entry = _ENTRY.fullmatch(op) if op is not None else None
+        if entry is None:
+            out.append(op)
+        elif entry[2].isdigit():
+            numbers.setdefault(entry[1], []).append(int(entry[2]))
+        else:
+            raise ValueError(f"an op uid that reads as a range of uids: {op!r}")
+    for name, held in numbers.items():
+        spans: List[List[int]] = []
+        for n in sorted(held):
+            if spans and n == spans[-1][1] + 1:
+                spans[-1][1] = n
+            else:
+                spans.append([n, n])
+        out.append(f"{name}::" + ",".join(str(a) if a == b else f"{a}-{b}" for a, b in spans))
+    return _ops(out)
+
+
+def ops_are_coded(entries: Iterable[Optional[str]]) -> bool:
+    """Whether a file's ops column holds one entry per numbered name; two of one name are the list of uids."""
+    names = [m[1] for m in (_ENTRY.fullmatch(e) for e in entries if e is not None) if m]
+    return len(names) == len(set(names))
+
+
+def decode_ops(entries: Iterable[Optional[str]]) -> List[Optional[str]]:
+    """The op uids of a file's ops column, in `_ops` order (`encode_ops` read back)."""
+    out: List[Optional[str]] = []
+    for e in entries:
+        entry = _ENTRY.fullmatch(e) if e is not None else None
+        if entry is None:
+            out.append(e)
+            continue
+        for span in entry[2].split(","):
+            first, _, last = span.partition("-")
+            out.extend(f"{entry[1]}::{n}" for n in range(int(first), int(last or first) + 1))
+    return _ops(out)
 
 
 def write(path: Path, rows: Iterable[Dict]) -> int:
@@ -136,7 +193,8 @@ def write(path: Path, rows: Iterable[Dict]) -> int:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             for row in out:
-                fh.write(json.dumps(row, sort_keys=True) + "\n")
+                fh.write(json.dumps({**row, "ops": encode_ops(row["ops"])}, sort_keys=True,
+                                    separators=(",", ":")) + "\n")    # a git host refuses a file past 100 MB
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, 0o644)

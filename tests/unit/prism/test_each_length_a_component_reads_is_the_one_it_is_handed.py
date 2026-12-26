@@ -77,7 +77,7 @@ def test_a_caption_is_told_by_its_rank_whatever_its_graph_names_it(branch, name,
                    "c4": ("width", "input::cap::dim_3", 8), "c5": ("rows", "input::mask::dim_0", 5), "c6": ("words", "input::mask::dim_1", 77)}),
               "refiner": _graph({"cap": [1, _sym("r1", 77), 8]}, {}, {"r1": ("seq_len", "input::cap::dim_1", 77)})}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"latent_packing": None}}))
     held = _bindings(branch, tmp_path, {
         "connections": [{"from": f"text_encoder.{name}", "to": "transformer.cap"}, {"from": "global.latents", "to": "transformer.x"},
                         {"from": f"text_encoder.{name}", "to": "refiner.cap"}],
@@ -96,7 +96,7 @@ def test_a_caption_s_second_axis_is_its_length_whatever_its_symbol_is_named(bran
                                      {"s1": ("seq_len", "input::input_ids::dim_1", 77)}),
               "transformer": _graph({"cap": [1, _sym("c1", 77), 8]}, {}, {"c1": ("words", "input::cap::dim_1", 77)})}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"latent_packing": None}}))
     held = _bindings(branch, tmp_path, {
         "connections": [{"from": "text_encoder.caption", "to": "transformer.cap"}],
         "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}}}, graphs)

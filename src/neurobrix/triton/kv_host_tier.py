@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import mmap
 import os
 import uuid
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
 
 from nbxtensor.dtype.itemsize import itemsize
 from nbxtensor.io import ShardMaps, advise_no_cache
-from nbxtensor.memory import HostPages, HostSpill, spill_bytes_per_position
+from nbxtensor.memory import KV_STAGE_BYTES, HostPages, HostSpill, kv_stage_bytes, spill_bytes_per_position
 from nbxtensor.memory.kv_host_tier import HostPagePool, PrefixIndex, host_tier_pages, sequence_pages
 from neurobrix.triton.mapped_pages import read_mapped_slice
 
@@ -31,13 +32,15 @@ class L3PageStore:
         self._gen: int = 0
 
     @staticmethod
-    def _key(prefix_ids: Sequence[int]) -> str:
-        raw = ",".join(str(int(t)) for t in prefix_ids).encode("utf-8")
+    def _key(prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
+        regime_tag = json.dumps(rope_regime, separators=(",", ":"))
+        tokens_tag = ",".join(str(int(t)) for t in prefix_ids)
+        raw = f"{regime_tag}|{tokens_tag}".encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
-    def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray) -> None:
+    def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray, rope_regime: Any = ("native",)) -> None:
         """Persist `page_bytes` to a versioned L3 page file and drop OS page cache via `advise_no_cache`."""
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         self._gen += 1
         old_path = self._files.get(key)
         path = os.path.join(self.root_dir, f"{key}.v{self._gen}.kvpage")
@@ -59,15 +62,16 @@ class L3PageStore:
         if old_path and old_path != path and os.path.isfile(old_path):
             os.unlink(old_path)
 
-    def has(self, prefix_ids: Sequence[int]) -> bool:
+    def has(self, prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> bool:
         """Return True when the L3 page for `prefix_ids` is present on disk."""
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         path = self._files.get(key)
         return bool(path and os.path.isfile(path))
 
-    def get(self, prefix_ids: Sequence[int], expected_bytes: int) -> Optional[np.ndarray]:
+    def get(self, prefix_ids: Sequence[int], expected_bytes: int,
+            rope_regime: Any = ("native",)) -> Optional[np.ndarray]:
         """Read an L3 page via a short-lived `ShardMaps` (`read_mapped_slice`); refuse size mismatch."""
-        key = self._key(prefix_ids)
+        key = self._key(prefix_ids, rope_regime=rope_regime)
         path = self._files.get(key)
         if not path or not os.path.isfile(path):
             return None
@@ -103,10 +107,12 @@ __all__ = [
     "HostPagePool",
     "HostPages",
     "HostSpill",
+    "KV_STAGE_BYTES",
     "L3PageStore",
     "PrefixIndex",
     "host_tier_pages",
     "itemsize",
+    "kv_stage_bytes",
     "sequence_pages",
     "spill_bytes_per_position",
 ]

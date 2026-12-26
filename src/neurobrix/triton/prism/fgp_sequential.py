@@ -203,6 +203,14 @@ def sharded_weight_share(shard_map: Dict[str, str], key_sizes: Dict[str, int], d
     return 1.0 / max(len(distinct_devs), 1)
 
 
+def dealt_weight_share(container, comp_name: str, shard_map: Dict[str, str], key_sizes: Dict[str, int],
+                       device_string: str) -> float:
+    """`sharded_weight_share` of a component whichever way its map is keyed: by weight file as it is dealt, or by
+    tensor once a routed layer's experts are brought together (`colocate_moe_weight_shards`)."""
+    files = container.get_shard_sizes().get(comp_name, {}) if container is not None else {}
+    return sharded_weight_share(shard_map, {**files, **key_sizes}, device_string)
+
+
 def place_block_across_gpus(
     comp_name: str,
     block_num: int,

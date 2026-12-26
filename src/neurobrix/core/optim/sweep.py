@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from .analyzer import GraphAnalyzer
-from .policy import PASS_REGISTRY
+from .policy import ANALYSIS_ONLY, PASS_REGISTRY, gate_class_of
 
 def _default_root() -> Path:
     """The machine's model cache, from the one door (`core.paths`).
@@ -143,7 +143,7 @@ def sweep_model(model_dir: Path, out_dir: Path) -> dict:
 
 
 def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
-    cats = sorted(PASS_REGISTRY)
+    cats = sorted(set(PASS_REGISTRY) | set(ANALYSIS_ONLY))
     lines = [
         f"# OptimizationEngine - Phase 1 gains map ({date})",
         "",
@@ -177,9 +177,8 @@ def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
         "|---|---|---|---|",
     ]
     for c in cats:
-        p = PASS_REGISTRY[c]
         lines.append(
-            f"| {c} | {p.gate_class.value} | {grand[c]} | {grem[c]} |"
+            f"| {c} | {gate_class_of(c).value} | {grand[c]} | {grem[c]} |"
         )
     n_susp = sum(r.get("n_suspects", 0) for r in rows)
     lines += [
@@ -200,7 +199,7 @@ def write_summary(rows: list[dict], out_dir: Path, date: str) -> None:
     ] + [
         "",
         f"Models swept: {len(rows)}. Pass versions: "
-        + ", ".join(f"{c}=v{PASS_REGISTRY[c].version}" for c in cats)
+        + ", ".join(f"{c}=v{PASS_REGISTRY[c].version}" for c in sorted(PASS_REGISTRY))
         + ".",
         "",
     ]

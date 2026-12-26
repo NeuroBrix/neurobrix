@@ -15,6 +15,26 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 
+#: The device bytes a host-tier copy gathers (or scatters) at once: the Triton twin's library setting
+#: (`nbxtensor.memory.KV_STAGE_BYTES`, measured there on V100 16 GB and Apple M4 Pro, 2026-12-24), one rule on both
+#: branches (`tests/unit/state/test_kv_tier_park_returns_pages_and_prism_stages_kv.py` holds the two equal).
+KV_STAGE_BYTES = 128 << 20
+
+
+def kv_stage_bytes(layers: int, k_page_bytes: int, v_page_bytes: int, pages: int, bound: Optional[int] = None) -> int:
+    """The bytes one card stages to copy `pages` pages of its `layers` layers to or from the host tier, nothing
+    allocated: the whole pages that fit in `bound` (None: `KV_STAGE_BYTES`), at least one page and at most `pages`. The
+    same for any number of pages past one buffer (the library's `kv_stage_bytes`, the PyTorch branch's own copy)."""
+    bound = KV_STAGE_BYTES if bound is None else int(bound)
+    if bound <= 0:
+        raise ValueError(f"kv_pages.kv_stage_bytes: a bound of {bound} B holds nothing")
+    if layers <= 0 or k_page_bytes <= 0 or v_page_bytes <= 0 or pages < 0:
+        raise ValueError(f"kv_pages.kv_stage_bytes: {pages} pages of {layers} layers x ({k_page_bytes} + "
+                         f"{v_page_bytes}) B")
+    page = int(layers) * (int(k_page_bytes) + int(v_page_bytes))
+    return min(int(pages), max(1, bound // page)) * page
+
+
 class PagePool:
     """`num_pages` fixed pages of `tokens_per_page` positions. Grants pages, counts their holders, and frees them through
     the release queue."""

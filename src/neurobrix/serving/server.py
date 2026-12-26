@@ -999,7 +999,15 @@ class ServingDaemon:
         if method == "generate":
             output_path = params.pop("output_path", None)
             as_made = params.pop("as_made", None) and output_path
-            with written_as_made(output_path, self._engine.package.defaults) if as_made else contextlib.nullcontext():
+            with (
+                written_as_made(
+                    output_path,
+                    self._engine.package.topology,
+                    self._engine.package.defaults,
+                    model=self._engine.package.manifest.get("model_name") or "",
+                )
+                if as_made else contextlib.nullcontext()
+            ):
                 result = self._engine.generate(**params)
             # For binary-output families (image, video, tts wav): save the
             # tensor to disk and return the path instead of raw tensors.

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import nbxtensor
 import pytest
-from nbxtensor import tuning
 
 TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -23,10 +22,10 @@ VOLTA = Path(nbxtensor.__file__).parent / "backend" / "devices" / "nvidia" / "vo
 
 @pytest.fixture
 def unit():
-    saved = dict(tuning.hardware_file())
+    """The Volta profile file in force for the cell, closed after it (`release_profile`): the device file the cell
+    found is the one the next cell reads."""
     yield T.bind_profile(VOLTA)
-    tuning.hardware_file().clear()
-    tuning.hardware_file().update(saved)
+    T.release_profile()
 
 
 def _k(in_c, in_w, out_c, out_w, pw=1):

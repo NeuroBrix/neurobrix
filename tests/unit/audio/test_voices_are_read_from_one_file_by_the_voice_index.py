@@ -182,6 +182,7 @@ def test_inspect_json_carries_the_voices(tmp_path, monkeypatch):
 
     class _Container:
         cache_path = tmp_path
+        has_preloaded_plan_metadata = False
 
         @classmethod
         def load(cls, path):

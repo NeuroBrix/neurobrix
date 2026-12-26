@@ -127,7 +127,7 @@ def test_a_vlm_request_runs_its_contracts_components_only(monkeypatch):
     for model, want in (("Ming-Lite-Omni-1.5", {"vision", "linear_proj", "model.model", "model.lm_head"}),
                         ("MiniCPM-o-4_5", {"vpm", "resampler", "llm.model", "llm.lm_head"})):
         topo = json.loads((D.CACHE / model / "topology.json").read_text())
-        assert D.vlm_runs(model, topo) == want
+        assert D.vlm_runs(topo) == want
 
 
 def test_baddbmm_is_keyed_as_its_wrapper_launches(tl_dot_gemms):
@@ -143,13 +143,13 @@ def test_baddbmm_is_keyed_as_its_wrapper_launches(tl_dot_gemms):
 
 
 def test_a_vlm_leg_the_sites_do_not_derive_is_counted_by_name():
-    """The sites derive the image+text request only; an audio recording, the image or speech leg
-    (`global.mode`), or a request without an image is named, never derived as the text request.
+    """The sites derive a request that shows an image or a video or gives a sound; the image or speech leg
+    (`global.mode`), a video at a rate the request states, or a request with nothing to see or hear is named, never
+    derived as another request.
     Injection: `vlm_legs_not_derived` returning [] -> RED."""
     from types import SimpleNamespace as N
-    img = ["--input-image", "x.png"]
-    assert D.vlm_legs_not_derived(img, N(mode="text", input_image="x.png")) == []
-    assert D.vlm_legs_not_derived(img + ["--audio", "a.wav"], N(mode="text", input_image="x.png")) \
-        == ["an audio recording"]
-    assert D.vlm_legs_not_derived(img, N(mode="image", input_image="x.png")) == ["the 'image' leg"]
-    assert D.vlm_legs_not_derived([], N(mode="text", input_image=None)) == ["a request with no image"]
+    for given in ({"input_image": "x.png"}, {"input_video": "x.mp4"}, {"audio": "a.wav"}):
+        assert D.vlm_legs_not_derived(N(mode="text", **given)) == []
+    assert D.vlm_legs_not_derived(N(mode="image", input_image="x.png")) == ["the 'image' leg"]
+    assert D.vlm_legs_not_derived(N(input_video="x.mp4", fps=2)) == ["a video at the request's own frame rate"]
+    assert D.vlm_legs_not_derived(N(mode="text", input_image=None)) == ["a request with no image, video or sound"]

@@ -99,15 +99,27 @@ def pace(length: int) -> int:
         return 0
 
 
+def split_sizes() -> tuple:
+    """The sizes whose multiples a ladder of the bound profile keys apart from the lengths around them (`apart`),
+    ascending; empty when every step of every ladder is one class."""
+    from nbxtensor.tuning import autotune_bucket
+    AB = autotune_bucket()
+    rows = (row for dim in ("M", "N", "K", "batch", AB.GEMM_ROWS, AB.SOFTMAX_ROWS, AB.LAYER_NORM_ROWS, AB.RMS_NORM_ROWS,
+                            AB.REDUCE_ROWS, AB.BATCHED_COLUMNS, AB.BATCHED_DEPTH, AB.SPLITS, AB.CONV_OUT_WIDTH)
+            for row in AB.ladder_for(dim))
+    return tuple(sorted({step.apart for _bound, step in rows if isinstance(step, AB.PerOctave)} - {1}))
+
+
 def walk_extent(lo: int, hi: int, run, name: str = ""):
     """Run `run(n)` at every KEY CLASS of an extent the flow learns only from values - the
     number of speech tokens a vocoder receives, the frames a codec decodes - instead of at the
     one value the shadow happened to produce: `run(lo)` and `run(hi)`, then between any two
     extents whose recorded key sets differ, the midpoint, until the differing pair is
-    adjacent. Every kernel's key is a monotone step function of the extent (a bucket top, an
-    exact extent), so two extents with one key set bracket a range with that key set, and the
-    walk meets every class once at the cost of one run per class and a log of the class's
-    width. Returns the last run's result. Said in clear: classes met, runs, wall."""
+    adjacent: one run per class and a log of the class's width. Where the profile keys the
+    multiples of a size apart (`split_sizes`), each closed range is also run at one extent of
+    every remainder by that size: the flows walked here (a vocoder, a codec's decoder) form their
+    lengths as whole multiples of the extent plus an offset, and the remainder alone decides on
+    which side each falls. Returns the last run's result. Said in clear: classes met, runs, wall."""
     from nbxtensor import tuning as _tuning
     _say_once = _tuning.certified().say_once
     import time as _t
@@ -133,7 +145,8 @@ def walk_extent(lo: int, hi: int, run, name: str = ""):
                 _OBSERVERS.remove(obs)
         return seen[n]
 
-    _census.bisect_extent(lo, hi, at)
+    split = split_sizes()
+    _census.bisect_extent(lo, hi, at, sides=(lambda n: tuple(n % size for size in split)) if split else None)
     refused = sorted(n for n, v in seen.items() if any(k.startswith("<refused>") for k in v))
     if len(refused) == len(seen):
         # Every extent refused: the walk recorded nothing and the model would read as censused

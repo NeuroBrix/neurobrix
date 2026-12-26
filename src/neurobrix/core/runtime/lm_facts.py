@@ -266,7 +266,36 @@ def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
     return frozenset(attention_kinds(dag)[1])
 
 
-def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, decoder: str):
+def decoder_cache_reach(ctx) -> "tuple[int, Optional[int]]":
+    """(window, reach) for a decoder cache opened on `ctx` - ONE pure-Python reader for both branches.
+
+    `window` is the effective long-context window (0 when the container declares no `lm_config` window, e.g.
+    encoder-decoder). `reach` comes from `kv_plan.served`: served -> `served_reach(kv_plan, ctx.kv_tier, window)[0]`
+    (whether or not a host tier is active), run -> `int(kv_plan.max_cache_len)`, or None without a `kv_cache_plan`."""
+    kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
+    is_served = bool(getattr(kv_plan, "served", False))
+    defaults = getattr(getattr(ctx, "pkg", None), "defaults", None) or {}
+    vr = getattr(ctx, "variable_resolver", None)
+    resolved = getattr(vr, "resolved", None) if vr is not None else None
+    rope_factor = resolved.get("global.rope_factor") if isinstance(resolved, Mapping) else None
+    from neurobrix.core.runtime.long_context import effective_long_context_window
+    window = effective_long_context_window(
+        defaults,
+        serve_mode=is_served,
+        rope_factor=rope_factor,
+        max_context=getattr(kv_plan, "max_context", None),
+    ) or 0
+    if kv_plan is None:
+        return int(window), None
+    if is_served:
+        from neurobrix.core.state.kv_tier import served_reach
+        reach = served_reach(kv_plan, getattr(ctx, "kv_tier", None), int(window))[0]
+        return int(window), int(reach)
+    return int(window), int(kv_plan.max_cache_len)
+
+
+def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, decoder: str,
+                            *, reach: Optional[int] = None):
     """The plan's cache for a decoder the flow opens (encoder-decoder, audio_llm, tts_llm, dual_ar,
     vlm), checked against the graph's geometry: refused
     by name when the plan carries none, when its geometry is not the graph's, or when it is shorter
@@ -289,8 +318,9 @@ def decoder_cache_from_plan(kv_plan, facts: Mapping[str, Any], max_tokens: int, 
             f"k/v head dims {got[1]}/{got[2]}, and the decoder graph's self-attention is {want[0]} layers, "
             f"{at_op} heads at the op ({q_heads} query heads), head dims {want[1]}/{want[2]} - the plan priced "
             f"another decoder.")
-    if int(kv_plan.max_cache_len) < int(max_tokens):
+    ceiling = int(reach) if reach is not None else int(kv_plan.max_cache_len)
+    if ceiling < int(max_tokens):
         raise RuntimeError(
-            f"ZERO FALLBACK: the plan's KV cache for '{decoder}' holds {kv_plan.max_cache_len} positions "
+            f"ZERO FALLBACK: the plan's KV cache for '{decoder}' holds {ceiling} positions "
             f"and the flow decodes up to {max_tokens} - re-plan at this request.")
     return kv_plan

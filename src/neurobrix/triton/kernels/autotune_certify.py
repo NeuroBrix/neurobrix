@@ -262,36 +262,38 @@ def record_refusal(path: Path, qual: str, ktext: str, asked: int, usable: int, c
             fcntl.flock(lk, fcntl.LOCK_UN)
 
 
+# The ladder the launch of each padded-row family reads its row count on: the one the library's own synthesis hands
+# `H.Room.row_shape` on a discrete card.
+_B = _tuning.autotune_bucket()
+_ROW_LADDERS = {"softmax.forward": _B.SOFTMAX_ROWS, "softmax.forward_looped": _B.SOFTMAX_ROWS,
+                "mean.forward": _B.REDUCE_ROWS, "sum.forward": _B.REDUCE_ROWS, "amax.forward": _B.REDUCE_ROWS,
+                "layernorm.forward": _B.LAYER_NORM_ROWS, "rmsnorm.forward": _B.RMS_NORM_ROWS,
+                "rmsnorm.residual_fused": _B.RMS_NORM_ROWS, "groupnorm.forward": "M"}
+
+
 def _unified_padded_row(qual: str, tuner, key: tuple, card_bytes) -> tuple:
-    """On a unified-memory device, the key a padded-row kernel is DRAWN at: the class's top where its phase price fits
-    the card, else the shortest row that forms the key - `Room.row_shape`'s rule, which a unified device skipped: its
-    bound is the phase price, so it was called with no card and drew every softmax at its top; Apple silicon's census on
-    00e31765 refused HAT-L's 1 572 864 - 2 621 440 rows of 1 024 at 21-27 GB of a 19 GB card while the shortest row of
-    the class (513) holds them (2026-10-24 07:18). The key filed is the census's; only the drawn row length moves.
-    Which kernels these are is the library's declaration: `padded_row` (the key carries a padded row length,
-    `launch_keys.softmax_feat_bucket`) and `element_count_key` (its first field is an element count on the `elements`
-    ladder), read through `nbxtensor.kernel_names.traits`."""
+    """On a unified-memory device, the key a class is DRAWN at, bounded by its phase price (`price_key`) where a
+    discrete card bounds it by its operands (`H.Room`). The key filed is the census's; only the drawn size moves.
+
+    A padded-row kernel (`_ROW_LADDERS`) follows `Room.row_shape`: the class's top where it fits, else its shortest row
+    at the same rows, else that row at the fewest rows of their class. HAT-L's 2 621 440 rows of 1 024 were refused at
+    27 GB of a 19 GB card while rows of 513 hold (2026-10-24); a one-row `amax` of 2**31 was refused at the 8 rows of its
+    class. An element-wise kernel (`element_count_key`) follows `Room.ew_count`: the top, else the class's floor. The
+    open class's key is its label (68 719 476 736 elements), no count a run reaches: priced there it was refused at
+    2 TB (2026-10-24). A class nothing holds is returned at its smallest, for `_refuse_unified` to refuse."""
     if card_bytes is None:
         return key
-    traits = kernel_names.traits(qual)
-    if not (traits.padded_row or traits.element_count_key):
-        return key
-    pr = price_key(qual, tuner, key)
-    if traits.element_count_key:
-        # `Room.ew_count`'s rule on the phase price: the class's top where it fits, else its floor. The open class's key is
-        # its label (68 719 476 736 elements on the four-row ladder), no count a run reaches: priced there, every Apple
-        # profile refused it at 2 TB and canary / granite-speech missed it under certified-only (2026-10-24 13:43)
-        if pr is None or pr["peak"] <= card_bytes:
-            return key
-        class_floor = _tuning.autotune_bucket().class_floor
-        return (class_floor("elements", int(key[0])),) + tuple(key[1:])
-
-    if pr is None or pr["peak"] <= card_bytes:
-        return key
-    shortest = H.shortest_row(int(key[1]))
-    if shortest is None:
-        return key                              # no shorter row forms the key: priced, and refused, at its top
-    return (key[0], shortest) + tuple(key[2:])
+    fits = lambda drawn: (pr := price_key(qual, tuner, drawn)) is None or pr["peak"] <= card_bytes    # noqa: E731
+    ladder = _ROW_LADDERS.get(qual)
+    if ladder is not None:
+        shortest = H.shortest_row(int(key[1]))
+        if shortest is None or fits(key):
+            return key                          # no shorter row forms the key: priced at its top
+        drawn = (key[0], shortest) + tuple(key[2:])
+        return drawn if fits(drawn) else (_B.class_floor(ladder, int(key[0])),) + drawn[1:]
+    if kernel_names.traits(qual).element_count_key and not fits(key):
+        return (_B.class_floor("elements", int(key[0])),) + tuple(key[1:])
+    return key
 
 
 def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
@@ -1006,7 +1008,7 @@ def first_sound(launch, configs: list, oracle, tolerance: float) -> Tuple[list, 
     """`LaunchUnderTest.sweep` stopped at the first configuration the oracle accepts, for a launch the rule gives to the
     matrix unit: the kernel these configurations tune never runs it, so they are not compared. One proven right is kept
     because the directory's format requires a `config`, and because the same key at a launch the rule leaves to that
-    kernel (an `addmm` whose bias is a whole matrix) runs it."""
+    kernel (the rows of its class below the unit's: 57 to 63 of an fp16 product on a V100) runs it."""
     excluded, unrun = [], []
     for cfg in configs:
         accepted, out, failed = launch.sweep([cfg], oracle, tolerance)
@@ -1132,11 +1134,11 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         tuner.nargs = dict(zip(tuner.arg_names, args))
         seen = atc.key_of(tuner, args, kwargs)
         if tuple(seen) != tuple(key):
+            tuner.nargs = None      # a refused launch's operands go before the next form of the call makes its own
             raise UnreachableCensusKey(
                 f"the wrapper computed key {seen!r} for inputs synthesized from {key!r}: the census "
                 f"and the kernel disagree - nothing certified for this key")
-        names0 = list(tuner.arg_names)
-        out_idx0 = next((i for i, n in enumerate(names0) if n == out_name), None)
+        out_idx0 = next((i for i, n in enumerate(tuner.arg_names) if n == out_name), None)
         out0 = args[out_idx0] if out_idx0 is not None and out_idx0 < len(args) else None
         if "config" in state:
             # A LATER launch of the same key inside one wrapper call - a band of a product the
@@ -1388,7 +1390,10 @@ def restrict_num_stages(configs: list, depths: Optional[Tuple[int, ...]]) -> lis
 
 
 def _tolerance(vendor: str, profile: str, dtype: str) -> float:
-    tol = C._tolerance_for(vendor, profile, dtype)
+    """The profile's tolerance for this dtype, read through the library's public door; a certification without one is
+    refused, naming the profile and the dtype."""
+    from nbxtensor.ops.autotune_certified import tolerance_for
+    tol = tolerance_for(vendor, profile, dtype)
     if tol is None:
         raise RuntimeError(f"the profile {vendor}/{profile} declares no `autotune_screen_rtol` for {dtype}: "
                            f"certification will not invent a tolerance")
@@ -1701,9 +1706,8 @@ def census_tuners(shapes) -> Dict[str, Any]:
     wrappers import lazily (inside the call that launches it) is not in the process until a launch, and
     `autotune_cache._autotuners` only sees what is loaded - every key of `gemv_vec_kernel` read "not an autotuner"
     and was skipped (2026-10-22)."""
-    atc = _tuning.autotune_cache()
     kernel_names.declared()             # imports every kernel module of the library: every tuner is in the process
-    return {qual: t for qual, t in atc._autotuners() if qual in shapes}
+    return {qual: t for qual, t in _tuning.autotuners().items() if qual in shapes}
 
 
 def _vendor_in_force(vendor: Optional[str], profile: str) -> str:
@@ -1785,8 +1789,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     shipped_root = shipped_coverage_root(root, only_missing, recertify_shipped)
     hw_id = _bind_hardware_profile()
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} - the wrappers' dtype policy in force")
-    atc = _tuning.autotune_cache()
-    tuners = {qual: t for qual, t in atc._autotuners()}
+    tuners = dict(_tuning.autotuners())
     # The card this run certifies on, read once: every proof names the class
     # it was made on, `--only-missing` asks the library (a proof on either
     # class of the profile covers the key), and a card the

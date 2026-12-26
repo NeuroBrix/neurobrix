@@ -23,6 +23,7 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
+from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.op_arguments import op_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
@@ -95,6 +96,9 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (pytorch/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # User LoRA file(s) requested (`--lora-path`): Prism prices the original-weight backup copy
+    # kept alongside fused weights for every targeted weight of each component. None: no user LoRA.
+    lora_path: Optional[Any] = None
     # The speculative decoding the request asks for (`--speculative`: none / ngram, as given): the captured decode
     # steps priced are the step keys the engine keeps for it (pytorch/prism/sequence_graph_reserve.py,
     # `sequence_graph.kept_step_rows`: a verify step of each row count beside the one-token step). None: none.
@@ -620,8 +624,19 @@ def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     The rule itself is `core/runtime/liveness.py`, the one the Triton sequence and
     the compiled sequential executor free by (stage B P1, 2026-10-10).
     """
+    from neurobrix.pytorch.prism.plan_cache import plan_memo_bucket
     order = dag.get("execution_order", [])
-    return {tid: order[idx] for tid, idx in _liveness.last_uses(order, dag.get("ops", {})).items()}
+    ops = dag.get("ops", {})
+    bucket = plan_memo_bucket("dag_last_uses")
+    if bucket is not None:
+        hit = bucket.get(id(dag))
+        if (hit is not None and hit[0] is dag and hit[1] is order
+                and hit[2] == len(order) and hit[3] is ops and hit[4] == len(ops)):
+            return dict(hit[5])
+    res = {tid: order[idx] for tid, idx in _liveness.last_uses(order, ops).items()}
+    if bucket is not None:
+        bucket[id(dag)] = (dag, order, len(order), ops, len(ops), res)
+    return dict(res)
 
 
 class ActivationProfiler:
@@ -897,8 +912,19 @@ class ActivationProfiler:
     def _cross_attention_uids(self) -> frozenset:
         """The graph's cross-attentions (`lm_facts.cross_attention_uids`), read once: the attentions no cache is read at."""
         if self._cross_attention is None:
+            from neurobrix.pytorch.prism.plan_cache import plan_memo_bucket
+            bucket = plan_memo_bucket("cross_attention_uids")
+            ops = self.dag.get("ops", {})
+            if bucket is not None:
+                hit = bucket.get(id(self.dag))
+                if hit is not None and hit[0] is self.dag and hit[1] is ops and hit[2] == len(ops):
+                    self._cross_attention = hit[3]
+                    return self._cross_attention
             from neurobrix.core.runtime.lm_facts import cross_attention_uids
-            self._cross_attention = cross_attention_uids(self.dag)
+            uids = cross_attention_uids(self.dag)
+            if bucket is not None:
+                bucket[id(self.dag)] = (self.dag, ops, len(ops), uids)
+            self._cross_attention = uids
         return self._cross_attention
 
     def fused_moe_transient_bytes(self, op: Dict[str, Any], symbol_map: Dict[str, int], widths) -> int:
@@ -1281,19 +1307,21 @@ class ActivationProfiler:
         _curve_dump: Optional[List] = [] if _curve_dir else None
         _peak_live: List = []
 
-        storage = ViewStorage(alias, (events, events_now))
+        storage = ViewStorage(TorchRules(), alias, (events, events_now))
+
+        def shape_of(tid: str) -> List[int]:
+            return self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
+
+        def bytes_of(tid: str) -> int:
+            if widths is not None:
+                return math.prod(shape_of(tid)) * widths[tid]
+            return self._compute_size(shape_of(tid), self.tensors.get(tid, {}))
+
         # Simulation loop
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
             for tid in deferred_at.get(op_uid, ()):     # a parked input, bound right before its first reader
-                shape = self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[tid]
-                else:
-                    size = self._compute_size(shape, self.tensors.get(tid, {}))
+                size = bytes_of(tid)
                 live_tensors[tid] = size
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", tid, size)
@@ -1318,17 +1346,11 @@ class ActivationProfiler:
             op_is_zero_alloc = (op_uid in zero_set or
                                 op.get("op_type") in ZERO_ALLOC_OP_TYPES)
             for out_tid in output_tids:
+                size = bytes_of(out_tid)
+
+                storage.laid(op_uid, op, out_tid, shape_of)
                 if out_tid in held_tids:
                     continue                # the invariant state's: counted from the first op
-                tensor_meta = self.tensors.get(out_tid, {})
-                shape = self._resolve_shape(tensor_meta, symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[out_tid]
-                else:
-                    size = self._compute_size(shape, tensor_meta)
 
                 # Zero-alloc op: output is a sentinel proxy / stride-0 view
                 # at runtime, not a real allocation. Liveness still tracks
@@ -1338,14 +1360,14 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op_uid, op, out_tid, live_tensors, lambda t: self._resolve_shape(self.tensors[t], symbol_map))
+                storage.made(op_uid, op, out_tid, live_tensors, shape_of)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
             in_op = (live_before_op[op_uid] if op.get("op_type") in VIEW_OP_TYPES
-                     else current_bytes) + storage.copied_by_torch(op)
+                     else current_bytes) + storage.layouts.copied(op, shape_of, bytes_of)
             # the 3-D convolution's own workspace, on the input it convolves (at the width its cast gives it)
             if (conv3d_workspace is not None and not op_is_zero_alloc and op.get("op_type") == "aten::convolution"
                     and op.get("input_tensor_ids")):
@@ -1481,12 +1503,12 @@ class ActivationProfiler:
                     in_shapes.append(self._resolve_shape(meta, symbol_map))
                 out_shapes = []
                 out_bytes_total = 0
-                is_view = op_type in VIEW_OP_TYPES       # allocates nothing while it runs
+                is_view = op_type in VIEW_OP_TYPES       # allocates nothing while it runs, unless torch copies it
                 for tid in out_tids:
                     meta = self.tensors.get(tid, {})
                     sh = self._resolve_shape(meta, symbol_map)
                     out_shapes.append(sh)
-                    if not is_view:
+                    if not is_view or storage.layouts.is_copied_by(op, tid, shape_of):
                         out_bytes_total += self._compute_size(sh, meta)
                 ws_bytes = estimate_op_workspace_bytes(
                     op_type, in_shapes, out_shapes, dtype_bytes,

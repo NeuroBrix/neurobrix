@@ -39,10 +39,19 @@ class InvariantState:
         self.fast_reuses = 0
         self._kept_inputs: Optional[Dict[int, Any]] = None
         self._kept_frontier: Optional[Dict[int, Any]] = None
+        self._frontier_buffers: Dict[int, Any] = {}
         self._pending: Optional[Dict[int, Any]] = None
         self._live_inputs = ()
         self.reuses = 0
         self.evaluations = 0
+
+    @staticmethod
+    def _buffer_spec(tensor: Any) -> tuple:
+        return (
+            tuple(tensor.shape),
+            getattr(tensor, "dtype", getattr(tensor, "nbx_dtype", None)),
+            getattr(tensor, "device", getattr(tensor, "device_idx", None)),
+        )
 
     def skip_flags(self, n_ops: int):
         """A per-op tuple of booleans (True = skipped when the kept state is reused) - one index read per op."""
@@ -77,19 +86,33 @@ class InvariantState:
 
     def end(self, arena) -> None:
         """After an evaluating run: keep its frontier. A frontier value that views an input's allocation is copied - the
-        caller may refill that input buffer before the next run. A run that left a frontier slot empty keeps nothing."""
+        caller may refill that input buffer before the next run. A run that left a frontier slot empty keeps nothing.
+        When frontier tensors support in-place copy_, reusable per-slot buffers are kept across warm requests so their
+        storage addresses stay stable for replay buckets."""
         pending, self._pending = self._pending, None
         input_values, self._live_inputs = self._live_inputs, ()
         if pending is None:
             return
+        if any(arena[s] is None for s in self.frontier_slots):
+            return
         frontier = {}
         for s in self.frontier_slots:
             v = arena[s]
-            if v is None:
-                return
-            if any(x is not None and self._shares(v, x) for x in input_values):
-                v = self._keep(v)
-            frontier[s] = v
+            if hasattr(v, "copy_"):
+                buf = self._frontier_buffers.get(s)
+                if (buf is not None
+                        and self._buffer_spec(buf) == self._buffer_spec(v)
+                        and not self._shares(buf, v)):
+                    buf.copy_(v)
+                else:
+                    buf = self._keep(v)
+                    self._frontier_buffers[s] = buf
+                frontier[s] = buf
+                arena[s] = buf
+            else:
+                if any(x is not None and self._shares(v, x) for x in input_values):
+                    v = self._keep(v)
+                frontier[s] = v
         self._kept_frontier, self._kept_inputs = frontier, pending
         self._kept_live = {s: (v, self._address(v)) for s, v in zip(self.input_slots, input_values)}
         self.evaluations += 1
@@ -106,10 +129,19 @@ class InvariantState:
                 return None
         return tuple(self._address(self._kept_frontier[s]) for s in self.frontier_slots)
 
-    def release(self) -> None:
-        """Drop the kept state (the end of a request, or a miss)."""
+    def release(self, *, drop_buffers: bool = False) -> None:
+        """Drop the kept state (the end of a request, or a miss), preserving reusable frontier buffers unless
+        `drop_buffers=True`."""
+        if drop_buffers:
+            self.drop_buffers()
+            return
         self._kept_inputs = self._kept_frontier = self._pending = self._kept_live = None
         self._live_inputs = ()
+
+    def drop_buffers(self) -> None:
+        """Drop the kept state and release reusable frontier buffers."""
+        self.release()
+        self._frontier_buffers.clear()
 
     @property
     def holds(self) -> bool:

@@ -18,11 +18,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import nbxtensor._impl.ops.fused_upsample_conv
-import nbxtensor._impl.ops.host_decode_partial
-import nbxtensor._impl.ops.residual_chain
-import nbxtensor._impl.ops.tiles
+import nbxtensor.host_ops
 import nbxtensor.io.direct
+import nbxtensor.nn.functional
+import nbxtensor.tuning
 import neurobrix.pytorch.core.io.direct_safetensors
 import neurobrix.pytorch.core.module.tiling_engine
 import neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch
@@ -35,39 +34,54 @@ _spec = importlib.util.spec_from_file_location("engine_slim_scan", REPO / "tools
 S = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(S)
 
-LIB_TILES = nbxtensor._impl.ops.tiles
+LIB_F = nbxtensor.nn.functional
 LIB_DIRECT = nbxtensor.io.direct
 ENG_DIRECT = neurobrix.pytorch.core.io.direct_safetensors
 
-#: (the PyTorch copy: module, dotted path of the definition) -> (the library original: module, dotted path)
+#: (the PyTorch copy: module, dotted path of the definition) -> (the library public object, dotted path)
 BODY_PAIRS = [
     ((neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch, "FusionUpsampleProxy.__repr__"),
-     (nbxtensor._impl.ops.fused_upsample_conv, "FusionUpsampleProxy.__repr__")),
+     (nbxtensor.tuning.FusionUpsampleProxy, "FusionUpsampleProxy.__repr__")),
     ((neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch, "make_upsample_proxy_interceptor"),
-     (nbxtensor._impl.ops.fused_upsample_conv, "make_upsample_proxy_interceptor")),
+     (nbxtensor.tuning.FusionUpsampleProxy, "make_upsample_proxy_interceptor")),
     ((neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch, "make_upsample_proxy_interceptor._proxy"),
-     (nbxtensor._impl.ops.fused_upsample_conv, "make_upsample_proxy_interceptor._proxy")),
+     (nbxtensor.tuning.FusionUpsampleProxy, "make_upsample_proxy_interceptor._proxy")),
     ((neurobrix.pytorch.kernels.ops.fused_upsample_conv_torch, "pair"),
-     (nbxtensor._impl.ops.fused_upsample_conv, "pair")),
+     (nbxtensor.tuning.FusionUpsampleProxy, "pair")),
     ((neurobrix.pytorch.kernels.ops.residual_chain_torch, "ChainSentinel.__init__"),
-     (nbxtensor._impl.ops.residual_chain, "ChainSentinel.__init__")),
+     (nbxtensor.tuning.ChainSentinel, "ChainSentinel.__init__")),
     ((neurobrix.pytorch.kernels.ops.residual_chain_torch, "_arg_ints"),
-     (nbxtensor._impl.ops.residual_chain, "*._get_list")),
+     (nbxtensor.tuning.ChainSentinel, "*._get_list")),
     ((neurobrix.pytorch.kernels.ops.tiles_torch, "TileBlend.__init__"),
-     (nbxtensor._impl.ops.tiles, "TileBlend.__init__")),
+     (nbxtensor.tuning.TileBlend, "TileBlend.__init__")),
     ((neurobrix.pytorch.kv_host_tier, "_host_decode_partial._one"),
-     (nbxtensor._impl.ops.host_decode_partial, "_piece.one")),
+     (nbxtensor.host_ops.host_decode_partial, "_piece.one")),
 ]
 
 
-def _definition(module, dotted: str):
-    """The function node at `dotted` in `module`'s source: `A.b` walks class A then b; `*.b` is the one function
+def _source_tree(owner, dotted: str):
+    """Parse `owner`'s source file; if `owner` is a public thin wrapper whose body delegates to a library module,
+    follow that delegation to the file holding `dotted`."""
+    path = Path(inspect.getsourcefile(owner))
+    tree = ast.parse(path.read_text())
+    head = dotted.split(".", 1)[0]
+    if head != "*" and not any(isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name == head for n in ast.walk(tree)):
+        for n in ast.walk(ast.parse(inspect.getsource(owner))):
+            if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("nbxtensor."):
+                spec = importlib.util.find_spec(n.module)
+                if spec and spec.origin:
+                    return ast.parse(Path(spec.origin).read_text())
+    return tree
+
+
+def _definition(owner, dotted: str):
+    """The function node at `dotted` in `owner`'s source: `A.b` walks class A then b; `*.b` is the one function
     named b anywhere in the file (a helper nested inside a long method)."""
-    tree = ast.parse(Path(inspect.getfile(module)).read_text())
+    tree = _source_tree(owner, dotted)
     head, *rest = dotted.split(".")
     if head == "*":
         found = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == rest[0]]
-        assert len(found) == 1, f"{module.__name__}: {len(found)} functions named {rest[0]}"
+        assert len(found) == 1, f"{owner.__name__}: {len(found)} functions named {rest[0]}"
         return found[0]
     node = tree
     for name in dotted.split("."):
@@ -87,7 +101,7 @@ def test_each_copy_has_its_library_originals_body(copy, original):
 @pytest.mark.parametrize("tile,stride", [(8, 8), (16, 12), (64, 48), (128, 96)])
 def test_the_tile_starts_are_the_librarys(extent, tile, stride):
     positions = neurobrix.pytorch.core.module.tiling_engine.TilingEngine._compute_axis_positions(extent, tile, stride)
-    assert positions == list(LIB_TILES.tile_starts(extent, tile, stride))
+    assert positions == list(LIB_F.tile_starts(extent, tile, stride))
 
 
 def _shard(path: Path, sizes, skipped=()):
@@ -131,7 +145,7 @@ def test_the_host_decode_partial_is_the_librarys(scores_bytes):
     v = rng.standard_normal((kv_heads, cap, d), dtype=np.float32)
     args = (q, k, v, 80, heads // kv_heads, d ** -0.5, scores_bytes)
     mine = neurobrix.pytorch.kv_host_tier._host_decode_partial(*args)
-    theirs = nbxtensor._impl.ops.host_decode_partial.host_decode_partial(*args)
+    theirs = nbxtensor.host_ops.host_decode_partial(*args)
     assert len(mine) == len(theirs) == 3                 # (acc, m, l), the contract both answer
     for a, b in zip(mine, theirs):
         np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-6, atol=1e-6)

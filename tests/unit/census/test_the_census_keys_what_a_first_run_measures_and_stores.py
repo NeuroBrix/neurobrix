@@ -37,7 +37,7 @@ def _launches(monkeypatch, cdtype="float16", safe=False, graph="bfloat16", islan
     monkeypatch.setattr(D, "sequence_graph", lambda *a: g)
     monkeypatch.setattr(D, "_contract", lambda *a: contract)
     monkeypatch.setattr(D, "_shape_fn", lambda *a: SHAPES.__getitem__)
-    monkeypatch.setattr(D, "_widths_at", lambda *a: (dict(DTYPES), {}))
+    monkeypatch.setattr(D, "_widths_at", lambda place, *a: ({} if place[-1] == "islands" else dict(DTYPES), {}))
     monkeypatch.setattr(D, "built_island_uids", lambda *a: frozenset())
     return D._derive_at("m", "c", cdtype, "triton", {}, False, 0, 1, 1, collections.Counter(), tiled_tf=tiled)
 

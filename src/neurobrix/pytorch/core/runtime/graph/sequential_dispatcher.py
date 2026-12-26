@@ -1,3 +1,4 @@
+"""PyTorch op-by-op ATen graph dispatcher used as the reference and debugging execution mode."""
 import torch
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 
@@ -14,6 +15,12 @@ def placement_device(value) -> "torch.device":
 import torch.nn.functional as F
 
 from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
+from neurobrix.pytorch.core.runtime.graph.compiled_ops import (
+    cast_attn_mask,
+    k_is_pre_transposed,
+    safe_dropout,
+    safe_is_causal,
+)
 import logging
 from typing import List, Any, Dict, Optional
 
@@ -26,25 +33,37 @@ from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expan
 logger = logging.getLogger(__name__)
 
 
-def _fix_sdpa_kv_layout(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
-    """
-    Fix K/V tensor layout for SDPA.
+def _v_is_pre_transposed(q, v, attrs, op_name: str) -> bool:
+    """Is this op's V in (batch, heads, head_dim, seq) rather than (b,h,s,d)?
 
-    Some text encoders (Gemma-2) produce K with transposed seq/head_dim:
-      K: [batch, heads, head_dim, seq_len] instead of [batch, heads, seq_len, head_dim]
-
-    Detect by comparing against Q's known-good layout [batch, heads, seq_q, head_dim].
-    If K's last dim != Q's last dim (head_dim), transpose K (and V if needed).
+    Reads the graph's recorded `nbx_v_pre_transposed` attribute; when absent,
+    refuses the ambiguous square case (seq_len == head_dim) instead of guessing.
     """
-    if q.ndim == 4 and k.ndim == 4:
-        q_head_dim = q.shape[-1]
-        k_last_dim = k.shape[-1]
-        # If K's last dim doesn't match Q's head_dim, K is likely transposed
-        if k_last_dim != q_head_dim and k.shape[-2] == q_head_dim:
-            k = k.transpose(-2, -1).contiguous()
-        v_last_dim = v.shape[-1]
-        if v_last_dim != q_head_dim and v.shape[-2] == q_head_dim:
-            v = v.transpose(-2, -1).contiguous()
+    if v is None or q is None or getattr(v, "ndim", 0) != 4 or getattr(q, "ndim", 0) != 4:
+        return False
+    recorded = (attrs or {}).get("nbx_v_pre_transposed")
+    if recorded is not None:
+        return bool(recorded)
+    if v.shape[-2] == v.shape[-1] == q.shape[-1]:
+        raise RuntimeError(
+            f"{op_name}: V is square ({tuple(v.shape)}) with seq_len == "
+            f"head_dim, so its layout cannot be read from its shape, and the "
+            f"graph carries no recorded layout for this op. Refusing to guess.")
+    return v.shape[-1] != q.shape[-1] and v.shape[-2] == q.shape[-1]
+
+
+def _fix_sdpa_kv_layout(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    attributes: Optional[Dict[str, Any]] = None,
+    op_name: str = "aten::scaled_dot_product_attention",
+):
+    """Fix K/V tensor layout for SDPA from the graph's recorded layout attributes."""
+    if k_is_pre_transposed(q, k, attributes, op_name):
+        k = k.transpose(-2, -1).contiguous()
+    if _v_is_pre_transposed(q, v, attributes, op_name):
+        v = v.transpose(-2, -1).contiguous()
     return q, k, v
 
 
@@ -178,6 +197,17 @@ class NativeATenDispatcher:
 
         return resolved
 
+    def _align_sdpa_operands(self, q, k, v):
+        """Align Q/K/V dtypes by DtypeEngine.align_attention_operands (the compiled engine's own)."""
+        if hasattr(q, "dtype") and hasattr(k, "dtype") and hasattr(v, "dtype"):
+            if self._dtype_engine is None and not (q.dtype == k.dtype == v.dtype):
+                raise RuntimeError(
+                    "ZERO FALLBACK: attention operands disagree and this dispatcher "
+                    "was given no DtypeEngine to align them")
+            if self._dtype_engine is not None:
+                q, k, v = self._dtype_engine.align_attention_operands(q, k, v)
+        return q, k, v
+
     def dispatch(self, op_type: str, inputs: List[Any], attributes: Dict[str, Any]) -> Any:
         """
         Dispatch operation to native PyTorch.
@@ -279,22 +309,24 @@ class NativeATenDispatcher:
         if "scaled_dot_product" in base_name and "attention" in base_name:
             if base_name == "_scaled_dot_product_flash_attention_for_cpu":
                 # CPU variant signature: (q, k, v, dropout_p, is_causal, *, return_debug_mask, scale)
-                # Returns (output, logsumexp) - no attn_mask parameter
+                # Returns (output, logsumexp)
                 q = inputs[0]
                 k = inputs[1]
                 v = inputs[2]
-                q, k, v = _fix_sdpa_kv_layout(q, k, v)
-                dropout_p = float(inputs[3]) if len(inputs) > 3 and isinstance(inputs[3], (int, float)) else 0.0
-                is_causal = bool(inputs[4]) if len(inputs) > 4 else False
-                scale = attributes.get("kwargs", {}).get("scale", None)
+                q, k, v = _fix_sdpa_kv_layout(q, k, v, attributes=attributes, op_name=op_type)
+                q, k, v = self._align_sdpa_operands(q, k, v)
+                kw = self._extract_kwargs(attributes)
+                dropout_p = safe_dropout(inputs[3] if len(inputs) > 3 else kw.get("dropout_p", 0.0))
+                is_causal = safe_is_causal(inputs[4] if len(inputs) > 4 else kw.get("is_causal", False))
+                scale = kw.get("scale", None)
+                attn_mask = cast_attn_mask(kw.get("attn_mask", None), q)
 
                 output = _device_sdpa(
-                    q, k, v, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
+                    q, k, v, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
                     hardware=(self._dtype_engine.hardware if self._dtype_engine is not None else None), budget=self._attention_budget,
                 )
 
                 # Create dummy logsumexp [batch, heads, seq_len]
-                # Based on T5 flash attention signature
                 lse = torch.zeros((q.shape[0], q.shape[1], q.shape[2]), device=q.device, dtype=q.dtype)
 
                 return output, lse
@@ -304,42 +336,27 @@ class NativeATenDispatcher:
                 q = inputs[0].contiguous()
                 k = inputs[1].contiguous()
                 v = inputs[2].contiguous()
-                q, k, v = _fix_sdpa_kv_layout(q, k, v)
+                q, k, v = _fix_sdpa_kv_layout(q, k, v, attributes=attributes, op_name=op_type)
+                q, k, v = self._align_sdpa_operands(q, k, v)
 
-                # Align Q/K/V dtypes (same as the standard SDPA path below):
-                # upstream AMP can leave V in fp32 while Q/K are fp16 (openaudio
-                # DualAR), and torch SDPA rejects mixed dtypes. Cast to the
-                # narrowest common dtype. Guarded on mismatch → no-op when already
-                # uniform, so models with consistent dtypes are unchanged.
-                if (hasattr(q, "dtype") and hasattr(k, "dtype") and hasattr(v, "dtype")
-                        and not (q.dtype == k.dtype == v.dtype)):
-                    _t = min((q.dtype, k.dtype, v.dtype),
-                             key=lambda d: torch.tensor([], dtype=d).element_size())
-                    q, k, v = q.to(_t), k.to(_t), v.to(_t)
-
-                # Extract optional args - correct indices from PyTorch internal signature:
+                # Extract optional args from PyTorch internal signature:
                 # _scaled_dot_product_efficient_attention(query, key, value, attn_bias, compute_log_sumexp, dropout_p, is_causal, scale)
-                # inputs[3] = attn_bias (None)
-                # inputs[4] = compute_log_sumexp (bool)
-                # inputs[5] = dropout_p (float)
-                # inputs[6] = is_causal (bool) <-- CRITICAL for LLMs
-                # inputs[7] or kwargs['scale'] = scale
-                attn_mask = inputs[3] if len(inputs) > 3 and inputs[3] is not None else None
+                kw = self._extract_kwargs(attributes)
+                attn_mask = inputs[3] if len(inputs) > 3 and inputs[3] is not None else kw.get("attn_bias", kw.get("attn_mask"))
                 # inputs[4] is compute_log_sumexp, skip it
-                dropout_p = inputs[5] if len(inputs) > 5 else 0.0
-                is_causal = inputs[6] if len(inputs) > 6 else False
-                scale = inputs[7] if len(inputs) > 7 else None
+                dropout_p = safe_dropout(inputs[5] if len(inputs) > 5 else kw.get("dropout_p", 0.0))
+                is_causal = safe_is_causal(inputs[6] if len(inputs) > 6 else kw.get("is_causal", False))
+                scale = inputs[7] if len(inputs) > 7 and inputs[7] is not None else kw.get("scale", None)
 
-                # Cast attention mask to query dtype (prevents "invalid dtype for bias" crash)
-                if attn_mask is not None and isinstance(attn_mask, torch.Tensor) and attn_mask.dtype != q.dtype:
-                    attn_mask = attn_mask.to(q.dtype)
+                # Preserve bool masks untouched; align floating-point bias to query dtype without materializing expanded views.
+                attn_mask = cast_attn_mask(attn_mask, q)
 
                 output = _device_sdpa(
                     q, k, v, hardware=(self._dtype_engine.hardware if self._dtype_engine is not None else None), budget=self._attention_budget,
                     attn_mask=attn_mask,
-                    dropout_p=dropout_p if isinstance(dropout_p, float) else 0.0,
-                    is_causal=is_causal if isinstance(is_causal, bool) else False,
-                    scale=scale
+                    dropout_p=dropout_p,
+                    is_causal=is_causal,
+                    scale=scale,
                 )
 
                 # Create dummy outputs for logsumexp, philox_seed, philox_offset
@@ -352,29 +369,12 @@ class NativeATenDispatcher:
             base_name = "scaled_dot_product_attention"
             if len(inputs) > 7:
                 inputs = inputs[:7]
-            # Fix K/V layout for standard SDPA path (Gemma-2 text encoder K transposition)
             if len(inputs) >= 3:
-                q, k, v = _fix_sdpa_kv_layout(inputs[0], inputs[1], inputs[2])
-                # Align Q/K/V dtypes by the DtypeEngine's decision (the compiled engine's
-                # own): upstream AMP upcasts (bmm->fp32 on fp16 hw) can leave V in fp16
-                # while Q/K are fp32, which torch SDPA rejects.
-                if hasattr(q, "dtype") and hasattr(k, "dtype") and hasattr(v, "dtype"):
-                    if self._dtype_engine is None and not (q.dtype == k.dtype == v.dtype):
-                        raise RuntimeError(
-                            "ZERO FALLBACK: attention operands disagree and this dispatcher "
-                            "was given no DtypeEngine to align them")
-                    if self._dtype_engine is not None:
-                        q, k, v = self._dtype_engine.align_attention_operands(q, k, v)
+                q, k, v = _fix_sdpa_kv_layout(inputs[0], inputs[1], inputs[2], attributes=attributes, op_name=op_type)
+                q, k, v = self._align_sdpa_operands(q, k, v)
                 inputs = [q, k, v] + list(inputs[3:])
-                # A FLOATING attn_mask must track the (possibly AMP-upcast)
-                # query dtype - torch SDPA rejects a half mask against a
-                # float query (omni vision block-diagonal mask, built
-                # additive-fp16 by the vendor interface). Bool masks are
-                # dtype-invariant and pass through untouched.
-                if (len(inputs) > 3 and isinstance(inputs[3], torch.Tensor)
-                        and inputs[3].is_floating_point()
-                        and inputs[3].dtype != q.dtype):
-                    inputs[3] = inputs[3].to(q.dtype)
+                if len(inputs) > 3 and isinstance(inputs[3], torch.Tensor):
+                    inputs[3] = cast_attn_mask(inputs[3], q)
 
         # Symbolic output_size from the graph is passed directly to ATen without recomputation.
 

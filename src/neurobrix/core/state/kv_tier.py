@@ -14,23 +14,54 @@ Imports neither `nbxtensor` nor `torch`; the caller hands its branch's `backend`
 from __future__ import annotations
 
 import logging
+import weakref
 from typing import Any, List, Optional, Sequence
 
 _log = logging.getLogger(__name__)
 
 from neurobrix import branch_door as _branch_door
 
+NATIVE_ROPE_REGIME: tuple = ("native",)
+
+
+def rope_regime_key(plan: Optional[Any]) -> tuple:
+    """Canonical immutable RoPE regime key for KV host tier indexing (L2 and L3).
+
+    `None` maps to the native RoPE table; any active `YarnPlan` maps to a canonical tuple
+    of all fields that define its RoPE table and attention scaling.
+    """
+    if plan is None:
+        return NATIVE_ROPE_REGIME
+    return (
+        "yarn",
+        str(plan.component),
+        float(plan.factor),
+        int(plan.window),
+        float(plan.scale),
+        str(plan.inv_freq),
+        tuple(str(op) for op in plan.scale_ops),
+        int(plan.original_max_position_embeddings),
+        float(plan.beta_fast),
+        float(plan.beta_slow),
+        float(plan.rope_theta),
+        None if plan.attention_factor is None else float(plan.attention_factor),
+    )
+
 
 class KVTier:
     def __init__(self, budget_mb: float, pinned: bool, source: str, slice_positions: int, *, backend: Any,
-                 l3_store: Optional[Any] = None):
+                 l3_store: Optional[Any] = None, rope_plan: Optional[Any] = None):
         self.budget_bytes = int(budget_mb * 2 ** 20)
         self.slice_positions = int(slice_positions)     # host memory grows by one conversation of the plan at a time
         self.pinned = bool(pinned)
         self.source = source
         self.backend = backend
         self.l3_store = l3_store
-        self.index: Optional[Any] = None
+        self._rope_regime: tuple = rope_regime_key(rope_plan)
+        self._indexes: dict = {}
+        self._page_tokens: int = 0
+        self._lru_clock: int = 0
+        self._page_stamp: dict = {}
         self.pool: Optional[Any] = None
         self.host = None
         self.parked_pages = 0
@@ -42,6 +73,7 @@ class KVTier:
         self.prompt_positions = 0       # their prompt positions, summed
         self.reused_positions = 0       # positions not prefilled (held on the card or restored from the host)
         self.restored_positions = 0     # of those, the positions this tier copied back from host memory
+        self._spill_group: Optional[_SpillGroup] = None
 
     @staticmethod
     def _node_prefix_ids(node) -> tuple:
@@ -55,6 +87,36 @@ class KVTier:
             out.extend(blk)
         return tuple(out)
 
+    @property
+    def rope_regime(self) -> tuple:
+        """Active canonical RoPE regime key."""
+        return self._rope_regime
+
+    def set_rope_regime(self, plan: Optional[Any]) -> tuple:
+        """Select the active RoPE regime (`None` = native, else canonical `YarnPlan` key) without dropping parked pages."""
+        self._rope_regime = rope_regime_key(plan)
+        return self._rope_regime
+
+    @property
+    def index(self) -> Optional[Any]:
+        """The active RoPE regime's `PrefixIndex`, or None before the host tier is initialized."""
+        if self.host is None:
+            return None
+        return self._index_for(self._rope_regime)
+
+    def _index_for(self, regime: tuple):
+        idx = self._indexes.get(regime)
+        if idx is None:
+            idx = self.backend.PrefixIndex(self._page_tokens)
+            self._indexes[regime] = idx
+        return idx
+
+    def _touch(self, nodes: Sequence) -> None:
+        for nd in nodes:
+            if nd.where == "host":
+                self._lru_clock += 1
+                self._page_stamp[nd.page] = self._lru_clock
+
     def _ready(self, cache) -> bool:
         """The host pages' shape from the cache's own layout at first use, NOTHING allocated: the budget is a ceiling and
         the memory grows by slices as parks need it (`_host_page`). False when the budget holds no page."""
@@ -65,21 +127,33 @@ class KVTier:
         pages = backend.host_tier_pages(self.budget_bytes, layers, kb, vb)
         if pages == 0:
             return False
-        slice_pages = max(1, -(-self.slice_positions // cache.page_tokens))
-        self.index, self.pool = backend.PrefixIndex(cache.page_tokens), backend.HostPagePool(0)
+        self._page_tokens = int(cache.page_tokens)
+        slice_pages = max(1, -(-self.slice_positions // self._page_tokens))
+        self.pool = backend.HostPagePool(0)
         self.host = backend.HostPages(slice_pages, pages, layers, kb, vb, self.pinned)
+        self._indexes[self._rope_regime] = backend.PrefixIndex(self._page_tokens)
         return True
 
     def _evict_victim(self, keep: Sequence) -> None:
-        for leaf in self.index.host_victims(self.pool.capacity):
-            if leaf in keep:
-                continue
-            if self.l3_store is not None:
-                self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page))
-                self.l3_spilled_pages += 1
-                _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
-            self.pool.give(self.index.drop(leaf))
-            break
+        best = None
+        for regime, idx in self._indexes.items():
+            for leaf in idx.host_victims(self.pool.capacity):
+                if leaf in keep:
+                    continue
+                stamp = self._page_stamp.get(leaf.page, leaf.stamp)
+                if best is None or stamp < best[0]:
+                    best = (stamp, regime, idx, leaf)
+                break
+        if best is None:
+            return
+        _, regime, idx, leaf = best
+        if self.l3_store is not None:
+            self.l3_store.put(self._node_prefix_ids(leaf), self.host.page_view(leaf.page), rope_regime=regime)
+            self.l3_spilled_pages += 1
+            _log.info(f"[KVTier] L3 spill: l3_spilled={self.l3_spilled_pages}")
+        hp = idx.drop(leaf)
+        self._page_stamp.pop(hp, None)
+        self.pool.give(hp)
 
     def _host_page(self, keep: Sequence) -> Optional[int]:
         """A free host page: a new slice while under the ceiling, else the least recently used parked leaf not in `keep`
@@ -111,20 +185,33 @@ class KVTier:
         whole = min(len(ids), cache.tier_length()) // tpp
         if whole == 0 or not self._ready(cache):
             return 0
-        known = self.index.match(list(ids[:whole * tpp]))
+        idx = self._index_for(self._rope_regime)
+        known = idx.match(list(ids[:whole * tpp]))
+        self._touch(known)
         pages = self.backend.sequence_pages(cache.tables, cache.batch)
         todo: List[tuple] = []
-        for i in range(len(known), whole):
-            hp = self._host_page(known)
-            if hp is None:
-                break
-            todo.append((i, hp))
-        if not todo:
-            return 0
-        cache.tier_offload([pages[i] for i, _ in todo], self.host, [hp for _, hp in todo])
-        chain = self.index.insert(list(ids[:(todo[-1][0] + 1) * tpp]), pages[:todo[-1][0] + 1])
-        for i, hp in todo:
-            self.index.offloaded(chain[i], hp)
+        held = 0                        # of `todo`, the host pages the index holds: the others are this park's to give
+        try:
+            for i in range(len(known), whole):
+                hp = self._host_page(known)       # a slice grown, or a victim dropped (and spilled to L3)
+                if hp is None:
+                    break
+                todo.append((i, hp))
+            if not todo:
+                return 0
+            cache.tier_offload([pages[i] for i, _ in todo], self.host, [hp for _, hp in todo])
+            chain = idx.insert(list(ids[:(todo[-1][0] + 1) * tpp]), pages[:todo[-1][0] + 1])
+            for i, hp in todo:
+                idx.offloaded(chain[i], hp)
+                held += 1
+                self._lru_clock += 1
+                self._page_stamp[hp] = self._lru_clock
+        except BaseException:
+            # a slice the host could not grow, a disk full under the L3 spill, a copy that failed: every page this
+            # park took and the index does not hold goes back to the pool, never lost to the budget
+            for _, hp in todo[held:]:
+                self.pool.give(hp)
+            raise
         self.parked_pages += len(todo)
         return len(todo)
 
@@ -159,35 +246,53 @@ class KVTier:
         common = 0
         while common < min(len(held), len(prompt_ids)) and held[common] == int(prompt_ids[common]):
             common += 1
-        if len(held) > common:
-            self.park(held, cache)
-        end = self._match_and_restore(cache, prompt_ids, common=common)
+        try:
+            if len(held) > common:
+                self.park(held, cache)
+            end = self._match_and_restore(cache, prompt_ids, common=common)
+        except BaseException:
+            # the cache may hold fewer positions than the session's ids now (`_match_and_restore` truncated it): the
+            # session keeps only the ids its cache still holds, so the next request matches what is really there
+            kept = cache.tier_length()
+            if len(kv_session.token_ids) > kept:
+                kv_session.token_ids = [int(t) for t in held[:kept]]
+            raise
         if end <= common:
             return 0
         kv_session.token_ids = [int(t) for t in prompt_ids[:end]]
         return end - common
 
     def _match_and_restore(self, cache, prompt_ids: Sequence[int], common: int) -> int:
-        if self.index is None:
+        if self.host is None:
             return 0
         tpp = cache.page_tokens
         max_whole = (len(prompt_ids) - 1) // tpp
-        chain = self.index.match(list(prompt_ids[:max_whole * tpp]))   # its last position prefills
+        regime = self._rope_regime
+        idx = self._index_for(regime)
+        chain = idx.match(list(prompt_ids[:max_whole * tpp]))   # its last position prefills
+        self._touch(chain)
         if self.l3_store is not None and self._ready(cache):
             for p_idx in range(len(chain), max_whole):
                 prefix_tuple = tuple(int(t) for t in prompt_ids[:(p_idx + 1) * tpp])
-                if not self.l3_store.has(prefix_tuple):
+                if not self.l3_store.has(prefix_tuple, rope_regime=regime):
                     break
                 hp = self._host_page(chain)
                 if hp is None:
                     break
-                raw = self.l3_store.get(prefix_tuple, self.host.page_bytes)
+                try:
+                    raw = self.l3_store.get(prefix_tuple, self.host.page_bytes, rope_regime=regime)
+                    if raw is not None:
+                        self.host.page_view(hp)[:] = raw
+                except BaseException:
+                    self.pool.give(hp)              # a page of the wrong size, a read that failed: the page is free
+                    raise
                 if raw is None:
                     self.pool.give(hp)
                     break
-                self.host.page_view(hp)[:] = raw
-                new_chain = self.index.insert(list(prefix_tuple), [0] * (p_idx + 1))
-                self.index.offloaded(new_chain[-1], hp)
+                new_chain = idx.insert(list(prefix_tuple), [0] * (p_idx + 1))
+                idx.offloaded(new_chain[-1], hp)
+                self._lru_clock += 1
+                self._page_stamp[hp] = self._lru_clock
                 chain = new_chain
                 self.l3_restored_pages += 1
                 _log.info(f"[KVTier] L3 restore: l3_restored={self.l3_restored_pages}")
@@ -195,10 +300,17 @@ class KVTier:
         if end <= common:
             return 0
         first = common // tpp
-        cache.truncate(min(common, cache.tier_length()))
-        cache.tier_resume(end)
-        pages = self.backend.sequence_pages(cache.tables, cache.batch)
-        cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
+        kept = min(common, cache.tier_length())
+        cache.truncate(kept)
+        try:
+            cache.tier_resume(end)            # moves the cache's length to `end` before the copy
+            pages = self.backend.sequence_pages(cache.tables, cache.batch)
+            cache.tier_restore(self.host, [n.page for n in chain[first:]], pages[first:len(chain)])
+        except BaseException:
+            # a copy that failed leaves positions the cache would announce and never wrote: back to what it held
+            if cache.tier_length() > kept:
+                cache.truncate(kept)
+            raise
         self.restored_pages += len(chain) - first
         return end
 
@@ -236,6 +348,12 @@ class KVTier:
                 "parked": self.parked_pages, "restored": self.restored_pages,
                 "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source,
                 **prefix}
+
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
+        """Create a HostSpill sharing this tier's single host budget across all live decode branches."""
+        if self._spill_group is None:
+            self._spill_group = _SpillGroup(self.spill_budget, self.backend.HostSpill)
+        return self._spill_group.new_spill(num_layers, kv_heads, k_dim, v_dim)
 
     def close(self) -> None:
         if self.l3_store is not None:
@@ -275,6 +393,69 @@ def session_chunk_reserve(kv_plan, itemsize) -> Optional[int]:
                                          itemsize, masks=1)
 
 
+_SPILL_GROUPS: "weakref.WeakKeyDictionary[Any, _SpillGroup]" = weakref.WeakKeyDictionary()
+
+
+class _SpillGroup:
+    """One shared host spill budget across a cache and every decode branch created from it."""
+
+    def __init__(self, base_budget, host_spill_cls):
+        self._base_budget = base_budget
+        self._cls = host_spill_cls
+        self._spills: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+    def track(self, spill) -> None:
+        self._spills.add(spill)
+        _SPILL_GROUPS[spill] = self
+
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
+        holder: list = []
+
+        def _budget() -> int:
+            me = holder[0]() if holder else None
+            others = sum(s.nbytes() for s in list(self._spills) if s is not me)
+            return max(0, int(self._base_budget()) - others)
+
+        spill = self._cls(num_layers, kv_heads, k_dim, v_dim, _budget)
+        holder.append(weakref.ref(spill))
+        self.track(spill)
+        return spill
+
+
+def spill_binding_key(kv_plan, tier: Optional[KVTier], window: int) -> tuple:
+    """Value key identifying a cache'''s host-spill binding (never `id(kv_plan)`, which Python can reuse after a re-plan)."""
+    return (
+        int(kv_plan.max_cache_len),
+        int(getattr(kv_plan, "session_reach", 0) or 0),
+        getattr(kv_plan, "max_context", None),
+        getattr(kv_plan, "prefill_chunk", None),
+        int(kv_plan.num_layers), int(kv_plan.num_kv_heads),
+        int(kv_plan.k_head_dim), int(kv_plan.v_head_dim),
+        str(getattr(kv_plan, "dtype", "")),
+        bool(getattr(kv_plan, "served", False)),
+        weakref.ref(tier) if tier is not None else None,
+        int(window),
+    )
+
+
+def clone_spill_policy(src_cache, dst_cache) -> None:
+    """Copy `src_cache`'s card-page bound and attach a sibling HostSpill sharing its single host budget onto
+    `dst_cache` so all live decode branches stay inside that one host budget together."""
+    dst_cache.card_pages = int(getattr(src_cache, "card_pages", 0) or 0)
+    src_spill = getattr(src_cache, "host_spill", None)
+    if src_spill is None:
+        dst_cache.host_spill = None
+        return
+    group = _SPILL_GROUPS.get(src_spill)
+    if group is None:
+        base = int(src_spill.budget_bytes)
+        group = _SpillGroup(lambda b=base: b, type(src_spill))
+        group.track(src_spill)
+    dst_cache.host_spill = group.new_spill(
+        src_spill.num_layers, src_spill.kv_heads, src_spill.k_dim, src_spill.v_dim
+    )
+
+
 def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     """A served session's cache past the plan's: when the model's window exceeds what the plan's cache holds on the
     card (residency first, c957cee3), the cache keeps at most the plan's pages per sequence on the card and spills its
@@ -288,10 +469,10 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
     card = session_ceiling(kv_plan)[0]                 # the card's figure the served reach adds the host's to
     if not window or window <= card:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
-    HostSpill = tier.backend.HostSpill
     cache.card_pages = -(-card // cache.page_tokens)
-    cache.host_spill = HostSpill(kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
-                                 tier.spill_budget)
+    cache.host_spill = tier.new_spill(
+        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
+    )
     on_card = cache.card_pages * cache.page_tokens
     return (f"KV mid-decode spill: on - {on_card} positions on the card, then up to "
             f"{min(cache.host_spill.reach(), window - on_card)} in host memory ({cache.host_spill.position_bytes()} "
@@ -393,6 +574,26 @@ def host_tier_pays_off(plan, profile, *, pinned: bool, engine: str = "compiled",
     return True, f"recompute {recompute_us:.1f} us/pos{rate_note} > host round-trip {transfer_us:.1f} us/pos"
 
 
+def host_tier_cap_mb() -> Optional[float]:
+    """The user's cap on the KV host tier, `serving.kv_host_tier_mb` in system.yml: None (absent or null) for the
+    computed budget, 0 for off, > 0 for an explicit cap that also forces the tier on. Anything else is refused by name.
+    Read by the tier (`kv_tier_for`) and by Prism, which reserves the tier's staging buffer on the card unless it is 0."""
+    import yaml
+    from neurobrix.core.workspace import SYSTEM_YML
+    cap = ((yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}).get("kv_host_tier_mb")
+    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0):
+        raise RuntimeError(f"ZERO FALLBACK: serving.kv_host_tier_mb in {SYSTEM_YML} is {cap!r}: a number of MB >= 0, "
+                           f"or null for the computed budget")
+    return cap
+
+
+def _stage_kept(plan) -> str:
+    """What an idle tier leaves on the card: the staging buffer Prism reserved for its copies (`KVCachePlan.stage_
+    reserve`), which stays reserved when the tier then holds back - said, never hidden."""
+    nb = sum((getattr(getattr(plan, "kv_cache_plan", None), "stage_reserve", None) or {}).values())
+    return f"; the plan's {nb / 2 ** 20:.0f} MB staging buffer for its copies stays reserved on the card" if nb else ""
+
+
 def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = None,
                 hicache_l3_dir: Optional[str] = None, engine: str = "compiled",
                 lm_config: Optional[dict] = None) -> "tuple[Optional[KVTier], str]":
@@ -404,9 +605,7 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
     `--hicache-l2-mb > 0`, `serving.kv_host_tier_mb > 0`, or `--hicache-l3-dir` overrides the default break-even gate.
     Page-locked host pages on a discrete card, pageable on unified memory and on a host with no card
     (`host_pages_page_locked`). None (said) for a plan without a KV cache."""
-    import yaml
     PrismSolver = _branch_door.names("prism", "solver", "PrismSolver")[0]
-    from neurobrix.core.workspace import SYSTEM_YML
     if getattr(plan, "kv_cache_plan", None) is None:
         return None, "KV host tier: none (the plan holds no KV cache)"
     ram = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
@@ -415,10 +614,7 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
                            "this profile states none")
     side = int((getattr(plan, "host_footprint", None) or {}).get("total_bytes", 0)) / 2 ** 20
     budget = max(0.0, PrismSolver._less_the_system_share(profile, ram) - side)
-    cap = ((yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}).get("kv_host_tier_mb")
-    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0):
-        raise RuntimeError(f"ZERO FALLBACK: serving.kv_host_tier_mb in {SYSTEM_YML} is {cap!r}: a number of MB >= 0, "
-                           f"or null for the computed budget")
+    cap = host_tier_cap_mb()
     source = (f"{ram:.0f} MB installed less the system's share less the plan's host side {side:.0f} MB"
               + (f", capped by serving.kv_host_tier_mb = {cap}" if cap is not None else ""))
     if cap is not None:
@@ -432,7 +628,7 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
             source += f", capped by --hicache-l2-mb = {l2_req}"
     pinned = host_pages_page_locked(profile)
     if budget <= 0:
-        return None, f"KV host tier: off ({source})"
+        return None, f"KV host tier: off ({source}){_stage_kept(plan)}"
     explicit = (cap is not None and cap > 0) or (hicache_l2_mb is not None and int(hicache_l2_mb) > 0) or bool(hicache_l3_dir)
     if not explicit:
         pays_off, why = host_tier_pays_off(
@@ -440,7 +636,7 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
             itemsize=getattr(backend, "itemsize", None),
         )
         if not pays_off:
-            return None, f"KV host tier: off by default ({why}; pass --hicache-l2-mb to force on)"
+            return None, f"KV host tier: off by default ({why}; pass --hicache-l2-mb to force on){_stage_kept(plan)}"
     l3_store = backend.L3PageStore(str(hicache_l3_dir)) if hicache_l3_dir else None
     l3_note = f", L3={hicache_l3_dir}" if l3_store is not None else ""
     tier_kind = "page-locked" if pinned else "pageable"

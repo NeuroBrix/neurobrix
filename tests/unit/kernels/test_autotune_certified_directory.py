@@ -93,7 +93,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("NEUROBRIX_AUTOTUNE_CERTIFIED_DIR", str(tmp_path))
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))   # its compiled indexes too
     monkeypatch.setattr(C, "active_profile", lambda: ("nvidia", "volta"))
-    monkeypatch.setattr(C, "_tolerance_for", lambda v, p, d: 1.0e-4)
+    monkeypatch.setattr(C, "tolerance_for", lambda v, p, d: 1.0e-4)
     C.reset()
     yield tmp_path
     C.reset()

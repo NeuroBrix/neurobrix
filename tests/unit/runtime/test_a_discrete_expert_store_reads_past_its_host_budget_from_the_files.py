@@ -404,7 +404,12 @@ def test_mixed_expert_load_uses_extracted_cache_path_from_nbx_archive(tmp_path, 
     archive = tmp_path / "model.nbx"
     archive.write_bytes(b"not-a-dir")
     (root / "manifest.json").write_text(json.dumps({"model_name": root.name, "components": {"language_model": {}}}))
-    (root / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive_generation"}, "components": {"language_model": {}}}))
+    # a whole topology (contract 2.6: a decoding flow names its decoder and its head): the executor reads it for the
+    # components the flow reads by name (`flow_reads.reads_beside_the_graph`)
+    (root / "topology.json").write_text(json.dumps({
+        "flow": {"type": "autoregressive_generation",
+                 "generation": {"lm_component": "language_model", "head_component": None}},
+        "components": {"language_model": {}}}))
     (root / ".cache_meta.json").write_text(json.dumps({"source": str(archive.resolve())}))
 
     ex = GraphExecutor.__new__(GraphExecutor)

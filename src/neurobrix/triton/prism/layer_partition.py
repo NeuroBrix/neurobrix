@@ -42,8 +42,10 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Seq
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _numel
 
-from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
-from neurobrix.core.runtime.liveness import ViewStorage
+from neurobrix.core.aten_names import STORAGE_SHARERS, VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, ViewStorage
+from neurobrix.core.runtime.operand_layout import OperandLayouts
+from neurobrix.triton.prism.operand_rules import LibraryRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
 
@@ -205,6 +207,10 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
 class LayerPartitioner:
     """Partition one component graph into budget-sized segments."""
 
+    #: what this branch's engine copies of a value that does not lie row-major (`operand_layout.LayoutRules`), the
+    #: one rule of both walks (`_walk_liveness`, `_value_intervals`)
+    _layout_rules = LibraryRules()
+
     def __init__(self, graph: Dict[str, Any],
                  weight_sizes: Optional[Dict[str, int]] = None,
                  symbol_map: Optional[Dict[str, int]] = None,
@@ -292,9 +298,11 @@ class LayerPartitioner:
         # them at its slice. Sana_1600M_4Kpx native, M4 Pro, 2026-11-06: conv::62's fp32 input cast asked 4.00 GiB the
         # sliced stretch had not priced (12.9 GB priced, ~19 GiB held), and the run died there.
         casts = (getattr(self._widths, "casts", None) if self._resolver is not None else None) or {}
-        for uid, pairs in casts.items():
-            self._op_extra[uid] = self._op_extra.get(uid, 0) + sum(
-                _numel(self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map)) * int(w) for t, w in pairs)
+        self._casts: Dict[str, Dict[str, int]] = {
+            uid: {t: _numel(self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map)) * int(w) for t, w in pairs}
+            for uid, pairs in casts.items()}
+        for uid, cast in self._casts.items():
+            self._op_extra[uid] = self._op_extra.get(uid, 0) + sum(cast.values())
 
     def _activation_bytes(self, tid: str, t: Dict[str, Any]) -> int:
         if self._resolver is None:
@@ -377,7 +385,8 @@ class LayerPartitioner:
         # produced - and drove the curve negative, reporting a peak of 0 on a
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
-        storage = ViewStorage()
+        beside: Dict[str, int] = {}
+        storage = ViewStorage(self._layout_rules)
         for i, op_uid in enumerate(self.order):
             op = self.ops.get(op_uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
@@ -387,8 +396,11 @@ class LayerPartitioner:
                 if t is not None and not t.get("is_parameter") and tid not in alive:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
+                    storage.laid(op_uid, op, tid, self._shape)
                     storage.made(op_uid, op, tid, alive, self._shape)
-            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + storage.copied(op) + self._op_extra.get(op_uid, 0))
+            beside[op_uid] = self._op_extra.get(op_uid, 0) + storage.layouts.copied(
+                op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid]), self._casts.get(op_uid, {}))
+            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + beside[op_uid])
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
             for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
@@ -400,6 +412,14 @@ class LayerPartitioner:
         # search (`partition`) cuts again many times over the same curve
         self._curve_memo = list(curve)
         self._op_peak_memo = list(during)
+        self._beside_memo = beside
+
+    def _held_beside(self, op_uid: str) -> int:
+        """What an op holds while it runs beside its inputs and its outputs: what the solver priced (`op_extra`), its
+        operands' casts, and the copies its kernel makes of the ones that do not lie row-major."""
+        if getattr(self, "_beside_memo", None) is None:
+            self._walk_liveness()
+        return self._beside_memo.get(op_uid, 0)
 
     def _op_weight_names(self, op_uid: str) -> Set[str]:
         names: Set[str] = set()
@@ -627,23 +647,30 @@ class LayerPartitioner:
         prod: Dict[str, int] = {}
         size: Dict[str, int] = {}
         root: Dict[str, str] = {}
+        layouts = OperandLayouts(self._layout_rules)
         for i, uid in enumerate(self.order):
             op = self.ops.get(uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
             ins = op.get("input_tensor_ids") or []
-            base = None
-            if op.get("op_type") in VIEW_OP_TYPES and ins and ins[0] in size:
-                base = root.get(ins[0], ins[0])
+            state_out = uid.startswith(STATE_OUT_PREFIX)
+            # a view or a stride-0 broadcast (`STORAGE_SHARERS`) of a live activation lives in its root's buffer -
+            # `ViewStorage.made`, the walks' rule: an `expand` shares its source's, so a view taken on it extends the
+            # real root's life, not a 0-byte expand's (a view on an expand lost its root, 2026-12-24)
+            shares = op.get("op_type") in STORAGE_SHARERS and bool(ins) and ins[0] in size and not state_out
             for tid in op.get("output_tensor_ids") or []:
                 t = self.tensors.get(tid)
                 if t is None or t.get("is_parameter") or tid in prod:
                     continue
                 prod[tid] = i
-                if base is not None:
-                    root[tid] = base
+                if not state_out:
+                    layouts.made(uid, op, tid, self._shape)
+                # ... unless the engine copies what the view shows: a buffer of its own, at its own bytes
+                copied = shares and layouts.is_copied_by(op, tid, self._shape)
+                if shares and not copied:
+                    root[tid] = root.get(ins[0], ins[0])
                     size[tid] = 0
                 else:
-                    size[tid] = 0 if zero else self._activation_bytes(tid, t)
+                    size[tid] = 0 if zero and not copied else self._activation_bytes(tid, t)
         for tid in self._dag.get("input_tensor_ids") or []:
             t = self.tensors.get(tid)
             if t is not None and not t.get("is_parameter") and tid not in size:
@@ -709,7 +736,7 @@ class LayerPartitioner:
                 op_in = in_bytes + sum(size[t] for t in new_in)
                 outs = [t for t in op.get("output_tensor_ids") or [] if t in size and t not in active]
                 in_op = act_bytes + sum(size[t] for t in outs)
-                extra = self._op_extra.get(self.order[i], 0)      # what the op holds beside them while it runs
+                extra = self._held_beside(self.order[i])      # what the op holds beside them while it runs
                 need = op_w + op_in + max(run_peak, in_op + extra)
                 arena_over = max_arena_bytes is not None and op_w > max_arena_bytes
                 if need > budget_bytes or arena_over:
@@ -940,7 +967,7 @@ class LayerPartitioner:
                 op = self.ops.get(uid) or {}
                 reads = {root.get(t, t) for t in op.get("input_tensor_ids") or [] if root.get(t, t) in size}
                 outs = {t for t in op.get("output_tensor_ids") or [] if t in size}
-                out.append(sum(size[t] for t in reads | outs) + self._op_extra.get(uid, 0))
+                out.append(sum(size[t] for t in reads | outs) + self._held_beside(uid))
             self._parked_curve_memo = out
         return list(self._parked_curve_memo)
 

@@ -26,6 +26,9 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
                                # what --compiled ops hold beyond their tensors, measured once (design 1815 §5)
                                "compiled_memory_in_a_child", "measure_compiled_memory", "_owed",
                                "_first_card_of_each_model", "_measure_on"},
+           # how a value lies: PyTorch's rules are asked of torch and read in its sources, Triton's of the tensor library
+           "operand_rules.py": {"TorchRules", "_a_product_copies", "_is_row_major", "_laid", "_row_major", "_term_by_term",
+                                "_viewed"},
            # the PyTorch branch reads its hardware facts with torch (red line 34); the probes it owes are its own, and
            # their torch measures, which its probing child runs with this file alone; it resolves with its own twin of
            # the library's rule (`merged`, its refusal and its helpers), where the Triton branch calls the library's
@@ -60,6 +63,7 @@ TRITON_ONLY = {
         "serves_nothing_certified", "smallest_container",
     },
     "attention_scratch.py": {"triton_scratch"},
+    "operand_rules.py": {"LibraryRules"},
     # the Triton loader's host bytes in flight: its direct reader's staging ring and read buffer (nbxtensor io.direct),
     # the conversions it makes on the host and the keys it places whole (a held piece's, a channels-innermost one's)
     "host_footprint.py": {"triton_load_transient_bytes", "triton_conversions",
@@ -85,7 +89,11 @@ TRITON_ONLY = {
                          "deferred_drain_floor_of", "planned_drain_cliff_bytes", "planned_drain_floor_bytes"},
     # a card's room beside its KV share and the drain cliffs a pipeline's cards leave: what the Triton plan gives each
     # card's deferred-free queue (`memory_budget.planned_drain_cliff_bytes`), which the PyTorch engine never queues
-    "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb"},
+    # (`plan_bounded_cards`: the cards whose residency is granted after the cache, net of that queue at its cliff)
+    "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb", "plan_bounded_cards"},
+    # Triton-only per-solve caches (sharing, _compute_memory); both branches share the session memo helpers
+    "plan_cache.py": {"init_solve_caches", "clear_solve_caches", "memory_cache_key", "restore_memory_result",
+                      "capture_memory_result", "lookup_memory_cache", "store_memory_cache", "cached_device_sharing"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
@@ -108,7 +116,7 @@ def _members(path: Path):
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
 # that PyTorch Prism does not carry; conv3d_chunks.py reads what nbxtensor declares a 3-D convolution holds, whole or in
 # chunks of frames: torch runs its own, and its plans fit the tiles of the creators' largest requests without it.
-TRITON_ONLY_MODULES = {"plan_cache.py", "conv3d_chunks.py"}
+TRITON_ONLY_MODULES = {"conv3d_chunks.py"}
 # ... and the PyTorch Prism prices what only the compiled engine holds: the captured decode steps' sequence graphs
 # (sequence_graph_reserve.py; the Triton engine captures none), through torch's caching allocator replayed
 # (caching_pool_replay.py; the Triton engine allocates through the library, whose pool its Prism replays).

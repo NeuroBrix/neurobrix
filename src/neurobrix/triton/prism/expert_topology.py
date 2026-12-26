@@ -330,8 +330,17 @@ def can_read_discrete_expert_files(topo: Optional[ExpertTopology], container, co
     from pathlib import Path as _P
     if not _P(base).exists():
         return False
-    from neurobrix.nbx.weight_presence import read_weights_index
-    index = read_weights_index(topo.component, _P(base) / "components" / topo.component)
+    from neurobrix.triton.prism.plan_cache import plan_memo_bucket
+    comp_dir = _P(base) / "components" / topo.component
+    bucket = plan_memo_bucket("weights_index")
+    key = (str(comp_dir), str(topo.component))
+    if bucket is not None and key in bucket:
+        index = bucket[key]
+    else:
+        from neurobrix.nbx.weight_presence import read_weights_index
+        index = read_weights_index(topo.component, comp_dir)
+        if bucket is not None:
+            bucket[key] = index
     if index is None:
         return False
     for l in topo.layers:

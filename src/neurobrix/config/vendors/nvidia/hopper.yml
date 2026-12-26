@@ -3,12 +3,8 @@
 # Compute Capability: 9.0
 #
 # validation_status: hand_curated_from_docs
-#   No Hopper hardware available locally (V100 only). Pre-existing
-#   keys are hand-curated from NVIDIA Hopper/H100 documentation and
-#   were NOT empirically validated here. The
-#   `memory.sdpa_math_max_scores_bytes` key was added 2026-05-19
-#   (P-TRITON-MOE-DETERMINISM-RESIDUAL) for R10 schema parity with
-#   volta.yml; its value/rationale is documented inline.
+#   Values derived from NVIDIA Hopper/H100 architecture documentation;
+#   per-key sources and rationales are documented inline.
 
 # Device string mapping
 device_prefix: "cuda"

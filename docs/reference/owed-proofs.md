@@ -4822,6 +4822,101 @@ The files: `nbx/campaigns/2026_09_28_w_ladder/` (the sweeps, the repeat, the RUN
 
 **For the Mac:** the ladder is profile data; an Apple profile measures its own before adopting it.
 
+## 2026-12-24 - the height and width classes of 2-D convolutions stay exact: 16 and 32 classes an octave, measured
+
+**Superseded for the width by the section below (2026-12-25).** The sweeps of this table used one timer for all the keys
+of a list: from the second key on, a candidate slower than 1.25 times the FIRST key's best kept its short reading.
+The height and the depthwise kernel stay exact.
+
+The question after the one-row ladder above: whether the certified keys of `conv2d` and `depthwise_conv2d` can class the
+height and the width of a 2-D input instead of naming them exactly. Measured on one V100 16 GB, synthetic tensors,
+directory off, private replay cache, every candidate setting of the tuner timed at every size of a list; one axis varies
+in a list, and a list is swept twice, the second time in reverse order. A ladder of n classes an octave is exact up to n;
+the largest size of a class chooses its setting. Loss = the time of a size under its class's setting over the size's own
+best time, on the mean of the two passes. The floor is the same loss with exact keys, the setting chosen in one pass and
+timed in the other.
+
+| list | sizes | kernel, channels, filter, dtype | 16 an octave, max | 32 an octave, max | floor, max |
+|---|---|---|---|---|---|
+| width 16-128 | 64 | conv2d 512 to 512, 3x3, fp32 | **91.83 %** (47 under 48) | 0.00 % | 0.00 % |
+| height 16-128 | 64 | conv2d 512 to 512, 3x3, fp32 | 0.00 % | 0.00 % | 1.23 % |
+| height 32-256 | 74 | conv2d 64 to 256, 3x3, fp32 | 0.00 % | 0.00 % | 1.32 % |
+| width 32-256 | 74 | conv2d 64 to 256, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| height 64-512 | 79 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| width 64-512 | 79 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| audio length 128-2048, 64 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.75 % | 0.23 % | 0.62 % |
+| audio length 128-2048, 80 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.43 % | 0.30 % | 0.70 % |
+| audio length 128-2048, 128 wide | 105 | conv2d 1 to 256, 3x3 stride 2, fp32 | 0.58 % | 0.25 % | 0.60 % |
+| width 64-160 | 24 | conv2d 128 to 128, 3x3, fp16, matrix unit off | 1.48 % | 0.50 % | 1.37 % |
+| width 64-160 | 24 | conv2d 128 to 128, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| width 8-128 | 72 | depthwise 8192, 3x3, fp32 | **22.28 %** (94 under 96) | 0.00 % | 2.43 % |
+| height 8-128 | 72 | depthwise 8192, 3x3, fp32 | 0.00 % | 0.00 % | 0.00 % |
+| height 8-128 | 72 | depthwise 1536, 5x5, fp16 | **22.56 %** (33 under 34) | **20.44 %** (65 under 66) | 0.00 % |
+| width 8-128 | 72 | depthwise 1536, 5x5, fp16 | 0.00 % | 0.00 % | 0.00 % |
+| audio length 64-1024, 32 wide | 105 | depthwise 256, 3x3 stride 2, fp16 | **26.59 %** (257 under 272) | 0.06 % | 0.71 % |
+| audio length 64-1024, 64 wide | 105 | depthwise 256, 3x3 stride 2, fp16 | **8.47 %** (129 under 136) | 3.14 % | 3.19 % |
+| audio length 64-1024, 40 wide | 105 | depthwise 256, 3x3 stride 2, fp32 | 0.19 % | 2.18 % | 1.47 % |
+
+**Sixteen classes an octave do not hold**: the bold losses are over 3 % in both passes, on the width of `conv2d` as on both
+axes of the depthwise kernel. **Thirty-two hold on every `conv2d` list above, not on the depthwise height**: 1536 channels
+lose 20.44 % at 65, and five sizes of that list are over 3 % in both passes. Eighteen lists of 33 have their two passes.
+The other fifteen decide nothing here: `conv2d` from 180 and from 256 channels, to 3 channels, in 96 groups and on a batch
+of 22; depthwise 1536 in fp32, 8192 in fp16, and the 20-wide audio list, swept once on 57 of its 105 sizes (no loss).
+
+What 32 classes would save, over the convolution keys of the shipped census at that date:
+
+| ladder | 16 GB: keys before, after, new to prove | 32 GB: keys before, after, new to prove |
+|---|---|---|
+| `conv2d` height and width at 32 | 952, 948, 162 | 1149, 1135, 267 |
+| the same and the depthwise width at 32 | 952, 948, 163 | 1149, 1135, 268 |
+| `conv2d` height at 16, width at 32 | 952, 946, 225 | 1149, 1133, 342 |
+
+**Decided: height and width stay exact in both keys.** The one ladder that loses nothing removes 4 keys of 952 and 14 of
+1149 and asks for 162 and 267 new proofs. The catalogue's sizes are already far apart: a class rarely holds two of them.
+What it does not say: the saving over resolutions the census does not hold, where a class of 32 an octave gathers at most
+two sizes from 65 to 128 and four from 129 to 256.
+
+## 2026-12-25 - the output width of a 2-D convolution keys by class on Volta: 16 an octave, the multiples of 16 apart
+
+Measured on a V100 16 GB on 2026-12-24, synthetic tensors, directory off, every candidate timed in full at every size,
+two passes in opposite orders. Loss = the time of a size under the setting of the largest size of its class, over its own
+best time.
+
+**The cause.** One setting of `conv2d` 1 to 32, 3x3, 80 rows, takes 0.163 ms at 740 columns and 0.054 ms at 752. Without
+the launcher's "divisible by 16" mark on `out_width` alone, 752 takes 0.164 ms; without the same mark on any other extent
+it stays between 0.054 and 0.055. So the split is on the OUTPUT width: 66 columns in may give 64 out.
+
+| list (width varies) | 16 an octave, max | 16 an octave, multiples of 16 apart, max |
+|---|---|---|
+| 1 to 32, 80 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 187.5 % | 0.1 % |
+| 32 to 32, 20 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.1 % | 0.1 % |
+| 32 to 32, 20 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 0.1 % | 0.1 % |
+| 32 to 32, 40 rows, batch 1, 1x1, stride (2, 1), groups 1, fp32 | 10.6 % | 3.7 % (noise: a 5 to 7 microsecond kernel, never the same size in both passes) |
+| 32 to 32, 40 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 2.1 % | 0.1 % |
+| 32 to 32, 40 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 0.2 % | 0.2 % |
+| 32 to 32, 80 rows, batch 1, 1x1, stride (2, 1), groups 1, fp32 | 3.5 % | 0.4 % |
+| 32 to 32, 80 rows, batch 1, 3x3, stride (2, 1), groups 1, fp32 | 3.4 % | 0.1 % |
+| 3072 to 3072, 32 rows, batch 1, 1x1, stride (1, 1), groups 96, fp32 | 3.3 % | 0.1 % |
+| 128 to 128, 256 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 180 to 180, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 84.9 % | 1.5 % |
+| 256 to 128, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 101.0 % | 0.0 % |
+| 512 to 512, 64 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 91.0 % | 0.0 % |
+| 64 to 256, 128 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 64 to 3, 256 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 108.1 % | 1.0 % |
+| 96 to 96, 130 rows, batch 1, 3x3, stride (1, 1), groups 1, fp32 | 0.0 % | 0.0 % |
+| 256 to 256, 65 rows, batch 22, 3x3, stride (2, 2), groups 1, fp32 | 0.4 % | 0.4 % |
+
+Kept exact: a width stride over 1 (96 channels, unpadded: 449, 513 and 848 over 3 % in both passes), a width dilation over
+1 and a kernel over 3 columns (not timed), the depthwise kernel (22.6 % on 1536 channels, 26.7 % on the audio list), the
+height. A one-row convolution keeps its own ladder.
+
+| census of `conv2d` keys | before | after | exact by criterion | one row | key texts to prove |
+|---|---|---|---|---|---|
+| 16 GB | 12 974 | 6 230 | 65 | 4 360 | 88 |
+| 32 GB | 13 495 | 6 751 | 116 | 4 360 | 151 |
+
+The ladder is the profile's row `conv_out_width` (`nbxtensor`, `volta.yml`): a profile without it keys the width exactly.
+
 ## 2026-09-28 - owed to the rack by the Mac, delivered: granite-speech's segment cost on unified memory is a host copy the loader keeps (Mac, 19:58 CEST)
 
 The rack asked (peer 19:34 CEST) for the MPS allocator's and the process's memory at each segment
@@ -4869,3 +4964,97 @@ owner's order, 2026-11-06 10:22). Owed at first light, per vendor, in this order
 4. **Both**: the device files' tiles, thresholds and screens (CDNA3's rows copied, `validation_status: analytical`)
    certified on the card; Intel's free-memory answer (`ze_device_usablemem_size_ext_properties_t`) read against the
    card's allocations; AMD's hidden kernel arguments (code object v5) counted out of a real Triton code object.
+
+## 2026-12-24 - owed on Volta: 298 batched products of two speech models, held for the products' ladder (#3985)
+
+`chatterbox` (238 keys) and `s1-mini` (60 keys) ask for `baddbmm` keys on nvidia/volta that no certified setting answers.
+Their list follows the length of the speech being generated: the rows step by 8, and the second and third extents are
+exact below 64, so a sequence that grows by one token asks for one more key. They wait for the products' ladder (#3985):
+its loss is measured first, then only the keys its classes keep are certified. Until then the runtime sweeps such a key
+at its first launch and keeps the result in the user's local replay cache.
+
+The 26 other batched products are certified as they stand, because their sizes are a closed list: 8 of `whisper-large`
+and `whisper-large-v3-turbo` (rows 8 to 64, 1536, 64), and 18 of the two Sana models (32 against 960, 1024, 3840, 4096,
+15360, 16384, 61440, 65536 and 262144 image positions, both ways), the positions of the sizes their containers declare:
+1024x1024 and 960x1024, 4096x4096 and 3840x4096.
+
+## 2026-12-26 - owed on Volta: the settings of the complete census, by model (#4023)
+
+The census of nvidia/volta now names every key the 130 derivations of the catalogue form, on 16 GB and on 32 GB: the decode
+step from the second token on, the audio and video inputs, the prompt lengths of image creation, and every length a
+spoken request forms. Its 64,681 keys are answered by a certified setting except the ones below. A key asked for by several
+models counts once in a total and once per model in the table. Until a key is certified, the runtime sweeps it at its
+first launch and keeps the result in the user's local replay cache.
+
+- **Settings** (15,334 keys): certified lot by lot, the model that lacks the fewest first.
+- **Patches** (17,520 keys): a `conv2d.forward` whose kernel is its whole input, one key per number of patches. They wait
+  for the class of that number (#4021), whose loss is measured first; then only the keys the classes keep are certified.
+- **Attention** (535 keys): fp32 queries, keys and values of components whose containers are being rebuilt in their own
+  dtype (#4010). The rebuilt containers ask for other keys.
+- **Rows 57 to 63** (315 keys): `matmul` and `matmul.addmm` with an fp32 output and an M bucket of 64. The matrix unit takes such
+  a product at 64 rows, not from 57 to 63: these launch the FMA kernel and form the key, while the certifier judges
+  the bucket at 64 and leaves the key out. The rule is `launch_keys.key_has_a_choice` of nbxtensor.
+- **Batched products** (238 keys): the keys of the section above (#3985) that the complete census still asks for.
+- **Sizes to correct** (5 keys): `amax.forward` over 2^35 to 2^38 elements, asked for by `Qwen3-Omni-30B-A3B-Instruct` and
+  `mochi-1-preview`. No card holds such an operand: the size the census gives them is to be corrected, not certified.
+
+Each cell gives the keys on 16 GB, then on 32 GB.
+
+| model | settings | patches | attention | rows 57 to 63 |
+|---|---|---|---|---|
+| `Allegro` | 3 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Allegro-TI2V` | 3 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `canary-qwen-2.5b` | 76 / 76 | 0 / 0 | 0 / 0 | 16 / 16 |
+| `chatterbox` | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 |
+| `CogVideoX-2b` | 213 / 213 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `CogVideoX-5b-I2V` | 88 / 88 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `DeepSeek-Coder-V2-Lite-Instruct` | 66 / 71 | 0 / 0 | 0 / 0 | 16 / 16 |
+| `deepseek-moe-16b-chat` | 37 / 37 | 0 / 0 | 0 / 0 | 12 / 12 |
+| `DeepSeek-Prover-V2-7B` | 4 / 13 | 0 / 0 | 0 / 0 | 6 / 6 |
+| `Devstral-Small-2-24B-Instruct-2512` | 1402 / 1452 | 0 / 0 | 40 / 27 | 19 / 19 |
+| `Flex.1-alpha` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `gemma-4-12B-it` | 197 / 244 | 0 / 0 | 20 / 16 | 12 / 12 |
+| `gemma-4-26B-A4B-it` | 524 / 598 | 0 / 0 | 20 / 16 | 11 / 11 |
+| `gemma-4-31B-it` | 605 / 735 | 0 / 0 | 15 / 18 | 10 / 10 |
+| `gemma-4-E4B-it` | 227 / 225 | 0 / 0 | 1 / 1 | 14 / 14 |
+| `GLM-4.1V-9B-Thinking` | 597 / 597 | 10244 / 10244 | 79 / 64 | 19 / 19 |
+| `GLM-4.7-Flash` | 335 / 386 | 0 / 0 | 7 / 0 | 18 / 18 |
+| `granite-3.1-1b-a400m-instruct` | 74 / 74 | 0 / 0 | 0 / 0 | 6 / 6 |
+| `granite-speech-3.3-8b` | 24 / 25 | 0 / 0 | 42 / 42 | 16 / 16 |
+| `HAT-HAT-S_SRx4` | 4 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Janus-Pro-7B` | 0 / 5 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `Kokoro-82M` | 0 / 0 | 0 / 0 | 0 / 0 | 15 / 15 |
+| `medgemma-2-26B-A4B-it` | 465 / 554 | 0 / 0 | 35 / 31 | 11 / 11 |
+| `medgemma-2-E4B-it` | 180 / 236 | 0 / 0 | 1 / 1 | 14 / 14 |
+| `Ming-Lite-Omni-1.5` | 2254 / 2254 | 1868 / 1868 | 97 / 85 | 32 / 32 |
+| `MiniCPM-o-4_5` | 3575 / 3565 | 0 / 0 | 65 / 65 | 29 / 29 |
+| `mochi-1-preview` | 21 / 2 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Open-Sora-v2` | 75 / 181 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `orpheus-3b-0.1-ft` | 41 / 46 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `Phi-4-reasoning` | 135 / 167 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `PixArt-Sigma-XL-2-1024-MS` | 7 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `PixArt-XL-2-1024-MS` | 70 / 74 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Qwen2.5-Coder-14B-Instruct` | 127 / 127 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Qwen2.5-Coder-7B-Instruct` | 45 / 42 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Qwen3-30B-A3B-Thinking-2507` | 81 / 82 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Qwen3-Coder-30B-A3B-Instruct` | 55 / 60 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Qwen3-Omni-30B-A3B-Instruct` | 3107 / 3117 | 3463 / 3463 | 184 / 158 | 45 / 45 |
+| `Qwen3-VL-30B-A3B-Thinking` | 769 / 758 | 3929 / 3929 | 159 / 133 | 11 / 11 |
+| `Qwen3.8-27B` | 741 / 760 | 3929 / 3929 | 169 / 133 | 14 / 14 |
+| `Real-ESRGAN-RealESRGAN_x2` | 10 / 10 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Real-ESRGAN-RealESRGAN_x4plus` | 87 / 87 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Real-ESRGAN-RealESRGAN_x8` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `s1-mini` | 1723 / 1723 | 0 / 0 | 0 / 0 | 13 / 13 |
+| `SANA-Video_2B_720p` | 8 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Sana_1600M_1024px_MultiLing` | 26 / 26 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Sana_1600M_4Kpx_BF16` | 100 / 111 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `TinyLlama-1.1B-Chat-v1.0` | 0 / 0 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `VibeVoice-1.5B` | 517 / 517 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Voxtral-Mini-3B-2507` | 51 / 51 | 0 / 0 | 0 / 0 | 11 / 11 |
+| `Wan2.1-I2V-14B-480P` | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.1-T2V-1.3B` | 3 / 7 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.1-VACE-1.3B` | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.2-I2V-A14B` | 3 / 12 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `whisper-large` | 8 / 8 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `whisper-large-v3-turbo` | 0 / 0 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Z-Image-Turbo` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |

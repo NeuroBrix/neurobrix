@@ -187,6 +187,8 @@ def sampled_device_peak() -> Optional[SampledDevicePeak]:
 
 #: torch's out-of-memory message: the failed ask ("Tried to allocate 4.00 GiB", MPS "... 1.00 GB on private pool") and,
 #: on CUDA, the card it failed on ("GPU 0 has a total capacity ..."); the sizes are binary multiples whatever the label
+_ALLOCATED = re.compile(r"Of the allocated memory ([0-9.]+)\s*([KMGT])?i?B is allocated by PyTorch")
+_CAPACITY = re.compile(r"has a total capacity of ([0-9.]+)\s*([KMGT])?i?B")
 _ASK = re.compile(r"Tried to allocate ([0-9.]+) ?([KMGT]?)i?B")
 _CARD = re.compile(r"\bGPU (\d+)\b")
 
@@ -206,7 +208,27 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
     if device is None:
         return None
     live = allocator_figures(device, device.split(":")[0]).get("allocated_mb", 0.0) * 1024 * 1024
-    return device, int(live) - graph_pool_bytes(device), int(float(ask.group(1)) * 1024 ** " KMGT".index(ask.group(2) or " "))
+    # Unwinding frames to the OOM handler frees local temporaries before allocator_figures runs;
+    # torch's own OOM message records the exact allocated bytes at the instant of failure.
+    alloc_m = _ALLOCATED.search(str(said))
+    if alloc_m is not None:
+        reported = float(alloc_m.group(1)) * (1024 ** " KMGT".index(alloc_m.group(2) or " "))
+        live = max(live, reported)
+    return device, max(0, int(live) - graph_pool_bytes(device)), int(float(ask.group(1)) * 1024 ** " KMGT".index(ask.group(2) or " "))
+
+
+
+
+def oom_total_capacity_bytes(exc: BaseException) -> Optional[int]:
+    """Total device capacity in bytes reported in torch's OOM message, or None."""
+    from neurobrix.core.runtime.replan import first_in_chain
+    said = first_in_chain(exc, lambda e: _CAPACITY.search(str(e)) is not None)
+    if said is None:
+        return None
+    m = _CAPACITY.search(str(said))
+    if m is None:
+        return None
+    return int(float(m.group(1)) * (1024 ** " KMGT".index(m.group(2) or " ")))
 
 
 def graph_pool_bytes(device: str) -> int:

@@ -41,11 +41,95 @@ def _loops():
         yield mod.__name__, inspect.getsource(mod)
 
 
+def _bare_step_method_calls(tree: ast.AST) -> list[str]:
+    bad = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in ("before_run", "after_run"):
+                bad.append(f"L{node.lineno}:{node.func.attr}")
+    return bad
+
+
+def _func_has_with_var(fn_node: ast.AST) -> bool:
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.With):
+            for item in node.items:
+                if isinstance(item.context_expr, ast.Name):
+                    return True
+    return False
+
+
+def _calls_helper_with_with(fn_node: ast.AST, helpers_with_with: set[str]) -> bool:
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in helpers_with_with:
+                return True
+            if isinstance(node.func, ast.Attribute) and node.func.attr in helpers_with_with:
+                return True
+    return False
+
+
+def _check_every_decode_steps_uses_with(name: str, src: str) -> None:
+    import textwrap
+    tree = ast.parse(textwrap.dedent(src))
+    bare = _bare_step_method_calls(tree)
+    assert not bare, f"{name} calls bare before_run/after_run instead of `with <steps>:`: {bare}"
+
+    # Collect all top-level or class-level FunctionDefs (not nested inner defs).
+    outer_funcs: list[ast.FunctionDef] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            outer_funcs.append(node)
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    outer_funcs.append(item)
+
+    helpers_with_with = {fn.name for fn in outer_funcs if _func_has_with_var(fn)}
+
+    decode_funcs = []
+    for fn in outer_funcs:
+        constructs_steps = any(
+            isinstance(n, ast.Call)
+            and (
+                (isinstance(n.func, ast.Name) and n.func.id == "DecodeSteps")
+                or (isinstance(n.func, ast.Attribute) and n.func.attr == "DecodeSteps")
+            )
+            for n in ast.walk(fn)
+        )
+        if constructs_steps:
+            decode_funcs.append(fn)
+
+    assert decode_funcs, f"{name} constructs no DecodeSteps"
+    for fn in decode_funcs:
+        assert _func_has_with_var(fn) or _calls_helper_with_with(fn, helpers_with_with), (
+            f"{name}.{fn.name} constructs DecodeSteps without a `with <steps>:` block "
+            f"(direct, nested, or via a same-module helper)"
+        )
+
+
 def test_every_decode_loop_opens_the_one_cache_and_walks_its_steps():
     pytest.importorskip("torch")
     for name, src in _loops():
-        for needle in ("open_decoder_cache(", "DecodeSteps(", ".before_run()", ".after_run()", ".feed("):
+        for needle in ("open_decoder_cache(", "DecodeSteps(", ".feed("):
             assert needle in src, f"{name} decodes without {needle}: it re-forwards its whole context"
+        _check_every_decode_steps_uses_with(name, src)
+
+
+def test_decode_steps_with_check_catches_unwrapped_second_loop():
+    """QA #4026-3: a module with two DecodeSteps loops where the second omits `with` must fail."""
+    bad_src = """
+def loop_one(w):
+    s = DecodeSteps(w)
+    with s:
+        run()
+
+def loop_two(w):
+    s2 = DecodeSteps(w)
+    run()
+"""
+    with pytest.raises(AssertionError, match="loop_two"):
+        _check_every_decode_steps_uses_with("fake_mod", bad_src)
 
 
 def test_the_triton_opener_imports_no_torch():

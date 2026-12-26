@@ -28,3 +28,15 @@ def test_the_plan_s_chunks_reach_the_launches(monkeypatch):
                        SimpleNamespace(fp32_op_uids=(), safe=False), "float16", False, 0, 128, 0, 1 << 30,
                        collections.Counter(), tile_factor=factor)
     assert asked == [True, False]
+
+
+def test_a_two_dimensional_convolution_is_keyed_under_either_of_its_names(tl_dot_gemms):
+    """A graph writes it `aten::conv2d` or `aten::convolution`; the run launches the same kernel."""
+    shapes = {"x": [1, 1, 80, 998], "w": [32, 1, 3, 3]}
+
+    def launches(kind):
+        op = {"op_type": kind, "attributes": {"stride": [2, 1], "padding": [1, 1]}}
+        return D._op_launches(kind, "conv", op, ["x", "w"], shapes.get, lambda t: DType.float16, LK,
+                              SimpleNamespace(fp32_op_uids=(), safe=False), "float16", False, 0, 128, 0, 1 << 30,
+                              collections.Counter())
+    assert launches("aten::conv2d") and launches("aten::conv2d") == launches("aten::convolution")

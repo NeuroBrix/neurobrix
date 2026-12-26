@@ -171,8 +171,8 @@ def test_a_detach_the_sequence_removes_before_its_fusions_refuses_the_model(cont
 
 def test_an_opt_in_fusion_the_derivation_does_not_reproduce_refuses_the_model(container, monkeypatch):
     container(graph())
-    monkeypatch.setenv("NBX_OPTIM_FUSION_VERTICAL", "1")
-    with pytest.raises(SystemExit, match="fusion_vertical"):
+    monkeypatch.setenv("NBX_OPTIM_FUSION_HORIZONTAL", "1")
+    with pytest.raises(SystemExit, match="fusion_horizontal"):
         D.sequence_graph(MODEL, COMP, "float32", "triton")
 
 

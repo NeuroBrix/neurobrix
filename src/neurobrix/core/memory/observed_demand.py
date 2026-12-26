@@ -1,17 +1,16 @@
 """A component's price never below what the card was seen to need where it ran out of device memory.
 
-`PrismSolver.solve_smart(observed=)` carries {component: MB or {"activation_mb": MB}}, the demand the executor
-recorded at an out-of-memory (`RuntimeExecutor._observed_demand_mb`, each engine's from its own allocator). A re-plan
-priced from the estimate alone derives again the plan the card refuted; priced here, the estimate is the floor and the
-observation wins where it is higher.
+`PrismSolver.solve_smart(observed=)` carries {component: MB or dict}, the demand the executor
+recorded at an out-of-memory (`RuntimeExecutor._observed_demand_mb`, each engine's from its own allocator).
+Two origins are kept strictly separate in memory and on disk (`observed_demand.json`, method v2):
+  - full guidance batch: `activation_mb`, `demand_mb`, `tried_mb`
+  - split guidance (1 branch per pass): `split_activation_mb`, `split_demand_mb`, `split_tried_mb`
 
-When a component holds state between its calls (for example KV cache or Zero3 interceptors), `_replan_after_oom`
-cannot rebuild it mid-run and exits so the next run plans with the record. `record_persisted` / `load_persisted`
-persist the observed activation floor per (model, architecture, component) beside `runtime_growth.json`, in the part
-of the store of the branch the engine runs (`calibration.store_dir`), so the
-next process invocation genuinely receives the record and plans safely (including for `zero3` / `expert_store`
-components whose on-card weights are only a subset of `m.weight_bytes`). Plain arithmetic and stdlib JSON: both
-branches' Prism price with it.
+`max(...)` is only ever taken between measurements of the SAME origin: a batched OOM never pollutes
+a split-branch measurement and never erases or overwrites it. Outside `cfg_split`, a batch demands at
+least what a single branch demands (`max(batch, split)`). Under `cfg_split`, only the split origin is
+read (or a batched `tried_mb / passes` when no split measurement exists and a single allocation alone
+still exceeds the card). Plain arithmetic and stdlib JSON: both branches' Prism price with it.
 """
 from __future__ import annotations
 
@@ -22,8 +21,8 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 MB = 1024 * 1024
 
-#: measuring method for persisted per-component OOM activation floors; only records of this method are read.
-OBSERVED_METHOD = "oom-component-activation-floor-v1"
+#: measuring method for persisted per-component OOM activation floors; v1 records without origin are ignored.
+OBSERVED_METHOD = "oom-component-activation-floor-v2"
 
 
 def path(model: str, engine: str) -> Path:
@@ -33,8 +32,10 @@ def path(model: str, engine: str) -> Path:
     return store_dir(model, branch_door.side_of(engine)) / "observed_demand.json"
 
 
-def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict[str, float]:
-    """Persisted `{component: activation_mb}` floors for `(model, engine, architecture)`, or `{}` if none."""
+def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict[str, Any]:
+    """Persisted per-component floors for `(model, engine, architecture)`, or `{}` if none.
+    Returns plain float MB when only a batched `activation_mb` is stored (preserving the legacy
+    contract), or a dict carrying `activation_mb` and/or `split_activation_mb` when split data exists."""
     if not model or not engine or not architecture:
         return {}
     p = path(model, engine)
@@ -47,18 +48,26 @@ def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict
     per_comp = data.get(str(architecture)) or {}
     if not isinstance(per_comp, dict):
         return {}
-    out: Dict[str, float] = {}
+    out: Dict[str, Any] = {}
     for comp, entry in per_comp.items():
-        if isinstance(entry, dict) and entry.get("method") == OBSERVED_METHOD:
-            mb = float(entry.get("activation_mb", 0.0) or 0.0)
-            if mb > 0.0:
-                out[str(comp)] = mb
+        if not (isinstance(entry, dict) and entry.get("method") == OBSERVED_METHOD):
+            continue
+        batch_mb = float(entry.get("activation_mb", 0.0) or 0.0)
+        split_mb = float(entry.get("split_activation_mb", 0.0) or 0.0)
+        if split_mb > 0.0:
+            rec: Dict[str, float] = {"split_activation_mb": split_mb}
+            if batch_mb > 0.0:
+                rec["activation_mb"] = batch_mb
+            out[str(comp)] = rec
+        elif batch_mb > 0.0:
+            out[str(comp)] = batch_mb
     return out
 
 
 def record_persisted(model: Optional[str], engine: str, architecture: str,
-                     component: str, activation_mb: float) -> Optional[float]:
-    """Persist `max(prior, activation_mb)` for `(model, engine, architecture, component)`.
+                     component: str, activation_mb: float, split: bool = False) -> Optional[float]:
+    """Persist `max(prior, activation_mb)` for `(model, engine, architecture, component)` under its
+    exact origin (`split=False` -> `activation_mb`, `split=True` -> `split_activation_mb`).
     Under the Triton census shadow nothing is written."""
     if not model or not engine or not architecture or not component:
         return None
@@ -76,13 +85,16 @@ def record_persisted(model: Optional[str], engine: str, architecture: str,
         data = {}
     per_arch = data.setdefault(str(architecture), {})
     prior = per_arch.get(component)
-    prior_mb = (
-        float(prior["activation_mb"])
-        if isinstance(prior, dict) and prior.get("method") == OBSERVED_METHOD
-        else None
-    )
+    key = "split_activation_mb" if split else "activation_mb"
+    if isinstance(prior, dict) and prior.get("method") == OBSERVED_METHOD:
+        entry = dict(prior)
+        prior_mb = float(entry.get(key, 0.0) or 0.0) or None
+    else:
+        entry = {"method": OBSERVED_METHOD}
+        prior_mb = None
     if prior_mb is None or val > prior_mb:
-        per_arch[component] = {"activation_mb": val, "method": OBSERVED_METHOD}
+        entry[key] = val
+        per_arch[component] = entry
         data["source"] = (
             "per-component activation floor observed at a device out-of-memory "
             "(core/memory/observed_demand.py)"
@@ -95,39 +107,88 @@ def record_persisted(model: Optional[str], engine: str, architecture: str,
     return prior_mb
 
 
-def merge_observed(persisted_act_mb: Optional[Mapping[str, float]],
+def _as_entry(val: Any) -> Dict[str, float]:
+    """Normalise an observed value (float demand_mb or dict) into a clean dual-origin dict."""
+    if isinstance(val, Mapping):
+        out: Dict[str, float] = {}
+        for k in ("activation_mb", "demand_mb", "tried_mb",
+                  "split_activation_mb", "split_demand_mb", "split_tried_mb"):
+            v = float(val.get(k, 0.0) or 0.0)
+            if v > 0.0:
+                out[k] = v
+        return out
+    v = float(val or 0.0)
+    return {"demand_mb": v} if v > 0.0 else {}
+
+
+def merge_observed(persisted_act_mb: Optional[Mapping[str, Any]],
                    runtime_observed: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Merge persisted `{comp: activation_mb}` floors with in-process `observed` entries."""
+    """Merge persisted floors with in-process `observed` entries, taking `max` ONLY between
+    figures of the same origin (batched with batched, split with split)."""
     merged: Dict[str, Any] = {}
-    for comp, mb in (persisted_act_mb or {}).items():
-        if mb and float(mb) > 0.0:
-            merged[comp] = {"activation_mb": float(mb)}
+    for comp, val in (persisted_act_mb or {}).items():
+        if isinstance(val, Mapping):
+            e = _as_entry(val)
+            if e:
+                merged[comp] = e
+        elif val and float(val) > 0.0:
+            merged[comp] = {"activation_mb": float(val)}
     for comp, val in (runtime_observed or {}).items():
         prev = merged.get(comp)
         if prev is None:
-            merged[comp] = val
-        elif isinstance(val, Mapping):
-            act = max(float(prev.get("activation_mb", 0.0)), float(val.get("activation_mb", 0.0)))
-            out = dict(val)
-            out["activation_mb"] = act
-            merged[comp] = out
-        else:
-            merged[comp] = {"activation_mb": float(prev["activation_mb"]), "demand_mb": float(val)}
+            merged[comp] = dict(val) if isinstance(val, Mapping) else val
+            continue
+        pe = _as_entry(prev)
+        ve = _as_entry(val)
+        out = dict(pe)
+        for k, v in ve.items():
+            out[k] = max(out.get(k, 0.0), v)
+        merged[comp] = out
     return merged
+
+
+def record_runtime_observed(observed: Dict[str, Any], comp_name: str, *,
+                            obs_act_mb: float, demand_mb: float, is_streamed: bool,
+                            in_cfg_split: bool, tried_mb: Optional[float] = None,
+                            cap_mb: Optional[float] = None) -> None:
+    """Update `observed[comp_name]` in place with an OOM measurement, keeping batched and
+    `cfg_split` origins strictly separate (max only within the same origin)."""
+    prev = observed.get(comp_name)
+    pe = _as_entry(prev)
+    t_key = "split_tried_mb" if in_cfg_split else "tried_mb"
+    a_key = "split_activation_mb" if in_cfg_split else "activation_mb"
+    d_key = "split_demand_mb" if in_cfg_split else "demand_mb"
+    best_tried = max(float(tried_mb or 0.0), pe.get(t_key, 0.0))
+    exceeds_card = bool(cap_mb and cap_mb > 0.0 and best_tried > cap_mb)
+    has_structured = is_streamed or in_cfg_split or exceeds_card or any(k != "demand_mb" for k in pe)
+    if has_structured and (obs_act_mb > 0.0 or best_tried > 0.0 or any(k != "demand_mb" for k in pe)):
+        entry = dict(pe)
+        act_floor = max(obs_act_mb, pe.get(a_key, 0.0), best_tried if exceeds_card else 0.0)
+        if act_floor > 0.0:
+            entry[a_key] = act_floor
+        if not is_streamed and demand_mb > 0.0:
+            entry[d_key] = max(demand_mb, pe.get(d_key, 0.0))
+        if best_tried > 0.0:
+            entry[t_key] = best_tried
+        observed[comp_name] = entry
+    else:
+        observed[comp_name] = max(demand_mb, pe.get("demand_mb", 0.0))
 
 
 def observed_activation_bytes(observed: Optional[Mapping[str, Any]], name: str,
                               weight_bytes: int, overhead_bytes: int = 0) -> int:
-    """The activation bytes `name` was seen to need: either a direct activation floor (`{"activation_mb": MB}`,
-    used for persisted records and `zero3`/`expert_store` where only part of `weight_bytes` sits on the card), or its
-    total observed demand (`float` MB) less its weights and overhead; 0 where nothing was observed."""
+    """The activation bytes `name` was seen to need outside `cfg_split`: at least the larger
+    of its batched and split observations (a full batch needs at least as much as one branch)."""
     entry = (observed or {}).get(name)
     if not entry:
         return 0
     if isinstance(entry, Mapping):
-        direct = max(0, int(float(entry.get("activation_mb", 0.0) or 0.0) * MB))
-        dm = entry.get("demand_mb")
-        from_total = max(0, int(float(dm) * MB) - int(weight_bytes) - int(overhead_bytes)) if dm else 0
+        direct_mb = max(float(entry.get("activation_mb", 0.0) or 0.0),
+                        float(entry.get("split_activation_mb", 0.0) or 0.0))
+        direct = max(0, int(direct_mb * MB))
+        dm = max(float(entry.get("demand_mb", 0.0) or 0.0),
+                 float(entry.get("split_demand_mb", 0.0) or 0.0))
+        from_total = max(0, int(dm * MB) - int(weight_bytes) - int(overhead_bytes)) if dm > 0.0 else 0
         return max(direct, from_total)
     return max(0, int(float(entry) * MB) - int(weight_bytes) - int(overhead_bytes))
 
@@ -173,3 +234,64 @@ def tiled_peak_at_observed(observed: Optional[Mapping[str, Any]], name: str, mem
     tiling the runtime ran is the detector's, so a demand observed there holds whatever the tiled price says."""
     seen = observed_activation_bytes(observed, name, memory.weight_bytes, memory.overhead_bytes)
     return (seen, "its observed out-of-memory") if seen > peak_bytes else (peak_bytes, at)
+
+
+def observed_for_guidance_split(observed: Optional[Mapping[str, Any]], loop, passes: int,
+                                max_usable_mb: float) -> Dict[str, Any]:
+    """Observed demands read when Prism evaluates a 1-branch-per-pass guidance split:
+    - components outside `loop` keep their full observation,
+    - components inside `loop` read ONLY their `split_*` origin (never the batched figures);
+      if no split observation exists yet, a batched single-op `tried_mb` whose per-branch share
+      still exceeds `max_usable_mb` is carried at `tried_mb / passes`."""
+    out: Dict[str, Any] = {}
+    div = max(1, int(passes or 1))
+    for name, mb in (observed or {}).items():
+        if name not in loop:
+            out[name] = mb
+            continue
+        if not isinstance(mb, Mapping):
+            continue
+        split_entry: Dict[str, float] = {}
+        if float(mb.get("split_activation_mb", 0.0) or 0.0) > 0.0:
+            split_entry["activation_mb"] = float(mb["split_activation_mb"])
+        if float(mb.get("split_demand_mb", 0.0) or 0.0) > 0.0:
+            split_entry["demand_mb"] = float(mb["split_demand_mb"])
+        if float(mb.get("split_tried_mb", 0.0) or 0.0) > 0.0:
+            split_entry["tried_mb"] = float(mb["split_tried_mb"])
+        if split_entry:
+            out[name] = split_entry
+        else:
+            batch_tried = float(mb.get("tried_mb", 0.0) or 0.0)
+            if max_usable_mb > 0.0 and batch_tried / div > max_usable_mb:
+                share = batch_tried / div
+                out[name] = {"activation_mb": share, "tried_mb": share}
+    return out
+
+
+def oom_strategy_declined(strategy: str, declined, cfg_split) -> bool:
+    """True when `strategy` already ran out of device memory in this run for the current
+    guidance-split state (`cfg_split` non-empty checks `f'{strategy}:cfg_split'`)."""
+    return (f"{strategy}:cfg_split" in declined) if cfg_split else (strategy in declined)
+
+
+def single_op_exceeds_budget(observed: Optional[Mapping[str, Any]], usable_mb: float,
+                             cfg_split=(), passes: int = 1) -> Optional[str]:
+    """Return a refusal reason if any component recorded a single-op OOM allocation exceeding
+    `usable_mb` (streaming weights from disk or RAM cannot shrink a single op's ask).
+    Under `cfg_split`, reads `split_tried_mb` if observed, else divides batched `tried_mb` by `passes`."""
+    if usable_mb <= 0.0:
+        return None
+    split_set = set(cfg_split or ())
+    div = max(1, int(passes or 1))
+    for name, entry in (observed or {}).items():
+        if not isinstance(entry, Mapping):
+            continue
+        batch_t = float(entry.get("tried_mb", 0.0) or 0.0)
+        split_t = float(entry.get("split_tried_mb", 0.0) or 0.0)
+        if name in split_set:
+            tried = split_t if split_t > 0.0 else (batch_t / div)
+        else:
+            tried = max(batch_t, split_t)
+        if tried > usable_mb:
+            return f"{name} asked for {tried:,.0f} MB in a single allocation, over {usable_mb:,.0f} MB usable on the device"
+    return None

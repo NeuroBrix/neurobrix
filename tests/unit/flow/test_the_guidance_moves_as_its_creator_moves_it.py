@@ -60,7 +60,7 @@ def test_the_loop_guides_each_step_at_its_creator_s_scale(monkeypatch, unarmed, 
     put_under_the_triton_flows(monkeypatch)
     start, steps, guided = np.ones((1, 4, 2, 2), dtype=np.float32), 14, []
     loop = Loop(branch, tmp_path, lambda name, x, t: {"output_0": x * 0.5}, start=tensor(branch, start), steps=steps,
-                profile={**PLAIN, "guidance_mode": "cfg", "guidance_schedule": schedule, "out_channels": 4})
+                profile={**PLAIN, "guidance_mode": "cfg", "guidance_schedule": schedule, "out_channels": 4, "latent_packing": None})
     step = loop.handler._run_loop_step_component
 
     def seen(comp, key, state, t, do_cfg, scale, *rest):

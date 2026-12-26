@@ -48,10 +48,11 @@ def _vertical_dag():
 
 def test_registry_defaults_and_opt_in():
     assert not FUSION_REGISTRY.is_enabled("fusion_horizontal", {})
-    assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {})
+    assert FUSION_REGISTRY.is_enabled("fusion_vertical", {})
     assert not FUSION_REGISTRY.is_enabled("swiglu", {})
     assert FUSION_REGISTRY.is_enabled("fusion_horizontal", {"NBX_OPTIM_FUSION_HORIZONTAL": "1"})
     assert FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "1"})
+    assert not FUSION_REGISTRY.is_enabled("fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "0"})
     assert not FUSION_REGISTRY.is_enabled(
         "fusion_vertical", {"NBX_OPTIM_FUSION_VERTICAL": "1", "NBX_DISABLE_FUSION": "1"}
     )
@@ -60,16 +61,25 @@ def test_registry_defaults_and_opt_in():
     )
 
 
-def test_fusion_engine_default_off_and_clears_stale_keys():
+def test_fusion_engine_defaults_and_clears_stale_keys():
     dag = _vertical_dag()
     dag["_optim_fusion_vertical"] = {"stale": True}
     dag["_optim_fusion_horizontal"] = {"stale": True}
+    # Default env: fusion_vertical (EXACT, default_on=True) plans the vertical group,
+    # while fusion_horizontal (FLOATING, opt-in) stays off and clears its stale key.
     res = FusionEngine().plan(dag, env={})
     assert isinstance(res, FusionRunSummary)
-    assert res.vertical_groups == 0
+    assert res.vertical_groups == 1
     assert res.horizontal_groups == 0
-    assert "_optim_fusion_vertical" not in dag
+    assert "_optim_fusion_vertical" in dag
     assert "_optim_fusion_horizontal" not in dag
+
+    # Explicit disable clears stale vertical key too.
+    dag_off = _vertical_dag()
+    dag_off["_optim_fusion_vertical"] = {"stale": True}
+    res_off = FusionEngine().plan(dag_off, env={"NBX_OPTIM_FUSION_VERTICAL": "0"})
+    assert res_off.vertical_groups == 0
+    assert "_optim_fusion_vertical" not in dag_off
 
 
 def test_fusion_engine_horizontal_opt_in():

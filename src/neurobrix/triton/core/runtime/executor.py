@@ -13,6 +13,7 @@ if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the libra
     import nbxtensor
 import copy
 import dataclasses
+import gc
 import json
 from pathlib import Path
 from contextlib import contextmanager
@@ -68,6 +69,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
 
 #: on a component executor: the KV caches a request that runs alone takes, kept between requests
 #: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
+from neurobrix.core.runtime.held_interceptors import KV_TAKEN
 KV_MEMO = "_kv_cache_memo"
 _KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
 
@@ -86,10 +88,77 @@ def _kv_table(caches, card=None) -> dict:
 
 
 def _kv_on_card(executor, card) -> dict:
-    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`) and its live requests' own
-    (`private_cache.live_caches`)."""
+    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`), its decoder's
+    (`_decoder_kv_interceptor`), and its live requests' own (`private_cache.live_caches`)."""
     from neurobrix.triton.flow.private_cache import live_caches
-    return _kv_table(live_caches(executor, getattr(executor, KV_MEMO, None) or {}), card)
+    caches = list(live_caches(executor, getattr(executor, KV_MEMO, None) or {}))
+    dec_cache = getattr(getattr(executor, "_decoder_kv_interceptor", None), "cache", None)
+    if dec_cache is not None and not any(c is dec_cache for c in caches):
+        caches.append(dec_cache)
+    return _kv_table(caches, card)
+
+
+def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
+    from neurobrix.core.runtime.held_interceptors import drop_uid_owner
+    drop_uid_owner(ex, ex_dict, owner, extra_uids)
+
+
+def _drop_triton_cache_interceptors(ex, ex_dict: dict, owner=None, cache=None) -> None:
+    from neurobrix.core.runtime.held_interceptors import drop_type_owner
+    if owner is not None:
+        _drop_triton_uid_owner(ex, ex_dict, owner)
+    drop_type_owner(ex, ex_dict, map_attr="_pending_triton_interceptors", seq_attr="_triton_seq", drop_method="drop_triton_interceptors", owner=owner, cache=cache)
+
+
+def release_triton_kv_on_executor(ex, *, owner=None, cache=None, kv_tier=None) -> int:
+    """Single Triton release path for a KV cache/interceptor on `ex`."""
+    from nbxtensor import memory as nbx_memory
+    from neurobrix.core.runtime.held_interceptors import park_kv_holder, retire_kv_owner
+    from neurobrix.triton import replay as _replay
+    from neurobrix.triton.flow.private_cache import retire_predicate
+    cache = cache if cache is not None else (getattr(owner, "cache", None) if owner is not None else None)
+    park_kv_holder(kv_tier, cache, getattr(cache, "holder", None), owner)
+    retire_kv_owner(ex, owner=owner, cache=cache)
+    released = 0
+    if cache is not None:
+        released = int(nbx_memory.weight_bytes(_kv_table([cache])))
+        if getattr(cache, "uid", None) is not None:
+            _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
+        if hasattr(cache, "release"):
+            cache.release()
+    _drop_triton_cache_interceptors(ex, ex.__dict__, owner=owner, cache=cache)
+    return released
+
+
+def _release_triton_recurrent_states(ex, ex_dict: dict, attrs=("_decoder_recurrent_state", "_recurrent_state")) -> bool:
+    dropped = False
+    for rec_attr in attrs:
+        rec = ex_dict.pop(rec_attr, None)
+        if rec is None:
+            continue
+        dropped = True
+        if hasattr(rec, "reset"):
+            rec.reset()
+        _drop_triton_uid_owner(ex, ex_dict, rec, list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else [])
+    return dropped
+
+
+def release_decoder_kv_on_executor(ex) -> int:
+    """Hand off from `open_decoder_cache` on `ex` through the single Triton release path."""
+    ex_dict = getattr(ex, "__dict__", None) or {}
+    dec_itc = ex_dict.pop("_decoder_kv_interceptor", None)
+    released = release_triton_kv_on_executor(ex, owner=dec_itc) if dec_itc is not None else 0
+    _release_triton_recurrent_states(ex, ex_dict, attrs=("_decoder_recurrent_state",))
+    return released
+
+
+def release_autoregressive_kv_on_executor(ex, *, kv_tier=None) -> int:
+    """Hand off from `autoregressive_generation` on `ex` through the single Triton release path."""
+    ex_dict = getattr(ex, "__dict__", None) or {}
+    memo = ex_dict.get(KV_MEMO)
+    released = sum(release_triton_kv_on_executor(ex, cache=c, kv_tier=kv_tier) for c in ([memo.pop(k) for k in list(memo)] if isinstance(memo, dict) else []) if c is not None)
+    _release_triton_recurrent_states(ex, ex_dict, attrs=("_recurrent_state",))
+    return released
 
 
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
@@ -98,6 +167,43 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request",
                 "_loop_id")
 
+
+
+def _release_kept_kv_caches_of(runtime) -> int:
+    released, dropped_any = 0, False
+    for ex in (runtime.executors or {}).values():
+        ex_dict = getattr(ex, "__dict__", None)
+        if ex_dict is None:
+            continue
+        taken = ex_dict.get(KV_TAKEN)
+        memo = ex_dict.get(KV_MEMO) or {}
+        for key, cache in list(memo.items()):
+            if cache is taken or getattr(cache, "holder", None) is not None:
+                continue
+            del memo[key]
+            released += release_triton_kv_on_executor(ex, cache=cache)
+            dropped_any = True
+        dec_itc = ex_dict.get("_decoder_kv_interceptor")
+        dec_cache = getattr(dec_itc, "cache", None) if dec_itc is not None else None
+        if dec_itc is not None and dec_itc is not taken and getattr(dec_cache, "holder", None) is None:
+            ex_dict.pop("_decoder_kv_interceptor", None)
+            dropped_any = True
+            released += release_triton_kv_on_executor(ex, owner=dec_itc, cache=dec_cache)
+        has_held = (
+            ex_dict.get(KV_TAKEN) is not None
+            or any(getattr(c, "holder", None) is not None for c in memo.values())
+            or getattr(getattr(ex_dict.get("_decoder_kv_interceptor"), "cache", None), "holder", None) is not None
+        )
+        if not has_held and _release_triton_recurrent_states(ex, ex_dict):
+            dropped_any = True
+    if released or dropped_any:
+        gc.collect()
+        mode, get_dev = getattr(runtime, "mode", None), getattr(runtime, "_get_primary_device", None)
+        if mode is not None and callable(get_dev):
+            _release_device_memory(mode, get_dev(), component_released=True)
+    if released:
+        logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
+    return released
 
 class RuntimeExecutor:
     """
@@ -391,6 +497,7 @@ class RuntimeExecutor:
             mode=self.mode,
             primary_device=self._get_primary_device(),
             open_stream=self.open_stream,
+            reload_component_contract=self.reload_component_contract,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -549,6 +656,8 @@ class RuntimeExecutor:
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
+            if getattr(_ex, KV_TAKEN, None) is not None:
+                delattr(_ex, KV_TAKEN)
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
@@ -1017,7 +1126,7 @@ class RuntimeExecutor:
                 if self.replan is None or not self.replan.is_device_oom(exc):
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
-                demand_mb = self._observed_demand_mb(comp_name, exc)
+                demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1027,12 +1136,26 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
                 raise Restaged(f"{comp_name}: the adopted plan runs this call as its caller stages it again")
         self._completed.add(comp_name)
         return output
+
+    def _observed_oom_figures_mb(self, comp_name: str, exc: BaseException) -> tuple:
+        """(demand_mb, tried_mb, cap_mb) at a device out-of-memory, or (None, None, None)."""
+        from neurobrix.core.runtime.replan import first_in_chain
+        oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
+                             and getattr(e, "requested", None) is not None)
+        if oom is None:
+            return None, None, None
+        demand_mb = self._observed_demand_mb(comp_name, exc)
+        tried_mb = max(0, int(oom.requested)) / (1024 * 1024)
+        cap = getattr(oom, "driver_total", None) or getattr(oom, "capacity", None) or getattr(oom, "total", None)
+        cap_mb = (int(cap) / (1024 * 1024)) if cap else None
+        return demand_mb, tried_mb, cap_mb
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
         """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the card and the ask
@@ -1080,7 +1203,10 @@ class RuntimeExecutor:
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
         from neurobrix.core.runtime.replan import signature
+        plan_cfg_split = bool(getattr(self.plan, "cfg_split_components", None))
         self._oom_strategies.add(self.plan.strategy)
+        if plan_cfg_split:
+            self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
         observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
 
@@ -1092,7 +1218,8 @@ class RuntimeExecutor:
                          if below else "with it")
                 raise RuntimeError(f"{said}; re-planned {where}, Prism refuses:\n{refusal}") from refusal
             moved = [c for c in self.executors if signature(self.plan, c) != signature(plan, c)]
-            return plan, moved, not any(c in moved for c in left)
+            same = (comp_name not in moved) if self.plan.strategy == "lazy_sequential" else (not any(c in moved for c in left))
+            return plan, moved, same
 
         below = dict(declined=tuple(sorted(self._oom_strategies)))
         new_plan, changed, same = asked(**(below if again else {}))
@@ -1135,9 +1262,14 @@ class RuntimeExecutor:
         was_warm = self._persistent_mode
         # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold
         self.hold_components(False)
+        stream_rt = self.__dict__.get("_stream_runtime")
+        if isinstance(stream_rt, dict):
+            stream_rt.clear()
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
             getattr(ex, "release_invariant_state", lambda: None)()
+        _release_kept_kv_caches_of(self)
+        gc.collect()
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
         return was_warm
 
@@ -1162,6 +1294,23 @@ class RuntimeExecutor:
             self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
+
+    @property
+    def family(self) -> str:
+        return self._family
+
+    def adopt_component_plan(self, new_plan, comp_name: str) -> None:
+        persist = self.replan.persistent(new_plan) if (self.replan and self.replan.persistent is not None) else self._persistent_mode
+        self._take_plan(new_plan, [comp_name], persist)
+
+    def refresh_component_tiling(self, comp_name: str) -> None:
+        self._apply_plan_tiling(components={comp_name})
+
+    def reload_component_contract(self, comp_name: str) -> None:
+        from neurobrix.core.runtime.replan import reload_component_contract as _reload
+        from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+        from neurobrix.triton import replay as _triton_replay
+        _reload(self, comp_name, normalize_for_container, _triton_replay.retire_component_size_cache)
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another
@@ -1189,18 +1338,17 @@ class RuntimeExecutor:
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
         from neurobrix.triton import replay as _triton_replay
+        extra = self.__dict__.pop("_last_oom_extra", None)
+        tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
+        in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         if demand_mb is not None:
+            from neurobrix.core.memory.observed_demand import record_runtime_observed
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
-            if is_streamed and obs_act_mb > 0.0:
-                prev = self._oom_observed.get(comp_name)
-                prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
-                self._oom_observed[comp_name] = {"activation_mb": max(obs_act_mb, prev_act)}
-            else:
-                prev = self._oom_observed.get(comp_name)
-                prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
-                self._oom_observed[comp_name] = max(demand_mb, prev_val)
+            record_runtime_observed(
+                self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
+                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                self.replan.record_observed(comp_name, obs_act_mb)
+                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
         _triton_replay.retire_component_size_cache(comp_name)
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
@@ -1788,30 +1936,16 @@ class RuntimeExecutor:
             _release_device_memory(self.mode, getattr(executor, "device", None), component_released=True)
 
     def release_kept_kv_caches(self) -> int:
-        """Between requests (a serving daemon's unload, serving/engine.py): the KV caches the component executors keep
-        (`KV_MEMO`) that hold no serving session's conversation let go - the replay plans recorded against them retired
-        (`private_cache.retire_predicate`, as a private cache's end does), the interceptors registered for them dropped
-        from the executor (the next request registers its own) - so the unload's collection frees their pools. Returns
-        the bytes their pools held. Not while a request runs: a compiled sequence of the live request holds its
-        interceptors, and only the library's paged cache can give its pools back under it."""
-        from nbxtensor import memory as nbx_memory
-        from neurobrix.triton import replay as _replay
-        from neurobrix.triton.flow.private_cache import retire_predicate
-        released = 0
-        for ex in (self.executors or {}).values():
-            memo = getattr(ex, KV_MEMO, None) or {}
-            for key, cache in list(memo.items()):
-                if getattr(cache, "holder", None) is not None:
-                    continue
-                released += int(nbx_memory.weight_bytes(_kv_table([cache])))
-                _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
-                held = getattr(ex, "_pending_triton_interceptors", None) or {}
-                for op_type in [o for o, f in held.items() if getattr(getattr(f, "__self__", None), "cache", None) is cache]:
-                    del held[op_type]
-                del memo[key]
-        if released:
-            logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
-        return released
+        """Between requests (a serving daemon's unload, serving/engine.py, or `_release_for_a_new_plan`): the KV
+        caches the component executors keep (`KV_MEMO`), decoder caches (`_decoder_kv_interceptor`), and recurrent
+        states (`_decoder_recurrent_state`, `_recurrent_state`) that hold no serving session's conversation let go -
+        the replay plans recorded against them retired (`private_cache.retire_predicate`, as a private cache's end
+        does), the interceptors registered for them dropped from the executor (the next request registers its own) -
+        so collection frees their pools. Returns the bytes their pools held. Not while a request runs: a compiled
+        sequence of the live request holds its interceptors, and only the library's paged cache can give its pools
+        back under it."""
+        return _release_kept_kv_caches_of(self)
+
 
     def release_host_tiers(self) -> None:
         """Every component's streamed pieces held in host RAM given back (the strategy's `release_host_tier`): at a
@@ -1871,17 +2005,32 @@ class RuntimeExecutor:
         return getattr(self, "_yarn_plan", None)
 
     def set_yarn_plan(self, plan) -> bool:
-        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded."""
+        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded. The one it
+        replaces leaves the card first, its weights and its KV caches (positions of the other table): a warm daemon's
+        executor declines a plain unload, and the rebuilt one then loaded a second copy of the weights beside it."""
         prev = getattr(self, "_yarn_plan", None)
+        if self.kv_tier is not None:
+            self.kv_tier.set_rope_regime(plan)
+        if prev == plan:
+            return False
         prev_f = None if prev is None else prev.factor
         new_f = None if plan is None else plan.factor
-        if prev_f == new_f:
-            return False
         self._yarn_plan = plan
         comp = (plan or prev).component
         if comp in getattr(self, "executors", {}):
-            self._unload_component_weights(comp)
+            from neurobrix.triton import replay as _triton_replay
+            was_warm = self._release_for_a_new_plan()
+            for cache in (getattr(self.executors[comp], KV_MEMO, None) or {}).values():
+                session = cache.holder          # it names its cache until its next turn: an unallocated twin instead
+                if session is not None:
+                    session.bind(None, None, cache.clone_empty())
+                    session.forget()
+                cache.holder = None
+            self.release_kept_kv_caches()
+            _triton_replay.retire_component_size_cache(comp)
+            self.hold_components(was_warm)
             self.executors[comp] = self._build_executor(comp)
+            _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
             logger.info(f"[LongContext] Rebuilt '{comp}' for YaRN rope_factor={new_f} (was {prev_f})")
         return True
 

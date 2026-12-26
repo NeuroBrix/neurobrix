@@ -8,7 +8,7 @@ import logging
 import struct
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping, Optional
 
 import numpy as np
 
@@ -49,11 +49,34 @@ class SoundAsMade:
                      f"there; the whole file is brought down to it")
 
 
-@contextmanager
-def written_as_made(path: Any, defaults: Mapping[str, Any]) -> Iterator[None]:
-    """`path` holds the sound of what runs here as it is made; the caller writes the whole file over it at the end."""
+def sound_sample_rate(
+    topology: Optional[Mapping[str, Any]],
+    defaults: Optional[Mapping[str, Any]],
+    *,
+    model: str = "",
+) -> int:
+    """The output sound's sample rate (container contract, Amendment 85): `topology.json :: flow.speech.vocoder.sample_rate`
+    when the `flow.speech.vocoder` block exists, otherwise `runtime/defaults.json :: sample_rate`. A missing key at its
+    expected place is refused by name, never falling back from one to the other."""
     from neurobrix.core.config.container_contract import read_count
-    rate = read_count(defaults, "sample_rate", "runtime/defaults.json")
+    prefix = f"{model} " if model else ""
+    flow = topology["flow"] if isinstance(topology, Mapping) and "flow" in topology else None
+    speech = flow["speech"] if isinstance(flow, Mapping) and "speech" in flow else None
+    if isinstance(speech, Mapping) and "vocoder" in speech and speech["vocoder"] is not None:
+        return read_count(speech["vocoder"], "sample_rate", f"{prefix}topology.json flow.speech.vocoder")
+    return read_count(defaults if defaults is not None else {}, "sample_rate", f"{prefix}runtime/defaults.json")
+
+
+@contextmanager
+def written_as_made(
+    path: Any,
+    topology: Optional[Mapping[str, Any]],
+    defaults: Optional[Mapping[str, Any]],
+    *,
+    model: str = "",
+) -> Iterator[None]:
+    """`path` holds the sound of what runs here as it is made; the caller writes the whole file over it at the end."""
+    rate = sound_sample_rate(topology, defaults, model=model)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb", buffering=0) as out:
         sound = SoundAsMade(out.write, rate)
