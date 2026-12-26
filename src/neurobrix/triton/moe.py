@@ -232,12 +232,15 @@ def execute_moe_fused(
     expert_layer=None,
     choice_routing=None,
     choice_bias=None,
+    activation: str = "silu",
 ):
     """One fused MoE op of the Triton engine (`nbxtensor.nn.functional.fused_moe`, whose arguments these are), with
     the engine's switches read and its diagnostics attached. `cache_key` names the call in the diagnostics;
     `expert_store` is the component's `NBXExpertStore`, `expert_layer` the layer it serves (the first gate weight id);
     `topk_indices` / `topk_weights` the multi-gate routing the graph blended (mirror of the compiled engine, R30);
     `choice_routing` / `choice_bias` a choice-score routing cluster (sigmoid/softmax + bias + group mask + scale)."""
+    if activation not in ("silu", "gelu", "gelu_tanh"):
+        raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
     if choice_routing is not None:
         gs_dev = _gpu_dev_index(gate_scores)
         if choice_bias is not None and gs_dev is not None and _gpu_dev_index(choice_bias) != gs_dev:
@@ -249,12 +252,14 @@ def execute_moe_fused(
         )
         return fused_moe(
             None, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
+            activation=activation,
             norm_topk_prob=False, topk_indices=topk_indices, topk_weights=topk_weights,
             weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
     return fused_moe(
         gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
+        activation=activation,
         norm_topk_prob=norm_topk_prob, topk_indices=topk_indices, topk_weights=topk_weights,
         weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
         int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
@@ -283,6 +288,7 @@ def run_moe_held_on_card(
     expert_layer,
     choice_routing,
     restore_dev=None,
+    activation: str = "silu",
 ):
     """Run a held-on-peer-card MoE block with full select + select_for_launch sync (#3546)."""
     from nbxtensor import device as _nbx_dev
@@ -308,6 +314,7 @@ def run_moe_held_on_card(
         topk_weights=_to_card(topk_weights),
         weights_per_call=False, expert_store=None, expert_layer=expert_layer,
         choice_routing=choice_routing, choice_bias=_to_card(choice_bias),
+        activation=activation,
     )
     out_home = out if _gpu_dev_index(out) == home else _xfer(out, home)
     restore = restore_dev if restore_dev is not None else home

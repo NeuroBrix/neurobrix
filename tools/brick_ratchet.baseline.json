@@ -79,7 +79,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph/moe_fusion.py::_fuse_one_moe_layer": [
-    220,
+    213,
     4
    ],
    "src/neurobrix/core/runtime/graph/moe_fusion.py::_fuse_softmax_after_topk_layer": [
@@ -191,7 +191,7 @@
     5
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    264,
+    262,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
@@ -731,7 +731,7 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._compile_moe_fused_op": [
-    137,
+    136,
     3
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._eliminate_weight_transpose_ops": [
@@ -776,12 +776,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2115,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2113,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5082,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5601,
-   "src/neurobrix/triton/sequence.py": 1840
+   "src/neurobrix/triton/sequence.py": 1839
   },
   "mute": [],
   "private": [

@@ -74,10 +74,10 @@ class TorchExpertStore:
                 self._release(t)
 
     def run_host_expert(self, weights: Triple, hs_host, token_ids, scores_slice,
-                        w_dtype, compute_dev, output, to_card) -> None:
+                        w_dtype, compute_dev, output, to_card, activation: str) -> None:
         """Compute one off-card expert on the host from its mapped/pinned triple and release file views."""
         xi = hs_host[token_ids.to("cpu")]
-        eo = (torch.nn.functional.silu(xi @ weights[0].t()) * (xi @ weights[1].t())) @ weights[2].t()
+        eo = (apply_moe_activation(xi @ weights[0].t(), activation) * (xi @ weights[1].t())) @ weights[2].t()
         self.release_views(weights)
         if not self.cpu_experts:
             logging.getLogger(__name__).debug(
@@ -227,3 +227,12 @@ class TorchHeldExperts:
     def release(self) -> None:
         self.layers = {}
         self._buf = None
+def apply_moe_activation(x, activation: str):
+    """Apply the graph-declared MoE gate activation (`silu`, `gelu`, `gelu_tanh`), refusing unknown values."""
+    if activation == "silu":
+        return torch.nn.functional.silu(x)
+    if activation == "gelu":
+        return torch.nn.functional.gelu(x, approximate="none")
+    if activation == "gelu_tanh":
+        return torch.nn.functional.gelu(x, approximate="tanh")
+    raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
