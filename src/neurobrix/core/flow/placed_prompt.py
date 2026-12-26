@@ -133,8 +133,9 @@ def read_request(ctx, vlm: Mapping[str, Any]) -> VLMRequest:
     sounds = tuple(sounds_of(resolved))
     if resolved.get("global.mode") == "image":
         if sounds or any(v.sense != "image" for v in visuals):
-            raise RuntimeError("ZERO FALLBACK: --mode image does not accept videos or sounds.")
-        ref_decl = ((ctx.pkg.topology.get("flow") or {}).get("image_gen") or {}).get("reference")
+            raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; it does not accept videos or sounds.")
+        topo = getattr(ctx.pkg, "topology", None) or {}
+        ref_decl = ((topo.get("flow") or {}).get("image_gen") or {}).get("reference")
         if visuals and not isinstance(ref_decl, dict):
             raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this container declares no "
                                "flow.image_gen.reference for image editing.")

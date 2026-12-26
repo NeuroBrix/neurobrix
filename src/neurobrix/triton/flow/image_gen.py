@@ -63,7 +63,7 @@ class ImageGenLeg(FlowLeg):
             (1, lat_ch, facts["height"] // vae_scale, facts["width"] // vae_scale),
             getattr(DType, scheduler.noise_dtype), self._dev,
         ).to(latents_dtype)
-        ref_x = self._encode_reference(facts, latents_dtype) if facts["has_reference"] else None
+        ref_x = self._encode_reference(facts, latents_dtype) if bool(facts.get("has_reference")) else None
         do_img_cfg = ref_x is not None and facts["image_guidance_scale"] > facts["reference_guidance"]["active_above"]
         if do_img_cfg:
             img_zero = ref_x * 0.0

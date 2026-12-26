@@ -58,35 +58,12 @@ def image_gen_facts(ctx, resolved) -> dict:
     vae = require(comps, "vae", "image_gen components")
     vae_config, where = component_config(ctx.pkg.cache_path, vae, model)
     has_reference = resolved.get("global.image_gen_reference") is not None
-    if has_reference:
-        denoiser = require(comps, "denoiser_with_reference", "image_gen components (reference)")
-        vae_encoder = require(comps, "vae_encoder", "image_gen components (reference)")
-        rg_spec = reference_guidance_spec(ctx.pkg.cache_path, denoiser)
-        image_guidance_scale = _request_or_default(ctx, resolved, "image_guidance_scale", "image_guidance_scale", float)
-        rg_formula = _request_or_default(ctx, resolved, "reference_guidance", "reference_guidance", str)
-        if rg_formula not in rg_spec["formulas"]:
-            raise ContractRefusal(
-                f"ZERO FALLBACK: reference_guidance={rg_formula!r} is not in declared formulas "
-                f"{sorted(rg_spec['formulas'])!r}."
-            )
-        vae_encoder_latents = latent_scale(ctx.pkg.cache_path, vae_encoder)
-    else:
-        denoiser = require(comps, "denoiser", "image_gen components")
-        vae_encoder = None
-        rg_spec = None
-        image_guidance_scale = None
-        rg_formula = None
-        vae_encoder_latents = None
-    return {
+    denoiser = require(comps, "denoiser_with_reference" if has_reference else "denoiser",
+                       "image_gen components (reference)" if has_reference else "image_gen components")
+    out = {
         "connector": require(comps, "connector", "image_gen components"),
         "denoiser": denoiser,
         "vae": vae,
-        "has_reference": has_reference,
-        "vae_encoder": vae_encoder,
-        "vae_encoder_latents": vae_encoder_latents,
-        "reference_guidance": rg_spec,
-        "image_guidance_scale": image_guidance_scale,
-        "reference_guidance_formula": rg_formula,
         "steps": _request_or_default(ctx, resolved, "num_inference_steps", "num_inference_steps", int),
         "guidance_scale": _request_or_default(ctx, resolved, "guidance_scale", "guidance_scale", float),
         "height": _request_or_default(ctx, resolved, "height", "height", int),
@@ -97,6 +74,24 @@ def image_gen_facts(ctx, resolved) -> dict:
         "vae_scale_factor": read_fact(vae_config, "vae_scale_factor", kind=int, where=where),
         "latents": latent_scale(ctx.pkg.cache_path, vae),
     }
+    if has_reference:
+        vae_encoder = require(comps, "vae_encoder", "image_gen components (reference)")
+        rg_spec = reference_guidance_spec(ctx.pkg.cache_path, denoiser)
+        rg_formula = _request_or_default(ctx, resolved, "reference_guidance", "reference_guidance", str)
+        if rg_formula not in rg_spec["formulas"]:
+            raise ContractRefusal(
+                f"ZERO FALLBACK: reference_guidance={rg_formula!r} is not in declared formulas "
+                f"{sorted(rg_spec['formulas'])!r}."
+            )
+        out.update({
+            "has_reference": True,
+            "vae_encoder": vae_encoder,
+            "vae_encoder_latents": latent_scale(ctx.pkg.cache_path, vae_encoder),
+            "reference_guidance": rg_spec,
+            "image_guidance_scale": _request_or_default(ctx, resolved, "image_guidance_scale", "image_guidance_scale", float),
+            "reference_guidance_formula": rg_formula,
+        })
+    return out
 
 
 def guided_prediction(uncond, cond, facts: dict, step: int, timestep: float):
@@ -129,7 +124,7 @@ def prompt_translation_spec(defaults: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "when": read_fact(pt, "when", where=where, kind=str, allowed=("holds_chinese",)),
         "prefix": read_fact(pt, "prefix", where=where, kind=str),
-        "max_new_tokens": int(read_fact(pt, "max_new_tokens", where=where, kind=int)),
+        "limit": int(read_fact(pt, "max_new_tokens", where=where, kind=int)),
         "by": read_fact(pt, "by", where=where, kind=str, allowed=("condition_lm",)),
     }
 

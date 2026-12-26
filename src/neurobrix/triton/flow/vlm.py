@@ -664,8 +664,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             tr_turn = placed_prompt(self.ctx, vlm, [{"role": "user", "content": tr_prompt}], (), [])
             tr_held, tr_next = on_three_planes(tr_turn.segments())
             tr_cur, tr_gen = token_rows([list(tr_turn.ids)], dtype=dtype), []
-            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["max_new_tokens"]))
-            for _ in range(spec["max_new_tokens"]):
+            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["limit"]))
+            for _ in range(spec["limit"]):
                 ng = len(tr_gen)
                 pos_np = (np.concatenate([tr_held, np.broadcast_to(np.arange(tr_next, tr_next + ng, dtype=np.int64)[None, None, :], (3, 1, ng))], axis=2)
                           if ng else tr_held)

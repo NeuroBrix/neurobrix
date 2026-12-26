@@ -65,7 +65,7 @@ class ImageGenLeg(FlowLeg):
         latents = run_stream.next_normal(
             (1, facts["latents"].channels, facts["height"] // vae_scale, facts["width"] // vae_scale),
             getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=latents_dtype)
-        ref_x = self._encode_reference(facts, device, latents_dtype) if facts["has_reference"] else None
+        ref_x = self._encode_reference(facts, device, latents_dtype) if bool(facts.get("has_reference")) else None
         do_img_cfg = (
             ref_x is not None
             and facts["image_guidance_scale"] > facts["reference_guidance"]["active_above"]
@@ -121,7 +121,7 @@ class ImageGenLeg(FlowLeg):
         device = state["device"]
         self._device = device
         log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={facts['steps']} "
-                  f"cfg={facts['guidance_scale']} ref={facts['has_reference']} seed={facts['seed']}")
+                  f"cfg={facts['guidance_scale']} ref={bool(facts.get('has_reference'))} seed={facts['seed']}")
         gen_hidden = state["gen_hidden"]  # [1, s^2, H]
         prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0  # vendor contract

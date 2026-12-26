@@ -307,7 +307,33 @@ def _build_models(tmp_path: Path) -> dict[str, Model]:
         defaults={"max_context": 4096, "max_tokens": 128},
     )
 
+    mm_edit = _container(
+        tmp_path / "mm_edit",
+        "multimodal",
+        {
+            "type": "vlm",
+            "vlm": {"vision_component": "vis", "image_variable": "global.visual", "prompt_variable": "global.prompt"},
+            "image_gen": {
+                "components": {"condition_lm": "lm", "connector": "conn", "denoiser": "den", "denoiser_with_reference": "den_ref", "vae": "vae", "vae_encoder": "enc"},
+                "reference": {"picture": "first", "seen_by_condition_lm": True, "size": "from_reference"},
+                "input_pixels": 451584,
+            },
+        },
+        components=("den_ref",),
+        defaults={
+            "num_inference_steps": 5, "guidance_scale": 5.0, "image_guidance_scale": 2.0,
+            "reference_guidance": "image_then_text", "height": 512, "width": 512,
+            "prompt_translation": {"when": "holds_chinese", "prefix": "Translate:", "max_new_tokens": 128, "by": "condition_lm"},
+        },
+    )
+    _write_json(
+        mm_edit.cache_path / "components" / "den_ref" / "profile.json",
+        {"config": {"reference_guidance": {"active_above": 1.0, "passes": ["none", "image", "text", "both"],
+                                           "formulas": {"image_then_text": "u + gi (i - u) + gt (f - i)", "image_only": "u + gi (i - u)"},
+                                           "default": "image_then_text"}}},
+    )
     return {
+        "mm_edit": mm_edit,
         "llm": llm,
         "image": img,
         "video": vid,
@@ -404,6 +430,8 @@ def _option_cases(tmp_path: Path) -> dict[str, tuple[str, object, dict]]:
         "video_frames": ("vid_clip", 8, {"prompt": "continue", "video": vid_f}),
         "cfg_2": ("video", 4.5, {"prompt": "move"}),
         "image_cfg": ("vid_told", 1.5, {"prompt": "move", "input_image": img_f}),
+        "reference_guidance": ("mm_edit", "image_only", {"mode": "image", "prompt": "edit", "input_image": img_f}),
+        "translate_prompt": ("mm_edit", True, {"mode": "image", "prompt": "edit"}),
         "control_scale": ("vid_vace", 0.8, {"prompt": "move"}),
         "num_frames": ("video", 17, {"prompt": "move"}),
         "fps": ("video", 16, {"prompt": "move"}),
