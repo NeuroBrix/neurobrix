@@ -122,9 +122,15 @@ def _turns(monkeypatch, capsys, text):
     pkg = types.SimpleNamespace(defaults={"chat_mode": False, "context": {"keeps": True}},
                                 manifest={"family": "llm"})
     args = types.SimpleNamespace(profile_kernels=None, system=None, max_tokens=4)
-    with pytest.raises(SystemExit) as e:
-        R.play_turns(args, ["hi"], executor, pkg, types.SimpleNamespace(kv_cache_plan=object()), {},
-                     lambda: None)
+    from neurobrix.core.runtime import run_timings
+    run_timings.reset()
+    run_timings.open_container()
+    try:
+        with pytest.raises(SystemExit) as e:
+            R.play_turns(args, ["hi"], executor, pkg, types.SimpleNamespace(kv_cache_plan=object()), {},
+                         lambda: None)
+    finally:
+        run_timings.reset()
     return e.value.code, capsys.readouterr().out
 
 

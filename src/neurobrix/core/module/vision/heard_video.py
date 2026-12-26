@@ -56,7 +56,10 @@ def _sheet_facts(block: Mapping[str, Any]) -> Dict[str, Any]:
 
 def facts_of_container(cache_path) -> Optional[Dict[str, Any]]:
     """`heard_video_facts` of an installed container."""
-    return heard_video_facts((read_member(Path(cache_path) / "topology.json").get("flow") or {}).get("vlm") or {})
+    topo = read_member(Path(cache_path) / "topology.json")
+    flow = read_fact(topo, "flow", where="topology.json", kind=dict)
+    vlm = read_fact(flow, "vlm", where="topology.json flow", kind=dict) if "vlm" in flow else {}
+    return heard_video_facts(vlm)
 
 
 def stretches_heard(path: str, facts: Mapping[str, Any]) -> List[Span]:

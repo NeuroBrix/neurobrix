@@ -97,7 +97,13 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "softmax_temperature": "--softmax-temperature", "maes_num_steps": "--maes-num-steps",
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
          "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha",
-         **{name: flag_of(name) for name in DETAIL}}
+         "image_tokens": "--image-tokens", "video_tokens": "--video-tokens",
+         "image_min_pixels": "--image-min-pixels", "image_max_pixels": "--image-max-pixels",
+         "video_min_pixels": "--video-min-pixels", "video_max_pixels": "--video-max-pixels",
+         "max_slices": "--max-slices", "sampled_frames": "--sampled-frames",
+         "min_sampled_frames": "--min-sampled-frames", "max_sampled_frames": "--max-sampled-frames",
+         "stack_frames": "--stack-frames", "video_sound": "--video-sound",
+         "frame_sampling": "--frame-sampling"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
@@ -564,8 +570,8 @@ def _has_masked_start(m: Model) -> bool:
             continue
         cfg, where = component_config(m.cache_path, comp)
         if "masked_start" in cfg:
-            if read_fact(cfg, "masked_start", where=where, kind=dict, nullable=True) is not None:
-                return True
+            read_fact(cfg, "masked_start", where=where, kind=dict)
+            return True
     return False
 
 

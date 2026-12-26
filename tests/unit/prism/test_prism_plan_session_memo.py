@@ -358,19 +358,29 @@ def test_no_global_cache_outside_active_session(branch, tmp_path, monkeypatch):
     assert lu_after["z"] == "op_2"
 
     # 2. In-place mutation of dag is immediately seen by plan_time_contract outside a session
+    from neurobrix.core.runtime import precision_contract as pcon_mod
+    monkeypatch.setenv(pcon_mod.FLAG_ENV, "1")
     base = _make_container_dir(tmp_path)
     c_before = rw_mod.plan_time_contract(base, "model", dag, "float16")
     dag["ops"]["op_3"] = {
-        "op_type": "aten::layer_norm",
-        "input_tensor_ids": ["z"],
+        "op_type": "aten::add",
+        "input_tensor_ids": ["z", "z"],
         "output_tensor_ids": ["z2"],
         "args": [],
         "kwargs": {},
     }
+    dag["ops"]["op_4"] = {
+        "op_type": "custom::gated_delta_rule",
+        "input_tensor_ids": ["z", "z", "z", "z2", "z", "z"],
+        "output_tensor_ids": ["z3"],
+        "args": [],
+        "kwargs": {},
+    }
     dag["tensors"]["z2"] = {"shape": [1, 4, 8], "dtype": "float16", "is_weight": False}
-    dag["execution_order"].append("op_3")
+    dag["tensors"]["z3"] = {"shape": [1, 4, 8], "dtype": "float16", "is_weight": False}
+    dag["execution_order"].extend(["op_3", "op_4"])
     c_after = rw_mod.plan_time_contract(base, "model", dag, "float16")
-    assert len(c_after.fp32_op_uids) >= len(c_before.fp32_op_uids)
+    assert "op_3" not in c_before.fp32_op_uids and "op_3" in c_after.fp32_op_uids
 
     # 3. On-disk defaults.json / weights_index.json edits are immediately seen outside a session
     solver = PrismSolver()
@@ -496,3 +506,147 @@ def test_solve_and_solve_smart_activate_and_purge_session_memo(branch, monkeypat
     assert len(calls) == 1
     assert pc_mod.active_plan_memo() is None
     assert "_declared_plan_memo" not in solver.__dict__
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_session_memo_keys_counts_and_solve_smart_decorator(branch, tmp_path, monkeypatch):
+    """QA #4038 dues: hold every memo key (component, asked, dag identity/length), count defaults/stored/sizes,
+    and verify solve_smart owns its own @with_plan_session_memo across multiple solve() calls."""
+    mods = _branch_modules(branch)
+    pc_mod = mods["pc_mod"]
+    prof_mod = mods["prof_mod"]
+    et_mod = mods["et_mod"]
+    bp_mod = mods["bp_mod"]
+    PrismSolver = mods["solver_mod"].PrismSolver
+    from neurobrix.core.runtime import liveness as liv_mod
+    from neurobrix.core.runtime import speech_model as sm_mod
+    from neurobrix.nbx import weight_presence as wp_mod
+
+    base = _make_container_dir(tmp_path)
+    # Second component with different stored dtype so index_comp & blocks_comp distinguish components
+    comp2 = base / "components" / "other"
+    comp2.mkdir(parents=True)
+    (comp2 / "weights_index.json").write_text(
+        json.dumps({"tensors": {"layers.0.experts.0.w": {"dtype": "float32", "size_bytes": 4096}}}),
+        encoding="utf-8",
+    )
+    container = SimpleNamespace(cache_path=base, has_preloaded_plan_metadata=False)
+    topo_a = _make_topo(et_mod)
+    topo_b = SimpleNamespace(component="other", layers=topo_a.layers)
+
+    counts = {"parse_blocks": 0, "weights_index": 0, "topology": 0, "last_uses": 0, "json_loads": 0}
+    orig_rwi = wp_mod.read_weights_index
+    orig_topo = sm_mod.topology_as_asked
+    orig_lu = liv_mod.last_uses
+    orig_json_loads = json.loads
+
+    monkeypatch.setattr(bp_mod, "parse_blocks", lambda c, name, *_a: (counts.__setitem__("parse_blocks", counts["parse_blocks"] + 1) or {"comp": name}))
+    monkeypatch.setattr(wp_mod, "read_weights_index", lambda comp, cdir: (counts.__setitem__("weights_index", counts["weights_index"] + 1) or orig_rwi(comp, cdir)))
+    monkeypatch.setattr(sm_mod, "topology_as_asked", lambda cp, asked: (counts.__setitem__("topology", counts["topology"] + 1) or {"flow": {}, "asked_seen": dict(asked or {})}))
+    monkeypatch.setattr(liv_mod, "last_uses", lambda *a, **kw: (counts.__setitem__("last_uses", counts["last_uses"] + 1) or orig_lu(*a, **kw)))
+    monkeypatch.setattr(et_mod, "can_drop_pages", lambda: True)
+
+    solver = PrismSolver()
+    with pc_mod.use_plan_session_memo(solver):
+        # 1a. _parse_blocks key holds comp_name
+        assert solver._parse_blocks(container, "model")["comp"] == "model"
+        assert solver._parse_blocks(container, "other")["comp"] == "other"
+        assert solver._parse_blocks(container, "model")["comp"] == "model"
+        assert counts["parse_blocks"] == 2
+
+        # 1b. weights_index key holds component
+        if branch == "pytorch":
+            r_a = et_mod.can_read_discrete_expert_files(topo_a, container, "float16")
+            r_b = et_mod.can_read_discrete_expert_files(topo_b, container, "float16")
+            r_a2 = et_mod.can_read_discrete_expert_files(topo_a, container, "float16")
+        else:
+            r_a = et_mod.can_read_discrete_expert_files(topo_a, container, "float16", mods["engine"])
+            r_b = et_mod.can_read_discrete_expert_files(topo_b, container, "float16", mods["engine"])
+            r_a2 = et_mod.can_read_discrete_expert_files(topo_a, container, "float16", mods["engine"])
+        assert r_a is True and r_b is False and r_a2 is True
+        assert counts["weights_index"] == 2
+
+        # 1c. _flow_topology key holds asked
+        solver._input_config = SimpleNamespace(flow=SimpleNamespace(asked={"voice": "a"}))
+        t_a = solver._flow_topology(container)
+        solver._input_config = SimpleNamespace(flow=SimpleNamespace(asked={"voice": "b"}))
+        t_b = solver._flow_topology(container)
+        solver._input_config = SimpleNamespace(flow=SimpleNamespace(asked={"voice": "a"}))
+        t_a2 = solver._flow_topology(container)
+        assert t_a["asked_seen"] == {"voice": "a"} and t_b["asked_seen"] == {"voice": "b"} and t_a2 == t_a
+        assert counts["topology"] == 2
+        solver._input_config = None
+
+        # 1d. dag_last_uses holds identity and execution_order length
+        dag = _make_dag()
+        lu1 = prof_mod.dag_last_uses(dag)
+        assert "z" not in lu1 and counts["last_uses"] == 1
+        # Mutate execution_order length in place (same dag id, same order list id, different length)
+        dag["tensors"]["z"] = {"shape": [1, 4, 8], "dtype": "float16", "is_weight": False}
+        dag["ops"]["op_2"] = {
+            "op_type": "aten::relu",
+            "input_tensor_ids": ["y"],
+            "output_tensor_ids": ["z"],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": "y"}], "kwargs": {}},
+        }
+        dag["execution_order"].append("op_2")
+        lu2 = prof_mod.dag_last_uses(dag)
+        assert lu2["z"] == "op_2" and counts["last_uses"] == 2
+        # Change execution_order length WITHOUT changing len(ops) so hit[2] == len(order) is specifically held
+        dag["execution_order"].pop()
+        lu2b = prof_mod.dag_last_uses(dag)
+        assert "z" not in lu2b and counts["last_uses"] == 3
+        # Distinct dag object at same length must also miss
+        dag_other = _make_dag()
+        dag_other["tensors"]["w2"] = {"shape": [1, 4, 8], "dtype": "float16", "is_weight": False}
+        dag_other["ops"]["op_w"] = {
+            "op_type": "aten::relu",
+            "input_tensor_ids": ["y"],
+            "output_tensor_ids": ["w2"],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": "y"}], "kwargs": {}},
+        }
+        dag_other["execution_order"].append("op_w")
+        lu3 = prof_mod.dag_last_uses(dag_other)
+        assert "w2" in lu3 and counts["last_uses"] == 4
+
+        # 3. Count underlying reads for defaults, stored_dtypes_by_component, weight_sizes_by_component
+        def spy_loads(text, *a, **kw):
+            counts["json_loads"] += 1
+            return orig_json_loads(text, *a, **kw)
+        monkeypatch.setattr(json, "loads", spy_loads)
+        counts["json_loads"] = 0
+        solver._read_defaults(container)
+        solver._read_defaults(container)
+        assert counts["json_loads"] == 1, f"{branch}: _read_defaults not memoized ({counts['json_loads']})"
+
+        counts["json_loads"] = 0
+        solver._stored_dtypes_by_component(container)
+        c_first = counts["json_loads"]
+        solver._stored_dtypes_by_component(container)
+        assert c_first >= 1 and counts["json_loads"] == c_first, f"{branch}: _stored_dtypes_by_component not memoized"
+
+        counts["json_loads"] = 0
+        solver._weight_sizes_by_component(container)
+        c_first = counts["json_loads"]
+        solver._weight_sizes_by_component(container)
+        assert c_first >= 1 and counts["json_loads"] == c_first, f"{branch}: _weight_sizes_by_component not memoized"
+        monkeypatch.setattr(json, "loads", orig_json_loads)
+
+    # 2. solve_smart decorator alone must keep one session memo active across two solve() calls
+    solver2 = PrismSolver()
+    dag2 = _make_dag()
+    counts["last_uses"] = 0
+    memo_active_in_solve = []
+
+    def fake_solve(self, container, profile, input_config=None, serve_mode=False, mode="compiled"):
+        memo_active_in_solve.append(pc_mod.active_plan_memo() is not None)
+        prof_mod.dag_last_uses(dag2)
+        return SimpleNamespace(strategy="single_gpu", execution_door=None, host_footprint={})
+
+    monkeypatch.setattr(PrismSolver, "solve", fake_solve)
+    # Call solve_smart: if @with_plan_session_memo is removed from solve_smart, active_plan_memo() is None inside fake_solve
+    solver2.solve_smart(container, SimpleNamespace(devices=[]), mode=mods["engine"])
+    assert memo_active_in_solve == [True], f"{branch}: solve_smart did not activate session memo before solve()"
+    assert counts["last_uses"] == 1
+    assert pc_mod.active_plan_memo() is None
+    assert "_declared_plan_memo" not in solver2.__dict__
