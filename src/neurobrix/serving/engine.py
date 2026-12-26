@@ -458,7 +458,7 @@ class InferenceEngine:
                         **{name: f"global.{name}" for name in (*SPOKEN, *SPEECH, *ASKED)},
                         "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
-                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
+                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "reference_guidance": "global.reference_guidance", "translate_prompt": "global.translate_prompt", "control_scale": "global.control_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
                         "rope_factor": "global.rope_factor", "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
                         "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
@@ -544,7 +544,8 @@ class InferenceEngine:
                 num_frames=resolve("num_frames", None, self._pkg.defaults,
                                    extra=[("the request", kwargs.get("num_frames"))], default=None),
                 last_image_path=kwargs.pop("last_image_path", None), video_path=video_path,
-                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None), detail=detail))
+                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None), detail=detail,
+                mode=kwargs.get("mode")))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
@@ -558,7 +559,8 @@ class InferenceEngine:
                 inputs[name] = kwargs[key]
         if inputs.get("global.messages"):
             from neurobrix.core.module.vision.input_processor import conversation_visuals
-            inputs.update(conversation_visuals(self._pkg.topology, cache_path, inputs["global.messages"], detail))
+            inputs.update(conversation_visuals(self._pkg.topology, cache_path, inputs["global.messages"], detail,
+                                               mode=inputs.get("global.mode"), model_name=self._pkg.manifest.get("model_name")))
         if "chat_mode" in kwargs:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
