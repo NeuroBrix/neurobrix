@@ -192,3 +192,41 @@ def test_pytorch_drop_uid_owner_raises_when_drop_op_uid_interceptors_missing():
     )
     assert _release_executor_recurrent_states(ex_rec_ok, ex_rec_ok.__dict__, set()) is True
     assert dropped_rec == ["aten.conv::0", "aten.conv::1"]
+
+
+def test_global_calibration_census_not_claimed_or_discarded_by_moe_refresh(monkeypatch):
+    """QA #4019 point 1: under an active global calibration (_cal.calibrating() == True),
+    precision_contract() must NOT claim ownership of the RangeCensus opened by resolve()
+    in self._enrolled_measurement, so a subsequent _refresh_contract_after_moe_fusion()
+    never discards the global calibration campaign's census."""
+    from neurobrix.core.dtype import calibration as _cal
+
+    comp = "test_comp_global_cal_4024"
+    cache_path = "/fake/global_cal_4024.nbx"
+    ex = _make_stub_executor(comp, cache_path)
+
+    def fake_resolve(cp, cname, dag, *, compute_dtype, measure=False):
+        # Mirror precision_contract.resolve during global calibration: open the
+        # component's RangeCensus in the active global calibration session.
+        _cal.active_census(cname, cp)
+        return False, frozenset(), frozenset()
+
+    monkeypatch.setattr("neurobrix.core.runtime.precision_contract.resolve", fake_resolve)
+    monkeypatch.setattr("neurobrix.core.runtime.precision_contract.is_short_record", lambda *a, **kw: False)
+
+    _cal.begin_calibration()
+    try:
+        assert _cal.calibrating() is True
+        assert _cal.current_census(comp, cache_path) is None
+
+        ex.precision_contract("float16", measure=True)
+
+        global_census = _cal.current_census(comp, cache_path)
+        assert global_census is not None
+        assert ex._enrolled_measurement is None
+
+        ex._refresh_contract_after_moe_fusion()
+        assert _cal.current_census(comp, cache_path) is global_census
+        assert ex._enrolled_measurement is None
+    finally:
+        _cal.end_calibration()
