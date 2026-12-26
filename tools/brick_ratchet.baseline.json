@@ -391,11 +391,11 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    224,
+    211,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    106,
+    93,
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_op_level_tiling": [
@@ -691,11 +691,11 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    250,
+    237,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    128,
+    115,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_op_level_tiling": [
@@ -778,7 +778,7 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2115,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5110,
+   "src/neurobrix/pytorch/prism/solver.py": 5109,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5634,
    "src/neurobrix/triton/sequence.py": 1840
