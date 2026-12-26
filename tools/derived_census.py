@@ -248,11 +248,11 @@ def walked_lengths(greatest: dict, derive, what: str, classes: dict = None, side
     return found
 
 
-def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str, sides=None) -> set:
+def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str, graph: dict) -> set:
     """The launches `derive(symbols)` gives a component at every length its producers may hand it. `fed`:
     `connections.lengths_fed`; `made` {producer: its symbols' values, a length it makes at the greatest}; `symbols`: the
-    component's own values, those of `fed` replaced at each length walked (`walked_lengths`); `sides(symbols)`: the side
-    of the profile's split classes its lengths fall on there."""
+    component's own values, those of `fed` replaced at each length walked (`walked_lengths`); `graph`: the component's, whose
+    written lengths say on which side of the profile's split classes each binding falls (`length_sides`)."""
     from neurobrix.core.runtime import symexpr
     from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
     greatest = {(producer, sid): made[producer][sid] for producer, extent in fed.values()
@@ -264,8 +264,7 @@ def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, w
             known = {**made[producer], **{s: n for (of, s), n in at_n.items() if of == producer}}
             here[sid] = symexpr.evaluate(extent, lambda s, _node=None, known=known: known[s], symexpr.SHAPE)
         return here
-    return walked_lengths(greatest, lambda at_n: derive(bound(at_n)), what,
-                          sides=None if sides is None else lambda at_n: sides(bound(at_n)))
+    return walked_lengths(greatest, lambda at_n: derive(bound(at_n)), what, sides=lambda at_n: length_sides(graph, bound(at_n)))
 
 
 def _fixed_tensors(g: dict) -> set:
@@ -3197,8 +3196,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                         tiled_tf=plan_tiling(plan, comp)[1], bounded=ic.flow.born_lengths(g))
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
                            walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
-                                              f"{a.model}/{comp}", sides=functools.partial(
-                                                  length_sides, sequence_graph(a.model, comp, c["dtype"], a.mode))))
+                                              f"{a.model}/{comp}", sequence_graph(a.model, comp, c["dtype"], a.mode)))
         # A model that reads phonemes is planned at its longest segment: the plan's own map at each shorter one.
         spoken = None if fed or not segment else (segment, lambda n, g=g, sids=tuple(syms): {
             sid: int(v) for sid, v in ActivationProfiler(g).build_symbol_map(
@@ -3789,7 +3787,7 @@ def table(a) -> int:
                     for uid, q_, key in sorted(derived, key=lambda t: (t[1], t[2], t[0] or "")):
                         rows.append({"model": model, "container": container, "mode": mode,
                                      "rungs_mb": [int(rung)] if rung is not None else None, "ops": [uid], "kernel": q_, "key": key,
-                                     "dtype": T.dtypes_of(key), "tool": f"derived_census {rev}"})
+                                     "tool": f"derived_census {rev}"})
         if not rows and not refused and not keyless and not unrunnable:
             refused.append("every request, mode and rung derived no key and placed no keyless op - not the "
                            "knowledge that the model forms none")

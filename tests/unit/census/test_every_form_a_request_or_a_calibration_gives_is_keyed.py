@@ -160,6 +160,33 @@ def test_a_reference_sound_longer_than_the_voices_of_the_container_lengthens_wha
         "speaker_encoder rows": (1, 3000), "speech_tokenizer sound frames": (1, 1000), "speech codes": (1, 850)}
 
 
+def test_a_flow_encoder_that_reads_the_voice_s_own_sound_is_handed_it_at_the_length_of_its_codes(monkeypatch):
+    from neurobrix.core.flow.speech_cfm import ENCODER_PROMPT_INPUT
+    hears = {**VOICE, "flow_encoder": _slot(ids=[1, 5], embedding=[1, 192], **{ENCODER_PROMPT_INPUT: [1, 9, 80]})}
+    chain = _voice(monkeypatch, graphs=hears)["speech codes"][2]
+    for codes, voice in ((7, 6), (130, 30)):                    # at most the 30 codes of the longest voice, one left to say
+        (slot, fed), *_ = chain(codes)
+        assert (slot, fed[ENCODER_PROMPT_INPUT]) == ("flow_encoder", [1, 2 * voice, 80])
+
+
+SITES = ("_vlm_sites", "_visual_size_sites", "_text_head_sites", "_spoken_answer_sites")
+
+
+@pytest.mark.parametrize("asked,called,senses", [
+    ({"image_path": "p.png"}, SITES, ["image"]), ({"video_path": "f.mp4"}, SITES, ["video"]),
+    ({"image_path": "p.png", "video_path": "f.mp4"}, SITES, ["image", "video"]), ({"audio_path": "s.wav"}, SITES, []),
+    ({"voice": {"given": True}}, SITES[3:], None), ({}, (), None)])
+def test_a_request_to_a_vlm_is_keyed_over_every_part_of_its_flow_that_runs(monkeypatch, asked, called, senses):
+    from neurobrix.core.flow import spoken_prompt
+    monkeypatch.setattr(spoken_prompt, "says_a_given_text", lambda _speech, values: "given" in values)
+    seen = {}
+    for name in SITES:
+        monkeypatch.setattr(D, name, lambda *a, _n=name: seen.setdefault(_n, a) and [(_n, 1, 1, None)])
+    sites = D.extent_sites("m", {"flow": {"type": "vlm"}}, {}, {"components": []}, **asked)
+    assert tuple(name for name, *_ in sites) == called == tuple(seen)
+    assert senses is None or seen["_visual_size_sites"][3] == senses
+
+
 def test_a_vlm_that_answers_in_words_or_has_no_voice_keys_none(monkeypatch):
     assert _voice(monkeypatch, **{"global.mode": "text"}) == {} == _voice(monkeypatch, speech=None)
 
@@ -197,7 +224,7 @@ def test_a_talker_that_routes_its_tokens_is_fused_as_its_flow_fuses_it(tmp_path,
 
 # --- the islands of a calibration
 
-def _calibrated(monkeypatch, ops, shapes, cdtype="float16", safe=True):
+def _calibrated(monkeypatch, ops, shapes, cdtype="float16", safe=True, placed=None):
     """The keys of a synthetic component under the contract of its later runs, by the real width pass."""
     from neurobrix.triton.prism import runtime_widths as RW
     made = {t for o in ops.values() for t in o["output_tensor_ids"]}
@@ -209,7 +236,7 @@ def _calibrated(monkeypatch, ops, shapes, cdtype="float16", safe=True):
     monkeypatch.setattr(D, "_shape_fn", lambda *_a: lambda t: tuple(shapes[t]))
     monkeypatch.setattr(D, "_WIDTHS", {})
     monkeypatch.setattr(D, "built_island_uids", lambda *_a: frozenset())
-    return [(k, key) for _u, k, key in D._derive_at("m", "c", cdtype, "triton", {}, False, 0, 1, 1, collections.Counter())]
+    return [(k, key) for _u, k, key in D._derive_at("m", "c", cdtype, "triton", {}, False, 0, 1, 1, collections.Counter() if placed is None else placed)]
 
 
 def _op(kind, ins, out):
@@ -242,6 +269,22 @@ def test_a_one_row_product_is_keyed_in_fp32_behind_and_on_an_island(monkeypatch)
     around, alone = _with_and_without(monkeypatch, ops, shapes)
     cited = ("gemv_vec", (2048, 6144, "fp32", "fp32", "fp32"))
     assert cited in around and cited not in alone
+
+
+def test_what_an_island_adds_to_an_op_is_only_the_launches_it_did_not_have(monkeypatch):
+    """A product keyed in half precision may take no key once an island hands it fp32: it is no op placed without a key.
+    A launch both forms make is listed once."""
+    shapes = {"x0": (4, 64, 128), "x": (4, 64, 128), "w": (4, 128, 256), "y": (4, 64, 256), "z": (4, 64, 256)}
+    ops = {"m": _op("aten::mul", ("x0", "x0"), "x"), "p": _op("aten::bmm", ("x", "w"), "y"), "s": _op("aten::matmul", ("x", "w"), "z")}
+    made = {("aten::bmm", False): ["half"], ("aten::bmm", True): [], ("aten::matmul", False): ["both"], ("aten::matmul", True): ["both", "wide"]}
+
+    def launches(kind, _uid, _o, ins, _shape, dt, *_a, **_kw):
+        return [("kernel", key) for key in made[kind, dt(ins[0]).name == "float32"]] if (kind, False) in made else []
+    monkeypatch.setattr(D, "_op_launches", launches)
+    monkeypatch.setattr(D, "_elementwise_rows", lambda *_a: [])
+    placed = collections.Counter()
+    assert _calibrated(monkeypatch, ops, shapes, placed=placed) == [("kernel", "half"), ("kernel", "both"), ("kernel", "wide")]
+    assert f"{D.KEYLESS}aten::bmm" not in placed
 
 
 def test_a_first_run_and_a_wide_component_have_no_island_to_key(monkeypatch):

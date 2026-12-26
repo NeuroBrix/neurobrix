@@ -327,6 +327,19 @@ def test_two_lengths_are_walked_in_every_pair(capsys):
     assert capsys.readouterr().out.count("[derived] length m/c a 1..3") == 1       # one line, not one a value of `a`
 
 
+def test_the_side_of_an_inner_length_is_read_at_the_outer_one_being_walked():
+    """`b` falls on a split step at one value of `a` only, which is not the greatest: its walk reads the side at that `a`."""
+    def side(at):
+        return at["a"] == 1 and at["b"] % 16 == 0
+    keys = D.walked_lengths({"a": 2, "b": 26}, lambda at: {("op", "kernel", (at["a"], side(at)))}, "m/c", sides=side)
+    assert keys == {("op", "kernel", one) for one in ((1, False), (1, True), (2, False))}
+
+
+def _reader(*lengths):
+    """The graph of a component that only writes these lengths."""
+    return {"tensors": {"input::x": _t([d["trace"] for d in lengths], sym=list(lengths))}, "ops": {}, "execution_order": []}
+
+
 def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthetic):
     """The predictor hands its frames over twice as many (`UP`), at a phoneme count (`s1`) the request states: each
     reader's axis follows the producer's expression at every length, its other symbols stay as bound."""
@@ -338,7 +351,7 @@ def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthet
         seen.append(dict(symbols))
         return {("op", "conv1d", (symbols["s4"],))}
     keys = D.walked_fed_lengths(fed, {"predictor": {"s1": 3, "s9": 5}}, {"predictor": g}.__getitem__,
-                                {"s0": 1, "s4": 99, "s5": 99}, derive, "reader")
+                                {"s0": 1, "s4": 99, "s5": 99}, derive, "reader", _reader())
     assert keys == {("op", "conv1d", (2 * n,)) for n in range(1, 6)}
     assert sorted(seen, key=lambda one: one["s4"]) == [{"s0": 1, "s4": 2 * n, "s5": n + 3} for n in range(1, 6)]
 
@@ -351,7 +364,7 @@ def test_a_length_handed_over_is_walked_on_both_sides_of_a_split_step(synthetic)
         return ("op", "conv1d", n % 16 == 0)
     keys = D.walked_fed_lengths({"s4": ("predictor", UP)}, {"predictor": {"s9": 13}}, {"predictor": g}.__getitem__,
                                 {"s4": 99}, lambda symbols: {key(symbols["s4"])}, "reader",
-                                sides=lambda symbols: symbols["s4"] % 16 == 0)
+                                _reader({"type": "symbol", "id": "s4", "trace": 68}))
     assert keys == {key(2 * n) for n in range(1, 14)} and key(2) == key(26) != key(16)
 
 
@@ -366,5 +379,5 @@ def test_a_length_is_followed_from_the_component_that_makes_it_and_no_other(synt
         seen.append((symbols["s4"], symbols["s5"]))
         return {("op", "kernel", seen[-1])}                  # every length its own class: none is skipped
     D.walked_fed_lengths({"s4": ("first", S9), "s5": ("second", S9)}, {"first": {"s9": 2, "s8": 7}, "second": {"s9": 3}},
-                         {"first": two, "second": g}.__getitem__, {"s4": 9, "s5": 9}, derive, "reader")
+                         {"first": two, "second": g}.__getitem__, {"s4": 9, "s5": 9}, derive, "reader", _reader())
     assert sorted(seen) == [(a, b) for a in (1, 2) for b in (1, 2, 3)]

@@ -14,9 +14,10 @@ tree's revision is the `tool` column; `ops` is [None] for these rows (the shadow
 
     python tools/census_table.py migrate <table.jsonl> [...]
 
-converts a table written one row per (op, key), or one whose `ops` column lists every uid, to one row
-per key with one `ops` entry per uid name (`kernels/census_table.encode_ops`), in place, under the
-table's lock; a table already converted is left as it is.
+converts a table written one row per (op, key), one whose `ops` column lists every uid, or one with a
+column the table no longer holds, to one row per key with one `ops` entry per uid name
+(`kernels/census_table.encode_ops`) and the table's columns alone, in place, under the table's lock; a
+table already converted is left as it is.
 
     python tools/census_table.py retire-absent <table.jsonl> [...] --record DIR [--apply]
 
@@ -122,7 +123,6 @@ def source_models(src: Path) -> dict:
 
 def rows_of_source(src: Path, tool: str):
     """{model: [rows]} for one source directory, and the models it recorded no graph sha for."""
-    from neurobrix.kernels import census_table as T
     shas = source_models(src)
     by_model, unhashed = {}, set()
     # the census tool writes its key files under census_runs/ beside the census JSON, or straight into
@@ -142,7 +142,7 @@ def rows_of_source(src: Path, tool: str):
             kernel, key = line.split("::", 1)
             by_model.setdefault(model, []).append(
                 {"model": model, "container": shas[model], "mode": mode, "rungs_mb": [rung] if rung is not None else None, "ops": [None],
-                 "kernel": kernel, "key": key, "dtype": T.dtypes_of(key), "tool": tool})
+                 "kernel": kernel, "key": key, "tool": tool})
     return by_model, unhashed
 
 
@@ -176,8 +176,8 @@ def consolidate(a) -> int:
 
 
 def migrate(a) -> int:
-    """One row per (op, key), or a list of every uid -> one row per key, its ops coded; the rungs merged as `write`
-    merges them."""
+    """One row per (op, key), a list of every uid, or a column the table no longer holds -> one row per key, its ops
+    coded, the table's columns alone; the rungs merged as `write` merges them."""
     from neurobrix.kernels import census_table as T
     for p in map(Path, a.table):
         if not p.exists():
@@ -188,15 +188,16 @@ def migrate(a) -> int:
                 if not line.strip():
                     continue
                 row = json.loads(line)
+                stale = bool(set(row) - set(T.COLUMNS))
                 if "op" in row and "ops" not in row:
                     row["ops"] = [row.pop("op")]
-                    old += 1
                 elif "ops" not in row:
                     raise SystemExit(f"{p}:{n}: a row with neither op nor ops")
                 elif T.ops_are_coded(row["ops"]):
                     row["ops"] = T.decode_ops(row["ops"])
                 else:
-                    old += 1
+                    stale = True
+                old += stale
                 rows.append(row)
             if not old:
                 print(f"[census-table] {p}: already converted ({len(rows)} rows)", flush=True)

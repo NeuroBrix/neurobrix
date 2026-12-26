@@ -60,7 +60,7 @@ other value moved.
 2026-12-25 (pin nbxtensor e356fcf): `autotune.buckets.conv_out_width` of nvidia/volta, the ladder of the output width of a
 2-D convolution, is added. Its two entries (vendor nvidia/volta, active 7.0) are re-derived: with that one key dropped
 under the new pin each is the figure stored before, so no other value moved.
-2026-12-26 (pin nbxtensor 7117dda): the ladders of a batched matrix product, `autotune.buckets.batched_columns` and
+2026-12-26 (pin nbxtensor 42d137b): the ladders of a batched matrix product, `autotune.buckets.batched_columns` and
 `batched_depth`, are new on nvidia/volta and apple/apple_m4_pro, and `conv_out_width` on apple/apple_m4_pro. Their four
 entries (vendor nvidia/volta, apple/apple_m4_pro, active 7.0 and apple-m4-pro) are re-derived: with those keys dropped
 under the new pin each is the figure stored before, so no other value moved."""

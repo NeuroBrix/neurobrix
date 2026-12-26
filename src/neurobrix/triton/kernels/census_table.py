@@ -21,7 +21,6 @@ one JSON object per line, one line per (model, mode, kernel, key), sorted, with 
                transformer forms one key in every layer, and a row per op made a class table ~15 MB
     kernel     the kernel's qualified name
     key        the key tuple as the certifier reads it (`key_repr`) - the bucketed shape class
-    dtype      the dtypes the key names, in order
     tool       the census tool's tree revision
 
 The census tool writes it, the certifier reads it and nothing else, and a confirmation run's refusal
