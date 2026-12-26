@@ -171,6 +171,7 @@ def drop_triton_sequence(self) -> None:
     _nbx_memory.release_store(self._triton_seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
     retire_sequence_plans(self._triton_seq)
     self._triton_seq = None
+    self._triton_declared_output_ids = None
 
 
 def _call_named(op_uid, fn, args, kwargs):
@@ -637,7 +638,14 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     # the run's end: a decode step marks its request as decoding, and while the request measures, the census may end
     # its measurement here (its record written, the component out of the session), as on the PyTorch branch
     _cal.end_of_run(census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
-    return self._triton_seq.gather_outputs()
+    declared_output_ids = getattr(self, "_triton_declared_output_ids", None)
+    if declared_output_ids is None:
+        declared_output_ids = list(self._dag.get("output_tensor_ids") or [])
+    if declared_output_ids:
+        return self._triton_seq.gather_outputs(declared_output_ids)
+    outputs = self._triton_seq.gather_outputs()
+    extra_persistent = getattr(self, "_triton_persistent_extras", ())
+    return {k: v for k, v in outputs.items() if k not in extra_persistent} if extra_persistent else outputs
 
 
 def _run_triton_sequential(self, input_map: dict, device_idx: int,
@@ -1302,13 +1310,15 @@ def _ensure_triton_compiled(self, device_idx: int):
     # `gather_outputs([hidden_tid])` returns nothing. Native's
     # CompiledSequence uses a separate _persistent_tensor_ids set +
     # protect_tensor() hook; triton gets there via the dag outputs path.
+    declared_existing = list(self._dag.get("output_tensor_ids") or [])
+    n_declared = len(declared_existing)
+    extras = []
     dag_for_triton = self._dag
     if self._persistent_tensor_ids:
         dag_for_triton = dict(self._dag)
-        existing = list(self._dag.get("output_tensor_ids", []))
-        extras = [t for t in self._persistent_tensor_ids if t not in existing]
+        extras = [t for t in self._persistent_tensor_ids if t not in declared_existing]
         if extras:
-            dag_for_triton["output_tensor_ids"] = existing + extras
+            dag_for_triton["output_tensor_ids"] = declared_existing + extras
 
     self._triton_seq = TritonSequence(
         dag_for_triton, device_idx=device_idx,
@@ -1327,6 +1337,14 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_seq._consumed_input_tids = self._consumed_input_tids
     self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
     self._triton_seq.compile()
+
+    # Record exact declared outputs after compile-time rewiring (e.g.
+    # _eliminate_detach_ops), excluding persistent extras appended above so
+    # executor.run() returns only declared outputs in declared order while
+    # persistent tids stay protected in the arena for tensors_of_last_run.
+    compiled_dag_outputs = list(dag_for_triton.get("output_tensor_ids") or [])
+    self._triton_declared_output_ids = compiled_dag_outputs[:n_declared] if n_declared else []
+    self._triton_persistent_extras = frozenset(extras)
 
     # Weights already loaded as NBXTensor by load_weights(). The constants
     # every consumer computes in fp32 are bound in fp32 here, under the
