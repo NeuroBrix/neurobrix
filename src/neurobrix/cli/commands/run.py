@@ -1648,10 +1648,12 @@ def _run_the_request(executor, inputs, args):
 
 def _attach_input_video(args, pkg, inputs: dict, cache_path, *, mode=None) -> None:
     """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), read as
-    finely as it asks (`visual_detail`)."""
-    from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_video_inputs
+    finely as it asks (`visual_detail`), plus the image-gen reference tensor on `--mode image --input-image`."""
+    from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_image_gen_reference, prepare_video_inputs
     inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), asked_detail(args),
                                        mode=mode, model_name=pkg.manifest.get("model_name")))
+    if mode == "image" and getattr(args, "input_image", None):
+        inputs.update(prepare_image_gen_reference(pkg.topology, pkg.manifest.get("model_name"), cache_path, args.input_image))
     if not getattr(args, "input_video", None):
         return
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
@@ -1824,29 +1826,13 @@ def cmd_run(args):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
-        from neurobrix.core.module.vision.input_processor import (
-            image_gen_detail, prepare_image_gen_reference, prepare_image_inputs,
-        )
+        from neurobrix.core.module.vision.input_processor import image_gen_detail, prepare_image_inputs
         inputs.update(prepare_image_inputs(
             pkg.topology, pkg.manifest.get("model_name"), args.input_image,
-            # The size cmd_run RESOLVED (`request_input_config`: a conditioning image's through the container's
-            # size policy, `input_processor.conditioning_image_size`), not the raw --height/--width: handed the
-            # raw argument, an image with no size asked kept its own size and met the run's noise at another
-            # (CogVideoX-5b-I2V, Wan2.1-VACE, Allegro-TI2V). The processor checks it through the same reader.
             cache_path, height=height, width=width, size_asked=bool(args.height or args.width),
-            # The frame count cmd_run already resolved, NOT a second read of
-            # the raw argument: without `--frames` that re-derivation was 0, so
-            # `pad_to_num_frames` was 0 and the still image stayed a ONE-frame
-            # clip for every model declaring `pad_image_to_num_frames` -
-            # whatever its container declared (Allegro-TI2V 88, the Wan I2V
-            # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
-            # refused the extent-1 clip outright; the others simply conditioned
-            # on one frame.
             num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
             video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
             video_frames=getattr(args, "video_frames", None), detail=image_gen_detail(pkg.topology, mode, asked_detail(args))))
-        if mode == "image" and getattr(args, "input_image", None):
-            inputs.update(prepare_image_gen_reference(pkg.topology, pkg.manifest.get("model_name"), cache_path, args.input_image))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
