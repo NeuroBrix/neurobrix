@@ -15,6 +15,9 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow import spoken_request
+from neurobrix.core.module.vision.heard_video import heard_video_facts
+from neurobrix.core.module.vision.visual_detail import DETAIL, IMAGE, VIDEO, flag_of, takes
+from neurobrix.core.flow.reference_turn import OWN_VOICE, READ_ALOUD, refused_task, voice_tasks
 from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again, text_readings
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
 from neurobrix.core.runtime_values import set_value
@@ -45,6 +48,7 @@ class Settled(NamedTuple):
 
 class RefusedInput(RuntimeError):
     """A value of the request the model cannot follow; `flag` is the command line's name for it."""
+    api_code = "refused_input"
 
     def __init__(self, flag: str, message: str) -> None:
         super().__init__(message)
@@ -92,14 +96,21 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "decoding_strategy": "--decoding-strategy", "score_norm": "--score-norm",
          "softmax_temperature": "--softmax-temperature", "maes_num_steps": "--maes-num-steps",
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
-         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
+         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha",
+         "image_tokens": "--image-tokens", "video_tokens": "--video-tokens",
+         "image_min_pixels": "--image-min-pixels", "image_max_pixels": "--image-max-pixels",
+         "video_min_pixels": "--video-min-pixels", "video_max_pixels": "--video-max-pixels",
+         "max_slices": "--max-slices", "sampled_frames": "--sampled-frames",
+         "min_sampled_frames": "--min-sampled-frames", "max_sampled_frames": "--max-sampled-frames",
+         "stack_frames": "--stack-frames", "video_sound": "--video-sound",
+         "frame_sampling": "--frame-sampling"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",), "lora_path": ("image",), "lora_scale": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
-                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages")}}
+                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages", *(name for name in DETAIL if name != "fps"))}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
 #: What a sound said again in another voice reads: its words are its own, and no speech model draws them.
@@ -123,13 +134,17 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
                     read_member(defaults) if defaults.is_file() else None)
 
 
+def _sees(m: Model) -> bool:
+    return read_fact(m.vlm, "vision_component", where="topology.json flow.vlm", kind=str, nullable=True) is not None
+
+
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
     if _folds_a_clip(m) and bool(given.get("video")):
         return False
     if m.family == "upscaler":
         return True
     if m.vlm:
-        return read_fact(m.vlm, "vision_component", where="topology.json flow.vlm", kind=str, nullable=True) is not None
+        return _sees(m)
     if m.family == "video":
         from neurobrix.core.runtime.resolution.i2v_spec import takes_an_image
         return takes_an_image(m.cache_path, m.topology, m.name)
@@ -216,13 +231,14 @@ def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
 def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "upscaler":
         return True
-    return _video_block(m) is not None
+    return _visual_block(m, VIDEO) is not None
 
 
-def _video_block(m: Model) -> Optional[Mapping[str, Any]]:
-    """What the container states of how a model that answers about a video reads one, None for a model that reads none."""
-    from neurobrix.core.module.vision.visual_facts import MEMBER
-    return read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict, nullable=True) if m.vlm else None
+def _visual_block(m: Model, sense: str) -> Optional[Mapping[str, Any]]:
+    """What the container states of how a model that answers about an image or a video reads one, None for a model that
+    reads none."""
+    from neurobrix.core.module.vision.visual_facts import visual_block
+    return visual_block(m.cache_path, sense) if m.vlm and _sees(m) else None
 
 
 def _hears(m: Model, given: Mapping[str, Any]) -> bool:
@@ -305,6 +321,8 @@ def _is_read_as_a_text(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
+    if voice_tasks(m.defaults):
+        return bool(voice_tasks(m.defaults).get(given.get("task")))
     if m.family == "audio_llm":
         return (not {"prompt", "system", "messages"} & set(given)       # the words of a turn say it themselves
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
@@ -329,8 +347,24 @@ def _speaks_by_codes(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
-    return (m.flow.get("type") == "encoder_decoder"
-            and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
+    return bool(voice_tasks(m.defaults)) or (
+        m.flow.get("type") == "encoder_decoder"
+        and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
+
+
+def _its_own_first_sound(m: Model, kept: Mapping[str, Any], turns: Optional[list], mode: Optional[str]) -> Optional[str]:
+    """The sound a request for speech is spoken in the voice of when it names none: the first its model hears, as the
+    creator of a model that hears its voice speaks it. None where one is named, or for any other model or request."""
+    from neurobrix.core.flow.base import hears_its_voice
+    from neurobrix.core.flow.conversation import media_of
+    speech = m.flow.get("speech") or {}
+    if (not hears_its_voice(speech, mode) or not _imitates_a_voice(m, kept) or speech.get("default_speaker")
+            or kept.get("speaker") or kept.get("reference_audio")):
+        return None
+    if turns is None:
+        return kept.get("audio")
+    first = next(iter(media_of(turns, "audio", "video")), None)
+    return first["path"] if first and first["type"] == "audio" else None
 
 
 def _template_uses_documents(m: Model) -> bool:
@@ -415,9 +449,17 @@ def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
 def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "video" or not m.vlm:
         return m.family == "video" or "input_video" in given
-    from neurobrix.core.module.vision.visual_facts import MEMBER
-    block = _video_block(m) if {"input_video", "messages"} & set(given) else None
-    return block is not None and read_fact(block, "frame_sampling", where=f"{MEMBER} video", kind=str).startswith("fps_")
+    return _reads_in_detail("fps")(m, given)
+
+
+def _reads_in_detail(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
+    """Whether the request shows the model an image or a video whose creator takes this setting of how it is read."""
+    media = {IMAGE: "input_image", VIDEO: "input_video"}
+
+    def reads(m: Model, given: Mapping[str, Any]) -> bool:
+        blocks = [_visual_block(m, sense) for sense in DETAIL[option].senses if {media[sense], "messages"} & set(given)]
+        return any(block is not None and takes(block, option, heard_video_facts(m.vlm)) for block in blocks)
+    return reads
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
@@ -470,7 +512,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_num_frames,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty")},
     "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages, "text_reading": _reads_a_text_in_several_ways,
-    "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
+    "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, **{option: _reads_in_detail(option) for option in DETAIL}, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
     "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,
     "as_made": _is_heard_as_it_is_made,
@@ -528,8 +570,8 @@ def _has_masked_start(m: Model) -> bool:
             continue
         cfg, where = component_config(m.cache_path, comp)
         if "masked_start" in cfg:
-            if read_fact(cfg, "masked_start", where=where, kind=dict, nullable=True) is not None:
-                return True
+            read_fact(cfg, "masked_start", where=where, kind=dict)
+            return True
     return False
 
 
@@ -557,7 +599,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     shown = {o: held for sense, o in SENSES.items() if (held := conversation.media_of(kept.get("messages") or (), sense))}
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**{**shown, **kept}))
     if several and mode is not None:
-        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))
+        heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard
                    and not (o == "system" and "system_prompt" in model.defaults)]
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
@@ -583,6 +626,9 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
             said.append(f"--messages states the whole conversation: {', '.join(beside)} beside it "
                         f"{'is' if len(beside) == 1 else 'are'} ignored")
         runs_as.update({**dict.fromkeys(o for o in OF_A_TURN if o in kept), "messages": turns})
+    if own := _its_own_first_sound(model, kept, turns, mode):
+        runs_as.update({"reference_audio": own, OWN_VOICE: True})
+        said.append(f"no voice is named: {model.name} speaks in the voice of the first sound it is given")
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if said_again:
@@ -607,18 +653,32 @@ def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optio
     What the model neither sees nor hears is refused."""
     from neurobrix.core.flow import conversation
     if kept.get("messages"):
-        turns = kept["messages"]
+        turns = _with_the_sounds_of_its_videos(m, kept["messages"], kept)
         for sense, reads in (("image", _takes_an_image), ("video", _answers_about_a_video), ("audio", _hears)):
             if conversation.media_of(turns, sense) and not reads(m, {}):
                 raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
         return turns
     media = [{"type": sense, "path": str(path)} for sense, o in SENSES.items() if (given := kept.get(o))
              for path in (given if isinstance(given, (list, tuple)) else [given])]
-    if not _converses(m, kept) or not media or (len(media) == 1 and (kept.get("prompt") or not m.vlm)):
+    alone = len(media) == 1 and not kept.get("video_sound") and (kept.get("prompt") or not m.vlm)
+    if not _converses(m, kept) or not media or alone:
         return None
     from neurobrix.core.flow.placed_prompt import a_users_turn
-    return a_users_turn(m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode},
-                        media)
+    return _with_the_sounds_of_its_videos(m, a_users_turn(
+        m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode}, media), kept)
+
+
+def _with_the_sounds_of_its_videos(m: Model, turns: list, kept: Mapping[str, Any]) -> list:
+    """`turns`, each video carrying the stretches of its own sound the model hears (`heard`) when the request asks it."""
+    from neurobrix.core.module.vision.heard_video import stretches_heard
+    asked, facts = kept.get("video_sound"), heard_video_facts(m.vlm) if kept.get("video_sound") else None
+
+    def of(part: Mapping[str, Any]) -> Dict[str, Any]:
+        said = {name: value for name, value in part.items() if name != "heard"}
+        if asked and part["type"] == "video":
+            said["heard"] = stretches_heard(part["path"], {**facts, "max_frames": kept.get("max_sampled_frames") or facts.get("max_frames")})
+        return said
+    return [{**turn, "content": [of(part) for part in turn["content"]]} if isinstance(turn["content"], list) else turn for turn in turns]
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
@@ -646,6 +706,15 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
+    if given.get("task") == READ_ALOUD in voice_tasks(model.defaults) and not given.get("prompt"):
+        raise MissingInput("--prompt", f"{model.name}: --task {READ_ALOUD} says one text as it is written: pass it with --prompt, "
+                                       f"and no image, sound or conversation.")
+    if given.get("task") and model.flow.get("type") == "encoder_decoder":
+        tasks = stt_capabilities(model.family, model.cache_path, model.defaults, None)["tasks"]
+        if given["task"] not in tasks:
+            raise RefusedInput("--task", f"{model.name} has no task {given['task']!r}: it does {', '.join(tasks)}.")
+    if wrong := refused_task(model.defaults, given):
+        raise (RefusedInput if given.get(wrong[0]) else MissingInput)(FLAGS[wrong[0]], f"{model.name}: {wrong[1]}")
     if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
             model.topology, model.cache_path, given):
         raise RefusedInput(FLAGS[wrong[0]], wrong[1])

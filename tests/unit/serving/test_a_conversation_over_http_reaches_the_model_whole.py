@@ -11,6 +11,7 @@ import pytest
 
 from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.serving.engine import InferenceEngine
+from tests.unit.flow.test_a_video_is_heard_with_its_own_sound import BY_SECOND, _model, films  # noqa: F401
 from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said import _hears, _sees
 from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _container, _engine
 from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
@@ -127,7 +128,7 @@ def test_one_question_with_one_of_each_is_the_request_it_always_was(make, tmp_pa
 def test_the_videos_of_a_turn_reach_the_model_beside_its_image_at_the_rate_asked(make, tmp_path, monkeypatch):   # noqa: F811
     from neurobrix.core.module.vision import visual
     seen = []
-    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, fps=None, beside_a_video=False: seen.append((sense, open(path, "rb").read(), fps)))
+    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, detail=None, beside_a_video=False: seen.append((sense, open(path, "rb").read(), detail)))
     engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
     srv, url = make(engine)
     status, body, _ = _asked(url, [{"role": "user", "content": [
@@ -136,7 +137,7 @@ def test_the_videos_of_a_turn_reach_the_model_beside_its_image_at_the_rate_asked
     (inputs, media, _grammar), = engine.runs
     assert [part["type"] for part in inputs[MESSAGES][0]["content"]] == ["video", "text", "image", "video", "audio"]
     assert media == [b"one", b"two", b"three", b"four"]
-    assert seen == [("video", b"one", 1.5), ("image", b"two", None), ("video", b"three", 1.5)]
+    assert seen == [("video", b"one", {"fps": 1.5}), ("image", b"two", {"fps": 1.5}), ("video", b"three", {"fps": 1.5})]
     assert not list(srv._door.spool_root.iterdir())
 
 
@@ -157,6 +158,47 @@ def test_a_rate_that_is_none_is_a_400(make, tmp_path, rate):   # noqa: F811
     _srv, url = make(engine)
     status, body, _ = _asked(url, [{"role": "user", "content": [_video(b"one")]}], fps=rate)
     assert (status, body["error"]["param"]) == (400, "fps") and not engine.runs
+
+
+def _reads_as(monkeypatch, read):
+    from neurobrix.core.module.vision import input_processor, visual
+    for place in (visual, input_processor):
+        monkeypatch.setattr(place, "read_visual", read)
+
+
+def test_a_request_is_read_and_planned_as_finely_as_it_asks(make, tmp_path, monkeypatch):   # noqa: F811
+    seen, planned = [], []
+    _reads_as(monkeypatch, lambda root, sense, path, detail=None, beside_a_video=False: seen.append((sense, detail)))
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    engine.reader._plan_for = lambda asked: planned.append(dict(asked))
+    _srv, url = make(engine)
+    asked = {"image_max_pixels": 90000, "sampled_frames": 6, "image_tokens": 70, "frame_sampling": "sequence"}
+    kept = {"image_max_pixels": 90000, "sampled_frames": 6}
+    status, body, headers = _asked(url, [{"role": "user", "content": [_video(b"one"), _image(b"two"), _text("what?")]}], **asked)
+    assert status == 200, body
+    assert seen == [("video", kept), ("image", kept)]
+    (one,) = planned
+    assert {name: one[name] for name in asked if name in one} == kept and one["messages"][0]["content"][2]["text"] == "what?"
+    assert _asked(url, [{"role": "user", "content": [_image(b"two"), _text("what?")]}], image_max_pixels=90000)[0] == 200
+    assert seen[2:] == [("image", {"image_max_pixels": 90000})] and planned[1]["prompt"] == "what?"
+
+
+@pytest.mark.parametrize("name,value", [("sampled_frames", 0), ("sampled_frames", 1.5), ("image_tokens", "70"), ("frame_sampling", 3), ("max_slices", -1), ("video_max_pixels", True), ("video_sound", 1), ("video_sound", "yes"), ("stack_frames", 0)])
+def test_a_detail_that_is_no_value_of_its_kind_is_a_400_naming_it(make, tmp_path, name, value):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_video(b"one")]}], **{name: value})
+    assert (status, body["error"]["param"]) == (400, name) and not engine.runs
+
+
+def test_a_detail_the_model_cannot_follow_is_the_request_s_fault(make, tmp_path, monkeypatch):   # noqa: F811
+    from neurobrix.core.module.vision.visual_detail import with_detail
+    from neurobrix.core.module.vision.visual_facts import visual_facts
+    _reads_as(monkeypatch, lambda root, sense, path, detail=None, beside_a_video=False: with_detail(visual_facts(root, sense), sense, detail))
+    engine = Reads(tmp_path, _shown(tmp_path, creator="gemma"))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_image(b"two"), _text("what?")]}], image_tokens=71)
+    assert status == 400 and "70, 140, 280, 560, 1120" in body["error"]["message"] and body["error"]["code"] == "refused_input", body
 
 
 def test_a_text_written_before_the_sound_stays_before_it(make, tmp_path):   # noqa: F811
@@ -427,3 +469,21 @@ def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):
     asked = lambda **axes: SimpleNamespace(axes=axes, flow=SimpleNamespace(graph=lambda comp: comp))   # noqa: E731
     grows = lambda now, held: request_plan._outgrows(asked(**now), asked(**held), {"components": {"ear": {}}})   # noqa: E731
     assert grows({"time": 3}, {}) and grows({"time": 3}, {"time": 2}) and not grows({"time": 3}, {"time": 3, "other": 1})
+
+
+def test_a_video_is_heard_with_its_own_sound_over_http(make, films, tmp_path, monkeypatch):   # noqa: F811
+    seen = []
+    _reads_as(monkeypatch, lambda root, sense, path, detail=None, beside_a_video=False: seen.append((sense, detail)))
+    model = _model(tmp_path, "minicpm", BY_SECOND)
+    model.topology["flow"]["vlm"]["image_variable"] = "global.image"
+    engine = Reads(tmp_path, model)
+    _srv, url = make(engine)
+    film = open(films.heard, "rb").read()
+    for asked, heard in (({"video_sound": True, "stack_frames": 2}, [(0.0, 1.0), (1.0, 2.0), (2.0, 2.5)]), ({"video_sound": False}, None)):
+        status, body, _ = _asked(url, [{"role": "user", "content": [_video(film), _text("what?")]}], **asked)
+        assert status == 200, body
+        turns = engine.runs[-1][0].get(MESSAGES)
+        assert (turns[0]["content"][0].get("heard") if turns else None) == heard
+    assert seen[0] == ("video", {"stack_frames": 2, "video_sound": True}) and not (seen[1][1] or {})
+    status, body, _ = _asked(url, [{"role": "user", "content": [_video(open(films.mute, "rb").read())]}], video_sound=True)
+    assert status == 200 and engine.runs[-1][0][MESSAGES][0]["content"][0]["heard"] == []

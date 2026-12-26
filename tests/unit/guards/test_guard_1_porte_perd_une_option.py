@@ -275,10 +275,36 @@ def _build_models(tmp_path: Path) -> dict[str, Model]:
     vlm = _container(
         tmp_path / "vlm",
         "vlm",
-        {"type": "autoregressive", "vlm": {"vision_component": "vision_encoder", "video": True, "audio": True}},
+        {"type": "autoregressive", "vlm": {"vision_component": "vision_encoder", "video": True, "audio": True, "prompt_order": ["image", "audio", "text"],
+                                              "video_with_sound": {"method": "by_second", "seconds": 1, "stack_frames": 1, "max_frames": 64, "separator": "",
+                                                                   "max_slice_nums": 1, "use_image_id": False,
+                                                                   "mosaic": {"line_width": 1, "line_color": [0, 0, 0], "background": [0, 0, 0], "resample": "bicubic"},
+                                                                   "without_sound": "video_alone"}}},
         template=_RICH_TEMPLATE,
-        processor={"video": {"fps": 2}, "image": {}},
-        defaults={"max_context": 4096, "max_tokens": 128, "fps": 2},
+        processor={
+            "type": "native_patch_grid",
+            "video": {"type": "native_patch_grid_video", "fps": 2, "frame_sampling": "fps_interval_middle",
+                      "frame_sampling_choices": {"uniform": "fps_interval_middle", "sequence": "fps_interval_edges"}},
+            "image": {},
+        },
+        defaults={"max_context": 4096, "max_tokens": 128, "fps": 2, "prompt_template": None},
+    )
+    vlm_tokens = _container(
+        tmp_path / "vlm_tokens",
+        "vlm",
+        {"type": "autoregressive", "vlm": {"vision_component": "vision_encoder", "video": True}},
+        template=_RICH_TEMPLATE,
+        processor={"type": "patch_pos_grid", "max_soft_tokens_choices": [70, 140],
+                   "video": {"type": "patch_pos_grid", "max_soft_tokens_choices": [70, 140]}},
+        defaults={"max_context": 4096, "max_tokens": 128},
+    )
+    vlm_slice = _container(
+        tmp_path / "vlm_slice",
+        "vlm",
+        {"type": "autoregressive", "vlm": {"vision_component": "vision_encoder"}},
+        template=_RICH_TEMPLATE,
+        processor={"type": "minicpm_adaptive_slice"},
+        defaults={"max_context": 4096, "max_tokens": 128},
     )
 
     return {
@@ -296,6 +322,8 @@ def _build_models(tmp_path: Path) -> dict[str, Model]:
         "stt_rnnt": stt_rnnt,
         "upscaler": upscaler,
         "vlm": vlm,
+        "vlm_tokens": vlm_tokens,
+        "vlm_slice": vlm_slice,
     }
 
 
@@ -304,6 +332,7 @@ def _option_cases(tmp_path: Path) -> dict[str, tuple[str, object, dict]]:
     img_f = str(tmp_path / "in.png")
     mask_f = str(tmp_path / "mask.png")
     vid_f = str(tmp_path / "in.mp4")
+    (tmp_path / "in.mp4").write_bytes(b"")
     aud_f = str(tmp_path / "in.wav")
     lora_f = str(tmp_path / "adapter.safetensors")
     lm_f = str(tmp_path / "lm.arpa")
@@ -334,6 +363,19 @@ def _option_cases(tmp_path: Path) -> dict[str, tuple[str, object, dict]]:
         # VLM / multimodal media
         "messages": ("vlm", [{"role": "user", "content": "hi"}], {}),
         "input_video": ("vlm", vid_f, {"prompt": "describe"}),
+        "image_tokens": ("vlm_tokens", 70, {"prompt": "describe", "input_image": img_f}),
+        "video_tokens": ("vlm_tokens", 70, {"prompt": "describe", "input_video": vid_f}),
+        "image_min_pixels": ("vlm", 3136, {"prompt": "describe", "input_image": img_f}),
+        "image_max_pixels": ("vlm", 100000, {"prompt": "describe", "input_image": img_f}),
+        "video_min_pixels": ("vlm", 3136, {"prompt": "describe", "input_video": vid_f}),
+        "video_max_pixels": ("vlm", 100000, {"prompt": "describe", "input_video": vid_f}),
+        "max_slices": ("vlm_slice", 4, {"prompt": "describe", "input_image": img_f}),
+        "sampled_frames": ("vlm", 6, {"prompt": "describe", "input_video": vid_f}),
+        "min_sampled_frames": ("vlm", 4, {"prompt": "describe", "input_video": vid_f}),
+        "max_sampled_frames": ("vlm", 16, {"prompt": "describe", "input_video": vid_f}),
+        "stack_frames": ("vlm", 2, {"prompt": "describe", "input_video": vid_f}),
+        "video_sound": ("vlm", True, {"prompt": "describe", "input_video": vid_f}),
+        "frame_sampling": ("vlm", "uniform", {"prompt": "describe", "input_video": vid_f}),
         "audio": ("stt_ed", aud_f, {}),
         # Image generation
         "input_image": ("image", img_f, {"prompt": "edit"}),

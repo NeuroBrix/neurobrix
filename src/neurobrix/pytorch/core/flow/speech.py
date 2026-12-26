@@ -39,19 +39,13 @@ from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
+from neurobrix.core.flow.three_planes import of_a_talker
 from neurobrix.core.flow.speech import log, require  # this file's pure names: one object, shared state
 
 
 class SpeechLeg(FlowLeg):
     """Compiled-engine speech leg over the flow.speech contract."""
 
-
-    @staticmethod
-    def _mrope_positions(seq_len: int, device) -> torch.Tensor:
-        # Text-style positions on all three M-RoPE planes (the talker
-        # consumes projected hiddens - no spatial grid exists for TTS).
-        base = torch.arange(seq_len, dtype=torch.long, device=device)
-        return base.view(1, 1, -1).expand(3, 1, -1).contiguous()
 
     # ── the leg ──
 
@@ -114,8 +108,8 @@ class SpeechLeg(FlowLeg):
         return tts_proj[:, 0:1], tts_proj[:, 1:2], tts_proj[:, 2:3]
 
     def _build_talker_context(self, sp, slots, chatml_ids, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype):
-        """Segment ChatML turns and build talker_context, talker_ids, and trailing_text_hidden."""
-        input_ids, generated_ids = list(state["input_ids"]), list(state["generated_ids"])
+        """Segment ChatML turns and build talker_context, talker_ids, trailing_text_hidden, and the talker's positions."""
+        input_ids, generated_ids = list(state["prompt"].ids), list(state["generated_ids"])
         sequences = input_ids + generated_ids
         # [1, S0+n-1, 2048] (embedded context) and [1, S0+n-1, 2048] (thinker hidden tap)
         thinker_embed, thinker_hidden = state["context_embeds"].to(device), state["hidden_tap"].to(device)
@@ -125,7 +119,7 @@ class SpeechLeg(FlowLeg):
         c_tproj, c_hproj, c_cemb = slots["text_projection"], slots["hidden_projection"], slots["codec_embedding"]
         im_starts = [i for i, t in enumerate(input_ids) if t == im_start] + [len(sequences)]
         mm_mask_full = torch.tensor([1 if t in mm_ids else 0 for t in sequences], dtype=torch.bool, device=device).unsqueeze(0)
-        s_avail, talker_embeds, talker_ids, trailing_text_hidden = thinker_embed.shape[1], [], [], None
+        s_avail, talker_embeds, talker_ids, trailing_text_hidden, kept = thinker_embed.shape[1], [], [], None, []
         for i in range(len(im_starts) - 1):
             a, b_c = im_starts[i], min(im_starts[i + 1], s_avail)
             role = sequences[a + 1]
@@ -139,6 +133,7 @@ class SpeechLeg(FlowLeg):
                 part[~seg_mask] = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c][~seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
+                kept.append((a, b_c))
             elif role == assistant_tok and i == len(im_starts) - 2:
                 assistant_hidden = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c])
                 lay = require(sp, "assistant_layout", "assistant layout")
@@ -153,7 +148,8 @@ class SpeechLeg(FlowLeg):
             # history assistant parts: vendor skips them
         if trailing_text_hidden is None:
             raise RuntimeError("ZERO FALLBACK: no assistant segment found in the chatml sequence - speech needs a chat-templated prompt (global.chat_mode).")
-        return torch.cat(talker_embeds, dim=1).to(dtype), talker_ids, trailing_text_hidden
+        context = torch.cat(talker_embeds, dim=1).to(dtype)
+        return context, talker_ids, trailing_text_hidden, of_a_talker(state["prompt"], kept, context.shape[1])
 
     def _run_mtp_step(self, c_pred, c_pemb, last_hidden, last_id_embed, c0: int, num_groups: int, stream, p_temp, p_topk, p_topp, device, dtype):
         """Run the inner MTP predictor loop for groups 1..num_groups-1."""
@@ -179,7 +175,7 @@ class SpeechLeg(FlowLeg):
             pred_embeds = torch.cat((pred_embeds, step_embed), dim=1)
         return frame, group_embeds
 
-    def _generate_speech_frames(self, sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, trailing_text_hidden, tts_pad_embed, max_frames: int, stream, device, dtype):
+    def _generate_speech_frames(self, sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_embed, max_frames: int, stream, device, dtype):
         """Run talker outer AR and predictor MTP inner AR to emit codec frames."""
         c_backbone, c_head, c_pred = slots["backbone"], slots["codec_head"], slots["predictor"]
         c_cemb, c_pemb = slots["codec_embedding"], slots["predictor_embedding"]
@@ -196,7 +192,7 @@ class SpeechLeg(FlowLeg):
         p_temp, p_topk, p_topp = p_samp
         frames, seen_codes, gen_step = [], list(talker_ids), 0
         while gen_step < max_frames:
-            hidden = self._run(c_backbone, inputs_embeds=talker_context, position_ids=self._mrope_positions(talker_context.shape[1], device))
+            hidden = self._run(c_backbone, inputs_embeds=talker_context, position_ids=torch.from_numpy(positions.over(talker_context.shape[1])).to(device))
             last_hidden = hidden[:, -1:, :]  # [1, 1, 1024]
             z = self._run(c_head, input=last_hidden).reshape(-1).to(torch.float64).cpu().numpy()
             c0 = stream.draw(z, temperature=t_temp, top_k=t_topk, top_p=t_topp, seen_ids=seen_codes, repetition_penalty=t_pen)
@@ -251,14 +247,14 @@ class SpeechLeg(FlowLeg):
         # ── 2. projections + special embeds ──────────────────────────
         tts_bos_e, tts_eos_e, tts_pad_e = self._prepare_tts_special_embeds(slots["text_projection"], tts_ids, state, device)
         # ── 3. chatml segmentation (vendor lines 3975-4035) ──────────
-        talker_context, talker_ids, trailing_text_hidden = self._build_talker_context(sp, slots, chatml_ids, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype)
+        talker_context, talker_ids, trailing_text_hidden, positions = self._build_talker_context(sp, slots, chatml_ids, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype)
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────
         # MTP componentization (maintainer pattern 2026-07-30): every codec
         # embedding lookup and the per-step head projection are GRAPH work
         # (codec_embedding / predictor_embedding lookup components + the
         # mono-step predictor's in-graph head_index gather). The flow owns
         # only the loops, the context concats and the seeded draws (WHEN).
-        frames = self._generate_speech_frames(sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, trailing_text_hidden, tts_pad_e, max_frames, stream, device, dtype)
+        frames = self._generate_speech_frames(sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_e, max_frames, stream, device, dtype)
         # ── 5. code2wav chunked decode (vendor 3752) ─────────────────
         waveform = self._decode_code2wav(chunk, left_ctx, ratios, slots["vocoder"], frames, device)
         self.resolved["global.output_audio"] = waveform

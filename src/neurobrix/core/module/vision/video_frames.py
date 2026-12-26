@@ -5,6 +5,7 @@ the instant of each group of them. numpy, for both branches.
 from __future__ import annotations
 
 import math
+import random
 import re
 import subprocess
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
@@ -21,8 +22,13 @@ class VideoFacts(NamedTuple):
     duration: Optional[float]
 
 
+def _asked_in_steps(f: Dict[str, Any], step: int) -> Optional[int]:
+    """The number of frames the request asks, in the nearest whole steps; None when it asks none."""
+    return round(f["sampled_frames"] / step) * step if "sampled_frames" in f else None
+
+
 def _fps_linspace(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    n = min(max(int(video.count / video.rate * f["fps"]), f["min_frames"]), f["max_frames"], video.count)
+    n = f.get("sampled_frames") or min(max(int(video.count / video.rate * f["fps"]), f["min_frames"]), f["max_frames"], video.count)
     return np.linspace(0, video.count - 1, n).round().astype(int).tolist()
 
 
@@ -43,6 +49,18 @@ def _whole_steps(n: float, step: int) -> int:
     return math.floor(n / step) * step
 
 
+def _steps_over(n: int, step: int) -> int:
+    return -(-n // step) * step
+
+
+def _by_rate(video: VideoFacts, f: Dict[str, Any], step: int, least: int) -> int:
+    """The frames the request asks, or the rate gives, in whole steps: at least `least`, at most `max_frames`."""
+    if (asked := _asked_in_steps(f, step)) is not None:
+        return asked
+    most = _whole_steps(f["max_frames"], step)
+    return _whole_steps(min(max(video.count / video.rate * f["fps"], least), most, video.count), step)
+
+
 def _a_step_apart(count: int, n: int) -> List[int]:
     """`count / n` frames apart from the first, cut to whole ones, as `torch.arange(0, count, count / n).int()` counts
     them: each instant is computed in float64 and rounded to float32 before it is cut."""
@@ -51,51 +69,75 @@ def _a_step_apart(count: int, n: int) -> List[int]:
 
 
 def _fps_arange(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    most = _whole_steps(f["max_frames"], step)
-    n = _whole_steps(min(max(video.count / video.rate * f["fps"], f["min_frames"]), most, video.count), step)
+    n = _by_rate(video, f, step, f["min_frames"])
     _refuse_a_count(n, 1, video.count, f)
     return _a_step_apart(video.count, n)
 
 
 def _fps_floor_linspace(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    most = _whole_steps(f["max_frames"], step)
-    n = _whole_steps(min(max(video.count / video.rate * f["fps"], f["min_frames"]), most, video.count), step)
+    n = _by_rate(video, f, step, _steps_over(f["min_frames"], step))
     _refuse_a_count(n, 2, video.count, f)
     return np.linspace(0, video.count - 1, n, dtype=np.float32).round().astype(int).tolist()
 
 
-def _fps_interval_middle(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+def _intervals(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+    """The bounds of the equal parts of the video one frame each is taken of."""
     # 2.0 and 5 are written in this calculation of the creator's: they belong to the word, not to `fps`
     thinned = video.rate > 2.0 and video.count / video.rate > 5
     most = int(video.count / video.rate * f["fps"]) if thinned else video.count
-    n = _whole_steps(max(min(most, f["max_frames"]), f["min_frames"]), step)
+    least, bound = _steps_over(f["min_frames"], step), _whole_steps(f["max_frames"], step)
+    asked = _asked_in_steps(f, step)
+    n = _whole_steps(max(min(most, bound), least), step) if asked is None else asked
     _refuse_a_count(n, 2, most, f)
-    bounds = np.linspace(0, video.count, n + 1).astype(int)
-    return [int(a + b - 1) // 2 for a, b in zip(bounds[:-1], bounds[1:])]
+    return np.linspace(0, video.count, n + 1).astype(int).tolist()
+
+
+def _fps_interval_middle(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+    bounds = _intervals(video, f, step)
+    return [(a + b - 1) // 2 for a, b in zip(bounds[:-1], bounds[1:])]
+
+
+def _fps_interval_edges(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+    return np.linspace(0, video.count - 1, len(_intervals(video, f, step)) - 1).astype(int).tolist()
+
+
+def _fps_interval_random(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
+    """One frame drawn of each part, never its last one; parts of one frame leave as many drawn of the whole video."""
+    bounds, drawn = _intervals(video, f, step), random.Random(f.get("seed"))
+    parts = [range(a, b - 1) for a, b in zip(bounds[:-1], bounds[1:])]
+    return [drawn.choice(part) for part in parts] if all(parts) else sorted(drawn.sample(range(video.count), len(parts)))
 
 
 def _uniform_count(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    _refuse_a_count(f["num_frames"], 1, video.count, f)
-    return _a_step_apart(video.count, f["num_frames"])
+    n = f.get("sampled_frames") or f["num_frames"]
+    _refuse_a_count(n, 1, video.count, f)
+    return _a_step_apart(video.count, n)
+
+
+def seconds_shown(video: VideoFacts, most: int) -> List[float]:
+    """The instants a video is read at, one a second; `most` of its tenths of a second when it lasts longer."""
+    seconds = video.count / video.rate
+    if seconds <= most:
+        return [float(i) for i in range(math.ceil(seconds))]
+    tenths = [round(0.1 * i, 1) for i in range(int(seconds / 0.1))]
+    return [tenths[i] for i in np.linspace(0, len(tenths) - 1, most).astype(int)]
 
 
 def _per_second(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    seconds, most = video.count / video.rate, f["max_frames"]
-    if seconds <= most:
-        return [int(i * video.rate) for i in range(math.ceil(seconds))]
-    tenths = [int(round(0.1 * i, 1) * video.rate) for i in range(int(seconds / 0.1))]
-    return [tenths[i] for i in np.linspace(0, len(tenths) - 1, most).astype(int)]
+    return [int(at * video.rate) for at in seconds_shown(video, f["max_frames"])]
 
 
 SAMPLINGS = {"fps_linspace": _fps_linspace, "fps_ceil_unique": _fps_ceil_unique, "fps_arange": _fps_arange,
              "fps_floor_linspace": _fps_floor_linspace, "fps_interval_middle": _fps_interval_middle,
+             "fps_interval_edges": _fps_interval_edges, "fps_interval_random": _fps_interval_random,
              "uniform_count": _uniform_count, "per_second": _per_second}
 
 
 def _refuse_a_count(n: int, least: int, most: int, facts: Dict[str, Any]) -> None:
     if not least <= n <= most:
-        raise RuntimeError(f"ZERO FALLBACK: '{facts['frame_sampling']}' takes {n} frames of this video, which gives "
-                           f"{least} to {most}; its creator refuses it too.")
+        from neurobrix.core.runtime.request_options import RefusedInput
+        raise RefusedInput("--sampled-frames", f"ZERO FALLBACK: '{facts['frame_sampling']}' takes {n} frames of this video, "
+                           f"which gives {least} to {most}; its creator refuses it too. --sampled-frames asks another number.")
 
 
 def sampled_frames(video: VideoFacts, facts: Dict[str, Any]) -> List[int]:

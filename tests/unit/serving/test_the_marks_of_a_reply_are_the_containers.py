@@ -1,7 +1,6 @@
 """A model writes marks around its reasoning, and some around its answer: which ones is what its container says
 (`core/runtime/reply_marks`), its chat template or `reply_markers`. The reply is read alike whole and letter by letter, by the
 server's reader, the terminal and the conversation a model is told again."""
-from types import SimpleNamespace
 
 import pytest
 

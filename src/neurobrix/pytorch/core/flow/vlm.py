@@ -35,7 +35,7 @@ import os
 import time
 import os as _os_vlm
 import torch
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import register_flow, requests_speech, tts_template
@@ -50,6 +50,7 @@ from neurobrix.core.flow.placed_prompt import (
     LM_CONFIG, SIGHT, placed_prompt, read_request)
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
+from neurobrix.core.flow.three_planes import on_three_planes
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.module.sampling_contract import NoRepeatedRun
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
@@ -297,8 +298,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # index per token over the whole context; rank 3: the M-RoPE planes).
         _pos_rank = self._lm_position_rank(_dag_tensors)
         if _pos_rank == 3:
-            base_positions, next_pos = self._build_mrope_positions(
-                turn.segments(), device)
+            held, next_pos = on_three_planes(turn.segments())
+            base_positions = torch.from_numpy(held).to(device)
         else:
             next_pos = int(context_embeds.shape[1])
             base_positions = torch.arange(next_pos, dtype=torch.long, device=device).view(1, -1)
@@ -426,7 +427,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _tap = _joined_tap(_tap_rows, torch.cat)
             from neurobrix.pytorch.core.flow.speech import SpeechLeg
             SpeechLeg(self).run({
-                "input_ids": list(turn.ids),
+                "prompt": turn,
                 "generated_ids": generated_ids,
                 "context_embeds": _ctx_buf.view(),
                 "hidden_tap": _tap,
@@ -537,7 +538,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(device=device, dtype=dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
+        sounds = [*([] if voice is None else voice.sounds), *request.sounds]
         heard, counts = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else (None, [])
         if heard is not None:
             aud_src = heard.reshape(-1, heard.shape[-1]).to(device=device, dtype=dtype)
@@ -844,7 +845,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 .expand(-1, -1, hidden_size).contiguous()
             _aud_mask_ig = torch.zeros(1, _S_ig, hidden_size,
                                        dtype=torch.bool, device=device)
-            _pos_ig, _ = self._build_mrope_positions(_segments, device)
+            _pos_ig = torch.from_numpy(on_three_planes(_segments).held).to(device)
             for _key, _value in (
                     ("inputs_embeds", _ctx_ig),
                     ("position_ids", _pos_ig),
@@ -875,9 +876,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             })
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
-        base_positions, next_pos = self._build_mrope_positions(
-            turn.segments(),
-            device)
+        held, next_pos = on_three_planes(turn.segments())
+        base_positions = torch.from_numpy(held).to(device)
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
                    f"context={context_embeds.shape[1]})...")
@@ -953,39 +953,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
         return self._resolved_with_the_prefilled_ids(ids)
-
-    # ─── mrope positions (internal get_rope_index port) ─────────────────
-
-    @staticmethod
-    def _build_mrope_positions(segments, device) -> Tuple[torch.Tensor, int]:
-        """[3, 1, S] positions per the vendor get_rope_index contract.
-
-        Text segment of length L: all three planes = offset + arange(L).
-        Visual segment of llm grid (t, h, w, t_scale): temporal/height/
-        width meshgrid indices + offset, the temporal index scaled by
-        t_scale (position_id_per_seconds × second-per-grid semantics;
-        1.0 for legacy mrope). Every segment starts at max(previous) + 1.
-        Returns (positions, next_offset_for_decode)."""
-        planes: List[torch.Tensor] = []
-        offset = 0
-        for kind, length, grid in segments:
-            if kind == "text":
-                pos = torch.arange(length, dtype=torch.long, device=device)
-                seg = pos.view(1, -1).expand(3, -1) + offset
-            else:
-                gt, gh, gw, t_scale = grid
-                t_idx = (torch.arange(gt, dtype=torch.float32, device=device)
-                         * float(t_scale)).long()\
-                    .view(-1, 1).expand(-1, gh * gw).flatten()
-                h_idx = torch.arange(gh, dtype=torch.long, device=device)\
-                    .view(1, -1, 1).expand(gt, -1, gw).flatten()
-                w_idx = torch.arange(gw, dtype=torch.long, device=device)\
-                    .view(1, 1, -1).expand(gt, gh, -1).flatten()
-                seg = torch.stack([t_idx, h_idx, w_idx]) + offset
-            planes.append(seg)
-            offset = int(seg.max().item()) + 1
-        positions = torch.cat(planes, dim=1).unsqueeze(1)      # [3, 1, S]
-        return positions, offset
 
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
 

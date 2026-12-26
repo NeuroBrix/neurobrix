@@ -85,7 +85,7 @@ def installed(tmp_path, monkeypatch):
     """The one model of a cache of its own: what is installed on the machine decides nothing here."""
     container = tmp_path / "cache" / "Tiny-Text-Model"
     documents = {
-        "manifest.json": {"nbx_container_version": "0.2", "model_name": container.name, "family": "llm",
+        "manifest.json": {"nbx_container_version": "0.2", "model_name": container.name, "family": "llm", "license": "Apache-2.0",
                           "origin": {"repository": f"SomeOrg/{container.name}"},
                           "components": {"model": {"type": "neural"}}, "modules": {}},
         "topology.json": {"flow": {"type": "autoregressive_generation", "order": ["model"]},

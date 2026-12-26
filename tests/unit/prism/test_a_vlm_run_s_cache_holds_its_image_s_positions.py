@@ -116,13 +116,13 @@ def test_a_video_is_read_at_the_rate_the_request_asks(branch, tmp_path, monkeypa
     from neurobrix.core.module.vision import visual
     asked = []
 
-    def read(cache_path, sense, path, fps=None, beside_a_video=False):
-        asked.append((sense, path, fps))
+    def read(cache_path, sense, path, detail=None, beside_a_video=False):
+        asked.append((sense, path, detail))
         return visual.Visual(sense, (), (), {})
     monkeypatch.setattr(visual, "read_visual", read)
-    _plan(branch, tmp_path, video_path="clip.mp4", fps=3.0).request_visuals()
-    _plan(branch, tmp_path, image_path="cat.png", fps=3.0).request_visuals()
-    assert asked == [("video", "clip.mp4", 3.0), ("image", "cat.png", None)]
+    _plan(branch, tmp_path, video_path="clip.mp4", detail={"fps": 3.0}).request_visuals()
+    _plan(branch, tmp_path, image_path="cat.png", detail={"image_tokens": 70}).request_visuals()
+    assert asked == [("video", "clip.mp4", {"fps": 3.0}), ("image", "cat.png", {"image_tokens": 70})]
 
 
 def test_a_request_past_the_package_bound_is_not_cut_to_it():
@@ -140,7 +140,7 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     from neurobrix.core.module.vision import visual
     from neurobrix.core.runtime import prompt_length
     asked = []
-    monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None, beside_a_video=False: asked.append((sense, path, fps))
+    monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, detail=None, beside_a_video=False: asked.append((sense, path, detail))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
     monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows",
@@ -154,7 +154,7 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     assert run.request_input_config(SimpleNamespace(**args), manifest, "vlm", tmp_path).seq_len == 7
     film = run.request_input_config(SimpleNamespace(**args, input_video="clip.mp4", fps=3.0), manifest, "vlm", tmp_path)
     assert film.seq_len == len("say") + 40 and film.inputs == {"video"} and film.max_tokens > ASKED + 40
-    assert asked == [("video", "clip.mp4", 3.0)]
+    assert asked == [("video", "clip.mp4", {"fps": 3.0})]
 
 
 def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkeypatch):
@@ -169,10 +169,10 @@ def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkey
 
 def test_a_run_reads_its_video_at_its_rate(monkeypatch, tmp_path):
     from neurobrix.core.module.vision import input_processor
-    monkeypatch.setattr(input_processor, "prepare_video_inputs", lambda topology, name, path, cache, fps=None: {
-        "global.image": (topology, name, path, cache, fps)})
+    monkeypatch.setattr(input_processor, "prepare_video_inputs", lambda topology, name, path, cache, detail=None: {
+        "global.image": (topology, name, path, cache, detail)})
     pkg, inputs = SimpleNamespace(topology={"flow": {}}, manifest={"model_name": "m"}), {}
     run._attach_input_video(SimpleNamespace(input_video=None, input_image="cat.png"), pkg, inputs, tmp_path)
     assert inputs == {}
-    run._attach_input_video(SimpleNamespace(input_video="clip.mp4", fps=3.0), pkg, inputs, tmp_path)
-    assert inputs == {"global.image": ({"flow": {}}, "m", "clip.mp4", tmp_path, 3.0)}
+    run._attach_input_video(SimpleNamespace(input_video="clip.mp4", fps=3.0, max_sampled_frames=8), pkg, inputs, tmp_path)
+    assert inputs == {"global.image": ({"flow": {}}, "m", "clip.mp4", tmp_path, {"fps": 3.0, "max_sampled_frames": 8})}

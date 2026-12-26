@@ -200,24 +200,24 @@ def _visual_variable(vlm: dict) -> str:
 
 
 def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: str, cache_path: Path,
-                         fps: Optional[float] = None) -> dict:
-    """The video a model answers about, under the variable its container names; `fps`: the rate the request asks its
-    frames at."""
+                         detail: Optional[dict] = None) -> dict:
+    """The video a model answers about, under the variable its container names; `detail`: how finely the request asks it
+    (`visual_detail.asked_detail`)."""
     vlm = _reads_images(topology)
     if not vlm:
         raise RuntimeError(f"ZERO FALLBACK: {model_name or cache_path} answers about no video (its container declares no "
                            f"flow.vlm).")
-    return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, fps)}
+    return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, detail)}
 
 
-def conversation_visuals(topology: dict, cache_path: Path, messages, fps: Optional[float] = None) -> dict:
+def conversation_visuals(topology: dict, cache_path: Path, messages, detail: Optional[dict] = None) -> dict:
     """The images and the videos the turns of a conversation hold, in order, under the variable its container names; empty
     for a request that states no turn, or whose turns show nothing."""
     from neurobrix.core.flow.conversation import SEEN, media_of
     shown = media_of(messages or (), *SEEN)
     if not shown:
         return {}
-    return {_visual_variable(_reads_images(topology)): read_visuals(cache_path, [(part["type"], part["path"]) for part in shown], fps)}
+    return {_visual_variable(_reads_images(topology)): read_visuals(cache_path, [(part["type"], part["path"]) for part in shown], detail)}
 
 
 def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: Path, path: str, place: int, height: int,
@@ -254,7 +254,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
                          last_image_path: Optional[str] = None,
                          video_path: Optional[str] = None,
                          video_at: Optional[str] = None,
-                         video_frames: Optional[int] = None) -> dict:
+                         video_frames: Optional[int] = None,
+                         detail: Optional[dict] = None) -> dict:
     """Image file → the ``global.*`` inputs dict, data-driven from the build.
 
     Single source of truth shared by the CLI cold path
@@ -283,7 +284,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     A model that starts from a picture (`picture_start`) is given it as
     ``global.image`` [1,3,H,W]; `size_asked`: whether the REQUEST names a
     size, for a caller that hands the size it resolved (None: the size
-    handed is the request's own).
+    handed is the request's own); `detail`: how finely a model that
+    answers about the image is asked to read it.
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
@@ -301,7 +303,7 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     inputs: dict = {}
     vlm = _reads_images(topology)
     if vlm:
-        inputs[_visual_variable(vlm)] = read_visual(cache_path, "image", image_path)
+        inputs[_visual_variable(vlm)] = read_visual(cache_path, "image", image_path, detail)
     else:
         # A clip zero-padded to the run's frames when the creator pads it (contract 2.6 flow.pad_image_to_num_frames,
         # the I2V video models); a run without frames has no temporal axis to pad.

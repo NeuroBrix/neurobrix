@@ -125,7 +125,7 @@ def test_a_leg_that_reads_the_tap_receives_its_row_of_every_position(cached, sid
     walk.decode(monkeypatch, [A, B, END], cached)
     (given,), count = received, walk.host("global.input_ids").shape[1]
     assert _host(given["hidden_tap"]) == [TAP + p for p in range(count + 2)]
-    assert given["generated_ids"] == [A, B, END] and given["input_ids"] == walk.host("global.input_ids")[0].tolist()
+    assert given["generated_ids"] == [A, B, END] and given["prompt"].ids == walk.host("global.input_ids")[0].tolist()
     assert tuple(given["context_embeds"].shape) == (1, count + 2, H)
 
 

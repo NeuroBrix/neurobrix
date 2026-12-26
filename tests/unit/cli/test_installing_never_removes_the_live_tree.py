@@ -391,6 +391,9 @@ def test_exchange_probe_fails_on_unexpected_kernel_errors(tmp_path, monkeypatch,
             ctypes.set_errno(code)
             return -1
     monkeypatch.setattr(ctypes, "CDLL", lambda *_a, **_k: _FakeLibc())
-    with pytest.raises(OSError) as exc:
-        _needs_the_atomic_exchange(tmp_path)
+    try:
+        with pytest.raises(OSError) as exc:
+            _needs_the_atomic_exchange(tmp_path)
+    except pytest.skip.Exception as skipped:
+        pytest.fail(f"probe skipped instead of failing on errno {code}: {skipped}")
     assert exc.value.errno == code

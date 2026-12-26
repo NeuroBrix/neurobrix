@@ -410,7 +410,7 @@ neurobrix list [--store]                              # installed models by name
 neurobrix remove <org>/<name> [--all]                 # remove from the cache (and a kept archive)
 neurobrix clean --all -y                              # remove everything
 neurobrix info --models --hardware --system           # what is installed and detected
-neurobrix inspect <name or model.nbx>                 # look inside a container
+neurobrix inspect <name or model.nbx> [--licenses]    # look inside a container, and at the licenses of what it holds
 neurobrix validate <model.nbx>                        # check a container's integrity
 ```
 

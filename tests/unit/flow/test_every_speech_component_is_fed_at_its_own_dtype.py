@@ -23,6 +23,7 @@ from tests.unit.flow._component_dtypes import NARROW, SIDES, WIDE, Side, only_wi
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
 from tests.unit.scheduler.scheduler_configs import config
 from tests.unit.tokenizer_facts import runner
+from neurobrix.core.flow.placed_prompt import PlacedPrompt
 
 F32 = np.float32
 FINE = 2.0 ** -12               # float16 holds it, and holds 1.0, and rounds their sum back to 1.0
@@ -61,7 +62,7 @@ def _leg(side, tmp_path, monkeypatch, plan, embedding):
     leg = SpeechLeg(engine)
     ids = [IM_START, ASSISTANT, 11, 12, 13]
     rows = side.tensor(np.zeros((1, len(ids), WIDTH), F32))
-    state = {"input_ids": ids, "generated_ids": [14], "context_embeds": rows, "hidden_tap": rows}
+    state = {"prompt": PlacedPrompt(ids, ()), "generated_ids": [14], "context_embeds": rows, "hidden_tap": rows}
     return engine, lambda: leg.run(state)
 
 

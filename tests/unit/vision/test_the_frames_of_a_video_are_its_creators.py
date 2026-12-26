@@ -248,22 +248,22 @@ def test_the_frames_of_a_film_read_one_by_one_are_a_pass_each(creator, count, pl
 @pytest.mark.parametrize("creator,frames", [("glm", 10), ("qwen3_vl", 10), ("qwen3_omni", 10), ("ming", 10)])
 def test_the_rate_a_request_names_replaces_the_creators(creator, frames, film, tmp_path):
     front_end(tmp_path, creator)
-    seen = visual.read_visual(tmp_path, "video", film, fps=1.0)
+    seen = visual.read_visual(tmp_path, "video", film, {"fps": 1.0})
     assert int(seen.passes[0].places[0, 0]) * 2 == frames
 
 
 @pytest.mark.parametrize("creator", ["gemma", "minicpm"])
 def test_a_rate_no_creator_reads_is_refused(creator, film, tmp_path):
     front_end(tmp_path, creator)
-    with pytest.raises(RuntimeError, match="not by rate"):
-        visual.read_visual(tmp_path, "video", film, fps=1.0)
+    with pytest.raises(RuntimeError, match="--fps 1.0 has no use"):
+        visual.read_visual(tmp_path, "video", film, {"fps": 1.0})
 
 
 @pytest.mark.parametrize("fps", [0, -1.0])
 def test_a_rate_that_is_none_is_refused(fps, film, tmp_path):
     front_end(tmp_path, "glm")
-    with pytest.raises(RuntimeError, match="is no frame rate"):
-        visual.read_visual(tmp_path, "video", film, fps=fps)
+    with pytest.raises(RuntimeError, match="--fps .* reads nothing"):
+        visual.read_visual(tmp_path, "video", film, {"fps": fps})
 
 
 def test_the_budget_of_a_film_is_shared_between_its_frames():

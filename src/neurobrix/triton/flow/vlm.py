@@ -37,7 +37,7 @@ import os
 import time
 import numpy as np
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.module.tokenizer.contract import facts_of   # every special id a decode reads (contract 2.3)
@@ -57,6 +57,7 @@ from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow.placed_prompt import LM_CONFIG, SIGHT, placed_prompt, read_request
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
+from neurobrix.core.flow.three_planes import on_three_planes
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
@@ -281,8 +282,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # compiled flow (rank 2: one index per token; rank 3: M-RoPE planes).
         _pos_rank = self._lm_position_rank(_lm_dag_tensors)
         if _pos_rank == 3:
-            base_positions_np, next_pos = self._build_mrope_positions_np(
-                turn.segments())
+            base_positions_np, next_pos = on_three_planes(turn.segments())
         else:
             next_pos = int(context_embeds.shape[1])
             base_positions_np = np.arange(next_pos, dtype=np.int64).reshape(1, -1)
@@ -418,7 +418,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _tap = _joined_tap(_tap_rows, nbxtensor.cat)
             from neurobrix.triton.flow.speech import SpeechLeg
             SpeechLeg(self).run({
-                "input_ids": list(turn.ids),
+                "prompt": turn,
                 "generated_ids": generated_ids,
                 "context_embeds": context_embeds,
                 "hidden_tap": _tap,
@@ -526,7 +526,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
+        sounds = [*([] if voice is None else voice.sounds), *request.sounds]
         heard, counts = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else (None, [])
         if heard is not None:
             aud_src = heard.reshape(-1, heard.shape[-1]).to(dtype)
@@ -781,7 +781,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _img_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
             _img_mask_np[0, np.asarray(_gen_pos, dtype=np.int64), :] = True
             _aud_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
-            _pos_np, _ = self._build_mrope_positions_np(_segments)
+            _pos_np = on_three_planes(_segments).held
             for _key, _value in (
                     ("inputs_embeds", _ctx_ig),
                     ("position_ids", Tensor.from_numpy(
@@ -812,8 +812,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             })
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
-        base_positions_np, next_pos = self._build_mrope_positions_np(
-            turn.segments())
+        base_positions_np, next_pos = on_three_planes(turn.segments())
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, context={context_embeds.shape[1]})...")
         start = time.perf_counter()
@@ -888,33 +887,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         )
         postprocess_text_output(self.ctx)
         return self._resolved_with_the_prefilled_ids(ids)
-
-    # ─── mrope positions (numpy; mirror of core VLMEngine) ────────────
-
-    @staticmethod
-    def _build_mrope_positions_np(segments) -> Tuple[np.ndarray, int]:
-        planes: List[np.ndarray] = []
-        offset = 0
-        for kind, length, grid in segments:
-            if kind == "text":
-                pos = np.arange(length, dtype=np.int64)
-                seg = np.broadcast_to(pos.reshape(1, -1), (3, length)).copy()
-                seg += offset
-            else:
-                gt, gh, gw, t_scale = grid
-                # float32 scale then truncate - R30 mirror of the
-                # compiled builder's (arange.float() * t_scale).long().
-                t_vals = (np.arange(gt, dtype=np.float32)
-                          * np.float32(t_scale)).astype(np.int64)
-                t_idx = np.repeat(t_vals, gh * gw)
-                h_idx = np.tile(np.repeat(np.arange(gh, dtype=np.int64), gw),
-                                gt)
-                w_idx = np.tile(np.arange(gw, dtype=np.int64), gt * gh)
-                seg = np.stack([t_idx, h_idx, w_idx]) + offset
-            planes.append(seg)
-            offset = int(seg.max()) + 1
-        positions = np.concatenate(planes, axis=1).reshape(3, 1, -1)
-        return positions, offset
 
     # ─── helpers (Tensor mirrors) ───────────────────────────────────
 

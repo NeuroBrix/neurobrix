@@ -426,7 +426,7 @@ def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
     # not known, every tower is priced. A component the decode also reads (the language model, the head) stays.
     if inputs is not None:
         vlm = flow.get("vlm") or {}
-        if hears_its_voice(flow.get("speech"), mode):
+        if hears_its_voice(flow.get("speech"), mode) or "voice_heard" in inputs:
             inputs = {*inputs, "audio"}                  # the voice itself, whatever else the request gives
         decode = set(decoder_names(flow))
         out |= {vlm[k] for k, needs in TOWER_INPUTS.items()

@@ -382,8 +382,10 @@ def test_a_model_without_a_voice_of_its_own_refuses_a_request_that_names_none(ow
     sp = {**_speech(), "default_speaker": own}
     names = ["speech_speaker_dict.default.xvector"]
     if speaks is None:
-        with pytest.raises(RuntimeError, match="no voice of its own.*'default'"):
+        from neurobrix.core.runtime.request_options import MissingInput
+        with pytest.raises(MissingInput, match="no voice of its own.*'default'") as refused:
             speaker_key(sp, {}, names)
+        assert refused.value.flag == "--speaker", "the request's own fault, which a server answers with a 400"
     else:
         assert speaker_key(sp, {"global.speaker": asked}, names) == (f"speech_speaker_dict.{speaks}", speaks)
     del sp["default_speaker"]

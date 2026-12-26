@@ -190,9 +190,9 @@ def _add_audio_speech_flags(p):
                         'a JSON file (a voice that reads phonemes)')
     p.add_argument('--stream', action='store_true', default=None, dest='as_made',
                    help='Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts)')
-    p.add_argument('--task', default=None, dest='task',
-                   choices=['transcribe', 'translate'],
-                   help='Audio task: transcribe or translate (stt)')
+    p.add_argument('--task', default=None, dest='task', metavar='TASK',
+                   help='What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the '
+                        'ways its creator words a request around a voice (a wrong name gives the list)')
     _add_stt_transcription_flags(p)
 
 
@@ -295,6 +295,22 @@ def _add_diffusion_and_thinking_args(p):
                              help='Enable reasoning/thinking mode when the container chat template declares enable_thinking')
     think_group.add_argument('--no-thinking', action='store_false', dest='thinking',
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
+
+
+def _a_rate(text):
+    """A number of frames per second: whole where it is written so."""
+    return int(text) if text.strip().lstrip("+-").isdigit() else float(text)
+
+
+def _add_detail_flags(p):
+    """How finely the images and videos a question is about are read (vlm, multimodal)."""
+    from neurobrix.core.module.vision.visual_detail import DETAIL, flag_of
+    for name, option in DETAIL.items():
+        if option.kind is bool:
+            p.add_argument(flag_of(name), action='store_true', default=None, dest=name, help=f"{option.help} (vlm, multimodal)")
+        elif name != "fps":
+            p.add_argument(flag_of(name), type=option.kind, default=None, dest=name,
+                           help=f"{option.help} (vlm, multimodal; default: what the model states)")
 
 
 def _add_picture_flags(p):
@@ -450,8 +466,9 @@ def _add_run_arguments(p):
                             help='How many frames of the video given the model is told (default: what the model states)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',
                             help='Number of frames to generate (video)')
-    p.add_argument('--fps', type=int, default=None,
-                            help='Output frame rate (video)')
+    p.add_argument('--fps', type=_a_rate, default=None,
+                            help='Output frame rate (video); the frames read of each second of a video asked about (vlm, multimodal)')
+    _add_detail_flags(p)
     p.add_argument('--system', default=None,
                             help='System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm)')
     _add_text_turn_arguments(p)
@@ -570,7 +587,8 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
     p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
-    p.add_argument('--fps', type=int, default=None, help='Planned video fps')
+    p.add_argument('--fps', type=_a_rate, default=None, help='Planned video fps')
+    _add_detail_flags(p)
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
     p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
                    help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
@@ -767,6 +785,22 @@ def _add_autotune_subparser(subparsers):
     status_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
 
+def _add_inspect_command(subparsers) -> None:
+    inspect_parser = subparsers.add_parser(
+        'inspect',
+        help='Inspect a .nbx file or an installed model',
+        description='Show contents and metadata of a .nbx container. Accepts '
+                    'either a path to a .nbx file or the name of an installed '
+                    'model.'
+    )
+    inspect_parser.add_argument('nbx_path', metavar='PATH_OR_MODEL',
+                                help='Path to a .nbx file, or an installed model name')
+    inspect_parser.add_argument('--topology', action='store_true', help='Show topology details')
+    inspect_parser.add_argument('--weights', action='store_true', help='Show weight statistics')
+    inspect_parser.add_argument('--licenses', action='store_true', help='Show in full the licenses of the works of other authors the model holds')
+    inspect_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+
+
 def create_parser(show_dev: bool = False):
     """Create the main argument parser with subcommands. `show_dev`: the developer commands are listed in the help."""
     from neurobrix.cli.utils import REGISTRY_URL, IMPORT_EXAMPLES     # not at import: it resolves the paths
@@ -869,21 +903,7 @@ def create_parser(show_dev: bool = False):
     info_parser.add_argument('--system', action='store_true', help='Show system configuration')
     info_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
 
-    # ========================================
-    # INSPECT command
-    # ========================================
-    inspect_parser = subparsers.add_parser(
-        'inspect',
-        help='Inspect a .nbx file or an installed model',
-        description='Show contents and metadata of a .nbx container. Accepts '
-                    'either a path to a .nbx file or the name of an installed '
-                    'model.'
-    )
-    inspect_parser.add_argument('nbx_path', metavar='PATH_OR_MODEL',
-                                help='Path to a .nbx file, or an installed model name')
-    inspect_parser.add_argument('--topology', action='store_true', help='Show topology details')
-    inspect_parser.add_argument('--weights', action='store_true', help='Show weight statistics')
-    inspect_parser.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+    _add_inspect_command(subparsers)
 
     # ========================================
     # IMPORT command

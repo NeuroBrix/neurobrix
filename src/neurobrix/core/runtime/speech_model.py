@@ -24,8 +24,9 @@ NOT_RUN = "not_run"
 WHERE = "topology.json flow.multilingual"
 #: what a request may say of the speech beside its text, its voice and its draws, by the names every door carries it under
 OPTIONS = ("exaggeration", "tts_model", "text_reading")
-#: what `speech_model` reads of a request: the text is counted, planned and spoken with the same
-ASKED = ("language", "tts_model", "text_reading")
+#: what says how a request's text is worded and spoken (`speech_model`, `reference_turn`): it is counted, planned and
+#: spoken with the same
+ASKED = ("language", "tts_model", "text_reading", "task", "own_voice")
 
 
 class SpeechModel(NamedTuple):

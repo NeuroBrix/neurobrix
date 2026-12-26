@@ -135,7 +135,7 @@ neurobrix run [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
@@ -173,7 +173,20 @@ neurobrix run [options]
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
-| `--fps` `FPS` | - | Output frame rate (video) |
+| `--fps` `FPS` | - | Output frame rate (video); the frames read of each second of a video asked about (vlm, multimodal) |
+| `--image-tokens` `IMAGE_TOKENS` | - | The most tokens an image is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--video-tokens` `VIDEO_TOKENS` | - | The most tokens a frame of a video is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--image-min-pixels` `IMAGE_MIN_PIXELS` | - | The pixels a smaller image is enlarged to (vlm, multimodal; default: what the model states) |
+| `--image-max-pixels` `IMAGE_MAX_PIXELS` | - | The pixels a larger image is reduced to (vlm, multimodal; default: what the model states) |
+| `--video-min-pixels` `VIDEO_MIN_PIXELS` | - | The pixels a smaller video is enlarged to (vlm, multimodal; default: what the model states) |
+| `--video-max-pixels` `VIDEO_MAX_PIXELS` | - | The pixels a larger video is reduced to (vlm, multimodal; default: what the model states) |
+| `--max-slices` `MAX_SLICES` | - | The most slices an image, or a frame of a video, is also read in (vlm, multimodal; default: what the model states) |
+| `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
+| `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
+| `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
@@ -232,6 +245,7 @@ neurobrix inspect [options] PATH_OR_MODEL
 | `PATH_OR_MODEL` | required | Path to a .nbx file, or an installed model name |
 | `--topology` | off | Show topology details |
 | `--weights` | off | Show weight statistics |
+| `--licenses` | off | Show in full the licenses of the works of other authors the model holds |
 | `--json` | off | one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
@@ -587,6 +601,19 @@ neurobrix plan [options] [target]
 | `--steps` `STEPS` | - | Planned denoising/inference steps |
 | `--num-frames` `NUM_FRAMES` | - | Planned video frame count |
 | `--fps` `FPS` | - | Planned video fps |
+| `--image-tokens` `IMAGE_TOKENS` | - | The most tokens an image is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--video-tokens` `VIDEO_TOKENS` | - | The most tokens a frame of a video is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--image-min-pixels` `IMAGE_MIN_PIXELS` | - | The pixels a smaller image is enlarged to (vlm, multimodal; default: what the model states) |
+| `--image-max-pixels` `IMAGE_MAX_PIXELS` | - | The pixels a larger image is reduced to (vlm, multimodal; default: what the model states) |
+| `--video-min-pixels` `VIDEO_MIN_PIXELS` | - | The pixels a smaller video is enlarged to (vlm, multimodal; default: what the model states) |
+| `--video-max-pixels` `VIDEO_MAX_PIXELS` | - | The pixels a larger video is reduced to (vlm, multimodal; default: what the model states) |
+| `--max-slices` `MAX_SLICES` | - | The most slices an image, or a frame of a video, is also read in (vlm, multimodal; default: what the model states) |
+| `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
+| `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
+| `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
 | `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
@@ -731,7 +758,7 @@ neurobrix calibrate [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
@@ -769,7 +796,20 @@ neurobrix calibrate [options]
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
-| `--fps` `FPS` | - | Output frame rate (video) |
+| `--fps` `FPS` | - | Output frame rate (video); the frames read of each second of a video asked about (vlm, multimodal) |
+| `--image-tokens` `IMAGE_TOKENS` | - | The most tokens an image is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--video-tokens` `VIDEO_TOKENS` | - | The most tokens a frame of a video is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--image-min-pixels` `IMAGE_MIN_PIXELS` | - | The pixels a smaller image is enlarged to (vlm, multimodal; default: what the model states) |
+| `--image-max-pixels` `IMAGE_MAX_PIXELS` | - | The pixels a larger image is reduced to (vlm, multimodal; default: what the model states) |
+| `--video-min-pixels` `VIDEO_MIN_PIXELS` | - | The pixels a smaller video is enlarged to (vlm, multimodal; default: what the model states) |
+| `--video-max-pixels` `VIDEO_MAX_PIXELS` | - | The pixels a larger video is reduced to (vlm, multimodal; default: what the model states) |
+| `--max-slices` `MAX_SLICES` | - | The most slices an image, or a frame of a video, is also read in (vlm, multimodal; default: what the model states) |
+| `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
+| `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
+| `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
@@ -964,7 +1004,7 @@ neurobrix drift [options]
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
-| `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--task` `TASK` | - | What the model is asked to do with a sound or a voice: transcribe or translate (stt), or one of the ways its creator words a request around a voice (a wrong name gives the list) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
@@ -1002,7 +1042,20 @@ neurobrix drift [options]
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
-| `--fps` `FPS` | - | Output frame rate (video) |
+| `--fps` `FPS` | - | Output frame rate (video); the frames read of each second of a video asked about (vlm, multimodal) |
+| `--image-tokens` `IMAGE_TOKENS` | - | The most tokens an image is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--video-tokens` `VIDEO_TOKENS` | - | The most tokens a frame of a video is read in, one of the budgets the model states (vlm, multimodal; default: what the model states) |
+| `--image-min-pixels` `IMAGE_MIN_PIXELS` | - | The pixels a smaller image is enlarged to (vlm, multimodal; default: what the model states) |
+| `--image-max-pixels` `IMAGE_MAX_PIXELS` | - | The pixels a larger image is reduced to (vlm, multimodal; default: what the model states) |
+| `--video-min-pixels` `VIDEO_MIN_PIXELS` | - | The pixels a smaller video is enlarged to (vlm, multimodal; default: what the model states) |
+| `--video-max-pixels` `VIDEO_MAX_PIXELS` | - | The pixels a larger video is reduced to (vlm, multimodal; default: what the model states) |
+| `--max-slices` `MAX_SLICES` | - | The most slices an image, or a frame of a video, is also read in (vlm, multimodal; default: what the model states) |
+| `--sampled-frames` `SAMPLED_FRAMES` | - | How many frames of a video are read (vlm, multimodal; default: what the model states) |
+| `--min-sampled-frames` `MIN_SAMPLED_FRAMES` | - | The fewest frames read of a video, however short (vlm, multimodal; default: what the model states) |
+| `--max-sampled-frames` `MAX_SAMPLED_FRAMES` | - | The most frames read of a video, however long (vlm, multimodal; default: what the model states) |
+| `--stack-frames` `STACK_FRAMES` | - | How many frames a second of a video are read, those after the first on one sheet (vlm, multimodal; default: what the model states) |
+| `--video-sound` | - | The videos are heard with their own sound (vlm, multimodal) |
+| `--frame-sampling` `FRAME_SAMPLING` | - | Which frames of a video are read, by one of the names the model states; with none, the way its creator's own examples ask for, which may differ from what the creator's function does when it is told nothing (vlm, multimodal; default: what the model states) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |

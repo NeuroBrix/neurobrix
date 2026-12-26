@@ -88,7 +88,7 @@ def _tower_context(topology, cache_path, graph, heard, voice):
     from neurobrix.core.flow.sound_passes import form_of
     from neurobrix.core.runtime.lm_facts import lm_component
     turn = reference_turn(topology, cache_path, voice)
-    sounds = [*([] if turn is None else [turn.sound]), *heard]
+    sounds = [*([] if turn is None else turn.sounds), *heard]
     if not sounds:
         return None, None, []
     ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=container_defaults(cache_path)))

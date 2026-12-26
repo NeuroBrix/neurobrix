@@ -27,6 +27,7 @@ def _twice(least, most, **more):
 
 def _patches(most, merged, **more):
     return {"type": "patch_pos_grid", "patch_size": 16, "pooling_kernel_size": 3, "max_soft_tokens": most,
+            "max_soft_tokens_choices": [70, 140, 280, 560, 1120],
             "merge_pooled_patches": merged, "exif_transpose": True, **_TO_ONE, "do_normalize": False, **more}
 
 
@@ -65,6 +66,7 @@ FRONT_ENDS = {
                   audio={**_WHISPER, "text_after": "", "several_sounds": "padded_features"}, video=_grid(
                       14, 100352, 602112, twice=_twice(100352, 602112, total_pixels=7225344), values=_CLIP,
                       frame_sampling="fps_interval_middle", fps=2.0, min_frames=4, max_frames=128, frame_layout=None,
+                      frame_sampling_choices={"uniform": "fps_interval_middle", "sequence": "fps_interval_edges", "random": "fps_interval_random"},
                       placeholder="image", text_after="\n")),
     "gemma": _gemma(280, False, SEMICAUSAL),
     "gemma_12b": _gemma(280, True, {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640,

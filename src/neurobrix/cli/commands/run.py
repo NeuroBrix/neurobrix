@@ -23,6 +23,7 @@ from neurobrix.cli.utils import find_model, plan_why_unsaid
 
 from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.core.module.tokenizer.chat_template import template_args_of
+from neurobrix.core.module.vision.visual_detail import asked_detail
 from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -197,8 +198,8 @@ def _bind_draws(args, inputs: dict) -> None:
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
-    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
-    for name in (*SPOKEN, *SPEECH, "speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
+    for name in (*SPOKEN, *SPEECH, *ASKED, "speaker", "no_voice", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = _said_of(name, value)
@@ -218,7 +219,15 @@ def _finish_file(args, outputs: dict, family: str, executor, pkg, mode, orig_hw,
         saved = _save_cold_images(args, outputs, executor, pkg, family, mode, orig_hw, save_output,
                                   resolve_output_path(args.output, args.model, family, mode), inputs)
     _finish_speech(args, spoken, saved)
+    _finish_reply_aloud(mode, outputs.get("global.transcription"))
     return 0
+
+
+def _finish_reply_aloud(mode: Optional[str], words: Optional[str]) -> None:
+    """The words of a reply given aloud, printed after its file."""
+    from neurobrix.core.flow.base import requests_speech
+    if words and requests_speech(mode):
+        print(words)
 
 
 def _finish_speech(args, spoken: Optional[dict], saved: Optional[str]) -> None:
@@ -307,8 +316,9 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
-    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+    from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
+    from neurobrix.core.module.vision.visual_detail import DETAIL
     for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
                       ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
@@ -322,7 +332,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                 return f"{c.strip()}={Path(fp.strip()).resolve()}"
             return str(Path(entry).resolve())
         kwargs["lora_path"] = [_abs_lora(one) for one in _lp] if isinstance(_lp, list) else _abs_lora(_lp)
-    for attr, key in (*((name, name) for name in (*SPOKEN, *SPEECH)), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (*((name, name) for name in dict.fromkeys((*SPOKEN, *SPEECH, *ASKED, *(n for n in DETAIL if n != "fps")))), ('speaker', 'speaker'), ('no_voice', 'no_voice'),
                       ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
@@ -556,6 +566,7 @@ def _try_warm_path(args) -> bool:
         if saved_path:
             print(f"SAVED: {saved_path}")
             _finish_speech(args, result.get("spoken"), saved_path)
+            _finish_reply_aloud(mode, result.get("text"))
         else:
             log.info(f"Generation complete in {total_s}s")
 
@@ -1028,11 +1039,12 @@ def _inputs_carried(args) -> frozenset:
     voice that reads phonemes is asked for, which decides the parts it loads."""
     from neurobrix.core.runtime.prompt_rows import media_asked
     given = {name: getattr(args, name, None) for name in ("input_image", "last_image", "input_video", "audio", "reference_audio",
-                                                          "phonemes", "phonemes_only")}
+                                                          "phonemes", "phonemes_only", "speaker", "task")}
     seen, heard = media_asked(getattr(args, "messages", None), given["input_image"] or given["last_image"],
                               given["input_video"], given["audio"])
     asked = {"audio": heard, "voice": given["reference_audio"], "phonemes": given["phonemes"], "phonemes_only": given["phonemes_only"],
-             "transformer_tagger": getattr(args, "tagger", None) == "transformer"}
+             "transformer_tagger": getattr(args, "tagger", None) == "transformer",
+             "voice_heard": given["task"] and (given["reference_audio"] or given["speaker"])}
     return frozenset([*(sense for sense, _path in seen), *(name for name, there in asked.items() if there)])
 
 
@@ -1086,7 +1098,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
-                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
+                          video_path=getattr(args, "input_video", None), detail=asked_detail(args),
                           sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
                           voice=_voice)
              if _topo_path.exists() else None)
@@ -1613,14 +1625,14 @@ def _run_the_request(executor, inputs, args):
 
 
 def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
-    """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), frames taken
-    at the rate it names (--fps)."""
+    """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), read as
+    finely as it asks (`visual_detail`)."""
     from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_video_inputs
-    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), fps=getattr(args, "fps", None)))
+    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), asked_detail(args)))
     if not getattr(args, "input_video", None):
         return
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
-                                       fps=getattr(args, "fps", None)))
+                                       asked_detail(args)))
 
 
 def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
@@ -1809,7 +1821,7 @@ def cmd_run(args):
             # on one frame.
             num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
             video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
-            video_frames=getattr(args, "video_frames", None)))
+            video_frames=getattr(args, "video_frames", None), detail=asked_detail(args)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "

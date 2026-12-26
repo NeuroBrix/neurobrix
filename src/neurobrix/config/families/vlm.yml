@@ -33,6 +33,19 @@ inputs:
     - flag: "--rope-factor"
     - flag: "--max-tokens"
     - flag: "--fps"
+    - flag: "--image-tokens"
+    - flag: "--video-tokens"
+    - flag: "--image-min-pixels"
+    - flag: "--image-max-pixels"
+    - flag: "--video-min-pixels"
+    - flag: "--video-max-pixels"
+    - flag: "--max-slices"
+    - flag: "--sampled-frames"
+    - flag: "--min-sampled-frames"
+    - flag: "--max-sampled-frames"
+    - flag: "--frame-sampling"
+    - flag: "--stack-frames"
+    - flag: "--video-sound"
 
 modes:
   supported: ["text", "chat"]

@@ -298,6 +298,9 @@ def test_contract_refusal_on_core_and_cli_and_serving_readers(tmp_path):
     (ms_dir / "components" / "denoiser" / "profile.json").write_text(json.dumps({"config": {"masked_start": "bad"}}), encoding="utf-8")
     with pytest.raises(ContractRefusal, match="masked_start"):
         _has_masked_start(m_missing)
+    (ms_dir / "components" / "denoiser" / "profile.json").write_text(json.dumps({"config": {"masked_start": None}}), encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="masked_start"):
+        _has_masked_start(m_missing)
 
     # 8. container_upscale_scale: broken profile.json refuses rather than swallowing Exception
     up_dir = tmp_path / "up1"
@@ -668,3 +671,50 @@ def test_flux_masked_start_forwarding_hw_refusal_and_non_nullable_optional_keys(
         inst = cls.__new__(cls)
         with pytest.raises(ContractRefusal, match="lm_config"):
             inst._configure_moe({"lm_config": None}, SimpleNamespace(set_moe_config=lambda **_kw: None))
+
+
+def test_init_masked_start_uses_requested_height_over_default(tmp_path):
+    """INFO Carbon (QA 4026 due): _init_masked_start must honor a requested height different from defaults."""
+    import json
+    from types import SimpleNamespace
+    from PIL import Image
+    from neurobrix.core.flow.iterative_steps import IterativeSteps
+
+    comp_dir = tmp_path / "components" / "denoiser"
+    comp_dir.mkdir(parents=True)
+    (comp_dir / "profile.json").write_text(
+        json.dumps({"config": {"masked_start": {"mask": {"threshold": 0.5}}}}),
+        encoding="utf-8",
+    )
+    mask_path = tmp_path / "mask.png"
+    img_path = tmp_path / "img.png"
+    Image.new("L", (64, 96), 255).save(mask_path)
+    Image.new("RGB", (64, 96), (10, 20, 30)).save(img_path)
+
+    class _Dummy(IterativeSteps):
+        def _masked_start_bucket_fn(self):
+            return lambda h, w: (h, w)
+
+        def _stage_masked_start_encoder_image(self, img, bhw):
+            pass
+
+    d = _Dummy()
+    d.ctx = SimpleNamespace(
+        pkg=SimpleNamespace(
+            cache_path=str(tmp_path),
+            topology={"flow": {"loop": {"components": ["denoiser"]}}},
+            defaults={"height": 512, "width": 512},
+        ),
+        variable_resolver=SimpleNamespace(
+            resolved={
+                "global.input_image": str(img_path),
+                "global.mask_image": str(mask_path),
+                "global.height": 768,
+                "global.width": 512,
+            }
+        ),
+        binned_request=None,
+    )
+    d._init_masked_start()
+    assert d._masked_start_req_hw == (768, 512)
+    assert d._masked_start_mask.shape[-2:] == (768 // 8, 512 // 8)

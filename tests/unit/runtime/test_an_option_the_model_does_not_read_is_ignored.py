@@ -12,7 +12,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime import capabilities
-from neurobrix.core.runtime.request_options import MissingInput, installed_model, refuse_a_missing_input, settle
+from neurobrix.core.runtime.request_options import MissingInput, RefusedInput, installed_model, refuse_a_missing_input, settle
 from tests.unit.tokenizer_facts import config
 
 THINKS = "{% for m in messages %}{{ m.content }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
@@ -598,6 +598,15 @@ def test_a_translation_is_refused_by_a_model_that_only_transcribes(monkeypatch, 
         routes.audio_transcriptions(door, None, {"model": "m", "file": ("a.wav", b"")}, default_task="translate", endpoint="/v1/audio/translations")
     with pytest.raises(errors.ApiError, match="`file`"):            # the language and the task are ignored
         routes.audio_transcriptions(door, None, {"model": "m", "language": "fr", "task": "translate"})
+
+
+def test_a_task_a_transcriber_does_not_do_is_refused_by_name(tmp_path):
+    whisper = _container(tmp_path / "a", "stt", {"type": "encoder_decoder"}, defaults={"task_tokens": {"translate": 5}})
+    for task in ("translate", "transcribe", None):
+        refuse_a_missing_input(whisper, {"audio": "a.wav", "task": task}, None)
+    with pytest.raises(RefusedInput, match="no task 'summarize': it does transcribe, translate") as refused:
+        refuse_a_missing_input(whisper, {"audio": "a.wav", "task": "summarize"}, None)
+    assert refused.value.flag == "--task"
 
 
 def test_the_language_a_transcriber_does_not_declare_is_refused(monkeypatch, tmp_path):
