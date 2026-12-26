@@ -35,7 +35,7 @@
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    219,
+    217,
     4
    ],
    "src/neurobrix/cli/commands/validate.py::cmd_validate": [
