@@ -1008,7 +1008,7 @@ def first_sound(launch, configs: list, oracle, tolerance: float) -> Tuple[list, 
     """`LaunchUnderTest.sweep` stopped at the first configuration the oracle accepts, for a launch the rule gives to the
     matrix unit: the kernel these configurations tune never runs it, so they are not compared. One proven right is kept
     because the directory's format requires a `config`, and because the same key at a launch the rule leaves to that
-    kernel (an `addmm` whose bias is a whole matrix) runs it."""
+    kernel (the rows of its class below the unit's: 57 to 63 of an fp16 product on a V100) runs it."""
     excluded, unrun = [], []
     for cfg in configs:
         accepted, out, failed = launch.sweep([cfg], oracle, tolerance)
@@ -1390,18 +1390,14 @@ def restrict_num_stages(configs: list, depths: Optional[Tuple[int, ...]]) -> lis
 
 
 def _tolerance(vendor: str, profile: str, dtype: str) -> float:
-    from nbxtensor.backend import device_files
-    try:
-        cfg = device_files.merged((vendor, profile))
-    except FileNotFoundError:
-        cfg = {}
-    table = cfg.get("autotune_screen_rtol") or {}
-    canon = {"fp16": "float16", "bf16": "bfloat16", "fp32": "float32", "fp64": "float64"}.get(dtype, dtype)
-    tol = table.get(canon, table.get(dtype))
+    """The profile's tolerance for this dtype, read through the library's public door; a certification without one is
+    refused, naming the profile and the dtype."""
+    from nbxtensor.ops.autotune_certified import tolerance_for
+    tol = tolerance_for(vendor, profile, dtype)
     if tol is None:
         raise RuntimeError(f"the profile {vendor}/{profile} declares no `autotune_screen_rtol` for {dtype}: "
                            f"certification will not invent a tolerance")
-    return float(tol)
+    return tol
 
 
 def _write_file(path: Path, vendor: str, profile: str, qual: str, dtype: str, fresh: Dict[str, Dict],

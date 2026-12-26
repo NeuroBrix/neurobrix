@@ -220,3 +220,63 @@ def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_t
     monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, pages, windows: asked.append(set(windows)) or {page: pages})
     D._session_chunks("m", "triton", plan, {"lm_config": slides}, session, "float32", True, (), None)
     assert asked == [{None, 8}], "the decoder's read patterns do not size the spilled chunk"
+
+
+@pytest.mark.parametrize("apart", [16, 128])
+def test_the_page_counts_whose_keys_alternate_are_all_keyed(monkeypatch, apart):
+    """Whole pages of 24 or 64 keys on ladders that set the multiples of `apart` apart: over one step the key of j pages
+    changes with j's side and comes back, and the bisection alone sees one key at both ends. Every page count's own key
+    is in the census, in the record at that very length, and at every part of a spilled chunk; so is the graph's key of
+    every row count a spill cuts to. Red if `_session_chunks` reads a page count's keys from one of the other side."""
+    D = _tools()
+    import nbxtensor.device
+    from nbxtensor import tuning
+    from neurobrix.core.state import price as P
+    from neurobrix.kernels import census_table
+    from neurobrix.triton import census as triton_census
+    from neurobrix.triton.kernels import autotune_certify
+    page, pages, chunk = 24 if apart == 16 else 64, 33, 48 if apart == 16 else 64
+    monkeypatch.setattr(triton_census, "split_sizes", lambda: (apart,))
+    monkeypatch.setattr(tuning, "certified", lambda: types.SimpleNamespace(output_dtype=lambda t, k: "fp32",
+                                                                            key_repr=repr))
+    monkeypatch.setattr(tuning, "tiling_sizes", lambda: types.SimpleNamespace(PAGED_DECODE_TILE_CANDIDATES=(16,)))
+    monkeypatch.setattr(nbxtensor.device, "device_files", lambda: types.SimpleNamespace(
+        in_force=lambda: {"memory": {"state_page_granule_bytes": 1, "async_release": False}}))
+    monkeypatch.setattr(P, "paged_cache_params", lambda *a: (page, None))
+    monkeypatch.setattr(P, "prefill_chunk_candidates", lambda pg, rows: [chunk])
+    monkeypatch.setattr(P, "session_prefill_rows", lambda defaults: chunk)
+    monkeypatch.setattr(autotune_certify, "census_tuners", lambda names: {})
+    monkeypatch.setattr(census_table, "container_sha", lambda path: "sha")
+    monkeypatch.setattr(D, "runtime_graph", lambda model, comp: {"ops": {
+        "sdpa": {"op_type": "aten::scaled_dot_product_attention"}, "mm": {"op_type": "aten::mm"}}})
+
+    def key(n):
+        return (-(-n // 512), n % apart == 0)
+
+    def row_key(n):
+        return (n > 40, n % apart == 0)                      # the chunk's own side hides nothing of the shorter rows
+
+    def run_at_inputs(m, c, cd, mo, inputs, *a, decode_kv=None, sides=None, **k):
+        n = inputs["input_ids"][1]
+        if sides is not None:
+            sides.append((n % apart == 0,))
+            return [], {}
+        return [("mm", "matmul", row_key(n))], {}
+    monkeypatch.setattr(D, "run_at_inputs", run_at_inputs)
+
+    def continued(m, mo, lm, cd, feed, n, keys_len, bf16, sdpa, unhandled, spilled=None):
+        return frozenset({("sdpa", "part" if spilled else "pages", key(keys_len))})
+    monkeypatch.setattr(D, "_continued_at", continued)
+    monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, most, windows: dict.fromkeys(range(1, chunk), most))
+    plan = {"kv_cache": {"num_kv_heads": 1, "k_head_dim": 8, "v_head_dim": 8, "dtype": "float16",
+                         "memory_bytes": 1 << 20, "prefill_chunk": chunk}}
+    session = {"lm": "lm", "feed": lambda n: {"input_ids": [1, n]}, "reach": pages * page}
+    keys, record = D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)
+    want = {key(j * page) for j in range(1, pages + 1)}
+    assert len({side for _step, side in want}) == 2, "the case shows nothing: every page count is on one side"
+    for kind in ("pages", "part"):
+        assert {k for _u, q, k in keys if q == kind} == want, kind
+    assert {k for _u, q, k in keys if q == "matmul"} == {row_key(n) for n in range(1, chunk + 1)}
+    (cand,) = record["candidates"]
+    assert {(a[0], a[2]) for a in cand["attention"]} == {
+        (j * page, repr(key(j * page))) for j in range(chunk // page, pages + 1)}

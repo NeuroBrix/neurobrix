@@ -1,7 +1,7 @@
 """A length a graph makes as it runs is keyed at every class up to the greatest its container declares.
 
 Kokoro's duration predictor sums its predicted per-phoneme durations into a frame count (`repeat_interleave` over the
-rounded, clamped durations): the build made 34 frames, a run 229, and the keys of (640, 240, 96) were missing. The
+rounded, clamped durations): the build made 34 frames, a run 229, and the keys of that product were missing. The
 container names that length (a symbol whose source is the op's output) and declares its greatest for the request
 (`constraints.max`, 50 frames a phoneme); every dim that carries it is an expression of the symbol. The derivation keys
 the ops that read it at every key class from one frame to that greatest.
@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
+from nbxtensor.tuning import autotune_bucket  # noqa: E402
 from neurobrix.triton.prism import runtime_widths as RW  # noqa: E402
 from neurobrix.triton import census as _census  # noqa: E402
 
@@ -175,12 +176,13 @@ def test_the_walk_meets_every_class_up_to_the_greatest(synthetic, tl_dot_gemms, 
 
 
 def test_the_run_extents_of_kokoro_land_in_a_derived_class(synthetic, tl_dot_gemms):
-    """(640, 240, 96) at 94 phonemes (this rack's census request) and (640, 160, 55) at 55 (the
-    Mac's VALIDATE request) are derived classes."""
+    """The products two real runs made, (640, 229 frames, 94 phonemes) and (640, 150 frames, 55 phonemes), are derived
+    classes: the frames on the batched product's own ladder of columns, the phonemes on its ladder of depths."""
     synthetic(graph())
-    keys = {(L, k[:3]) for L in (94, 55) for uid, _q, k in _derive(L, collections.Counter())
-            if uid == "aten.bmm::0"}
-    assert (94, (640, 240, 96)) in keys and (55, (640, 160, 55)) in keys
+    AB = autotune_bucket()
+    for phonemes, frames in ((94, 229), (55, 150)):
+        want = (640, AB.bucket_of(AB.BATCHED_COLUMNS, frames), AB.bucket_of(AB.BATCHED_DEPTH, phonemes))
+        assert want in {k[:3] for uid, _q, k in _derive(phonemes, collections.Counter()) if uid == "aten.bmm::0"}
 
 
 def test_the_matrix_unit_places_the_gemms_keyless_and_the_derivation_says_so(synthetic):
@@ -339,6 +341,18 @@ def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthet
                                 {"s0": 1, "s4": 99, "s5": 99}, derive, "reader")
     assert keys == {("op", "conv1d", (2 * n,)) for n in range(1, 6)}
     assert sorted(seen, key=lambda one: one["s4"]) == [{"s0": 1, "s4": 2 * n, "s5": n + 3} for n in range(1, 6)]
+
+
+def test_a_length_handed_over_is_walked_on_both_sides_of_a_split_step(synthetic):
+    """One key at both ends and another at the multiples of 16 between them: the reader's own lengths say so."""
+    g = synthetic(graph())
+
+    def key(n):
+        return ("op", "conv1d", n % 16 == 0)
+    keys = D.walked_fed_lengths({"s4": ("predictor", UP)}, {"predictor": {"s9": 13}}, {"predictor": g}.__getitem__,
+                                {"s4": 99}, lambda symbols: {key(symbols["s4"])}, "reader",
+                                sides=lambda symbols: symbols["s4"] % 16 == 0)
+    assert keys == {key(2 * n) for n in range(1, 14)} and key(2) == key(26) != key(16)
 
 
 def test_a_length_is_followed_from_the_component_that_makes_it_and_no_other(synthetic):

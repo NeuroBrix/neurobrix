@@ -44,6 +44,45 @@ def test_a_text_is_keyed_at_every_segment_shorter_than_the_planned_one(synthetic
     assert keys({"s1": longest}, bounded={"s9": frames}) < spoken
 
 
+def test_a_segment_is_keyed_on_both_sides_of_a_split_step(synthetic, monkeypatch):
+    """The keys of the shortest and the longest segment are one, those of the multiples of 16 between them another."""
+    from neurobrix.triton import census as triton_census
+    synthetic(graph())
+    monkeypatch.setattr(triton_census, "split_sizes", lambda: (16,))
+    monkeypatch.setattr(D, "_derive_at", lambda model, comp, dtype, mode, symbols, *a, **k: {
+        ("op", "matmul", (symbols["s1"] % 16 == 0,))})
+    got = D.derive_component(MODEL, COMP, "float32", "triton", {"s1": 33}, False, 0, 1, 1, collections.Counter(),
+                             spoken=(33, lambda n: {"s1": n}))
+    assert {key for _uid, _kernel, key in got} == {(True,), (False,)}
+
+
+@pytest.mark.parametrize("decoded", [False, True])
+def test_an_extent_is_keyed_on_both_sides_of_a_split_step(monkeypatch, decoded):
+    """One key at 1 and at 33, another at the multiples of 16 between them, whether the extent is an input's length or
+    the length of the cache one position reads. Red if `derive_extents` reads an extent's keys from the other side."""
+    from neurobrix.triton import census as triton_census
+    monkeypatch.setattr(triton_census, "split_sizes", lambda: (16,))
+
+    def chain(n):
+        return [("lm", {"__decode__": {"len": n, "dtype": "float16"}} if decoded else {"ids": [1, n]})]
+    monkeypatch.setattr(D, "extent_sites", lambda *a: [("text", 1, 33, chain)])
+    monkeypatch.setattr(D, "plan_tiling", lambda plan, comp: (None, None))
+    monkeypatch.setattr(D, "raw_graph", lambda model, comp: {})
+
+    def launches(n, sides, fallen):
+        if sides is not None:
+            sides.append(fallen)
+            return []
+        return [("op", "matmul", (n % 16 == 0,))]
+    monkeypatch.setattr(D, "derive_component", lambda *a, decode_kv, sides=None, **k: launches(
+        decode_kv["len"], sides, ()))                       # the graph's own lengths say nothing of the cache's
+    monkeypatch.setattr(D, "run_at_inputs", lambda m, c, d, mo, inputs, *a, sides=None, **k: (launches(
+        inputs["ids"][1], sides, (inputs["ids"][1] % 16 == 0,)), None))
+    found = D.derive_extents("m", "triton", {}, {}, {"components": [{"name": "lm", "dtype": "float16"}]}, True,
+                              (0, 0, 0), {})
+    assert {key for _uid, _kernel, key in found} == {(True,), (False,)}
+
+
 def test_a_walk_gives_one_length_of_every_class_it_met():
     classes = {}
     D.walked_lengths({"n": 20}, lambda at: {("op", "kernel", (at["n"] // 8,))}, "m/c", classes=classes)

@@ -107,7 +107,8 @@ def prompt_tokens(model: str, prompt: str) -> int:
 def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dict,
                      has_native_bf16: bool, sdpa_budget_bytes: int, sdpa_min_rows: int,
                      sdpa_max_chunks: int, unhandled: collections.Counter, tiling=None,
-                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None, bounded=None, spoken=None):
+                     tiled_tf=None, decode_kv=None, pins=frozenset(), out_dtypes=None, bounded=None, spoken=None,
+                     sides=None):
     """[(op uid, kernel qual, key tuple)] for one component at one symbol binding (`out_dtypes`, when given, filled
     with every tensor's runtime dtype at that binding). `tiling` is
     the plan's `TilingView` for the component (its op-level tiling, empty when it has none).
@@ -122,7 +123,10 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     `spoken`: (the longest segment a text is cut into, the component's symbols at a segment of n) for a network that
     reads one segment at a time. The plan is made at the longest and a text speaks segments of every length, so every op
     is derived at each key class of the segment, and an op that also reads a length the component makes at one segment
-    and one length of every class of both."""
+    and one length of every class of both.
+
+    `sides`, when given, is filled with the side every length of the component falls on at this binding (`length_sides`,
+    those it makes at their greatest), and nothing is derived: what a caller walking an extent hands `bisect_extent`."""
     g = sequence_graph(model, comp, cdtype, mode)
 
     def at(syms, only=None, widths=None):
@@ -137,18 +141,24 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
         groups = born_lengths(model, comp, cdtype, mode)
         greatest = {b.sid: b.greatest(symbols, bounded or {}) for grp in groups for b in grp}
     except LengthNotDeclared as e:
-        unhandled[f"{comp}: {e}"] += 1          # a partial table would certify a partial model
+        if sides is None:
+            unhandled[f"{comp}: {e}"] += 1          # a partial table would certify a partial model
         return []
     top = {**symbols, **greatest}
+    if sides is not None:
+        sides.append(length_sides(g, top))
+        return []
     out, segments = set(at(top, widths=out_dtypes)), {}
     if spoken is not None:
         longest, symbols_at = spoken
         out |= walked_lengths({"segment": longest}, lambda at_n: at({**symbols_at(at_n["segment"]), **greatest}),
-                              f"{model}/{comp}", classes=segments)
+                              f"{model}/{comp}", classes=segments,
+                              sides=lambda at_n: length_sides(g, {**symbols_at(at_n["segment"]), **greatest}))
     for grp in groups:
         ops_, made = frozenset().union(*(b.ops for b in grp)), {}
         out |= walked_lengths({b.sid: greatest[b.sid] for b in grp}, lambda at_n: at({**top, **at_n}, only=ops_),
-                              f"{model}/{comp}", classes=made)
+                              f"{model}/{comp}", classes=made,
+                              sides=lambda at_n: length_sides(g, {**top, **at_n}, only=ops_))
         for n in segments.get("segment", ()):
             here = {**symbols_at(n), **greatest}
             for lengths in itertools.product(*made.values()):
@@ -159,11 +169,53 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     return sorted(out, key=lambda t: (t[0] or "", t[1], repr(t[2])))
 
 
-def walked_lengths(greatest: dict, derive, what: str, classes: dict = None) -> set:
+def length_sides(g: dict, symbols: dict, only=None) -> tuple:
+    """On which side of the profile's split classes (`split_sizes`: multiples of a size, or the lengths between them)
+    each length the graph writes with a symbol falls at one binding; `only`: the lengths those ops read and write.
+    Every expression is the graph's own, a quotient among them, evaluated without deriving a launch."""
+    from neurobrix.triton.census import split_sizes
+    from neurobrix.triton.symbols import SymbolResolver
+    split = split_sizes()
+    if not split:
+        return ()
+    res = SymbolResolver(g.get("symbolic_context") or {})
+    for sid, v in symbols.items():
+        res._bind(sid, int(v))
+    return tuple(res.resolve(d) % size == 0 for d in _written_lengths(g, only) for size in split)
+
+
+def _written_lengths(g: dict, only=None) -> list:
+    """The distinct symbolic lengths of the graph's tensors, or of those `only` reads and writes (`_fixed_tensors`
+    apart: no request moves them)."""
+    key = (id(g), only)
+    hit = _LENGTHS.get(key)
+    if hit is not None and hit[0] is g:
+        return hit[1]
+    from neurobrix.core.runtime.symexpr import is_symbolic
+    T, fixed = g["tensors"], _fixed_tensors(g)
+    tids = T if only is None else {t for uid in only for t in (*(g["ops"][uid].get("input_tensor_ids") or ()),
+                                                              *(g["ops"][uid].get("output_tensor_ids") or ()))}
+    found = {}
+    for tid in tids:
+        ss = (T.get(tid) or {}).get("symbolic_shape")
+        for d in (ss.get("dims") or () if isinstance(ss, dict) and tid not in fixed else ()):
+            if is_symbolic(d):
+                found.setdefault(json.dumps(d, sort_keys=True), d)
+    lengths = [found[k] for k in sorted(found)]
+    _LENGTHS[key] = (g, lengths)
+    return lengths
+
+
+_LENGTHS = {}
+
+
+def walked_lengths(greatest: dict, derive, what: str, classes: dict = None, sides=None) -> set:
     """The launches `derive({name: n})` gives at every key class of the lengths `greatest` {name: the greatest one}
     bounds, each from 1, nested: `census.bisect_extent` on the first, every class of the others at each of its extents.
     An extent below the greatest that the graph's own algebra does not admit (`NegativeExtent`) launches nothing.
-    `classes`, when given, is filled with one extent of every key class met: {name: [n, ...]}."""
+    `classes`, when given, is filled with one extent of every key class met: {name: [n, ...]}.
+    `sides({name: n})`: the side of the profile's split classes every length falls on there (`length_sides`), read with
+    the lengths not walked yet at their greatest."""
     from neurobrix.kernels import census as _census
     names, found = sorted(greatest), set()
 
@@ -183,7 +235,8 @@ def walked_lengths(greatest: dict, derive, what: str, classes: dict = None) -> s
                 here.update(got)
                 seen[n] = frozenset((q_, k) for _u, q_, k in got)
             return seen[n]
-        _census.bisect_extent(1, max(1, greatest[names[i]]), at)
+        _census.bisect_extent(1, max(1, greatest[names[i]]), at, sides=None if sides is None else (
+            lambda n: sides({**greatest, **chosen, names[i]: n})))
         if classes is not None:
             met = classes.setdefault(names[i], [])
             met.extend(sorted(set({keys: n for n, keys in seen.items()}.values()) - set(met)))
@@ -195,22 +248,24 @@ def walked_lengths(greatest: dict, derive, what: str, classes: dict = None) -> s
     return found
 
 
-def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str) -> set:
+def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str, sides=None) -> set:
     """The launches `derive(symbols)` gives a component at every length its producers may hand it. `fed`:
     `connections.lengths_fed`; `made` {producer: its symbols' values, a length it makes at the greatest}; `symbols`: the
-    component's own values, those of `fed` replaced at each length walked (`walked_lengths`)."""
+    component's own values, those of `fed` replaced at each length walked (`walked_lengths`); `sides(symbols)`: the side
+    of the profile's split classes its lengths fall on there."""
     from neurobrix.core.runtime import symexpr
     from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
     greatest = {(producer, sid): made[producer][sid] for producer, extent in fed.values()
                 for sid in output_symbols(graph_of(producer)) if mentioned_symbols(extent, {sid})}
 
-    def at_lengths(at_n):
+    def bound(at_n):
         here = {**symbols}
         for sid, (producer, extent) in fed.items():
             known = {**made[producer], **{s: n for (of, s), n in at_n.items() if of == producer}}
             here[sid] = symexpr.evaluate(extent, lambda s, _node=None, known=known: known[s], symexpr.SHAPE)
-        return derive(here)
-    return walked_lengths(greatest, at_lengths, what)
+        return here
+    return walked_lengths(greatest, lambda at_n: derive(bound(at_n)), what,
+                          sides=None if sides is None else lambda at_n: sides(bound(at_n)))
 
 
 def _fixed_tensors(g: dict) -> set:
@@ -1706,11 +1761,12 @@ class Outputs(dict):
 
 def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, has_native_bf16: bool,
                   sdpa: tuple, unhandled: collections.Counter, tiling=None, tiled_tf=None,
-                  decode_kv=None):
+                  decode_kv=None, sides=None):
     """(launches, {output tensor id: shape}) of one component fed `inputs` {input name: shape}:
     its symbols bound by the RUNTIME's binder from those shapes (`bind_from_inputs`), its keys
     derived, its outputs' shapes resolved at that binding - what the next stage of a flow reads. An output that
-    carries a length the component makes is at the greatest one, and named in `Outputs.made`."""
+    carries a length the component makes is at the greatest one, and named in `Outputs.made`. `sides`, when given, is
+    filled and nothing derived (`derive_component`)."""
     from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols, size_output_symbols
     from neurobrix.triton.symbols import SymbolResolver
     g = raw_graph(model, comp)
@@ -1718,7 +1774,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     feed = {f"input::{k}": _Shape(v) for k, v in inputs.items()}
     res.bind_from_inputs(feed)
     launches = derive_component(model, comp, cdtype, mode, dict(res.bindings), has_native_bf16, *sdpa, unhandled,
-                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv)
+                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, sides=sides)
     born = output_symbols(g)
     greatest = dict(res.bindings)
     size_output_symbols(g, greatest)
@@ -2723,62 +2779,80 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
     """Every key class of every value-derived extent, by the census's own bisection
     (`census.bisect_extent`) over the derived keys, and the draw's (`drawn_from`) - nothing runs."""
     from neurobrix.kernels import census as _census
+    from neurobrix.triton.census import split_sizes
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
     for name, lo, hi, chain in extent_sites(model, topo, defaults, plan, prompt, audio_path,
                                             max_tokens_req, image_path, has_native_bf16, sdpa, voice, video_path):
         seen = {}
 
+        def launched(n, sides=None):
+            """The launches of the chain at an extent of n; `sides`: filled instead with the side of the profile's split
+            classes every length falls on there, nothing derived."""
+            keys, outs = set(), None
+            told = unhandled if sides is None else collections.Counter()
+            for comp, feed in chain(n):
+                # a stream's chunk graphs run on piece executors, which carry no op-level tiling
+                view, tiled_tf = plan_tiling({} if VARIANT in comp else plan, comp)
+                dtype = dtypes[component_file(comp)[0]]
+                if isinstance(feed, dict) and "__decode__" in feed:
+                    # one position: every batch / sequence symbol at 1, the cache's K and V
+                    from nbxtensor import DType
+                    g = raw_graph(model, comp)
+                    d = dict(feed["__decode__"])
+                    syms = {sid: (int(d.get("batch") or 1) if i.get("name") == "batch" else 1)
+                            for sid, i in ((g.get("symbolic_context") or {})
+                                           .get("symbols") or {}).items()}
+                    d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
+                    launches = derive_component(model, comp, dtype, mode, syms,
+                                                has_native_bf16, *sdpa, told, tiling=view,
+                                                tiled_tf=tiled_tf, decode_kv=d, sides=sides)
+                    if sides is not None:
+                        # the cache's length is the feed's, no symbol of the graph
+                        sides.append(tuple(int(d["len"]) % size == 0 for size in split_sizes()))
+                    keys |= set(launches)
+                    continue
+                if callable(feed) and outs.made:
+                    told[f"{comp}: fed from {', '.join(sorted(outs.made))} of the stage before it, whose length "
+                              f"that stage makes - keyed at the greatest one alone"] += 1
+                inputs = dict(feed(outs) if callable(feed) else feed)
+                kv = inputs.pop("__kv__", None)
+                pre = inputs.pop("__kv_prefill__", None)
+                if pre:
+                    # the session's prefill through the KV interceptor, the cache's dtype when the plan names it
+                    kv = {"prefill": True, **({"dtype": pre["dtype"]} if pre.get("dtype") else {})}
+                if kv is not None and "dtype" in kv:
+                    from nbxtensor import DType
+                    kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
+                launches, outs = run_at_inputs(model, comp, dtype, mode, inputs,
+                                               has_native_bf16, sdpa, told, tiling=view,
+                                               tiled_tf=tiled_tf, decode_kv=kv, sides=sides)
+                keys |= set(launches)
+            return keys
+
         def at(n):
             if n not in seen:
-                keys = set()
-                outs = None
-                for comp, feed in chain(n):
-                    # a stream's chunk graphs run on piece executors, which carry no op-level tiling
-                    view, tiled_tf = plan_tiling({} if VARIANT in comp else plan, comp)
-                    dtype = dtypes[component_file(comp)[0]]
-                    if isinstance(feed, dict) and "__decode__" in feed:
-                        # one position: every batch / sequence symbol at 1, the cache's K and V
-                        from nbxtensor import DType
-                        g = raw_graph(model, comp)
-                        d = dict(feed["__decode__"])
-                        syms = {sid: (int(d.get("batch") or 1) if i.get("name") == "batch" else 1)
-                                for sid, i in ((g.get("symbolic_context") or {})
-                                               .get("symbols") or {}).items()}
-                        d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
-                        launches = derive_component(model, comp, dtype, mode, syms,
-                                                    has_native_bf16, *sdpa, unhandled, tiling=view,
-                                                    tiled_tf=tiled_tf, decode_kv=d)
-                        keys |= set(launches)
-                        continue
-                    if callable(feed) and outs.made:
-                        unhandled[f"{comp}: fed from {', '.join(sorted(outs.made))} of the stage before it, whose length "
-                                  f"that stage makes - keyed at the greatest one alone"] += 1
-                    inputs = dict(feed(outs) if callable(feed) else feed)
-                    kv = inputs.pop("__kv__", None)
-                    pre = inputs.pop("__kv_prefill__", None)
-                    if pre:
-                        # the session's prefill through the KV interceptor, the cache's dtype when the plan names it
-                        kv = {"prefill": True, **({"dtype": pre["dtype"]} if pre.get("dtype") else {})}
-                    if kv is not None and "dtype" in kv:
-                        from nbxtensor import DType
-                        kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
-                    launches, outs = run_at_inputs(model, comp, dtype, mode, inputs,
-                                                   has_native_bf16, sdpa, unhandled, tiling=view,
-                                                   tiled_tf=tiled_tf, decode_kv=kv)
-                    keys |= set(launches)
+                keys = launched(n)
                 found.update(keys)
                 seen[n] = frozenset((q_, k) for _u, q_, k in keys)
             return seen[n]
+
+        def sides_at(n):
+            fallen = []
+            try:
+                launched(n, fallen)
+            except NegativeExtent:
+                return None
+            return tuple(fallen)
         # The launcher's own row breakpoints (kernels/launch_keys.row_breakpoints: the GEMV bound, every M bucket, the
-        # matrix unit's take-over) split the extent into bands where the key set is a step function; the bisection
+        # matrix unit's take-over) split the extent into bands where a side's key set is a step function; the bisection
         # runs band by band. Over the whole extent alone it took the empty set at both ends for one class and missed
         # the keyed prompt lengths in between (TinyLlama, 2026-10-19).
         from nbxtensor.ops import launch_keys as _LK
         bps = _LK.row_breakpoints(lo, hi) if getattr(chain, "row_axis", False) else []
         points = sorted({int(lo), int(hi)} | {p for p in bps if lo < p < hi} | {p - 1 for p in bps if lo < p - 1 < hi})
         for a_, b_ in zip(points, points[1:]):
-            _census.bisect_extent(a_, b_, at)
+            _census.bisect_extent(a_, b_, at, sides=sides_at if split_sizes() else None)
         if len(points) == 1:
             at(points[0])
         print(f"[derived] extent {name} {lo}..{hi}: {len(set(seen.values()))} key class(es) "
@@ -2846,6 +2920,7 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.core.state import price as P
     from neurobrix.kernels import census as _census
+    from neurobrix.triton.census import split_sizes
     from neurobrix.triton.kernels.autotune_certify import census_tuners
     from nbxtensor.device import device_files
     from nbxtensor.dtype.itemsize import itemsize as _nbx_itemsize
@@ -2862,6 +2937,7 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
                                    str(kv["dtype"]).replace("torch.", ""), _vmem,
                                    int(kv["memory_bytes"]), _tiles, _nbx_itemsize)
     pages = -(-reach // page)
+    split = split_sizes()
     cont = {}
     whole = {}
 
@@ -2880,18 +2956,26 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
                                          unhandled)
         return cont[(n, j)]
 
+    def page_sides(j):
+        return tuple(j * page % size for size in split)
+
+    def row_sides(n):
+        fallen = []
+        run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, collections.Counter(),
+                      sides=fallen)
+        return tuple(fallen)
+
     def over_pages(n, j_lo):
         """{j: launches} of a chunk of n rows at every whole-page key length j x page, j_lo .. pages, by the census's
-        bisection (an unevaluated j between two equal evaluated ones has their keys)."""
+        bisection (a j not derived has the keys of the one that stands for it)."""
         seen = {}
 
         def at_j(j):
             if j not in seen:
                 seen[j] = frozenset((q_, k) for _u, q_, k in cont_at(n, j))
             return seen[j]
-        _census.bisect_extent(j_lo, pages, at_j)
-        done = sorted(seen)
-        return {j: cont_at(n, max(d for d in done if d <= j)) for j in range(j_lo, pages + 1)}
+        stands = _census.bisect_extent(j_lo, pages, at_j, sides=page_sides)
+        return {j: cont_at(n, stands[j]) for j in range(j_lo, pages + 1)}
 
     keys = set()
     C = kv.get("prefill_chunk")
@@ -2922,13 +3006,14 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
             return parts[(n, j)]
 
         def spilled_at(n):
-            _census.bisect_extent(1, reads[n], lambda j: frozenset((q_, k) for _u, q_, k in part_at(n, j)))
+            _census.bisect_extent(1, reads[n], lambda j: frozenset((q_, k) for _u, q_, k in part_at(n, j)),
+                                  sides=page_sides)
             found = graph_at(n).union(*(got for (rows, _j), got in parts.items() if rows == n))
             keys.update(found)
             return frozenset((q_, k) for _u, q_, k in found)
         rows = sorted(reads)
         for lo, hi in zip([a for a in rows if a - 1 not in reads], [a for a in rows if a + 1 not in reads]):
-            _census.bisect_extent(lo, hi, spilled_at)
+            _census.bisect_extent(lo, hi, spilled_at, sides=row_sides if split else None)
     what = (f"C={C}" if C else f"no chunk planned, the candidates {cands_rows}") + \
         f": {pages} page(s) of key length"
     # the record Prism prices the candidates from
@@ -3093,7 +3178,8 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                         tiled_tf=plan_tiling(plan, comp)[1], bounded=ic.flow.born_lengths(g))
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
                            walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
-                                              f"{a.model}/{comp}"))
+                                              f"{a.model}/{comp}", sides=functools.partial(
+                                                  length_sides, sequence_graph(a.model, comp, c["dtype"], a.mode))))
         # A model that reads phonemes is planned at its longest segment: the plan's own map at each shorter one.
         spoken = None if fed or not segment else (segment, lambda n, g=g, sids=tuple(syms): {
             sid: int(v) for sid, v in ActivationProfiler(g).build_symbol_map(

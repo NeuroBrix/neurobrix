@@ -88,15 +88,17 @@ def test_no_scores_budget_routes_the_padded_call_to_math(unmeasured_arch, tl_dot
     assert len(keys) == 2 and len(soft) == 1 and len(launches) == 3, launches
     assert soft[0][:2] == (3072, LK.softmax_feat_bucket(3072)), soft
     b = LK.bucket_of
-    assert keys[0][:3] == (b("M", 3072), b("N", 3072), b("K", 513))
-    assert keys[1][:3] == (b("M", 3072), b("N", 513), b("K", 3072))
+    # a batched product keys its columns and its depth on their own ladders
+    assert keys[0][:3] == (b("gemm_rows", 3072), b("batched_columns", 3072), b("batched_depth", 513))
+    assert keys[1][:3] == (b("gemm_rows", 3072), b("batched_columns", 513), b("batched_depth", 3072))
     assert not D.unplaced(unhandled)
 
 
 def test_a_budget_that_admits_the_scores_keeps_the_true_head_dim(tl_dot_gemms):
     launches, _ = _sdpa_launches(512, 2 << 30)
-    assert [k[:3] for _, k in launches][0] == (LK.bucket_of("M", 3072), LK.bucket_of("N", 3072),
-                                               LK.bucket_of("K", 512))
+    assert [k[:3] for _, k in launches][0] == (LK.bucket_of("gemm_rows", 3072),
+                                               LK.bucket_of("batched_columns", 3072),
+                                               LK.bucket_of("batched_depth", 512))
 
 
 def test_a_dim_the_detour_leaves_alone_stays_flash_without_a_budget_over_its_bound():
