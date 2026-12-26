@@ -1035,7 +1035,7 @@ def _evict_piece_weights(seg_exec: Any) -> None:
 
 
 def _segment_drop_follower(segments, component_name: str, method: str):
-    def _drop(op_types, *, owner=None):
+    def _drop(op_types, *, owner):
         for seg_exec in segments:
             fn = getattr(seg_exec, method, None)
             if fn is None:

@@ -258,13 +258,15 @@ def park_kv_holder(kv_tier: Any, cache: Any, holder: Any) -> None:
                 cache.holder = None
 
 
-def drop_uid_owner(ex: Any, ex_dict: dict, owner: Any, extra_uids=(), *,
-                   seq_attr: str = "_triton_seq", pending_attr: Any = "_pending_triton_uid_interceptors") -> None:
+def drop_uid_owner(ex: Any, ex_dict: dict, owner: Any, extra_uids=()) -> None:
     """Drop all op_uid interceptors owned by `owner` on `ex`, refusing by name if `drop_op_uid_interceptors` is missing."""
     uids = list(extra_uids)
-    mappings = [ex_dict.get("_op_uid_interceptors"), getattr(ex_dict.get(seq_attr), "_op_uid_interceptors", None)]
-    if pending_attr:
-        mappings.insert(1, ex_dict.get(pending_attr))
+    mappings = (
+        ex_dict.get("_op_uid_interceptors"),
+        ex_dict.get("_pending_triton_uid_interceptors"),
+        getattr(ex_dict.get("_compiled_seq"), "_op_uid_interceptors", None),
+        getattr(ex_dict.get("_triton_seq"), "_op_uid_interceptors", None),
+    )
     for mapping in mappings:
         for u, fn in (mapping or {}).items():
             if getattr(fn, "__self__", None) is owner and u not in uids:

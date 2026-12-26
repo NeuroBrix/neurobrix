@@ -1177,7 +1177,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                         "interceptor registration. Its compiled decode would silently run "
                         "with no KV cache, which reads as a model defect and is not one.")
                 fn(interceptors)
-        def drop_op_types_on_segments(op_types, *, owner=None):
+        def drop_op_types_on_segments(op_types, *, owner):
             for seg_exec in segments:
                 fn = getattr(seg_exec, "drop_op_interceptors", None)
                 if fn is None:
