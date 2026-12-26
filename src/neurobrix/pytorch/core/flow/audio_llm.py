@@ -149,9 +149,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             pos = torch.arange(s_len - feed.shape[1], s_len, dtype=torch.long, device=device).unsqueeze(0)
             resolved["global.inputs_embeds"] = resolved["inputs_embeds"] = feed
             resolved["global.position_ids"] = resolved["position_ids"] = pos
-            st.before_run()
-            self._execute_component(lm_name, "forward", None)
-            st.after_run()
+            with st:
+                self._execute_component(lm_name, "forward", None)
             return logits_of(self._get_component_output(lm_name)[:, -1:, :])[0, -1].detach().float().cpu().numpy()
 
         def _rearrange(src_indices):
@@ -233,9 +232,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             self.ctx.variable_resolver.resolved["inputs_embeds"] = feed_embeds
             self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
             self.ctx.variable_resolver.resolved["position_ids"] = position_ids
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break

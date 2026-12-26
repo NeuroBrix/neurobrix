@@ -203,9 +203,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     inp[0, ri, ci] = val
             feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
             pos = feed.shape[2] - 1
-            _steps.before_run()
-            out = executor.run({"inp": Tensor.from_numpy(feed)})
-            _steps.after_run()
+            with _steps:
+                out = executor.run({"inp": Tensor.from_numpy(feed)})
             logits = out.get("logits") if isinstance(out, dict) else None
             hidden = out.get("hidden_states") if isinstance(out, dict) else None
             if logits is None or hidden is None:

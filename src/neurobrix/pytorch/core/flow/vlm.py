@@ -195,7 +195,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
     def _configure_moe(self, defaults: Dict[str, Any], lm_exec) -> Dict[str, Any]:
         """Read optional `lm_config` via `read_fact` and configure MoE normalization on `lm_exec` when declared."""
         lm_cfg = (
-            read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict, nullable=True) or {}
+            read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict)
             if "lm_config" in defaults else {}
         )
         n_exp = (
@@ -375,9 +375,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     resolved[f"global.deepstack_visual_embeds.{_i}"] = _t
 
             _was_whole = not _steps.one_token
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -630,9 +629,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 resolved[f"global.{_key}"] = _value
 
             _was_whole = not _steps.one_token
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -922,9 +920,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 resolved[_key] = _value
                 resolved[f"global.{_key}"] = _value
 
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break
@@ -1090,9 +1087,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
             self._bind_step(feed_embeds, _ctx_buf.seq_len, ple, _steps.one_token)
 
-            _steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            _steps.after_run()
+            with _steps:
+                self._execute_component(lm_name, "forward", None)
             output = self._get_component_output(lm_name)
             if output is None:
                 break

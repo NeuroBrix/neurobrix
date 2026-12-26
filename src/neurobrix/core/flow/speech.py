@@ -46,7 +46,7 @@ def mm_token_ids(defaults: dict) -> set:
     """Multimodal placeholder token ids declared in `defaults.lm_config` via `read_fact`."""
     from neurobrix.core.config.container_contract import read_fact
     lm_cfg = (
-        read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict, nullable=True) or {}
+        read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict)
         if "lm_config" in defaults else {}
     )
     return {

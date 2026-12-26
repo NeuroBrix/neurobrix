@@ -504,9 +504,8 @@ class IterativeSteps:
                 continue
             cfg, comp_where = component_config(self.ctx.pkg.cache_path, c)
             if "masked_start" in cfg:
-                cand = read_fact(cfg, "masked_start", where=comp_where, kind=dict, nullable=True)
-                if cand is not None:
-                    return cand, f"{comp_where}.masked_start"
+                cand = read_fact(cfg, "masked_start", where=comp_where, kind=dict)
+                return cand, f"{comp_where}.masked_start"
         return None, ""
 
     def _init_masked_start(self) -> None:
@@ -543,8 +542,10 @@ class IterativeSteps:
         elif br is not None and getattr(br, "requested", None) is not None:
             h, w = int(br.requested[0]), int(br.requested[1])
         else:
-            h = int(vr.resolved.get("global.height") or defaults.get("height") or 1024)
-            w = int(vr.resolved.get("global.width") or defaults.get("width") or 1024)
+            raw_h = vr.resolved.get("global.height")
+            raw_w = vr.resolved.get("global.width")
+            h = int(raw_h) if raw_h else int(read_fact(defaults, "height", where="runtime/defaults.json", kind=int))
+            w = int(raw_w) if raw_w else int(read_fact(defaults, "width", where="runtime/defaults.json", kind=int))
         self._masked_start_req_hw = (h, w)
         bucket_fn = self._masked_start_bucket_fn()
         mask_cfg = read_fact(ms_cfg, "mask", where=ms_where, kind=dict)
@@ -731,14 +732,14 @@ class IterativeSteps:
         cfg, comp_where = component_config(self.ctx.pkg.cache_path, comp_name)
         batch = int(scaled_state.shape[0])
         solver, sched_name, step_i, sigma_t = self._step_sigma_and_sched(vr, defaults)
-        sw = read_fact(cfg, "guidance_embedding_switch", where=comp_where, kind=dict, nullable=True) if "guidance_embedding_switch" in cfg else None
+        sw = read_fact(cfg, "guidance_embedding_switch", where=comp_where, kind=dict) if "guidance_embedding_switch" in cfg else None
         embed_guidance_flag = None
         if isinstance(sw, dict) and sw.get("input"):
             g_spec = resolve_embedded_or_cfg_guidance(defaults, vr.resolved)
             embed_guidance_flag = int(g_spec["use_guidance_embedding"])
             if g_spec["mode"] == "classifier_free":
                 do_cfg = bool(g_spec["do_cfg"])
-        cfg_above = read_fact(cfg, "cfg_active_above", where=comp_where, kind=(int, float), nullable=True) if "cfg_active_above" in cfg else None
+        cfg_above = read_fact(cfg, "cfg_active_above", where=comp_where, kind=(int, float)) if "cfg_active_above" in cfg else None
         if do_cfg and cfg_above is not None and float(guidance_scale) <= float(cfg_above):
             do_cfg = False
         trunc = vr.resolved.get("global.cfg_truncation", defaults.get("cfg_truncation"))
@@ -749,7 +750,7 @@ class IterativeSteps:
             if (n_train - t_raw) / n_train > float(trunc):
                 do_cfg = False
         pag_scale, pag_skip_spec = None, None
-        skip_decl = read_fact(cfg, "self_attention_skip", where=comp_where, kind=dict, nullable=True) if "self_attention_skip" in cfg else None
+        skip_decl = read_fact(cfg, "self_attention_skip", where=comp_where, kind=dict) if "self_attention_skip" in cfg else None
         pag = resolve_pag_config(defaults, vr.resolved, scheduler_name=sched_name) if (isinstance(skip_decl, dict) and skip_decl.get("input")) else None
         gi_decl = defaults.get("guidance_interval")
         req_gi = vr.resolved.get("global.guidance_interval")

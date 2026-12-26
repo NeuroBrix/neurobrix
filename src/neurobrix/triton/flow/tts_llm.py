@@ -271,9 +271,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             self.ctx.variable_resolver.resolved["inputs_embeds"] = context_nbx
             self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids_nbx
             self.ctx.variable_resolver.resolved["position_ids"] = position_ids_nbx
-            steps.before_run()
-            self._execute_component(lm_name, "forward", None)
-            steps.after_run()
+            with steps:
+                self._execute_component(lm_name, "forward", None)
             out = _get_component_output(self.ctx, lm_name)
             if out is None:
                 return None
