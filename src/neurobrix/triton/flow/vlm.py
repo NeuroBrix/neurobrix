@@ -674,7 +674,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     resolved[k] = resolved[f"global.{k}"] = v
                 self._execute_component(lm_name, "forward", None)
                 h_tr = self._get_component_output(lm_name)
-                tok = int(np.argmax(logits_of(h_tr.narrow(1, int(h_tr.shape[1]) - 1, 1).contiguous()).to_numpy()[0, -1, :]))
+                tok = int(np.argmax(logits_of(h_tr.narrow(1, int(h_tr.shape[1]) - 1, 1).contiguous()).float().numpy()[0, -1, :]))
                 if tok in eos_ids:
                     break
                 tr_gen.append(tok)

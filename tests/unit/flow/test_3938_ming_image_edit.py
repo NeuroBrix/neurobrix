@@ -31,7 +31,10 @@ class _CpuTensor:
         sl[dim] = slice(start, start + length)
         return _CpuTensor(self._a[tuple(sl)])
 
-    def to_numpy(self):
+    def float(self):
+        return _CpuTensor(self._a.astype(np.float32))
+
+    def numpy(self):
         return self._a
 
     def __add__(self, other):
@@ -342,9 +345,9 @@ def test_image_gen_leg_reference_parity_both_branches(branch, image_cfg, expecte
             txt_h = kwargs["encoder_hidden_states"]
             lat_h = kwargs["hidden_states"]
             assert int(ref_h.shape[0]) == expected_batch
-            ref_arr = ref_h.detach().cpu().numpy() if branch == "pytorch" else ref_h.to_numpy()
-            txt_arr = txt_h.detach().cpu().numpy() if branch == "pytorch" else txt_h.to_numpy()
-            lat_arr = lat_h.detach().cpu().numpy() if branch == "pytorch" else lat_h.to_numpy()
+            ref_arr = ref_h.detach().cpu().numpy() if branch == "pytorch" else ref_h.float().numpy()
+            txt_arr = txt_h.detach().cpu().numpy() if branch == "pytorch" else txt_h.float().numpy()
+            lat_arr = lat_h.detach().cpu().numpy() if branch == "pytorch" else lat_h.float().numpy()
             if expected_batch == 4:
                 assert np.allclose(ref_arr[0], 0.0) and np.allclose(ref_arr[2], 0.0)
                 expected_scaled = (0.5 - 0.0609) * 1.5305
@@ -369,7 +372,7 @@ def test_image_gen_leg_reference_parity_both_branches(branch, image_cfg, expecte
     comp_names = [c[0] for c in calls]
     assert comp_names == ["conn", "image_vae_encoder", "image_denoiser_reference", "image_denoiser_reference", "image_vae"]
     out_t = resolved["global.output_image"]
-    out_arr = out_t.detach().cpu().numpy() if branch == "pytorch" else out_t.to_numpy()
+    out_arr = out_t.detach().cpu().numpy() if branch == "pytorch" else out_t.float().numpy()
     # Hand-computed creator guidance check:
     # txt_mean: neg=0.0, prompt=0.5 (conn=0.5*ones); ref_val=(0.5-0.0609)*1.5305
     # With denoiser(lat, txt, ref) = 0.1*lat + 0.3*txt + 0.2*ref:
@@ -586,8 +589,8 @@ def test_vlm_mode_image_with_input_image_preserves_embeds_masks_and_segments(bra
         handler._configure_moe = lambda d, e: defaults["lm_config"]
         handler._ensure_weights_loaded = lambda name: None
         handler._execute_component = lambda name, method, step: rec.update({
-            "img_embeds": resolved["image_embeds"].to_numpy(),
-            "mask": resolved["image_pos_masks"].to_numpy()[0, :, 0],
+            "img_embeds": resolved["image_embeds"].float().numpy(),
+            "mask": resolved["image_pos_masks"].float().numpy()[0, :, 0],
             "pos_shape": tuple(int(d) for d in resolved["position_ids"].shape),
         })
         handler._get_component_output = lambda name: _CpuTensor(np.zeros((1, int(resolved["inputs_embeds"].shape[1]), H), dtype=np.float32))
