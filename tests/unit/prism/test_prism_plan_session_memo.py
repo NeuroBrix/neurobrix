@@ -752,9 +752,11 @@ def test_narrowable_op_uids_matches_fixpoint_reference_on_varied_graphs():
             "multi_out_prec": {"op_type": "aten::split", "input_tensor_ids": ["x0"], "output_tensor_ids": ["mp1", "mp2"]},
             "mp_cast_cons": {"op_type": "aten::mm", "input_tensor_ids": ["mp1"], "output_tensor_ids": ["mp_out"]},
             "mp_prec_cons": {"op_type": "aten::sin", "input_tensor_ids": ["mp2"], "output_tensor_ids": ["mp_pout"]},
-            # Dead op (no consumers) and op with empty outputs
+            # Dead op (no consumers), op with empty outputs, and multi-output op with ALL outputs unconsumed
             "dead_op": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_dead"]},
             "empty_out_op": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": []},
+            "p_md": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_md_in"]},
+            "multi_out_dead": {"op_type": "aten::split", "input_tensor_ids": ["t_md_in"], "output_tensor_ids": ["md1", "md2"]},
             # Multiple producers writing the same tensor_id (in-place write) consumed by passthrough->island
             "inplace_1": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_shared"]},
             "inplace_2": {"op_type": "aten::mul", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_shared"]},
@@ -792,6 +794,7 @@ def test_narrowable_op_uids_matches_fixpoint_reference_on_varied_graphs():
     assert "p_bif" not in got and "bif_pass" not in got
     assert "multi_out_cast" in got and "multi_out_prec" not in got
     assert "dead_op" not in got and "empty_out_op" not in got
+    assert "multi_out_dead" not in got and "p_md" not in got
     assert "inplace_1" not in got and "inplace_2" not in got
     assert "gdr_q" in got and "gdr_k" in got and "gdr_v" in got and "gdr_beta" in got
     assert "gdr_g" not in got and "gdr_g_pre" not in got and "gdr_state" not in got
@@ -799,8 +802,8 @@ def test_narrowable_op_uids_matches_fixpoint_reference_on_varied_graphs():
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_plan_time_contract_session_memo_and_invalidation(branch, tmp_path, monkeypatch):
-    """plan_time_contract is memoized within use_plan_session_memo, invalidates on any input/env/file change,
-    never reads ops when dag is None, and purges cleanly outside a session."""
+    """plan_time_contract is memoized within use_plan_session_memo, invalidates on any input/env/file/census/
+    component/cache_path/dtype/dag-mutation change, never reads ops when dag is None, and purges cleanly outside."""
     from neurobrix.core.dtype import calibration as cal_mod
     from neurobrix.core.runtime import precision_contract as pc_mod
 
@@ -808,40 +811,75 @@ def test_plan_time_contract_session_memo_and_invalidation(branch, tmp_path, monk
     pc_cache = mods["pc_mod"]
     rw_mod = mods["rw_mod"]
 
-    cache_dir = tmp_path / "model_cache"
-    cache_dir.mkdir()
-    (cache_dir / "manifest.json").write_text(json.dumps({"model_name": "synth_model"}), encoding="utf-8")
+    import os
 
+    cache_dir = tmp_path / "model_cache_a"
+    cache_dir.mkdir()
+    (cache_dir / "manifest.json").write_text(json.dumps({"model_name": "synth_model_a"}), encoding="utf-8")
+
+    cache_dir_2 = tmp_path / "model_cache_b"
+    cache_dir_2.mkdir()
+    (cache_dir_2 / "manifest.json").write_text(json.dumps({"model_name": "synth_model_b"}), encoding="utf-8")
+
+    # Graph with a non-empty fp32_contract_op_uids (op_gdr_g feeds gated_delta_rule slot 3) so bfloat16 vs float32 differ
     dag = {
         "tensors": {
             "x": {"shape": [1, 4], "dtype": "float16", "is_weight": False},
+            "w": {"shape": [4, 4], "dtype": "float16", "is_weight": True},
             "y": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
             "z": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
+            "tg": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
+            "t_gdr": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
         },
         "ops": {
-            "op_a": {"op_type": "aten::add", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]},
-            "op_b": {"op_type": "aten::mm", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+            "op_a": {"op_type": "aten::add", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["y"]},
+            "op_b": {"op_type": "aten::mm", "input_tensor_ids": ["y", "w"], "output_tensor_ids": ["z"]},
+            "op_gdr_g": {"op_type": "aten::add", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["tg"]},
+            "op_gdr": {
+                "op_type": "custom::gated_delta_rule",
+                "input_tensor_ids": ["x", "x", "x", "tg", "x", "x"],
+                "output_tensor_ids": ["t_gdr"],
+            },
         },
-        "execution_order": ["op_a", "op_b"],
     }
+    pins = cal_mod.fp32_contract_op_uids(dag)
+    assert len(pins) > 0
 
-    # Create a real calibration file on disk in a temp store
-    cal_file = tmp_path / "cal_store" / "model.json"
-    cal_file.parent.mkdir(parents=True)
+    cal_store = tmp_path / "cal_store"
+    cal_store.mkdir(parents=True)
 
-    def _write_cal(max_val: float):
+    fixed_ns = 1_700_000_000_000_000_000
+
+    def _write_cal(max_val: float, model_name: str = "synth_model_a", component: str = "comp_a",
+                   target_dag=None, pin_mtime: bool = False):
+        g = dag if target_dag is None else target_dag
         rec = cal_mod.CalibrationRecord(
-            model_name="synth_model",
-            component="model",
-            graph_signature=cal_mod.graph_signature(dag),
+            model_name=model_name,
+            component=component,
+            graph_signature=cal_mod.graph_signature(g),
             passes=1,
-            max_abs={"op_a": max_val, "op_b": 1.0},
+            max_abs={"op_a": max_val, "op_b": 1.0, "op_gdr_g": 1.0, "op_gdr": 1.0},
             prefer={},
         )
-        rec.save(cal_file)
+        out = cal_store / f"{model_name}_{component}.json"
+        rec.save(out)
+        if pin_mtime:
+            os.utime(out, ns=(fixed_ns, fixed_ns))
+        return out
 
-    _write_cal(1.0)
-    monkeypatch.setattr(cal_mod, "store_path", lambda model_name, component, branch=None: cal_file)
+    # Equal-size, equal-mtime calibration files isolate component_name and cache_path in memo_key
+    # (cal_stat is identical across all three files).
+    f_a = _write_cal(1.000001, "synth_model_a", "comp_a", pin_mtime=True)
+    f_b = _write_cal(100000.0, "synth_model_a", "comp_b", pin_mtime=True)
+    f_2 = _write_cal(100000.0, "synth_model_b", "comp_a", pin_mtime=True)
+    assert f_a.stat().st_size == f_b.stat().st_size == f_2.stat().st_size
+    monkeypatch.setattr(
+        cal_mod,
+        "store_path",
+        lambda model_name, component, branch=None: cal_store / f"{model_name}_{component}.json",
+    )
+    census_state = {"on": False}
+    monkeypatch.setattr(cal_mod, "census_exists", lambda *a, **k: census_state["on"])
     monkeypatch.delenv(pc_mod.FLAG_ENV, raising=False)
     monkeypatch.delenv(pc_mod.HEADROOM_ENV, raising=False)
 
@@ -869,67 +907,225 @@ def test_plan_time_contract_session_memo_and_invalidation(branch, tmp_path, monk
     solver = SimpleNamespace(keeps_fusions=False)
 
     # Outside session: no global cache, every call recomputes
-    c_out1 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
-    c_out2 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+    c_out1 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+    c_out2 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
     assert c_out1 == c_out2 and c_out1.safe is True
     assert counts["load_cal"] == 2 and counts["islands"] == 2 and counts["narrowable"] == 2
 
-    # Inside session: memo hits on repeated calls
+    # Inside session: memo hits on repeated calls and torch.float16 normalization
     counts["load_cal"] = counts["islands"] = counts["narrowable"] = 0
     with pc_cache.use_plan_session_memo(solver):
-        c1 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
-        c2 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
-        c3 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
-        assert c1 == c2 == c3 and c1.safe is True
+        c1 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        c2 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        c3 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "torch.float16")
+        assert c1 == c2 == c3 and c1.safe is True and "op_a" not in c1.fp32_op_uids
         assert counts["load_cal"] == 1 and counts["islands"] == 1 and counts["narrowable"] == 1
 
         # Invalidation on HEADROOM_ENV change
         monkeypatch.setenv(pc_mod.HEADROOM_ENV, "4")
-        c_hr = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        c_hr = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
         assert counts["islands"] == 2
-        # Second call with same HEADROOM_ENV hits memo
-        assert rw_mod.plan_time_contract(cache_dir, "model", dag, "float16") == c_hr
+        assert rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16") == c_hr
         assert counts["islands"] == 2
         monkeypatch.delenv(pc_mod.HEADROOM_ENV)
 
         # Invalidation on FLAG_ENV change
         monkeypatch.setenv(pc_mod.FLAG_ENV, "0")
-        c_f0 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        c_f0 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
         assert c_f0.safe is False and f"{pc_mod.FLAG_ENV}=0" in c_f0.why
         monkeypatch.delenv(pc_mod.FLAG_ENV)
 
-        # Invalidation on compute_dtype change
-        c_bf16 = rw_mod.plan_time_contract(cache_dir, "model", dag, "bfloat16")
-        assert c_bf16.safe is False and "bfloat16" in c_bf16.why
+        # Invalidation on census_exists toggle (False -> True -> False)
+        # Tested on both a calibrated component and an uncalibrated one (where cal_stat is None in both states).
+        census_state["on"] = False
+        c_uncal_off = rw_mod.plan_time_contract(cache_dir, "uncal_comp", dag, "float16")
+        assert c_uncal_off.safe is False and c_uncal_off.unmeasured is True
+        census_state["on"] = True
+        c_uncal_on = rw_mod.plan_time_contract(cache_dir, "uncal_comp", dag, "float16")
+        assert c_uncal_on.safe is False and "census" in c_uncal_on.why.lower() and c_uncal_on != c_uncal_off
+        c_census = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert c_census.safe is False and "census" in c_census.why.lower()
+        census_state["on"] = False
+        c_uncal_back = rw_mod.plan_time_contract(cache_dir, "uncal_comp", dag, "float16")
+        assert c_uncal_back == c_uncal_off and c_uncal_back.unmeasured is True
+        c_after_census = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert c_after_census == c1 and c_after_census.safe is True
+
+        # Invalidation on component_name change for same (cache_path, dag)
+        c_other_comp = rw_mod.plan_time_contract(cache_dir, "comp_b", dag, "float16")
+        assert c_other_comp.safe is True and "op_a" in c_other_comp.fp32_op_uids
+        assert c_other_comp != c1
+
+        # Invalidation on cache_path change (two distinct dirs + None) for same (component_name, dag)
+        c_other_cache = rw_mod.plan_time_contract(cache_dir_2, "comp_a", dag, "float16")
+        assert c_other_cache.safe is True and "op_a" in c_other_cache.fp32_op_uids
+        assert c_other_cache != c1
+        c_none_cache = rw_mod.plan_time_contract(None, "comp_a", dag, "float16")
+        assert c_none_cache.safe is False and c_none_cache.unmeasured is True
+
+        # Distinction between bfloat16 (fp32_op_uids == pins) and float32 (fp32_op_uids == frozenset())
+        c_bf16 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "bfloat16")
+        assert c_bf16.safe is False and "bfloat16" in c_bf16.why and c_bf16.fp32_op_uids == pins
+        c_fp32 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float32")
+        assert c_fp32.safe is False and "float32" in c_fp32.why and c_fp32.fp32_op_uids == frozenset()
+        assert c_bf16 != c_fp32
 
         # Invalidation on head_runs_without_amp
-        flow_no_amp = SimpleNamespace(head_runs_without_amp=lambda name: name == "model")
-        c_no_amp = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16", flow=flow_no_amp)
+        flow_no_amp = SimpleNamespace(head_runs_without_amp=lambda name: name == "comp_a")
+        c_no_amp = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16", flow=flow_no_amp)
         assert c_no_amp.amp is False
 
         # Invalidation when calibration file on disk changes (mtime/size)
-        _write_cal(1e12)
-        c_new_cal = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
-        assert counts["load_cal"] == 3 and counts["islands"] == 3
+        before_disk_loads = counts["load_cal"]
+        _write_cal(1e12, "synth_model_a", "comp_a")
+        c_new_cal = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert counts["load_cal"] == before_disk_loads + 1
         assert "op_a" in c_new_cal.fp32_op_uids
 
-        # Invalidation on distinct dag object
+        # Invalidation on distinct dag object (id(dag2) != id(dag))
+        before_dag2_loads = counts["load_cal"]
         dag2 = {
             "tensors": dict(dag["tensors"]),
             "ops": dict(dag["ops"]),
-            "execution_order": list(dag["execution_order"]),
         }
-        c_dag2 = rw_mod.plan_time_contract(cache_dir, "model", dag2, "float16")
+        c_dag2 = rw_mod.plan_time_contract(cache_dir, "comp_a", dag2, "float16")
         assert c_dag2 == c_new_cal
-        assert counts["load_cal"] == 4 and counts["islands"] == 4
+        assert counts["load_cal"] == before_dag2_loads + 1
+
+        # Invalidation on in-place mutation of dag["ops"] changing len(dag["ops"]) (hit[2] == dag_ops_len)
+        before_mut_loads = counts["load_cal"]
+        dag["ops"]["op_extra"] = {"op_type": "aten::cos", "input_tensor_ids": ["x"], "output_tensor_ids": ["e"]}
+        c_mut_len = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert counts["load_cal"] == before_mut_loads + 1
+        assert c_mut_len.safe is False and c_mut_len.unmeasured is True
+        del dag["ops"]["op_extra"]
+        c_restored = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert c_restored == c_new_cal and c_restored.safe is True
+
+        # Invalidation on replacing dag["ops"] with a new dict of equal length on same dag (hit[1] is dag_ops)
+        before_rep_loads = counts["load_cal"]
+        orig_ops = dag["ops"]
+        dag["ops"] = {
+            "op_a": dict(orig_ops["op_a"]),
+            "op_b": {"op_type": "aten::cos", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+            "op_gdr_g": dict(orig_ops["op_gdr_g"]),
+            "op_gdr": dict(orig_ops["op_gdr"]),
+        }
+        assert len(dag["ops"]) == len(orig_ops)
+        c_replaced_ops = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert counts["load_cal"] == before_rep_loads + 1
+        assert c_replaced_ops.safe is False and c_replaced_ops.unmeasured is True
+        dag["ops"] = orig_ops
 
         # dag=None must not read ops or crash
-        c_none = rw_mod.plan_time_contract(cache_dir, "model", None, "float16")
+        c_none = rw_mod.plan_time_contract(cache_dir, "comp_a", None, "float16")
         assert isinstance(c_none, rw_mod.PrecisionContract)
 
     # Complete purge on exit of use_plan_session_memo
     assert pc_cache.active_plan_memo() is None
     assert "_declared_plan_memo" not in solver.__dict__
     before_exit_loads = counts["load_cal"]
-    rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+    rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
     assert counts["load_cal"] == before_exit_loads + 1
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_plan_time_contract_session_memo_matches_live_multistep(branch, tmp_path, monkeypatch):
+    """Deterministic multi-step randomized probe verifying exact equality between memoized
+    and unmemoized plan_time_contract across all invalidation axes on both branches."""
+    import os
+    import random
+    from neurobrix import branch_door
+    from neurobrix.core.dtype import calibration as cal_mod
+    from neurobrix.core.runtime import precision_contract as pc_mod
+
+    mods = _branch_modules(branch)
+    pc_cache = mods["pc_mod"]
+    rw_mod = mods["rw_mod"]
+    monkeypatch.setattr(branch_door, "side", lambda *a, **k: branch, raising=False)
+
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(cal_mod, "store_path", lambda m, c, branch=None: store / f"{m}_{c}.json")
+    monkeypatch.setattr(pc_mod, "registry_model_name", lambda cp: os.path.basename(str(cp)) if cp else None)
+    census = {"on": False}
+    monkeypatch.setattr(cal_mod, "census_exists", lambda *a, **k: census["on"])
+    monkeypatch.delenv(pc_mod.FLAG_ENV, raising=False)
+    monkeypatch.delenv(pc_mod.HEADROOM_ENV, raising=False)
+
+    def _make_dag(tail: str):
+        ops = {
+            f"u{i}": {
+                "op_type": "aten::linear" if i % 2 else "aten::add",
+                "input_tensor_ids": [f"t{i}"],
+                "output_tensor_ids": [f"t{i + 1}"],
+            }
+            for i in range(8)
+        }
+        ops["z"] = {"op_type": tail, "input_tensor_ids": ["t8"], "output_tensor_ids": ["end"]}
+        return {"ops": ops, "tensors": {}}
+
+    graphs = [_make_dag("aten::sin"), _make_dag("aten::linear")]
+
+    def _write(m: str, c: str, d: Dict[str, Any], mag: float):
+        rec = cal_mod.CalibrationRecord(
+            model_name=m,
+            component=c,
+            graph_signature=cal_mod.graph_signature(d),
+            max_abs={u: mag for u in d["ops"]},
+            passes=3,
+        )
+        rec.save(store / f"{m}_{c}.json")
+
+    solver = SimpleNamespace(keeps_fusions=True)
+    rng = random.Random(5)
+    seen = set()
+
+    with pc_cache.use_plan_session_memo(solver):
+        assert pc_cache.plan_memo_bucket("plan_time_contract") is not None
+        for step in range(1500):
+            k = rng.random()
+            if k < 0.06:
+                _write(rng.choice("mn"), rng.choice("ab"), rng.choice(graphs), rng.choice([1.0, 3000.0, 60000.0]))
+            elif k < 0.10:
+                v = rng.choice([None, "0", "1"])
+                if v is None:
+                    monkeypatch.delenv(pc_mod.FLAG_ENV, raising=False)
+                else:
+                    monkeypatch.setenv(pc_mod.FLAG_ENV, v)
+            elif k < 0.14:
+                v = rng.choice([None, "1", "4", "8"])
+                if v is None:
+                    monkeypatch.delenv(pc_mod.HEADROOM_ENV, raising=False)
+                else:
+                    monkeypatch.setenv(pc_mod.HEADROOM_ENV, v)
+            elif k < 0.17:
+                census["on"] = not census["on"]
+            elif k < 0.19:
+                d = rng.choice(graphs)
+                n = len(d["ops"])
+                d["ops"][f"x{n}"] = {
+                    "op_type": "aten::cos",
+                    "input_tensor_ids": [f"t{n % 8}"],
+                    "output_tensor_ids": [f"y{n}"],
+                }
+            elif k < 0.21:
+                d = rng.choice(graphs)
+                d["ops"] = {
+                    u: dict(o, op_type=rng.choice(["aten::add", "aten::linear", "aten::sin"]))
+                    for u, o in d["ops"].items()
+                }
+            args = (
+                rng.choice(["/c/m", "/c/n", None]),
+                rng.choice("ab"),
+                rng.choice(graphs),
+                rng.choice(["float16", "torch.float16", "bfloat16", "float32"]),
+            )
+            got = rw_mod.plan_time_contract(*args)
+            with monkeypatch.context() as mp:
+                mp.setattr(pc_cache, "plan_memo_bucket", lambda name: None)
+                live = rw_mod.plan_time_contract(*args)
+            assert got == live, (step, args[0], args[1], args[3], got, live)
+            seen.add((got.safe, got.why[:25], len(got.narrow_op_uids)))
+
+    assert len(seen) > 6
