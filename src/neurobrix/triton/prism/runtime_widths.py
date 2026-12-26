@@ -271,11 +271,23 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     this component, computed WITHOUT its side effects (it prints, binds a calibration census
     and reads the arch through the launcher) - by calling the same functions it calls.
 
+    Choices the plan makes where the runtime reads something the plan cannot see, each in
+    the direction that prices WIDER (the conservative path is the wider one):
+      * the record is looked up with `dag=None` (precision_contract.py:188-189 returns it
+        unchecked and silent) and its two validity tests are asked here (:190-208): a record
+        that observed nothing, or whose signature does not match THIS graph, is not applied.
+        The runtime matches against the graph after its rewrite passes: a record signed on the
+        rewritten graph fails here and the plan prices the conservative (wider) path.
+      * `record.prefer` (:250-259) is keyed by the launcher's arch fingerprint, read from the
+        driver: ANY 'conservative' preference makes the plan price the conservative path.
+
     Memoized per `PrismSolver` session (`plan_memo_bucket("plan_time_contract")`) when
     `dag is not None`; zero persistent global cache outside `use_plan_session_memo`.
     """
-    head_no_amp = bool(flow is not None and flow.head_runs_without_amp(component_name))
-    if head_no_amp:
+    if flow is not None and flow.head_runs_without_amp(component_name):
+        # `flow`: the request's FlowBindings. The flow turns this head's AMP off (core/flow/autoregressive.py): the
+        # fp32 wrapper that would copy its vocabulary x hidden weight to fp32 is never built (Qwen3-Coder-30B: 1 187 MB
+        # priced for a copy no run makes - the reference GPU host's reading, 2026-11-10 18:16)
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     import os
     c = str(compute_dtype).replace("torch.", "")
@@ -297,7 +309,7 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
     if c == "float16" and cache_path is not None and forced is not False and not (census_active and forced is not True):
         cal_stat = _calibration_file_stat(cache_path, component_name, _cal, _pc)
     memo_key = (id(dag), str(cache_path) if cache_path is not None else None, str(component_name),
-                c, head_no_amp, forced, headroom, census_active, cal_stat)
+                c, forced, headroom, census_active, cal_stat)
     hit = bucket.get(memo_key)
     if hit is not None and hit[0] is dag and hit[1] is dag_ops and hit[2] == dag_ops_len:
         return hit[3]
