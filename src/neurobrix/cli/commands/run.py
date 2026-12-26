@@ -318,6 +318,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
     from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
+    from neurobrix.core.module.vision.visual_detail import DETAIL
     for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
                       ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
@@ -331,7 +332,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                 return f"{c.strip()}={Path(fp.strip()).resolve()}"
             return str(Path(entry).resolve())
         kwargs["lora_path"] = [_abs_lora(one) for one in _lp] if isinstance(_lp, list) else _abs_lora(_lp)
-    for attr, key in (*((name, name) for name in dict.fromkeys((*SPOKEN, *SPEECH, *ASKED))), ('speaker', 'speaker'), ('no_voice', 'no_voice'),
+    for attr, key in (*((name, name) for name in dict.fromkeys((*SPOKEN, *SPEECH, *ASKED, *(n for n in DETAIL if n != "fps")))), ('speaker', 'speaker'), ('no_voice', 'no_voice'),
                       ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),

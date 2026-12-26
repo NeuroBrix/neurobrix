@@ -36,6 +36,7 @@ def _installed_container(cache_root: Path, name: str = "Some-Image-Model") -> Pa
         "nbx_container_version": "0.2",
         "model_name": name,
         "family": "image",
+        "license": "Apache-2.0",
         "origin": {"repository": f"SomeOrg/{name}"},
         "components": {"transformer": {"type": "neural"}, "vae": {"type": "neural"}},
         "modules": {
@@ -117,6 +118,7 @@ def test_inspect_uninstalled_nbx_archive_keeps_its_read(tmp_path, monkeypatch, a
             "model_name": "Standalone",
             "nbx_container_version": "0.2",
             "family": "llm",
+            "license": "Apache-2.0",
             "components": {"model": {"type": "neural"}},
         }))
         zf.writestr("topology.json", json.dumps({"flow": {"type": "autoregressive"}}))
