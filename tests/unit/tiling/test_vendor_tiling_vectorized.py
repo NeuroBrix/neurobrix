@@ -41,6 +41,10 @@ class _CountingTensor:
     def dtype(self):
         return self._arr.dtype
 
+    @property
+    def nbx_dtype(self):
+        return self._arr.dtype
+
     def is_contiguous(self) -> bool:
         return bool(self._arr.flags["C_CONTIGUOUS"])
 
