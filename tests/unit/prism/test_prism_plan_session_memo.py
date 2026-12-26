@@ -650,3 +650,286 @@ def test_session_memo_keys_counts_and_solve_smart_decorator(branch, tmp_path, mo
     assert counts["last_uses"] == 1
     assert pc_mod.active_plan_memo() is None
     assert "_declared_plan_memo" not in solver2.__dict__
+
+
+def _reference_fixpoint_narrowable_op_uids(dag):
+    """Original forward-order fixpoint implementation of narrowable_op_uids (reference oracle)."""
+    from neurobrix.core.dtype import calibration as _cal
+    from neurobrix.core.runtime import precision_contract as _pc
+
+    ops = (dag or {}).get("ops") or {}
+    consumers = {}
+    for uid, op in ops.items():
+        for idx, tid in enumerate(op.get("input_tensor_ids") or []):
+            consumers.setdefault(tid, []).append((uid, idx))
+
+    def kind(uid, input_idx=None):
+        t = ops[uid].get("op_type", "")
+        n = t[6:] if t.startswith("aten::") else t
+        if input_idx is not None:
+            slots = _cal.FP32_INPUT_SLOT_CONSUMERS.get(t) or _cal.FP32_INPUT_SLOT_CONSUMERS.get(n)
+            if slots and input_idx in slots:
+                return "precision"
+        if n in _pc._PRECISION_CONSUMERS:
+            return "precision"
+        if t in _pc._CASTING_CONSUMERS or n in _pc._CASTING_CONSUMERS:
+            return "casting"
+        return "passthrough"
+
+    island = set()
+    for uid, op in ops.items():
+        outs = op.get("output_tensor_ids") or []
+        cons = [(c, idx) for tid in outs for c, idx in consumers.get(tid, [])]
+        if not outs or not cons:
+            island.add(uid)
+            continue
+        if any(kind(c, idx) == "precision" for c, idx in cons):
+            island.add(uid)
+    changed = True
+    while changed:
+        changed = False
+        for uid, op in ops.items():
+            if uid in island:
+                continue
+            cons = [(c, idx) for tid in (op.get("output_tensor_ids") or [])
+                    for c, idx in consumers.get(tid, [])]
+            if any(kind(c, idx) == "passthrough" and c in island for c, idx in cons):
+                island.add(uid)
+                changed = True
+    return frozenset(uid for uid in ops if uid not in island)
+
+
+def test_narrowable_op_uids_matches_fixpoint_reference_on_varied_graphs():
+    """Backward O(V+E) worklist in narrowable_op_uids matches fixpoint oracle set-for-set."""
+    from neurobrix.core.runtime.precision_contract import narrowable_op_uids
+
+    # 1. None and empty dags
+    assert narrowable_op_uids(None) == _reference_fixpoint_narrowable_op_uids(None) == frozenset()
+    assert narrowable_op_uids({}) == _reference_fixpoint_narrowable_op_uids({}) == frozenset()
+
+    # 2. Deep forward-order passthrough chain ending in a precision consumer
+    chain_ops = {}
+    for i in range(400):
+        chain_ops[f"add_{i}"] = {
+            "op_type": "aten::add",
+            "input_tensor_ids": [f"t_{i}"],
+            "output_tensor_ids": [f"t_{i + 1}"],
+        }
+    chain_ops["sin_end"] = {
+        "op_type": "aten::sin",
+        "input_tensor_ids": ["t_400"],
+        "output_tensor_ids": ["t_401"],
+    }
+    chain_ops["mm_sink"] = {
+        "op_type": "aten::mm",
+        "input_tensor_ids": ["t_401"],
+        "output_tensor_ids": ["t_out"],
+    }
+    chain_dag = {"ops": chain_ops}
+    got_chain = narrowable_op_uids(chain_dag)
+    ref_chain = _reference_fixpoint_narrowable_op_uids(chain_dag)
+    assert got_chain == ref_chain
+    assert got_chain == frozenset({"sin_end"})
+
+    # 3. Casting vs passthrough bifurcation, multi-output, dead op, multi-producer (in-place),
+    #    duplicate inputs, cycle, and FP32_INPUT_SLOT_CONSUMERS (slot 3/5 vs slot 0/1/2)
+    complex_dag = {
+        "ops": {
+            # Producers feeding casting op (narrowable)
+            "p_cast": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tc"]},
+            "c_cast": {"op_type": "aten::mm", "input_tensor_ids": ["tc"], "output_tensor_ids": ["tc2"]},
+            "c_cast2": {"op_type": "aten::silu", "input_tensor_ids": ["tc2"], "output_tensor_ids": ["tc3"]},
+            "c_end": {"op_type": "aten::mm", "input_tensor_ids": ["tc3"], "output_tensor_ids": ["t_sink"]},
+            # Bifurcation: p_bif feeds both casting (mm) and passthrough->precision (add->cos)
+            "p_bif": {"op_type": "aten::mul", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tb"]},
+            "bif_cast": {"op_type": "aten::mm", "input_tensor_ids": ["tb"], "output_tensor_ids": ["tbc"]},
+            "bif_pass": {"op_type": "aten::add", "input_tensor_ids": ["tb", "tb"], "output_tensor_ids": ["tbp"]},
+            "bif_prec": {"op_type": "aten::cos", "input_tensor_ids": ["tbp"], "output_tensor_ids": ["tb_out"]},
+            # Multi-output op: one output consumed by casting, second output unconsumed (still has a consumer)
+            "multi_out_cast": {"op_type": "aten::split", "input_tensor_ids": ["x0"], "output_tensor_ids": ["mo1", "mo2"]},
+            "mo_cast_cons": {"op_type": "aten::mm", "input_tensor_ids": ["mo1"], "output_tensor_ids": ["mo_out"]},
+            # Multi-output op: one output consumed by casting, other by precision
+            "multi_out_prec": {"op_type": "aten::split", "input_tensor_ids": ["x0"], "output_tensor_ids": ["mp1", "mp2"]},
+            "mp_cast_cons": {"op_type": "aten::mm", "input_tensor_ids": ["mp1"], "output_tensor_ids": ["mp_out"]},
+            "mp_prec_cons": {"op_type": "aten::sin", "input_tensor_ids": ["mp2"], "output_tensor_ids": ["mp_pout"]},
+            # Dead op (no consumers) and op with empty outputs
+            "dead_op": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_dead"]},
+            "empty_out_op": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": []},
+            # Multiple producers writing the same tensor_id (in-place write) consumed by passthrough->island
+            "inplace_1": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_shared"]},
+            "inplace_2": {"op_type": "aten::mul", "input_tensor_ids": ["x0"], "output_tensor_ids": ["t_shared"]},
+            "inplace_pass": {"op_type": "aten::add", "input_tensor_ids": ["t_shared"], "output_tensor_ids": ["t_shared_out"]},
+            # Cycle of passthrough ops feeding a casting op
+            "cyc_a": {"op_type": "aten::add", "input_tensor_ids": ["t_cyc_b"], "output_tensor_ids": ["t_cyc_a"]},
+            "cyc_b": {"op_type": "aten::add", "input_tensor_ids": ["t_cyc_a"], "output_tensor_ids": ["t_cyc_b"]},
+            "cyc_sink": {"op_type": "aten::mm", "input_tensor_ids": ["t_cyc_b"], "output_tensor_ids": ["t_cyc_out"]},
+            # FP32_INPUT_SLOT_CONSUMERS: custom::gated_delta_rule (slots 3 and 5 are precision, slots 0/1/2/4 are casting)
+            "gdr_q": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tq"]},
+            "gdr_k": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tk"]},
+            "gdr_v": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tv"]},
+            "gdr_g_pre": {"op_type": "aten::mul", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tg0"]},
+            "gdr_g": {"op_type": "aten::add", "input_tensor_ids": ["tg0"], "output_tensor_ids": ["tg"]},
+            "gdr_beta": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tbeta"]},
+            "gdr_state": {"op_type": "aten::add", "input_tensor_ids": ["x0"], "output_tensor_ids": ["tstate"]},
+            "gdr_op": {
+                "op_type": "custom::gated_delta_rule",
+                "input_tensor_ids": ["tq", "tk", "tv", "tg", "tbeta", "tstate"],
+                "output_tensor_ids": ["t_gdr_out"],
+            },
+            # Final casting consumers for outputs that should not be component-output islands
+            "final_sink": {
+                "op_type": "aten::mm",
+                "input_tensor_ids": ["tbc", "tb_out", "mo_out", "mp_out", "mp_pout", "t_cyc_out", "t_gdr_out"],
+                "output_tensor_ids": ["t_final"],
+            },
+        }
+    }
+    got = narrowable_op_uids(complex_dag)
+    ref = _reference_fixpoint_narrowable_op_uids(complex_dag)
+    assert got == ref
+    # Spot-check key semantics:
+    assert "p_cast" in got and "c_cast" in got
+    assert "p_bif" not in got and "bif_pass" not in got
+    assert "multi_out_cast" in got and "multi_out_prec" not in got
+    assert "dead_op" not in got and "empty_out_op" not in got
+    assert "inplace_1" not in got and "inplace_2" not in got
+    assert "gdr_q" in got and "gdr_k" in got and "gdr_v" in got and "gdr_beta" in got
+    assert "gdr_g" not in got and "gdr_g_pre" not in got and "gdr_state" not in got
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_plan_time_contract_session_memo_and_invalidation(branch, tmp_path, monkeypatch):
+    """plan_time_contract is memoized within use_plan_session_memo, invalidates on any input/env/file change,
+    never reads ops when dag is None, and purges cleanly outside a session."""
+    from neurobrix.core.dtype import calibration as cal_mod
+    from neurobrix.core.runtime import precision_contract as pc_mod
+
+    mods = _branch_modules(branch)
+    pc_cache = mods["pc_mod"]
+    rw_mod = mods["rw_mod"]
+
+    cache_dir = tmp_path / "model_cache"
+    cache_dir.mkdir()
+    (cache_dir / "manifest.json").write_text(json.dumps({"model_name": "synth_model"}), encoding="utf-8")
+
+    dag = {
+        "tensors": {
+            "x": {"shape": [1, 4], "dtype": "float16", "is_weight": False},
+            "y": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
+            "z": {"shape": [1, 4], "dtype": "float32", "is_weight": False},
+        },
+        "ops": {
+            "op_a": {"op_type": "aten::add", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]},
+            "op_b": {"op_type": "aten::mm", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+        },
+        "execution_order": ["op_a", "op_b"],
+    }
+
+    # Create a real calibration file on disk in a temp store
+    cal_file = tmp_path / "cal_store" / "model.json"
+    cal_file.parent.mkdir(parents=True)
+
+    def _write_cal(max_val: float):
+        rec = cal_mod.CalibrationRecord(
+            model_name="synth_model",
+            component="model",
+            graph_signature=cal_mod.graph_signature(dag),
+            passes=1,
+            max_abs={"op_a": max_val, "op_b": 1.0},
+            prefer={},
+        )
+        rec.save(cal_file)
+
+    _write_cal(1.0)
+    monkeypatch.setattr(cal_mod, "store_path", lambda model_name, component, branch=None: cal_file)
+    monkeypatch.delenv(pc_mod.FLAG_ENV, raising=False)
+    monkeypatch.delenv(pc_mod.HEADROOM_ENV, raising=False)
+
+    counts = {"load_cal": 0, "islands": 0, "narrowable": 0}
+    orig_load_cal = pc_mod.load_calibration
+    orig_islands = cal_mod.islands_from_calibration
+    orig_narrowable = pc_mod.narrowable_op_uids
+
+    def spy_load_cal(*a, **kw):
+        counts["load_cal"] += 1
+        return orig_load_cal(*a, **kw)
+
+    def spy_islands(*a, **kw):
+        counts["islands"] += 1
+        return orig_islands(*a, **kw)
+
+    def spy_narrowable(*a, **kw):
+        counts["narrowable"] += 1
+        return orig_narrowable(*a, **kw)
+
+    monkeypatch.setattr(pc_mod, "load_calibration", spy_load_cal)
+    monkeypatch.setattr(cal_mod, "islands_from_calibration", spy_islands)
+    monkeypatch.setattr(pc_mod, "narrowable_op_uids", spy_narrowable)
+
+    solver = SimpleNamespace(keeps_fusions=False)
+
+    # Outside session: no global cache, every call recomputes
+    c_out1 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+    c_out2 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+    assert c_out1 == c_out2 and c_out1.safe is True
+    assert counts["load_cal"] == 2 and counts["islands"] == 2 and counts["narrowable"] == 2
+
+    # Inside session: memo hits on repeated calls
+    counts["load_cal"] = counts["islands"] = counts["narrowable"] = 0
+    with pc_cache.use_plan_session_memo(solver):
+        c1 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        c2 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        c3 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        assert c1 == c2 == c3 and c1.safe is True
+        assert counts["load_cal"] == 1 and counts["islands"] == 1 and counts["narrowable"] == 1
+
+        # Invalidation on HEADROOM_ENV change
+        monkeypatch.setenv(pc_mod.HEADROOM_ENV, "4")
+        c_hr = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        assert counts["islands"] == 2
+        # Second call with same HEADROOM_ENV hits memo
+        assert rw_mod.plan_time_contract(cache_dir, "model", dag, "float16") == c_hr
+        assert counts["islands"] == 2
+        monkeypatch.delenv(pc_mod.HEADROOM_ENV)
+
+        # Invalidation on FLAG_ENV change
+        monkeypatch.setenv(pc_mod.FLAG_ENV, "0")
+        c_f0 = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        assert c_f0.safe is False and f"{pc_mod.FLAG_ENV}=0" in c_f0.why
+        monkeypatch.delenv(pc_mod.FLAG_ENV)
+
+        # Invalidation on compute_dtype change
+        c_bf16 = rw_mod.plan_time_contract(cache_dir, "model", dag, "bfloat16")
+        assert c_bf16.safe is False and "bfloat16" in c_bf16.why
+
+        # Invalidation on head_runs_without_amp
+        flow_no_amp = SimpleNamespace(head_runs_without_amp=lambda name: name == "model")
+        c_no_amp = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16", flow=flow_no_amp)
+        assert c_no_amp.amp is False
+
+        # Invalidation when calibration file on disk changes (mtime/size)
+        _write_cal(1e12)
+        c_new_cal = rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+        assert counts["load_cal"] == 3 and counts["islands"] == 3
+        assert "op_a" in c_new_cal.fp32_op_uids
+
+        # Invalidation on distinct dag object
+        dag2 = {
+            "tensors": dict(dag["tensors"]),
+            "ops": dict(dag["ops"]),
+            "execution_order": list(dag["execution_order"]),
+        }
+        c_dag2 = rw_mod.plan_time_contract(cache_dir, "model", dag2, "float16")
+        assert c_dag2 == c_new_cal
+        assert counts["load_cal"] == 4 and counts["islands"] == 4
+
+        # dag=None must not read ops or crash
+        c_none = rw_mod.plan_time_contract(cache_dir, "model", None, "float16")
+        assert isinstance(c_none, rw_mod.PrecisionContract)
+
+    # Complete purge on exit of use_plan_session_memo
+    assert pc_cache.active_plan_memo() is None
+    assert "_declared_plan_memo" not in solver.__dict__
+    before_exit_loads = counts["load_cal"]
+    rw_mod.plan_time_contract(cache_dir, "model", dag, "float16")
+    assert counts["load_cal"] == before_exit_loads + 1

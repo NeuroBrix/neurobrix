@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
@@ -128,12 +129,97 @@ _CASTING_CONSUMERS = frozenset({
 })
 
 
+def _classify_op_type(op_type: str, cache: Dict[str, Tuple[bool, bool, Any]]):
+    res = cache.get(op_type)
+    if res is not None:
+        return res
+    n = op_type[6:] if op_type.startswith("aten::") else op_type
+    slots = _cal.FP32_INPUT_SLOT_CONSUMERS.get(op_type) or _cal.FP32_INPUT_SLOT_CONSUMERS.get(n)
+    is_prec = n in _PRECISION_CONSUMERS
+    is_pass = (not is_prec) and (op_type not in _CASTING_CONSUMERS) and (n not in _CASTING_CONSUMERS)
+    res = (is_prec, is_pass, slots)
+    cache[op_type] = res
+    return res
+
+
+def _record_producer(tid: str, uid: str, producers: Dict[str, str], extra_producers: Dict[str, list]) -> None:
+    if tid not in producers:
+        producers[tid] = uid
+    else:
+        extra_producers.setdefault(tid, []).append(uid)
+
+
+def _build_narrowable_index(ops: Dict[str, Any]):
+    """Single-pass index for narrowable_op_uids."""
+    type_cache: Dict[str, Tuple[bool, bool, Any]] = {}
+    pass_ins: Dict[str, Any] = {}
+    has_consumer: set = set()
+    prec_tids: set = set()
+    producers: Dict[str, str] = {}
+    extra_producers: Dict[str, list] = {}
+    empty_out_uids: set = set()
+    multi_outs: list = []
+    has_cons_update = has_consumer.update
+    prec_update = prec_tids.update
+    for uid, op in ops.items():
+        op_type = op.get("op_type", "")
+        tc = type_cache.get(op_type)
+        if tc is None:
+            tc = _classify_op_type(op_type, type_cache)
+        is_prec, is_pass, slots = tc
+        ins = op.get("input_tensor_ids")
+        if ins:
+            has_cons_update(ins)
+            if is_prec:
+                prec_update(ins)
+            elif slots:
+                prec_update(ins[idx] for idx in slots if idx < len(ins))
+            if is_pass:
+                pass_ins[uid] = ins if slots is None else [tid for idx, tid in enumerate(ins) if idx not in slots]
+        outs = op.get("output_tensor_ids")
+        if not outs:
+            empty_out_uids.add(uid)
+        elif len(outs) == 1:
+            tid = outs[0]
+            if tid not in producers:
+                producers[tid] = uid
+            else:
+                extra_producers.setdefault(tid, []).append(uid)
+        else:
+            multi_outs.append((uid, outs))
+            for tid in outs:
+                _record_producer(tid, uid, producers, extra_producers)
+    return pass_ins, has_consumer, prec_tids, producers, extra_producers, empty_out_uids, multi_outs
+
+
+def _add_tid_producers(tid: str, producers: Dict[str, str], extra_producers: Dict[str, list],
+                       island: set, multi_uid_set: Optional[set] = None) -> None:
+    prod = producers.get(tid)
+    if prod is not None and (multi_uid_set is None or prod not in multi_uid_set):
+        island.add(prod)
+    if extra_producers and tid in extra_producers:
+        for puid in extra_producers[tid]:
+            if multi_uid_set is None or puid not in multi_uid_set:
+                island.add(puid)
+
+
+def _enqueue_extra(extra_producers: Dict[str, list], tid: str, island: set, pass_ins: Dict[str, Any], queue: deque) -> None:
+    extra = extra_producers.get(tid)
+    if not extra:
+        return
+    for puid in extra:
+        if puid not in island:
+            island.add(puid)
+            if puid in pass_ins:
+                queue.append(puid)
+
+
 def narrowable_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     """Ops whose fp32-computed output may be STORED in compute dtype under
     the contract.
 
     An output belongs to a vendor fp32 island when, following the graph
-    forward through pass-through ops (elementwise arithmetic, views, cat…),
+    forward through pass-through ops (elementwise arithmetic, views, cat...),
     it reaches a precision-class op (sin/cos/exp/log/pow/rsqrt/div/softmax/
     norms - see _PRECISION_CONSUMERS) before reaching an op that casts its
     inputs anyway (matmul / conv / attention). The vendor's plain-fp16
@@ -143,51 +229,35 @@ def narrowable_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     in the graph is also kept fp32. Everything else - an fp32-computed
     value consumed only by pass-through ops that end in a casting op - is
     stored in compute dtype, exactly where the vendor's fp16 forward holds
-    it in fp16. Computed to a fixpoint (backward propagation through the
-    pass-through consumers)."""
+    it in fp16. Computed by exact backward propagation in O(|V| + |E|)."""
     ops = (dag or {}).get("ops") or {}
-    consumers: Dict[str, list] = {}
-    for uid, op in ops.items():
-        for idx, tid in enumerate(op.get("input_tensor_ids") or []):
-            consumers.setdefault(tid, []).append((uid, idx))
-
-    def kind(uid: str, input_idx: Optional[int] = None) -> str:
-        t = ops[uid].get("op_type", "")
-        n = t[6:] if t.startswith("aten::") else t
-        if input_idx is not None:
-            slots = _cal.FP32_INPUT_SLOT_CONSUMERS.get(t) or _cal.FP32_INPUT_SLOT_CONSUMERS.get(n)
-            if slots and input_idx in slots:
-                return "precision"
-        if n in _PRECISION_CONSUMERS:
-            return "precision"
-        if t in _CASTING_CONSUMERS or n in _CASTING_CONSUMERS:
-            return "casting"
-        return "passthrough"
-
-    island = set()          # ops whose OUTPUT must stay fp32
-    for uid, op in ops.items():
-        outs = op.get("output_tensor_ids") or []
-        cons = [(c, idx) for tid in outs for c, idx in consumers.get(tid, [])]
-        if not outs or not cons:
-            island.add(uid)  # component output (or dead): keep fp32
-            continue
-        if any(kind(c, idx) == "precision" for c, idx in cons):
+    if not ops:
+        return frozenset()
+    pass_ins, has_consumer, prec_tids, producers, extra_producers, island, multi_outs = _build_narrowable_index(ops)
+    multi_uid_set = {uid for uid, _ in multi_outs} if multi_outs else None
+    for tid in producers.keys() - has_consumer:
+        _add_tid_producers(tid, producers, extra_producers, island, multi_uid_set)
+    for tid in producers.keys() & prec_tids:
+        _add_tid_producers(tid, producers, extra_producers, island)
+    for uid, outs in multi_outs:
+        if not any(tid in has_consumer for tid in outs):
             island.add(uid)
-    changed = True
-    while changed:
-        changed = False
-        for uid, op in ops.items():
-            if uid in island:
-                continue
-            cons = [(c, idx) for tid in (op.get("output_tensor_ids") or [])
-                    for c, idx in consumers.get(tid, [])]
-            # a pass-through consumer that is itself an island carries the
-            # value onward in fp32 -> this output is part of the island
-            if any(kind(c, idx) == "passthrough" and c in island for c, idx in cons):
-                island.add(uid)
-                changed = True
-    return frozenset(uid for uid in ops if uid not in island)
 
+    queue = deque(uid for uid in island if uid in pass_ins)
+    add_island = island.add
+    q_append = queue.append
+    q_pop = queue.popleft
+    prod_get = producers.get
+    while queue:
+        for tid in pass_ins[q_pop()]:
+            prod = prod_get(tid)
+            if prod is not None and prod not in island:
+                add_island(prod)
+                if prod in pass_ins:
+                    q_append(prod)
+            if extra_producers:
+                _enqueue_extra(extra_producers, tid, island, pass_ins, queue)
+    return frozenset(ops.keys() - island)
 
 def load_calibration(cache_path: Optional[str], component_name: str,
                      dag: Optional[Dict[str, Any]]) -> Optional[_cal.CalibrationRecord]:

@@ -201,54 +201,46 @@ def conservative_contract(why: str, pins: frozenset = frozenset()) -> PrecisionC
     return PrecisionContract(False, pins, frozenset(), why)
 
 
-def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, Any]],
-                       compute_dtype: str, flow=None) -> PrecisionContract:
-    """The contract `precision_contract.resolve` (precision_contract.py:213-283) would hand
-    this component, computed WITHOUT its side effects (it prints, binds a calibration census
-    and reads the arch through the launcher) - by calling the same functions it calls.
+def _calibration_file_stat(cache_path, component_name: str, cal_mod, pc_mod):
+    model_name = pc_mod.registry_model_name(cache_path)
+    if not model_name:
+        return None
+    try:
+        st = cal_mod.store_path(model_name, component_name).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
-    Choices the plan makes where the runtime reads something the plan cannot see, each in
-    the direction that prices WIDER (the conservative path is the wider one):
-      * the record is looked up with `dag=None` (precision_contract.py:188-189 returns it
-        unchecked and silent) and its two validity tests are asked here (:190-208): a record
-        that observed nothing, or whose signature does not match THIS graph, is not applied.
-        The runtime matches against the graph after its rewrite passes: a record signed on the
-        rewritten graph fails here and the plan prices the conservative (wider) path.
-      * `record.prefer` (:250-259) is keyed by the launcher's arch fingerprint, read from the
-        driver: ANY 'conservative' preference makes the plan price the conservative path.
-    """
-    if flow is not None and flow.head_runs_without_amp(component_name):
-        # `flow`: the request's FlowBindings. The flow turns this head's AMP off (core/flow/autoregressive.py): the
-        # fp32 wrapper that would copy its vocabulary x hidden weight to fp32 is never built (Qwen3-Coder-30B: 1 187 MB
-        # priced for a copy no run makes - the reference GPU host's reading, 2026-11-10 18:16)
-        return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
-    c = str(compute_dtype).replace("torch.", "")
-    from neurobrix.core.dtype import calibration as _cal
-    if dag is not None:
-        from neurobrix.triton.prism.plan_cache import plan_memo_bucket
-        _bucket = plan_memo_bucket("fp32_contract_op_uids")
-        _ops = dag.get("ops", {})
-        if _bucket is not None:
-            _hit = _bucket.get(id(dag))
-            if _hit is not None and _hit[0] is dag and _hit[1] is _ops and _hit[2] == len(_ops):
-                pins = _hit[3]
-            else:
-                pins = _cal.fp32_contract_op_uids(dag)
-                _bucket[id(dag)] = (dag, _ops, len(_ops), pins)
-        else:
-            pins = _cal.fp32_contract_op_uids(dag)
-    else:
-        pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
+
+def _memo_fp32_contract_pins(dag: Optional[Dict[str, Any]], cal_mod):
+    if dag is None:
+        return cal_mod.fp32_contract_op_uids(dag)
+    from neurobrix.triton.prism.plan_cache import plan_memo_bucket
+    bucket = plan_memo_bucket("fp32_contract_op_uids")
+    ops = dag.get("ops", {})
+    if bucket is not None:
+        hit = bucket.get(id(dag))
+        if hit is not None and hit[0] is dag and hit[1] is ops and hit[2] == len(ops):
+            return hit[3]
+        pins = cal_mod.fp32_contract_op_uids(dag)
+        bucket[id(dag)] = (dag, ops, len(ops), pins)
+        return pins
+    return cal_mod.fp32_contract_op_uids(dag)
+
+
+def _compute_plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, Any]],
+                                c: str, forced, headroom, census_active: bool,
+                                cal_mod, pc_mod) -> PrecisionContract:
+    pins = _memo_fp32_contract_pins(dag, cal_mod)
     if c != "float16":                                   # precision_contract.py:231-233
-        return conservative_contract(f"compute dtype {c}: the contract exists for float16 only",
-                                     pins if c == "bfloat16" else frozenset())
-    from neurobrix.core.runtime import precision_contract as _pc
-    forced = _pc._env_force()                            # :234-236
+        return conservative_contract(
+            f"compute dtype {c}: the contract exists for float16 only",
+            pins if c == "bfloat16" else frozenset())
     if forced is False:
-        return conservative_contract(f"{_pc.FLAG_ENV}=0", pins)
-    if _cal.census_exists(component_name, cache_path) and forced is not True:
+        return conservative_contract(f"{pc_mod.FLAG_ENV}=0", pins)
+    if census_active and forced is not True:
         return PrecisionContract(False, pins, frozenset(), "active calibration census", unmeasured=True)
-    record = _pc.load_calibration(cache_path, component_name, None)
+    record = pc_mod.load_calibration(cache_path, component_name, None)
     why_none = "no calibration record"
     if record is not None and (record.passes < 1 or not record.max_abs):
         record, why_none = None, "a calibration record that observed no op"
@@ -257,23 +249,62 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
                                   f"graph than this one")
     if record is None:
         if forced is True:                               # :238-243
-            return PrecisionContract(True, pins, _pc.narrowable_op_uids(dag) - pins,
-                                     f"{_pc.FLAG_ENV}=1 with {why_none}")
+            return PrecisionContract(True, pins, pc_mod.narrowable_op_uids(dag) - pins,
+                                     f"{pc_mod.FLAG_ENV}=1 with {why_none}")
         return PrecisionContract(False, pins, frozenset(), why_none, unmeasured=True)
     if forced is not True and any(v == "conservative" for v in (record.prefer or {}).values()):
         return conservative_contract(
             f"calibration {record.graph_signature} prefers the conservative path on "
             f"{sorted(k for k, v in record.prefer.items() if v == 'conservative')}", pins)
-    import os
     from neurobrix.core.config.loader import get_precision_calibration_policy
-    headroom = os.environ.get(_pc.HEADROOM_ENV)          # :263-266
-    bound = _cal.island_bound(c, int(headroom) if headroom
-                              else get_precision_calibration_policy()["headroom_bits"])
-    pinned = _cal.islands_from_calibration(dag or {}, record.max_abs, bound)
+    bound = cal_mod.island_bound(c, int(headroom) if headroom
+                                 else get_precision_calibration_policy()["headroom_bits"])
+    pinned = cal_mod.islands_from_calibration(dag or {}, record.max_abs, bound)
     pinned_set = frozenset(pinned)
-    return PrecisionContract(True, pinned_set, _pc.narrowable_op_uids(dag) - pinned_set,
+    return PrecisionContract(True, pinned_set, pc_mod.narrowable_op_uids(dag) - pinned_set,
                              f"calibration {record.graph_signature}")
 
+
+def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, Any]],
+                       compute_dtype: str, flow=None) -> PrecisionContract:
+    """The contract `precision_contract.resolve` (precision_contract.py:213-283) would hand
+    this component, computed WITHOUT its side effects (it prints, binds a calibration census
+    and reads the arch through the launcher) - by calling the same functions it calls.
+
+    Memoized per `PrismSolver` session (`plan_memo_bucket("plan_time_contract")`) when
+    `dag is not None`; zero persistent global cache outside `use_plan_session_memo`.
+    """
+    head_no_amp = bool(flow is not None and flow.head_runs_without_amp(component_name))
+    if head_no_amp:
+        return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
+    import os
+    c = str(compute_dtype).replace("torch.", "")
+    from neurobrix.core.dtype import calibration as _cal
+    from neurobrix.core.runtime import precision_contract as _pc
+    forced = _pc._env_force() if c == "float16" else None
+    headroom = os.environ.get(_pc.HEADROOM_ENV) if c == "float16" else None
+    census_active = bool(_cal.census_exists(component_name, cache_path)) if c == "float16" else False
+    bucket = None
+    if dag is not None:
+        from neurobrix.triton.prism.plan_cache import plan_memo_bucket
+        bucket = plan_memo_bucket("plan_time_contract")
+    if bucket is None:
+        return _compute_plan_time_contract(cache_path, component_name, dag, c, forced, headroom,
+                                           census_active, _cal, _pc)
+    dag_ops = dag.get("ops")
+    dag_ops_len = len(dag_ops) if dag_ops is not None else -1
+    cal_stat = None
+    if c == "float16" and cache_path is not None and forced is not False and not (census_active and forced is not True):
+        cal_stat = _calibration_file_stat(cache_path, component_name, _cal, _pc)
+    memo_key = (id(dag), str(cache_path) if cache_path is not None else None, str(component_name),
+                c, head_no_amp, forced, headroom, census_active, cal_stat)
+    hit = bucket.get(memo_key)
+    if hit is not None and hit[0] is dag and hit[1] is dag_ops and hit[2] == dag_ops_len:
+        return hit[3]
+    result = _compute_plan_time_contract(cache_path, component_name, dag, c, forced, headroom,
+                                         census_active, _cal, _pc)
+    bucket[memo_key] = (dag, dag_ops, dag_ops_len, result)
+    return result
 
 def binding_signature(shape) -> Tuple:
     """What the width rules read of a tensor's shape at a binding, and nothing more: `_Rules.rows` feeds only
