@@ -338,16 +338,22 @@ def test_image_gen_leg_reference_parity_both_branches(branch, image_cfg, expecte
                 return torch.ones(1, 4, 8, 8, dtype=torch.float32) * 0.5
             return _CpuTensor(np.ones((1, 4, 8, 8), dtype=np.float32) * 0.5)
         if comp == "image_denoiser_reference":
-            # Verify ref_hidden_states is passed and img_zero is 0 for pass 0 and 2 when batch == 4
             ref_h = kwargs["ref_hidden_states"]
+            txt_h = kwargs["encoder_hidden_states"]
+            lat_h = kwargs["hidden_states"]
             assert int(ref_h.shape[0]) == expected_batch
+            ref_arr = ref_h.detach().cpu().numpy() if branch == "pytorch" else ref_h.to_numpy()
+            txt_arr = txt_h.detach().cpu().numpy() if branch == "pytorch" else txt_h.to_numpy()
+            lat_arr = lat_h.detach().cpu().numpy() if branch == "pytorch" else lat_h.to_numpy()
             if expected_batch == 4:
-                ref_arr = ref_h.detach().cpu().numpy() if branch == "pytorch" else ref_h.to_numpy()
                 assert np.allclose(ref_arr[0], 0.0) and np.allclose(ref_arr[2], 0.0)
                 expected_scaled = (0.5 - 0.0609) * 1.5305
                 assert np.allclose(ref_arr[1], expected_scaled, atol=1e-4)
                 assert np.allclose(ref_arr[3], expected_scaled, atol=1e-4)
-            return kwargs["hidden_states"] * 0.1 + ref_h * 0.2
+            # Output depends on latents, text embeds (per-batch mean), AND reference latents
+            txt_mean = txt_arr.mean(axis=(1, 2), keepdims=True)[:, :, :, None]
+            out_arr = (lat_arr * 0.1 + txt_mean * 0.3 + ref_arr * 0.2).astype(np.float32)
+            return torch.from_numpy(out_arr) if branch == "pytorch" else _CpuTensor(out_arr)
         if comp == "image_vae":
             return kwargs["sample"]
         raise AssertionError(f"Unexpected component {comp}")
@@ -362,7 +368,44 @@ def test_image_gen_leg_reference_parity_both_branches(branch, image_cfg, expecte
 
     comp_names = [c[0] for c in calls]
     assert comp_names == ["conn", "image_vae_encoder", "image_denoiser_reference", "image_denoiser_reference", "image_vae"]
-    assert "global.output_image" in resolved
+    out_t = resolved["global.output_image"]
+    out_arr = out_t.detach().cpu().numpy() if branch == "pytorch" else out_t.to_numpy()
+    # Hand-computed creator guidance check:
+    # txt_mean: neg=0.0, prompt=0.5 (conn=0.5*ones); ref_val=(0.5-0.0609)*1.5305
+    # With denoiser(lat, txt, ref) = 0.1*lat + 0.3*txt + 0.2*ref:
+    # 4-pass image_then_text: u + gi*(i-u) + gt*(f-i) = 0.1*lat + gi*(0.2*ref) + gt*(0.3*0.5)
+    #   Notice: if txt_batch were reversed [prompt, prompt, neg, neg], (f-i) would be -0.15 instead of +0.15!
+    # 2-pass (gi<=1): i + gt*(f-i) = 0.1*lat + 0.2*ref + gt*(0.3*0.5)
+    # In both cases, guided prediction has a large POSITIVE text term (+0.75), so scheduler step moves latents DOWN strongly.
+    # For triton (_FakeSched: lat = lat - 0.1*guided, init=0.1) and pytorch (FlowMatchEuler), verify exact creator loop!
+    ref_val = (0.5 - 0.0609) * 1.5305
+    gt, gi = 5.0, image_cfg
+    if branch == "triton":
+        lat_exp = np.ones((1, 4, 8, 8), dtype=np.float32) * 0.1
+        for _ in range(2):
+            u = 0.1 * lat_exp
+            i_p = 0.1 * lat_exp + 0.2 * ref_val
+            f_p = 0.1 * lat_exp + 0.3 * 0.5 + 0.2 * ref_val
+            g = (u + gi * (i_p - u) + gt * (f_p - i_p)) if expected_batch == 4 else (i_p + gt * (f_p - i_p))
+            lat_exp = lat_exp - 0.1 * g
+        exp_dec = lat_exp / 1.5305 + 0.0609
+        assert np.allclose(out_arr, exp_dec, atol=1e-5)
+    else:
+        from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
+        from neurobrix.core.flow.shared_steps import declared_scheduler_config
+        run_stream.set_run_seed(42)
+        lat_exp = run_stream.next_normal((1, 4, 8, 8), torch.float32).numpy()
+        sch = SchedulerFactory.create(*declared_scheduler_config(tmp_path, "Ming"))
+        sch.set_timesteps(2)
+        lat_t = torch.from_numpy(lat_exp)
+        for _ in sch.timesteps:
+            u = 0.1 * lat_t
+            i_p = 0.1 * lat_t + 0.2 * ref_val
+            f_p = 0.1 * lat_t + 0.3 * 0.5 + 0.2 * ref_val
+            g = (u + gi * (i_p - u) + gt * (f_p - i_p)) if expected_batch == 4 else (i_p + gt * (f_p - i_p))
+            lat_t = sch.step(g, lat_t)
+        exp_dec = (lat_t.numpy() / 1.5305) + 0.0609
+        assert np.allclose(out_arr, exp_dec, atol=1e-5)
 
 
 def test_request_options_mode_image_refuses_missing_prompt_and_doors_sync(tmp_path):
@@ -596,3 +639,163 @@ def test_prompt_translation_helper_chinese_vs_english(tmp_path):
     en_msgs = [{"role": "user", "content": "add sunglasses"}]
     out_en = translate_messages_text(en_msgs, spec, lambda p: (_ for _ in ()).throw(AssertionError("must not translate English")))
     assert out_en[0]["content"] == "add sunglasses"
+
+
+def test_image_gen_reference_dims_returns_reference_bin(tmp_path):
+    """Kills QA Mutant 3: _image_gen_reference_dims returns the reference image bin, not requested height/width."""
+    from neurobrix.cli.commands.run import _image_gen_reference_dims
+
+    topology, _ = _make_ming_like_container(tmp_path)
+    img_path = tmp_path / "wide.png"
+    Image.fromarray(np.full((120, 240, 3), 128, dtype=np.uint8)).save(img_path)
+    args = SimpleNamespace(input_image=str(img_path), messages=None)
+    h, w = _image_gen_reference_dims(args, tmp_path, topology, "image", 768, 768)
+    assert (h, w) == (32, 64)
+
+
+def test_serving_engine_passes_mode_to_conversation_visuals(tmp_path, monkeypatch):
+    """Kills QA Mutant 4: serving/engine.py passes mode=global.mode to conversation_visuals so reference image is prepared."""
+    from neurobrix.core.module.vision import input_processor as ip
+    from neurobrix.serving.engine import InferenceEngine
+
+    topology, defaults = _make_ming_like_container(tmp_path)
+    img_path = tmp_path / "photo.png"
+    Image.fromarray(np.full((120, 240, 3), 128, dtype=np.uint8)).save(img_path)
+
+    seen = {}
+    real_cv = ip.conversation_visuals
+    def spy_cv(topo, cache, msgs, detail=None, *, mode=None, model_name=None):
+        seen["mode"] = mode
+        return real_cv(topo, cache, msgs, detail, mode=mode, model_name=model_name)
+
+    monkeypatch.setattr(ip, "conversation_visuals", spy_cv)
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._pkg = SimpleNamespace(topology=topology, defaults=defaults, manifest={"model_name": "Ming", "family": "multimodal"})
+    eng._container = SimpleNamespace(_cache_path=tmp_path, cache_path=tmp_path)
+    eng._converses = lambda: True
+    eng._is_loaded = True
+    eng._family = "multimodal"
+    eng._model_name = "Ming"
+    eng._plan = None
+    eng._executor = SimpleNamespace(execute_steps=lambda inputs, **kw: (_ for _ in ()).throw(StopIteration(inputs)))
+
+    from neurobrix.serving.engine import _ReadKeys
+    msgs = [{"role": "user", "content": [{"type": "image", "path": str(img_path)}, {"type": "text", "text": "edit"}]}]
+    inputs, _ = eng._request_inputs(None, _ReadKeys({"mode": "image", "messages": msgs}), {"mode": "image", "messages": msgs})
+    assert seen["mode"] == "image"
+    assert "global.image_gen_reference" in inputs
+    assert (inputs["global.height"], inputs["global.width"]) == (32, 64)
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_vlm_translate_prompt_executes_lm_decode_both_branches(branch, tmp_path, monkeypatch):
+    """Kills QA Mutants 5 & 6: --translate-prompt runs _translate_image_gen_turn with real decoded token IDs on both branches."""
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow import vlm as vlm_mod
+        from neurobrix.pytorch.core.flow import image_gen as ig_mod
+        from neurobrix.core.flow import decoder_cache as dc_mod
+    else:
+        nbxtensor = pytest.importorskip("nbxtensor")
+        from nbxtensor import DType
+        from neurobrix.triton.flow import vlm as vlm_mod
+        from neurobrix.triton.flow import image_gen as ig_mod
+        from neurobrix.triton.flow import decoder_cache as dc_mod
+
+    H, V = 8, 64
+    topology, defaults = _make_ming_like_container(tmp_path)
+    lm_tensors = {
+        f"input::{n}": {"shape": [3, 1, 4] if n == "position_ids" else [1, 4, H]}
+        for n in ("inputs_embeds", "position_ids", "image_pos_masks", "image_embeds", "audio_pos_masks", "audio_embeds")
+    }
+    resolved = {"global.mode": "image", "global.prompt": "给人物戴上墨镜", "global.translate_prompt": True}
+
+    # Fake tokenizer decodes [42, 43] -> "add sunglasses" (and rejects [0, 0])
+    decoded_seqs = []
+    class _FakeTok:
+        eos_token_id = 2
+        def decode(self, ids, skip_special_tokens=True):
+            decoded_seqs.append(list(ids))
+            assert ids == [42, 43], f"Expected translated token IDs [42, 43], got {ids}"
+            return "add sunglasses"
+
+    ctx = SimpleNamespace(
+        pkg=SimpleNamespace(topology=topology, defaults=defaults, cache_path=tmp_path, manifest={"model_name": "Ming"}),
+        variable_resolver=SimpleNamespace(resolved=resolved),
+        primary_device="cpu",
+        executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors})},
+        modules={"tokenizer": _FakeTok()},
+        persistent_mode=True,
+        plan=None,
+        compute_dtype=lambda name: (torch.float32 if branch == "pytorch" else DType.float32),
+    )
+
+    # Sequence of tokens emitted by LM during translation: 42, 43, 2 (EOS)
+    emit_seq = iter([42, 43, 2])
+    def _logits(h):
+        tok = next(emit_seq)
+        arr = np.full((1, 1, V), -10.0, dtype=np.float32)
+        arr[0, 0, tok] = 10.0
+        return torch.from_numpy(arr) if branch == "pytorch" else _CpuTensor(arr)
+
+    monkeypatch.setattr(dc_mod, "open_decoder_cache", lambda *a, **kw: None)
+    placed_calls = []
+    def fake_placed(c, v, msgs, vis, cnt):
+        placed_calls.append(msgs)
+        return SimpleNamespace(ids=[10, 11], segments=lambda: [("text", 2, None)], spans=lambda *s: ())
+
+    if branch == "pytorch":
+        handler = vlm_mod.VLMEngine.__new__(vlm_mod.VLMEngine)
+        handler.ctx = ctx
+        handler._talks = lambda: False
+        handler._decoder = lambda: ("lm", lambda ids_batch, device=None, dtype=None: torch.zeros(1, len(ids_batch[0]), H, dtype=torch.float32), _logits)
+        handler._request_sampler = lambda d: None
+        handler._configure_moe = lambda d, e: defaults["lm_config"]
+        handler._ensure_weights_loaded = lambda name: None
+        handler._execute_component = lambda name, method, step: None
+        handler._get_component_output = lambda name: torch.zeros(1, int(resolved["inputs_embeds"].shape[1]), H, dtype=torch.float32)
+        handler._resolved_with_the_prefilled_ids = lambda gen_ids: {"gen_ids": gen_ids}
+        monkeypatch.setattr(ig_mod.ImageGenLeg, "_load_query_tokens", lambda self: {
+            f"qt.{s}x{s}": torch.ones(s * s, H, dtype=torch.float32) for s in (1, 2)
+        })
+    else:
+        monkeypatch.setattr(vlm_mod.Tensor, "from_numpy", staticmethod(lambda arr, device=None: _CpuTensor(arr)))
+        monkeypatch.setattr(vlm_mod.nbxtensor, "cat", lambda xs, dim=0: _CpuTensor(np.concatenate([x._a for x in xs], axis=dim)))
+        handler = vlm_mod.TritonVLMEngine.__new__(vlm_mod.TritonVLMEngine)
+        handler.ctx = ctx
+        handler._talks = lambda: False
+        handler._decoder = lambda: ("lm", lambda ids_batch, dtype=None: _CpuTensor(np.zeros((1, len(ids_batch[0]), H), dtype=np.float32)), _logits)
+        handler._request_sampler = lambda d: None
+        handler._configure_moe = lambda d, e: defaults["lm_config"]
+        handler._ensure_weights_loaded = lambda name: None
+        handler._execute_component = lambda name, method, step: None
+        handler._get_component_output = lambda name: _CpuTensor(np.zeros((1, int(resolved["inputs_embeds"].shape[1]), H), dtype=np.float32))
+        handler._resolved_with_the_prefilled_ids = lambda gen_ids: {"gen_ids": gen_ids}
+        monkeypatch.setattr(ig_mod.ImageGenLeg, "_load_query_tokens_np", lambda self: {
+            f"qt.{s}x{s}": np.ones((s * s, H), dtype=np.float32) for s in (1, 2)
+        })
+
+    monkeypatch.setattr(ig_mod.ImageGenLeg, "run", lambda self, state: None)
+    monkeypatch.setattr(vlm_mod, "read_request", lambda c, v: SimpleNamespace(messages=[{"role": "user", "content": "给人物戴上墨镜"}], visuals=(), sounds=()))
+    monkeypatch.setattr(vlm_mod, "placed_prompt", fake_placed)
+    monkeypatch.setattr(vlm_mod, "facts_of", lambda t, w: SimpleNamespace(require=lambda k: 2))
+
+    if branch == "pytorch":
+        handler._execute_mrope_masked_splice(topology["flow"]["vlm"])
+    else:
+        handler._execute_mrope_masked_splice(topology["flow"]["vlm"], lm_tensors)
+
+    assert decoded_seqs == [[42, 43]]
+    assert any(m[0]["content"] == "add sunglasses" for m in placed_calls)
+
+
+def test_media_params_translate_prompt_rejects_non_bool_string():
+    """Du QA: media_params.parse_image_edit_params rejects string "false" instead of treating it as True."""
+    from neurobrix.serving.openai_api import errors
+    from neurobrix.serving.openai_api.media_params import parse_image_edit_params
+
+    params = {}
+    with pytest.raises(errors.ApiError):
+        parse_image_edit_params({"translate_prompt": "false"}, params, lambda *a: None)
+    parse_image_edit_params({"translate_prompt": False}, params, lambda *a: None)
+    assert params["translate_prompt"] is False

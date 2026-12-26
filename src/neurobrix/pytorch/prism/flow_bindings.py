@@ -108,7 +108,13 @@ def _image_gen_latent_inputs(flow, comp: str, dag: Dict[str, Any], input_config)
     for tensor in (dag.get("tensors") or {}).values():
         name, shape = tensor.get("input_name"), tensor.get("shape")
         if name and isinstance(shape, (list, tuple)) and len(shape) == 4:
-            b = 1 if is_enc else (4 if comp == comps.get("denoiser_with_reference") else int(shape[0]))
+            if is_enc:
+                b = 1
+            elif comp == comps.get("denoiser_with_reference"):
+                img_cfg = (getattr(input_config, "resolved", None) or {}).get("global.image_guidance_scale")
+                b = 2 if (img_cfg is not None and float(img_cfg) <= 1.0) else 4
+            else:
+                b = int(shape[0])
             out[name] = [b, int(shape[1]), sh, sw]
     return out
 

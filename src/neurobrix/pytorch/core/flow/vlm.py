@@ -677,7 +677,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
     # ─── M-RoPE masked-splice contract (bailingmm class) ─────────────────
 
     def _translate_image_gen_turn(self, vlm, defaults, request, counts, lm_name, _embed, logits_of, eos_ids, hidden_size, _zero_stub, device, turn):
-        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.core.flow.image_gen import prompt_translation_spec, translate_messages_text
         resolved = self.ctx.variable_resolver.resolved
         spec = prompt_translation_spec(defaults)
@@ -686,15 +685,14 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             tr_held, tr_next = on_three_planes(tr_turn.segments())
             tr_base = torch.from_numpy(tr_held).to(device)
             tr_gen: List[int] = []
-            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["limit"]))
             tr_buf = _ContextEmbedsBuffer(_embed(list(tr_turn.ids)), spec["limit"])
             for _ in range(spec["limit"]):
                 ng = len(tr_gen)
                 pos = (torch.cat([tr_base, torch.arange(tr_next, tr_next + ng, dtype=torch.long, device=device).view(1, 1, -1).expand(3, 1, -1)], dim=2)
                        if ng else tr_base)
-                fe, fp = tr_steps.feed(tr_buf.view(), tr_buf.last()), tr_steps.feed(pos, pos[..., -1:])
+                fe = tr_buf.view()
                 zmask = torch.zeros(1, fe.shape[1], hidden_size, dtype=torch.bool, device=device)
-                for k, v in (("inputs_embeds", fe), ("position_ids", fp), ("image_pos_masks", zmask),
+                for k, v in (("inputs_embeds", fe), ("position_ids", pos), ("image_pos_masks", zmask),
                              ("audio_pos_masks", zmask), ("image_embeds", _zero_stub), ("audio_embeds", _zero_stub)):
                     resolved[k] = resolved[f"global.{k}"] = v
                 self._execute_component(lm_name, "forward", None)
@@ -703,8 +701,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     break
                 tr_gen.append(tok)
                 tr_buf.append(_embed([tok]))
-                tr_steps.advance()
-            tr_steps.close()
             return self.ctx.modules["tokenizer"].decode(tr_gen, skip_special_tokens=True)
         new_msgs = translate_messages_text(request.messages, spec, _translate_one)
         return placed_prompt(self.ctx, vlm, new_msgs, request.visuals, counts) if new_msgs != request.messages else turn

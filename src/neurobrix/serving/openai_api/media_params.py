@@ -125,4 +125,8 @@ def parse_image_edit_params(body: dict, params: dict, number_fn) -> None:
     if body.get("reference_guidance") not in (None, ""):
         params["reference_guidance"] = str(body["reference_guidance"])
     if body.get("translate_prompt") is not None:
-        params["translate_prompt"] = bool(body["translate_prompt"])
+        val = body["translate_prompt"]
+        if not isinstance(val, bool):
+            from neurobrix.serving.openai_api import errors
+            raise errors.ApiError(400, "`translate_prompt` must be a boolean", param="translate_prompt")
+        params["translate_prompt"] = val
