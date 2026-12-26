@@ -218,7 +218,7 @@ def _compute_plan_time_contract(cache_path, component_name: str, dag: Optional[D
                                 c: str, forced, headroom, census_active: bool,
                                 cal_mod, pc_mod) -> PrecisionContract:
     pins = _memo_fp32_contract_pins(dag, cal_mod)
-    if c != "float16":                                   # precision_contract.py:231-233
+    if c != "float16":                                   # precision_contract.resolve
         return conservative_contract(
             f"compute dtype {c}: the contract exists for float16 only",
             pins if c == "bfloat16" else frozenset())
@@ -234,7 +234,7 @@ def _compute_plan_time_contract(cache_path, component_name: str, dag: Optional[D
         record, why_none = None, (f"calibration {record.graph_signature} measured on another "
                                   f"graph than this one")
     if record is None:
-        if forced is True:                               # :238-243
+        if forced is True:                               # precision_contract.resolve
             return PrecisionContract(True, pins, pc_mod.narrowable_op_uids(dag) - pins,
                                      f"{pc_mod.FLAG_ENV}=1 with {why_none}")
         return PrecisionContract(False, pins, frozenset(), why_none, unmeasured=True)
@@ -253,18 +253,18 @@ def _compute_plan_time_contract(cache_path, component_name: str, dag: Optional[D
 
 def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, Any]],
                        compute_dtype: str, flow=None) -> PrecisionContract:
-    """The contract `precision_contract.resolve` (precision_contract.py:213-283) would hand
+    """The contract `precision_contract.resolve` would hand
     this component, computed WITHOUT its side effects (it prints, binds a calibration census
     and reads the arch through the launcher) - by calling the same functions it calls.
 
     Choices the plan makes where the runtime reads something the plan cannot see, each in
     the direction that prices WIDER (the conservative path is the wider one):
-      * the record is looked up with `dag=None` (precision_contract.py:188-189 returns it
-        unchecked and silent) and its two validity tests are asked here (:190-208): a record
+      * the record is looked up with `dag=None` (`precision_contract.load_calibration` returns it
+        unchecked and silent) and its two validity tests are asked here (`precision_contract.load_calibration`): a record
         that observed nothing, or whose signature does not match THIS graph, is not applied.
         The runtime matches against the graph after its rewrite passes: a record signed on the
         rewritten graph fails here and the plan prices the conservative (wider) path.
-      * `record.prefer` (:250-259) is keyed by the launcher's arch fingerprint, read from the
+      * `record.prefer` (`precision_contract.resolve`) is keyed by the launcher's arch fingerprint, read from the
         driver: ANY 'conservative' preference makes the plan price the conservative path.
 
     Memoized per `PrismSolver` session (`plan_memo_bucket("plan_time_contract")`) when
