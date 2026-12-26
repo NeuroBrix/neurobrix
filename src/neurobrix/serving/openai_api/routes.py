@@ -54,7 +54,8 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
-               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps", "lora_path", "lora_scale"}
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps", "lora_path", "lora_scale",
+               "image_guidance_scale", "reference_guidance", "translate_prompt"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
@@ -1212,7 +1213,7 @@ def _parse_upscale_numbers(body: Dict[str, Any], params: Dict[str, Any]) -> None
 
 
 def images_generations(door, handler, body) -> Dict[str, Any]:
-    from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
+    from neurobrix.serving.openai_api.media_params import check_strength, parse_image_edit_params, spool_data_url
     _check_keys({k: v for k, v in body.items() if k != "n"}, _IMAGE_KEYS, "/v1/images/generations")
     model = _model(door, body)
     served = Served(door.daemon._engine)
@@ -1248,6 +1249,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     cfg = _number(body, "guidance_scale", float, 0)
     if cfg is not None:
         params["cfg"] = cfg
+    parse_image_edit_params(body, params, _number)
     _parse_lora_opts(body, params)
     _negative_prompt(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))

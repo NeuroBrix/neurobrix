@@ -308,6 +308,7 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
         ("step_spacing", "global.step_spacing"), ("motion_score", "global.motion_score"), ("lora_path", "global.lora_path"), ("lora_scale", "global.lora_scale"),
         ("style", "global.style"), ("cfg_normalization", "global.cfg_normalization"),
         ("cfg_truncation", "global.cfg_truncation"), ("guidance_interval", "global.guidance_interval"),
+        ("reference_guidance", "global.reference_guidance"), ("translate_prompt", "global.translate_prompt"),
     ):
         val = getattr(args, attr, None)
         if val is not None:
@@ -350,6 +351,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_alpha', 'ngram_lm_alpha'),
                       ('num_images', 'num_images'), ('pag_scale', 'pag_scale'),
                       ('guidance_mode', 'guidance_mode'), ('decoder', 'decoder'),
+                      ('reference_guidance', 'reference_guidance'), ('translate_prompt', 'translate_prompt'),
                       ('scheduler', 'scheduler'), ('flow_shift', 'flow_shift'),
                       ('guidance_type', 'guidance_type'), ('apg_mode', 'apg_mode'),
                       ('stg_scale', 'stg_scale'), ('stg_layers', 'stg_layers'),
@@ -1048,6 +1050,25 @@ def _inputs_carried(args) -> frozenset:
     return frozenset([*(sense for sense, _path in seen), *(name for name, there in asked.items() if there)])
 
 
+
+def _image_gen_reference_dims(args, cache_path, topology, mode, height, width):
+    if mode != "image" or not isinstance(((topology.get("flow") or {}).get("image_gen") or {}).get("reference"), dict):
+        return height, width
+    ref_path = getattr(args, "input_image", None)
+    if not ref_path and getattr(args, "messages", None):
+        from neurobrix.core.flow.conversation import media_of
+        ref_path = next((pt["path"] for pt in media_of(args.messages, "image")), None)
+    if not ref_path:
+        return height, width
+    from neurobrix.core.module.vision.visual import pre_resized_image
+    from neurobrix.core.runtime.resolution.resolution_binning import classify, read_contract
+    binning = read_contract(topology)
+    if binning is None or not binning.bins:
+        return height, width
+    pre = pre_resized_image(cache_path, ref_path)
+    return classify(pre.height, pre.width, binning)
+
+
 def request_input_config(args, manifest: dict, family, cache_path):
     """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
     the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
@@ -1088,6 +1109,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.speech_model import ASKED
     seq_len = longest_segment(_topology, cache_path)
     _mode = resolve_mode(family, args)
+    height, width = _image_gen_reference_dims(args, cache_path, _topology, _mode, height, width)
     _voice = {"global.mode": _mode, **{f"global.{n}": getattr(args, n, None) for n in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
@@ -1624,11 +1646,12 @@ def _run_the_request(executor, inputs, args):
         lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
-def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
+def _attach_input_video(args, pkg, inputs: dict, cache_path, *, mode=None) -> None:
     """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), read as
     finely as it asks (`visual_detail`)."""
     from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_video_inputs
-    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), asked_detail(args)))
+    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), asked_detail(args),
+                                       mode=mode, model_name=pkg.manifest.get("model_name")))
     if not getattr(args, "input_video", None):
         return
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
@@ -1821,7 +1844,7 @@ def cmd_run(args):
             # on one frame.
             num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
             video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
-            video_frames=getattr(args, "video_frames", None), detail=asked_detail(args)))
+            video_frames=getattr(args, "video_frames", None), detail=asked_detail(args), mode=mode))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
@@ -1832,7 +1855,7 @@ def cmd_run(args):
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
-    _attach_input_video(args, pkg, inputs, cache_path)
+    _attach_input_video(args, pkg, inputs, cache_path, mode=mode)
     _attach_run_conditioning_inputs(args, inputs)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
