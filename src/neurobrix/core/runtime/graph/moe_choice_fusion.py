@@ -821,7 +821,23 @@ def _feeds_gmm_weight_perm(ops, consumer_map, w_tid: str, perm_tid: str) -> bool
     )
 
 
-def _walk_plain_router_weights(ops, consumer_map, topk_weights_tid: str, perm_tid: str, declined_cls):
+def _check_plain_router_softmax_dim(op, op_uid: str, w_op_type: str, tensors, w_cur: str, declined_cls):
+    """Return a declined reason if a plain-router softmax is not over the expert axis, else None."""
+    sm_dim = optional_argument(op.get("attributes") or {}, "dim", 1)
+    w_sh = _tshape(tensors, w_cur)
+    if w_sh is not None and len(w_sh) < 2:
+        return declined_cls(
+            f"plain router {w_op_type} {op_uid} dim={sm_dim!r} is not over the expert axis (shape={w_sh})"
+        )
+    valid_dims = (-1, len(w_sh) - 1) if w_sh is not None else (-1, 1)
+    if not isinstance(sm_dim, int) or isinstance(sm_dim, bool) or sm_dim not in valid_dims:
+        return declined_cls(
+            f"plain router {w_op_type} {op_uid} dim={sm_dim!r} is not over the expert axis (shape={w_sh})"
+        )
+    return None
+
+
+def _walk_plain_router_weights(ops, tensors, consumer_map, topk_weights_tid: str, perm_tid: str, declined_cls):
     """Walk forward from ``topk`` values through in-graph router postprocessing; return ``(weights_tid, renorm)``."""
     w_cur, renorm = topk_weights_tid, False
     for _ in range(8):
@@ -834,14 +850,17 @@ def _walk_plain_router_weights(ops, consumer_map, topk_weights_tid: str, perm_ti
                 return res
             w_cur, renorm = res[0], True
             continue
-        if len(wcs) == 1:
-            w_op_type = ops.get(wcs[0], {}).get("op_type")
-            if w_op_type in ("aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax"):
-                if w_op_type in ("aten::softmax", "aten::_softmax"):
-                    renorm = True
-                w_cur = ops[wcs[0]]["output_tensor_ids"][0]
-                continue
-        break
+        if len(wcs) != 1:
+            break
+        w_op_type = ops.get(wcs[0], {}).get("op_type")
+        if w_op_type not in ("aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax"):
+            break
+        if w_op_type in ("aten::softmax", "aten::_softmax"):
+            bad = _check_plain_router_softmax_dim(ops[wcs[0]], wcs[0], w_op_type, tensors, w_cur, declined_cls)
+            if bad is not None:
+                return bad
+            renorm = True
+        w_cur = ops[wcs[0]]["output_tensor_ids"][0]
     return declined_cls(
         f"plain router top-k weights {topk_weights_tid} do not reach grouped_mm weight permutation {perm_tid}"
     )
@@ -881,7 +900,7 @@ def fuse_grouped_mm_stacked_layer(
         return so
     perm_tid, inv_perm_tid, offs_tid, sentinel_mask_tid = so
 
-    w_info = (choice_plan.weights_tid, choice_plan.norm_topk_prob) if choice_plan is not None else _walk_plain_router_weights(ops, consumer_map, ops[topk_uid]["output_tensor_ids"][0], perm_tid, declined_cls)
+    w_info = (choice_plan.weights_tid, choice_plan.norm_topk_prob) if choice_plan is not None else _walk_plain_router_weights(ops, tensors, consumer_map, ops[topk_uid]["output_tensor_ids"][0], perm_tid, declined_cls)
     if isinstance(w_info, declined_cls):
         return w_info
     weights_tid, graph_norm = w_info

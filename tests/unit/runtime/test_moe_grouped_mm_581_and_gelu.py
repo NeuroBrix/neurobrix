@@ -192,6 +192,7 @@ def _make_gemma_plain_router_581_dag(
     sentinel_ge_val: Optional[int] = None,
     include_renorm: bool = True,
     softmax_after_topk_op: Optional[str] = None,
+    softmax_after_topk_dim: Any = -1,
     dtype: str = "float32",
 ) -> Dict[str, Any]:
     """Build a Gemma4TextRouter (softmax -> topk -> div(sum) -> mul(per_expert_scale[idx])) + 5.8.1 grouped_mm DAG."""
@@ -236,12 +237,17 @@ def _make_gemma_plain_router_581_dag(
         add_op("router.topk", "aten::topk", ["router_logits"], ["topk_w", "topk_i"], [[T, K], [T, K]], [dtype, "int64"],
                attrs={"args": [{"type": "tensor", "tensor_id": "router_logits"}, {"type": "scalar", "value": K}, {"type": "scalar", "value": -1},
                                {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
-        if softmax_after_topk_op == "aten::_softmax":
-            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": False}],
-                        "dim": -1, "half_to_float": False}
+        if softmax_after_topk_dim is None:
+            if softmax_after_topk_op == "aten::_softmax":
+                sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}], "half_to_float": False}
+            else:
+                sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}]}
+        elif softmax_after_topk_op == "aten::_softmax":
+            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": softmax_after_topk_dim}, {"type": "scalar", "value": False}],
+                        "dim": softmax_after_topk_dim, "half_to_float": False}
         else:
-            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": -1}, {"type": "none"}],
-                        "dim": -1}
+            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": softmax_after_topk_dim}, {"type": "none"}],
+                        "dim": softmax_after_topk_dim}
         add_op("router.softmax_after_topk", softmax_after_topk_op, ["topk_w"], ["w_norm"], [[T, K]], attrs=sm_attrs)
         w_before_scale = "w_norm"
     else:
@@ -1086,3 +1092,185 @@ def test_triton_plain_router_softmax_after_topk_numerical_matches_vendor_oracle_
     )
     got = np.asarray(out.numpy(), dtype=np.float64)
     assert np.allclose(got, oracle, atol=2e-2, rtol=2e-2)
+def _make_plain_router_walk_graph(
+    softmax_op: str,
+    sm_dim: Any,
+    shape: Optional[List[int]],
+    *,
+    include_dim_key: bool = True,
+    include_pos_arg: bool = True,
+):
+    """Build minimal (ops, tensors, consumer_map) for _walk_plain_router_weights."""
+    attrs: Dict[str, Any] = {"args": [{"type": "tensor", "tensor_id": "topk_w"}], "kwargs": {}}
+    if include_pos_arg:
+        attrs["args"].append({"type": "none"} if sm_dim is None else {"type": "scalar", "value": sm_dim})
+    if include_dim_key and sm_dim is not None:
+        attrs["dim"] = sm_dim
+    elif include_dim_key and sm_dim is None:
+        attrs["dim"] = None
+
+    ops = {
+        "router.sm": {
+            "op_uid": "router.sm",
+            "op_type": softmax_op,
+            "input_tensor_ids": ["topk_w"],
+            "output_tensor_ids": ["w_norm"],
+            "attributes": attrs,
+        },
+        "gmm.w_view": {
+            "op_uid": "gmm.w_view",
+            "op_type": "aten::view",
+            "input_tensor_ids": ["w_norm"],
+            "output_tensor_ids": ["w_flat"],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": "w_norm"}, {"type": "list", "value": [-1]}]},
+        },
+        "gmm.w_perm": {
+            "op_uid": "gmm.w_perm",
+            "op_type": "aten::index",
+            "input_tensor_ids": ["w_flat", "perm_tid"],
+            "output_tensor_ids": ["w_perm"],
+            "attributes": {"args": [{"type": "tensor", "tensor_id": "w_flat"}, {"type": "tensor", "tensor_id": "perm_tid"}]},
+        },
+    }
+    tensors: Dict[str, Any] = {}
+    if shape is not None:
+        tensors["topk_w"] = {"tensor_id": "topk_w", "shape": list(shape), "dtype": "float32"}
+        tensors["w_norm"] = {"tensor_id": "w_norm", "shape": list(shape), "dtype": "float32"}
+    consumer_map = {
+        "topk_w": ["router.sm"],
+        "w_norm": ["gmm.w_view"],
+        "w_flat": ["gmm.w_perm"],
+    }
+    return ops, tensors, consumer_map
+
+
+class _DeclinedProbe:
+    def __init__(self, reason: str):
+        self.reason = reason
+
+
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+@pytest.mark.parametrize(
+    "shape,sm_dim",
+    [
+        ([5, 2], -1),
+        ([5, 2], 1),
+        ([2, 3, 2], -1),
+        ([2, 3, 2], 2),
+        (None, -1),
+        (None, 1),
+    ],
+)
+def test_walk_plain_router_weights_accepts_softmax_on_expert_axis(softmax_op, shape, sm_dim):
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+
+    ops, tensors, cmap = _make_plain_router_walk_graph(softmax_op, sm_dim, shape)
+    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    assert res == ("w_norm", True)
+
+    # Also verify positional-only dim argument (no top-level "dim" key)
+    ops_pos, tensors_pos, cmap_pos = _make_plain_router_walk_graph(
+        softmax_op, sm_dim, shape, include_dim_key=False, include_pos_arg=True
+    )
+    res_pos = _walk_plain_router_weights(ops_pos, tensors_pos, cmap_pos, "topk_w", "perm_tid", _DeclinedProbe)
+    assert res_pos == ("w_norm", True)
+
+
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+@pytest.mark.parametrize(
+    "shape,sm_dim,include_dim_key,include_pos_arg",
+    [
+        ([5, 2], 0, True, True),
+        ([5, 2], 2, True, True),
+        ([5, 2], None, False, False),
+        ([5, 2], None, True, True),
+        ([5, 2], True, True, True),
+        ([5, 2], False, True, True),
+        ([5, 2], 1.0, True, True),
+        ([2], -1, True, True),
+        ([2], 0, True, True),
+        ([], -1, True, True),
+        ([2, 3, 2], 1, True, True),
+        ([2, 3, 2], 0, True, True),
+        ([2, 3, 2], 3, True, True),
+        (None, 0, True, True),
+        (None, 2, True, True),
+        (None, None, False, False),
+        (None, True, True, True),
+    ],
+)
+def test_walk_plain_router_weights_refuses_softmax_off_expert_axis(
+    softmax_op, shape, sm_dim, include_dim_key, include_pos_arg
+):
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+
+    ops, tensors, cmap = _make_plain_router_walk_graph(
+        softmax_op, sm_dim, shape, include_dim_key=include_dim_key, include_pos_arg=include_pos_arg
+    )
+    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    assert isinstance(res, _DeclinedProbe)
+    assert "is not over the expert axis" in res.reason
+    assert softmax_op in res.reason
+
+
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+@pytest.mark.parametrize("sm_dim", [-1, 1])
+def test_detect_and_fuse_moe_accepts_plain_router_softmax_on_expert_axis(softmax_op, sm_dim):
+    dag = _make_gemma_plain_router_581_dag(
+        act_op="aten::gelu",
+        act_approximate="tanh",
+        include_renorm=False,
+        softmax_after_topk_op=softmax_op,
+        softmax_after_topk_dim=sm_dim,
+    )
+    detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    assert unfused_routers(dag) == []
+    moe_uids = [u for u in dag["execution_order"] if dag["ops"][u]["op_type"] == "custom::moe_fused"]
+    assert len(moe_uids) == 1
+    assert dag["ops"][moe_uids[0]]["attributes"]["norm_topk_prob"] is True
+
+
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+@pytest.mark.parametrize(
+    "sm_dim,topk_w_shape_override",
+    [
+        (0, None),
+        (2, None),
+        (None, None),
+        (True, None),
+        (1.0, None),
+        (-1, [2]),
+        (1, [2, 3, 2]),
+    ],
+)
+def test_detect_and_fuse_moe_refuses_plain_router_softmax_off_expert_axis(
+    softmax_op, sm_dim, topk_w_shape_override
+):
+    dag = _make_gemma_plain_router_581_dag(
+        act_op="aten::gelu",
+        act_approximate="tanh",
+        include_renorm=False,
+        softmax_after_topk_op=softmax_op,
+        softmax_after_topk_dim=sm_dim,
+    )
+    if topk_w_shape_override is not None:
+        dag["tensors"]["topk_w"]["shape"] = list(topk_w_shape_override)
+    with pytest.raises(RuntimeError, match="is not over the expert axis"):
+        detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    moe_uids = [u for u in dag["execution_order"] if dag["ops"][u]["op_type"] == "custom::moe_fused"]
+    assert moe_uids == []
+    assert unfused_routers(dag) != []
+
+    dag_undeclared = _make_gemma_plain_router_581_dag(
+        act_op="aten::gelu",
+        act_approximate="tanh",
+        include_renorm=False,
+        softmax_after_topk_op=softmax_op,
+        softmax_after_topk_dim=sm_dim,
+    )
+    if topk_w_shape_override is not None:
+        dag_undeclared["tensors"]["topk_w"]["shape"] = list(topk_w_shape_override)
+    detect_and_fuse_moe(dag_undeclared, family="llm", norm_topk_prob=True, declared=False, tokens=_MOE_TOKENS)
+    moe_uids_u = [u for u in dag_undeclared["execution_order"] if dag_undeclared["ops"][u]["op_type"] == "custom::moe_fused"]
+    assert moe_uids_u == []
+    assert unfused_routers(dag_undeclared) != []
