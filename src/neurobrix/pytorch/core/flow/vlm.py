@@ -686,9 +686,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             tr_held, tr_next = on_three_planes(tr_turn.segments())
             tr_base = torch.from_numpy(tr_held).to(device)
             tr_gen: List[int] = []
-            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["max_new_tokens"]))
-            tr_buf = _ContextEmbedsBuffer(_embed(list(tr_turn.ids)), spec["max_new_tokens"])
-            for _ in range(spec["max_new_tokens"]):
+            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["limit"]))
+            tr_buf = _ContextEmbedsBuffer(_embed(list(tr_turn.ids)), spec["limit"])
+            for _ in range(spec["limit"]):
                 ng = len(tr_gen)
                 pos = (torch.cat([tr_base, torch.arange(tr_next, tr_next + ng, dtype=torch.long, device=device).view(1, 1, -1).expand(3, 1, -1)], dim=2)
                        if ng else tr_base)

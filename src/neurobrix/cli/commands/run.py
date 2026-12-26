@@ -1825,7 +1825,7 @@ def cmd_run(args):
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
         from neurobrix.core.module.vision.input_processor import (
-            prepare_image_inputs,
+            image_gen_detail, prepare_image_gen_reference, prepare_image_inputs,
         )
         inputs.update(prepare_image_inputs(
             pkg.topology, pkg.manifest.get("model_name"), args.input_image,
@@ -1844,7 +1844,9 @@ def cmd_run(args):
             # on one frame.
             num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
             video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
-            video_frames=getattr(args, "video_frames", None), detail=asked_detail(args), mode=mode))
+            video_frames=getattr(args, "video_frames", None), detail=image_gen_detail(pkg.topology, mode, asked_detail(args))))
+        if mode == "image" and getattr(args, "input_image", None):
+            inputs.update(prepare_image_gen_reference(pkg.topology, pkg.manifest.get("model_name"), cache_path, args.input_image))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "

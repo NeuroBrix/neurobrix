@@ -90,8 +90,8 @@ def _check_fit(fit) -> None:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.intermediate = {fit['intermediate']!r} is only "
                            f"valid with crop = 'fill_center', not {fit['crop']!r}")
     if fit["crop"] == "fill_center" and linear and not pil_linear:
-        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' with resample = 'linear' "
-                           "resamples on 8-bit PIL (antialias: true, no align_corners)")
+        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
+                           "(8-bit PIL, antialias: true, no align_corners)")
     if fit["resample"] == "nearest" and fit["crop"] != "none":
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.crop = {fit['crop']!r} with the nearest resample: the vendor "
                            "this engine reproduces takes the nearest pixels of the whole image")
