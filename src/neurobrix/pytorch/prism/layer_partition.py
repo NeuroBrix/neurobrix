@@ -639,10 +639,16 @@ class LayerPartitioner:
         drop_order = sorted(part.resident, key=lambda i: (segs[i].weight_bytes, -i))
         n_held = len(drop_order)
 
+        tried: Dict[int, int] = {}
+
         def _try(m: int) -> int:
-            return self._replay_held_reserved(
-                seg_weights, seg_op_events, set(drop_order[m:]), depth, expandable, budget_bytes
-            )
+            res = tried.get(m)
+            if res is None:
+                res = self._replay_held_reserved(
+                    seg_weights, seg_op_events, set(drop_order[m:]), depth, expandable, budget_bytes
+                )
+                tried[m] = res
+            return res
 
         def _apply(m: int, res: int) -> None:
             held = set(drop_order[m:])
@@ -673,8 +679,18 @@ class LayerPartitioner:
                 hi, hi_res = mid, res
             else:
                 lo = mid
-        if hi_res is not None:
-            return _apply(hi, hi_res)
+        best, best_res = (hi, hi_res) if hi_res is not None else (n_held, None)
+        while best > 2:
+            improved = False
+            for cand_m in range(max(2, best - 6), best):
+                if (res := _try(cand_m)) <= budget_bytes:
+                    best, best_res = cand_m, res
+                    improved = True
+                    break
+            if not improved:
+                break
+        if best_res is not None:
+            return _apply(best, best_res)
         part.resident, part.peak_resident_bytes = [], 0
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
