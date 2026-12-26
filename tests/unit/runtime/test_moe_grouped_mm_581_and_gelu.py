@@ -191,6 +191,7 @@ def _make_gemma_plain_router_581_dag(
     include_sentinel: bool = True,
     sentinel_ge_val: Optional[int] = None,
     include_renorm: bool = True,
+    softmax_after_topk_op: Optional[str] = None,
     dtype: str = "float32",
 ) -> Dict[str, Any]:
     """Build a Gemma4TextRouter (softmax -> topk -> div(sum) -> mul(per_expert_scale[idx])) + 5.8.1 grouped_mm DAG."""
@@ -229,20 +230,34 @@ def _make_gemma_plain_router_581_dag(
     add_tensor("param::block.1.ffn.expert.ffn_gate_up", [E, 2 * F_dim, H], dtype, is_param=True)
     add_tensor("param::block.1.ffn.expert.down", [E, H, F_dim], dtype, is_param=True)
 
-    # Gemma4TextRouter: softmax -> topk -> div(sum) -> mul(per_expert_scale[top_k_index])
-    add_op("router.softmax", "aten::_softmax", ["router_logits"], ["router_probs"], [[T, E]],
-           attrs={"args": [{"type": "tensor", "tensor_id": "router_logits"}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": False}],
-                  "dim": -1, "half_to_float": False})
-    add_op("router.topk", "aten::topk", ["router_probs"], ["topk_w", "topk_i"], [[T, K], [T, K]], [dtype, "int64"],
-           attrs={"args": [{"type": "tensor", "tensor_id": "router_probs"}, {"type": "scalar", "value": K}, {"type": "scalar", "value": -1},
-                           {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
-    w_before_scale = "topk_w"
-    if include_renorm:
-        add_op("router.sum", "aten::sum", ["topk_w"], ["topk_sum"], [[T, 1]],
-               attrs={"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "list", "value": [-1]}, {"type": "scalar", "value": True}],
-                      "dim": [-1], "keepdim": True})
-        add_op("router.div", "aten::div", ["topk_w", "topk_sum"], ["w_norm"], [[T, K]])
+    # Plain router: either softmax -> topk -> [div(sum)] -> mul(per_expert_scale[top_k_index])
+    # or topk -> softmax -> mul(per_expert_scale[top_k_index])
+    if softmax_after_topk_op is not None:
+        add_op("router.topk", "aten::topk", ["router_logits"], ["topk_w", "topk_i"], [[T, K], [T, K]], [dtype, "int64"],
+               attrs={"args": [{"type": "tensor", "tensor_id": "router_logits"}, {"type": "scalar", "value": K}, {"type": "scalar", "value": -1},
+                               {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
+        if softmax_after_topk_op == "aten::_softmax":
+            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": False}],
+                        "dim": -1, "half_to_float": False}
+        else:
+            sm_attrs = {"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "scalar", "value": -1}, {"type": "none"}],
+                        "dim": -1}
+        add_op("router.softmax_after_topk", softmax_after_topk_op, ["topk_w"], ["w_norm"], [[T, K]], attrs=sm_attrs)
         w_before_scale = "w_norm"
+    else:
+        add_op("router.softmax", "aten::_softmax", ["router_logits"], ["router_probs"], [[T, E]],
+               attrs={"args": [{"type": "tensor", "tensor_id": "router_logits"}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": False}],
+                      "dim": -1, "half_to_float": False})
+        add_op("router.topk", "aten::topk", ["router_probs"], ["topk_w", "topk_i"], [[T, K], [T, K]], [dtype, "int64"],
+               attrs={"args": [{"type": "tensor", "tensor_id": "router_probs"}, {"type": "scalar", "value": K}, {"type": "scalar", "value": -1},
+                               {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
+        w_before_scale = "topk_w"
+        if include_renorm:
+            add_op("router.sum", "aten::sum", ["topk_w"], ["topk_sum"], [[T, 1]],
+                   attrs={"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "list", "value": [-1]}, {"type": "scalar", "value": True}],
+                          "dim": [-1], "keepdim": True})
+            add_op("router.div", "aten::div", ["topk_w", "topk_sum"], ["w_norm"], [[T, K]])
+            w_before_scale = "w_norm"
     add_op("router.scale_idx", "aten::index", ["param::block.1.ffn.router.per_expert_scale", "topk_i"], ["scale_sel"], [[T, K]],
            attrs={"args": [{"type": "tensor", "tensor_id": "param::block.1.ffn.router.per_expert_scale"},
                            {"type": "tensor_tuple", "tensor_ids": ["topk_i"]}]})
@@ -877,6 +892,197 @@ def test_triton_plain_router_numerical_matches_vendor_oracle_on_gpu(T, act_name)
         top_k=K, num_experts=E, norm_topk_prob=True,
         topk_indices=nt.from_numpy(tk_i), topk_weights=nt.from_numpy(tk_w.astype(np.float32)),
         activation=act_name,
+    )
+    got = np.asarray(out.numpy(), dtype=np.float64)
+    assert np.allclose(got, oracle, atol=2e-2, rtol=2e-2)
+
+
+def test_emit_and_place_gmm_op_refuses_declared_norm_mismatch_directly():
+    # Kills mutant deleting _emit_and_place_gmm_op declared_norm vs graph_norm check
+    dag_renorm = _make_gemma_plain_router_581_dag(include_renorm=True)
+    with pytest.raises(RuntimeError, match="norm_topk_prob=False.*norm_topk_prob=True"):
+        detect_and_fuse_moe(dag_renorm, family="llm", norm_topk_prob=False, declared=True, tokens=_MOE_TOKENS)
+
+    for sm_op in ("aten::_softmax", "aten::softmax"):
+        dag_sm = _make_gemma_plain_router_581_dag(include_renorm=False, softmax_after_topk_op=sm_op)
+        with pytest.raises(RuntimeError, match="norm_topk_prob=False.*norm_topk_prob=True"):
+            detect_and_fuse_moe(dag_sm, family="llm", norm_topk_prob=False, declared=True, tokens=_MOE_TOKENS)
+
+    dag_no_renorm = _make_gemma_plain_router_581_dag(include_renorm=False)
+    with pytest.raises(RuntimeError, match="norm_topk_prob=True.*norm_topk_prob=False"):
+        detect_and_fuse_moe(dag_no_renorm, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton_compiled"])
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+def test_plain_router_softmax_after_topk_sets_norm_true_and_set_moe_config_both_branches(mode, softmax_op):
+    if mode == "compiled":
+        pytest.importorskip("torch")
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    dag = _make_gemma_plain_router_581_dag(
+        act_op="aten::gelu", act_approximate="tanh", include_renorm=False, softmax_after_topk_op=softmax_op,
+    )
+    detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    assert unfused_routers(dag) == []
+    moe_uids = [u for u in dag["execution_order"] if dag["ops"][u]["op_type"] == "custom::moe_fused"]
+    assert len(moe_uids) == 1
+    attrs = dag["ops"][moe_uids[0]]["attributes"]
+    assert attrs["norm_topk_prob"] is True
+    assert attrs["routing_from_graph"] == "in_graph_topk"
+    for kept in ("router.topk", "router.softmax_after_topk", "router.scale_idx", "router.scale_mul"):
+        assert kept in dag["ops"]
+        assert dag["execution_order"].index(kept) < dag["execution_order"].index(moe_uids[0])
+
+    def _make_ex():
+        d = _make_gemma_plain_router_581_dag(
+            act_op="aten::gelu", act_approximate="tanh", include_renorm=False, softmax_after_topk_op=softmax_op,
+        )
+        ex = GraphExecutor.__new__(GraphExecutor)
+        ex.mode = mode
+        ex._dag = d
+        ex._source_dag = None
+        ex._component_from = None
+        ex._component_name = "lm"
+        ex._cache_path = None
+        ex.family = "llm"
+        ex._moe_norm_topk_prob = True
+        ex._moe_declared = False
+        ex._compiled_seq = None
+        ex._triton_seq = None
+        ex._dtype_engine = None
+        ex._enrolled_measurement = None
+        ex._sequential_dispatcher = None
+        ex._weight_map_held = None
+        ex._ctx = None
+        ex._resolver = None
+        ex._contract_is_short = None
+        ex._plan_aliased_ops = lambda: None
+        return ex
+
+    ex_ok = _make_ex()
+    ex_ok.set_moe_config(norm_topk_prob=True)
+    moe_ops = [op for op in ex_ok._dag["ops"].values() if op.get("op_type") == "custom::moe_fused"]
+    assert len(moe_ops) == 1
+    assert moe_ops[0]["attributes"]["norm_topk_prob"] is True
+
+    ex_bad = _make_ex()
+    with pytest.raises(RuntimeError, match="norm_topk_prob"):
+        ex_bad.set_moe_config(norm_topk_prob=False)
+
+
+@pytest.mark.parametrize("softmax_op", ["aten::_softmax", "aten::softmax"])
+def test_plain_router_softmax_after_topk_numerical_matches_vendor_oracle_pytorch(softmax_op):
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+    from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
+    from neurobrix.pytorch.core.runtime.graph_executor_torch import execute_moe_fused
+
+    torch.manual_seed(4044)
+    T, E, K, H, F_dim = 5, 6, 2, 16, 12
+    hidden = torch.randn(T, H, dtype=torch.float32)
+    logits = torch.randn(T, E, dtype=torch.float32)
+    per_expert_scale = torch.tensor([0.25, 2.40, 0.40, 3.10, 0.75, 1.85], dtype=torch.float32)
+    w_in = torch.randn(E, 2 * F_dim, H, dtype=torch.float32) * 0.2
+    w_out = torch.randn(E, H, F_dim, dtype=torch.float32) * 0.2
+
+    tk_logits, tk_i = torch.topk(logits, k=K, dim=-1)
+    tk_w_sm = F.softmax(tk_logits, dim=-1)
+    tk_w_scaled = tk_w_sm * per_expert_scale[tk_i]
+    oracle = _vendor_grouped_mm_experts_forward(hidden, tk_i, tk_w_scaled, w_in, w_out, "gelu_tanh")
+
+    # Confirm double renormalization would change the result significantly
+    tk_w_double = tk_w_scaled / tk_w_scaled.sum(dim=-1, keepdim=True)
+    oracle_double = _vendor_grouped_mm_experts_forward(hidden, tk_i, tk_w_double, w_in, w_out, "gelu_tanh")
+    assert (oracle - oracle_double).abs().max().item() > 1e-2
+
+    dag = _make_gemma_plain_router_581_dag(
+        T=T, E=E, K=K, H=H, F_dim=F_dim,
+        act_op="aten::gelu", act_approximate="tanh",
+        include_renorm=False, softmax_after_topk_op=softmax_op, dtype="float32",
+    )
+    detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    moe_uid = next(u for u in dag["execution_order"] if dag["ops"][u]["op_type"] == "custom::moe_fused")
+    moe_op = dag["ops"][moe_uid]
+    assert moe_op["attributes"]["norm_topk_prob"] is True
+
+    weights_dict = {
+        "param::block.1.ffn.router.per_expert_scale": per_expert_scale,
+        "param::block.1.ffn.expert.ffn_gate_up": w_in,
+        "param::block.1.ffn.expert.down": w_out,
+    }
+
+    seq = CompiledSequence(dag, torch.device("cpu"), torch.float32, amp_enabled=False)
+    seq.compile()
+    seq.bind_weights(weights_dict)
+    seq.bind_inputs({"hidden_in": hidden, "router_logits": logits})
+    seq.run()
+    compiled_out = seq.gather_outputs()["final_out"]
+    torch.testing.assert_close(compiled_out, oracle, atol=1e-5, rtol=1e-5)
+
+    fake_self = SimpleNamespace(
+        _ctx=SimpleNamespace(
+            tensor_store={
+                "hidden_in": hidden,
+                "topk_i": tk_i,
+                "w_scaled": tk_w_scaled,
+                **weights_dict,
+            },
+            tensors_metadata=dag["tensors"],
+            weights=weights_dict,
+        )
+    )
+    seq_out = execute_moe_fused(fake_self, moe_op)
+    torch.testing.assert_close(seq_out, oracle, atol=1e-5, rtol=1e-5)
+
+
+def test_triton_plain_router_softmax_after_topk_numerical_matches_vendor_oracle_on_gpu():
+    import numpy as np
+    import nbxtensor as nt
+    import neurobrix.triton.moe as tr_moe
+
+    if not nt.device.available():
+        pytest.skip("GPU device required for nbxtensor fused_moe numerical check")
+
+    rng = np.random.default_rng(4044)
+    T, E, K, H, F_dim = 5, 6, 2, 32, 32
+    hidden = rng.standard_normal((T, H)).astype(np.float16)
+    logits = rng.standard_normal((T, E)).astype(np.float32)
+    per_expert_scale = np.array([0.25, 2.40, 0.40, 3.10, 0.75, 1.85], dtype=np.float32)
+    w_g = (rng.standard_normal((E, F_dim, H)) * 0.2).astype(np.float16)
+    w_u = (rng.standard_normal((E, F_dim, H)) * 0.2).astype(np.float16)
+    w_d = (rng.standard_normal((E, H, F_dim)) * 0.2).astype(np.float16)
+
+    # topk -> softmax -> mul(per_expert_scale) in fp32
+    tk_i = np.argsort(-logits, axis=-1)[:, :K].astype(np.int64)
+    tk_logits = np.take_along_axis(logits, tk_i, axis=-1)
+    shifted = tk_logits - tk_logits.max(axis=-1, keepdims=True)
+    tk_w = (np.exp(shifted) / np.exp(shifted).sum(axis=-1, keepdims=True)) * per_expert_scale[tk_i]
+
+    # fp64 oracle
+    oracle = np.zeros((T, H), dtype=np.float64)
+    oracle_double = np.zeros((T, H), dtype=np.float64)
+    tk_w_double = tk_w / tk_w.sum(axis=-1, keepdims=True)
+    for t in range(T):
+        x = hidden[t].astype(np.float64)
+        for j in range(K):
+            e = int(tk_i[t, j])
+            g = x @ w_g[e].astype(np.float64).T
+            u = x @ w_u[e].astype(np.float64).T
+            act = 0.5 * g * (1.0 + np.tanh(np.sqrt(2.0 / np.pi) * (g + 0.044715 * (g ** 3))))
+            contrib = (act * u) @ w_d[e].astype(np.float64).T
+            oracle[t] += float(tk_w[t, j]) * contrib
+            oracle_double[t] += float(tk_w_double[t, j]) * contrib
+    assert np.abs(oracle - oracle_double).max() > 1e-2
+
+    out = tr_moe.execute_moe_fused(
+        None, nt.from_numpy(hidden),
+        [nt.from_numpy(w_g[e]) for e in range(E)],
+        [nt.from_numpy(w_u[e]) for e in range(E)],
+        [nt.from_numpy(w_d[e]) for e in range(E)],
+        top_k=K, num_experts=E, norm_topk_prob=True,
+        topk_indices=nt.from_numpy(tk_i), topk_weights=nt.from_numpy(tk_w.astype(np.float32)),
+        activation="gelu_tanh",
     )
     got = np.asarray(out.numpy(), dtype=np.float64)
     assert np.allclose(got, oracle, atol=2e-2, rtol=2e-2)

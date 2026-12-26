@@ -834,11 +834,13 @@ def _walk_plain_router_weights(ops, consumer_map, topk_weights_tid: str, perm_ti
                 return res
             w_cur, renorm = res[0], True
             continue
-        if len(wcs) == 1 and ops.get(wcs[0], {}).get("op_type") in (
-            "aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax",
-        ):
-            w_cur = ops[wcs[0]]["output_tensor_ids"][0]
-            continue
+        if len(wcs) == 1:
+            w_op_type = ops.get(wcs[0], {}).get("op_type")
+            if w_op_type in ("aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax"):
+                if w_op_type in ("aten::softmax", "aten::_softmax"):
+                    renorm = True
+                w_cur = ops[wcs[0]]["output_tensor_ids"][0]
+                continue
         break
     return declined_cls(
         f"plain router top-k weights {topk_weights_tid} do not reach grouped_mm weight permutation {perm_tid}"
