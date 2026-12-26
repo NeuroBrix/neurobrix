@@ -4,12 +4,48 @@ from __future__ import annotations
 from typing import Callable, Dict, List, Optional, Tuple
 
 
+def proportional_pipeline_targets(
+    fresh: List,
+    start_idx: int,
+    total_block_mb: float,
+    act_reserve_mb: float,
+    model_dtype: str,
+    reserve_by_dev: Optional[Dict[str, float]] = None,
+) -> Tuple[int, List[float], List[float]]:
+    """Minimum contiguous card count `n_pp` from `start_idx`, per-card proportional block targets
+    (in each card's real MB), and per-card base-MB room after activation/cache reserve."""
+    res_map = reserve_by_dev or {}
+    tail = fresh[start_idx:]
+    if not tail:
+        return 0, [], []
+    room_real: List[float] = []
+    room_base: List[float] = []
+    for d in tail:
+        eff_res = max(res_map.get(d.device_string, 0.0), act_reserve_mb)
+        rm = max(d.free_mb - eff_res, 0.0)
+        mult = max(d.get_cost_multiplier(model_dtype), 1e-9)
+        room_real.append(rm)
+        room_base.append(rm / mult)
+    n_pp = len(tail)
+    cum = 0.0
+    for idx, rb in enumerate(room_base):
+        cum += rb
+        if cum >= total_block_mb:
+            n_pp = idx + 1
+            break
+    total_room_base = sum(room_base[:n_pp])
+    if total_room_base > 0.0:
+        targets = [total_block_mb * (room_real[i] / total_room_base) for i in range(n_pp)]
+    else:
+        targets = [total_block_mb / max(n_pp, 1)] * n_pp
+    return n_pp, targets, room_base[:n_pp]
+
+
 def _place_non_block(
     comp_name: str,
     blocks: Dict,
     dtype_scale: float,
     model_dtype: str,
-    packing_overhead: float,
     act_reserve_mb: float,
     fresh: List,
     shard_map: Dict[str, str],
@@ -21,7 +57,7 @@ def _place_non_block(
     idx = 0
     while idx < len(fresh):
         dev = fresh[idx]
-        real_nb = dev.get_real_block_size(blocks["non_block_mb"] * dtype_scale, model_dtype) * packing_overhead
+        real_nb = dev.get_real_block_size(blocks["non_block_mb"] * dtype_scale, model_dtype)
         if dev.can_fit(real_nb + act_reserve_mb):
             dev.used_mb += real_nb
             dev.components.append(f"{comp_name}.non_block")
@@ -38,45 +74,45 @@ def place_component_fgp_sequential(
     blocks: Dict,
     fresh: List,
     model_dtype: str,
-    fgp_target: float,
     place_block_fn: Callable,
 ) -> Optional[Tuple[str, Dict[str, str]]]:
     """Place one component sequentially across >=2 GPUs (contiguous pipeline_parallel fill)."""
     if len(fresh) < 2 or not blocks.get("blocks"):
         return None
-    packing_overhead = 1.0 / fgp_target
-    cost_mult = fresh[0].get_cost_multiplier(model_dtype)
-    if mem.weight_mb * cost_mult * packing_overhead + mem.activation_mb > sum(d.free_mb for d in fresh):
+    min_mult = min(d.get_cost_multiplier(model_dtype) for d in fresh)
+    if mem.weight_mb * min_mult + mem.activation_mb > sum(d.free_mb for d in fresh):
         return None
 
     disk_mb = sum(blocks["block_sizes"].values()) + blocks.get("non_block_mb", 0)
     dtype_scale = (mem.weight_mb / disk_mb) if disk_mb > 0 else 1.0
-    n_blocks = len(blocks["blocks"])
-    act_per_block, act_reserve_mb = mem.activation_mb / n_blocks, mem.activation_mb
+    act_reserve_mb = mem.activation_mb
     shard_map: Dict[str, str] = {}
 
-    cur = _place_non_block(comp_name, blocks, dtype_scale, model_dtype, packing_overhead, act_reserve_mb, fresh, shard_map)
+    cur = _place_non_block(comp_name, blocks, dtype_scale, model_dtype, act_reserve_mb, fresh, shard_map)
     if cur is None:
         return None
 
     total_block_mb = sum(blocks["block_sizes"].values()) * dtype_scale
-    n_pp = next(
-        (ng for ng in range(1, len(fresh) + 1)
-         if (total_block_mb / ng) * packing_overhead + act_reserve_mb <= fresh[ng - 1].capacity_mb),
-        len(fresh),
+    start_idx = cur
+    n_pp, targets, room_base = proportional_pipeline_targets(
+        fresh, start_idx, total_block_mb, act_reserve_mb, model_dtype,
     )
-    target_per_gpu = total_block_mb / n_pp if n_pp > 0 else total_block_mb
+    last_pp_idx = start_idx + n_pp - 1
     gpu_weight_mb = 0.0
+    remaining_base_mb = total_block_mb
 
     for bnum in sorted(blocks["blocks"].keys()):
         bkeys = blocks["blocks"][bnum]
-        real_b = fresh[0].get_real_block_size(blocks["block_sizes"][bnum] * dtype_scale, model_dtype)
-        total_b = (real_b + act_per_block) * packing_overhead
+        base_b = blocks["block_sizes"][bnum] * dtype_scale
         placed_whole = False
         while cur < len(fresh):
             dev = fresh[cur]
-            if dev.can_fit(total_b + act_reserve_mb) and not (gpu_weight_mb + real_b > target_per_gpu and cur < n_pp - 1):
-                dev.used_mb += total_b
+            real_b = dev.get_real_block_size(base_b, model_dtype)
+            rel = cur - start_idx
+            can_defer = (cur < last_pp_idx and remaining_base_mb <= sum(room_base[rel + 1:]))
+            over_share = (can_defer and gpu_weight_mb + real_b > targets[rel])
+            if dev.can_fit(real_b + act_reserve_mb) and not over_share:
+                dev.used_mb += real_b
                 gpu_weight_mb += real_b
                 dev.components.append(f"{comp_name}.block.{bnum}")
                 for key in bkeys:
@@ -88,12 +124,13 @@ def place_component_fgp_sequential(
         if not placed_whole:
             scaled_ks = {k: int(v * dtype_scale) for k, v in blocks.get("key_sizes", {}).items()}
             placed = place_block_fn(
-                comp_name, bnum, bkeys, scaled_ks, act_per_block, fresh, model_dtype,
+                comp_name, bnum, bkeys, scaled_ks, fresh, model_dtype,
                 act_reserve_mb=act_reserve_mb,
             )
             if not placed:
                 return None
             shard_map.update(placed)
+        remaining_base_mb -= base_b
 
     devices_used = list(dict.fromkeys(shard_map.values()))
     return (f"fgp:{','.join(devices_used)}", shard_map) if devices_used else None
@@ -194,6 +231,40 @@ def assign_weight_sharding_shards(
     return colocate_moe_weight_shards(container, comp_name, shard_map, group, loads, cost_mult)
 
 
+def pick_weight_sharding_group(
+    container,
+    comp_name: str,
+    comp_shards: List[Tuple[str, int]],
+    available: List,
+    cost_mult: float,
+    act_per_gpu: float,
+    usable_fn: Callable,
+    topology,
+    dev_index_fn: Callable,
+) -> Tuple[Optional[Tuple[List, List[float], Dict[str, str]]], str]:
+    """Pick the smallest card group from `available` whose dealt shards + `act_per_gpu` fit `usable_fn`."""
+    last_group: List = []
+    last_loads: List[float] = []
+    for n in range(2, len(available) + 1):
+        group = available[:n]
+        if topology:
+            for start in range(len(available) - n + 1):
+                g = available[start:start + n]
+                if topology.devices_have_fast_interconnect([dev_index_fn(d.device_string) for d in g]):
+                    group = g
+                    break
+        loads = [0.0] * n
+        shard_map = assign_weight_sharding_shards(container, comp_name, comp_shards, group, loads, cost_mult)
+        last_group, last_loads = group, loads
+        if all(loads[i] + act_per_gpu <= usable_fn(group[i]) - group[i].used_mb for i in range(n)):
+            return (group, loads, shard_map), ""
+    detail = ", ".join(
+        f"{g.device_string} {ld + act_per_gpu:.0f} MB > {usable_fn(g) - g.used_mb:.0f} MB usable"
+        for g, ld in zip(last_group, last_loads)
+    )
+    return None, detail
+
+
 def sharded_weight_share(shard_map: Dict[str, str], key_sizes: Dict[str, int], device_string: str) -> float:
     """Fraction of a multi-GPU sharded component's weights placed on `device_string`."""
     distinct_devs = set(shard_map.values())
@@ -216,22 +287,22 @@ def place_block_across_gpus(
     block_num: int,
     block_keys: List[str],
     key_sizes: Dict[str, int],
-    act_budget_mb: float,
     devices: List,
     model_dtype: str,
     act_reserve_mb: float = 0.0,
 ) -> Optional[Dict[str, str]]:
     """Distribute a single oversized block's keys across GPUs while honoring `act_reserve_mb`."""
-    act_per_key = act_budget_mb / max(len(block_keys), 1)
     shard_map: Dict[str, str] = {}
     for key in sorted(block_keys, key=lambda k: key_sizes.get(k, 0), reverse=True):
         key_mb = key_sizes.get(key, 0) / (1024 * 1024)
-        total_key = (devices[0].get_real_block_size(key_mb, model_dtype) + act_per_key) * 1.05
-        candidates = [d for d in devices if d.can_fit(total_key + act_reserve_mb)]
+        candidates = [
+            d for d in devices
+            if d.can_fit(d.get_real_block_size(key_mb, model_dtype) + act_reserve_mb)
+        ]
         if not candidates:
             return None
-        target = max(candidates, key=lambda d: d.free_mb)
-        target.used_mb += total_key
+        target = max(candidates, key=lambda d: d.free_mb - d.get_real_block_size(key_mb, model_dtype))
+        target.used_mb += target.get_real_block_size(key_mb, model_dtype)
         target.components.append(f"{comp_name}.block.{block_num}.key")
         shard_map[key] = target.device_string
     return shard_map

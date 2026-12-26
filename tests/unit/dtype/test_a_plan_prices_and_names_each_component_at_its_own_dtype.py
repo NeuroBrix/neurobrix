@@ -86,7 +86,7 @@ def test_a_scattered_component_s_blocks_weigh_what_the_cards_hold(branch):
                                              {"model": {}}, SimpleNamespace(topology=None), container=None)
         return sum(card.used_mb for card in cards)
     stored = used(1.0)
-    assert stored > 4100.0
+    assert stored == pytest.approx(4100.0)
     assert used(2.0) == pytest.approx(2 * stored)
 
 
