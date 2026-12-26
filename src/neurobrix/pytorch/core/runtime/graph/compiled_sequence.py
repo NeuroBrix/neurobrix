@@ -810,18 +810,17 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                     op_data["input_tensor_ids"] = new_input_tids
 
         # Rewire output_tensor_ids of the DAG itself
-        dag_outputs = self.dag.get("output_tensor_ids", [])
-        if dag_outputs:
-            new_dag_outputs = [rewire.get(t, t) for t in dag_outputs]
-            if new_dag_outputs != dag_outputs:
-                self.dag["output_tensor_ids"] = new_dag_outputs
+        if self.dag.get("output_tensor_ids"):
+            self.dag["output_tensor_ids"] = [rewire.get(t, t) for t in self.dag["output_tensor_ids"]]
 
-        # Rewire tensor metadata: if output_tid had is_output=True, transfer to input_tid
+        # Rewire tensor metadata: transfer is_output and semantic output_name to input_tid
         for out_tid, in_tid in rewire.items():
-            out_meta = tensors.get(out_tid, {})
-            if out_meta.get("is_output"):
-                if in_tid in tensors:
-                    tensors[in_tid]["is_output"] = True
+            out_meta, in_meta = tensors.get(out_tid, {}), tensors.get(in_tid)
+            if in_meta is not None:
+                if out_meta.get("is_output"):
+                    in_meta["is_output"] = True
+                if out_meta.get("output_name") and not in_meta.get("output_name"):
+                    in_meta["output_name"] = out_meta["output_name"]
 
         # Remove detach ops from execution_order
         new_order = [uid for uid in execution_order if uid not in detach_uids]
@@ -1179,48 +1178,28 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         - input:: → runtime input
         - Everything else → intermediate (computed during execution)
         """
-        if graph_output_ids is None:
-            graph_output_ids = set()
+        graph_output_ids = graph_output_ids or set()
+        weights, inputs, intermediates, extra_outputs = [], [], [], []
+        for tid, tdata in tensors.items():
+            # folded_const tensors (const_fold frontier) arrive at bind time like weights.
+            (weights if tid.startswith(("param::", "buffer::")) or tdata.get("folded_const")
+             else inputs if tid.startswith("input::") else intermediates).append(tid)
+            if tdata.get("is_output") or tid in graph_output_ids:
+                extra_outputs.append(tid)
 
-        # First pass: categorize all tensors by ID prefix
-        weights = []
-        inputs = []
-        intermediates = []
-
-        for tensor_id, tensor_data in tensors.items():
-            # Categorize by tensor_id prefix (NeuroBrix convention).
-            # folded_const tensors (const_fold frontier) lost their
-            # producer - their value arrives at bind time like a weight.
-            if tensor_id.startswith("param::") or tensor_id.startswith("buffer::") \
-                    or tensor_data.get("folded_const"):
-                weights.append(tensor_id)
-            elif tensor_id.startswith("input::"):
-                inputs.append(tensor_id)
-            else:
-                intermediates.append(tensor_id)
-
-            # Check for outputs: both is_output flag AND graph-declared outputs
-            if tensor_data.get("is_output") or tensor_id in graph_output_ids:
-                if tensor_id not in self._output_tensor_ids:
-                    self._output_tensor_ids.append(tensor_id)
-
-        # Check ops for additional output tensors (may not be marked in tensors dict)
-        for _, op_data in ops_metadata.items():
-            for out_id in op_data.get("output_tensor_ids", []):
-                if out_id not in tensors and out_id not in self._tensor_id_to_slot:
-                    intermediates.append(out_id)
-                # An op output that IS a graph output but is absent from the
-                # `tensors` dict - e.g. a pattern-reassembled custom::rms_norm
-                # whose output keeps the ORIGINAL `aten.mul::N::out_0` tid (the
-                # tensors entry belongs to the eliminated mul) - never reached the
-                # is_output/graph_output_ids branch above, so it was assigned a
-                # slot but NOT registered as a protected output. Liveness GC then
-                # frees its slot before gather_outputs (component output never
-                # consumed by a downstream op). Register it here so its slot joins
-                # protected_slots. Surfaced by Wan UMT5 text_encoder (final_norm
-                # = custom.rms_norm::48 -> aten.mul::266::out_0).
-                if out_id in graph_output_ids and out_id not in self._output_tensor_ids:
-                    self._output_tensor_ids.append(out_id)
+        # Include op outputs absent from tensors (e.g. pattern-reassembled custom::rms_norm
+        # keeping an eliminated op tid) and preserve exact declared order of
+        # dag["output_tensor_ids"] before any extra is_output / graph_output_ids tensors.
+        op_outputs = list(dict.fromkeys(
+            oid for op in ops_metadata.values() for oid in op.get("output_tensor_ids", ())))
+        intermediates.extend(oid for oid in op_outputs if oid not in tensors and oid not in self._tensor_id_to_slot)
+        extra_outputs.extend(oid for oid in op_outputs if oid in graph_output_ids)
+        known = set(tensors) | set(op_outputs)
+        self._output_tensor_ids = list(dict.fromkeys([
+            *self._output_tensor_ids,
+            *(t for t in (self.dag.get("output_tensor_ids") or ()) if t in known),
+            *extra_outputs,
+        ]))
 
         # Assign slots in order: weights, inputs, intermediates
         slot = 0

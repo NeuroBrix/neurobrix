@@ -380,9 +380,6 @@ class TritonSequence(SequenceSteps):
         else:
             ops_by_uid = ops_raw
 
-        # Graph-declared outputs
-        graph_output_ids = set(self.dag.get("output_tensor_ids", []))
-
         # Phase -1: Eliminate aten::detach ops (identity at inference time).
         # Mirrors CompiledSequence._eliminate_detach_ops. Heavy impact on
         # models where the builder captured a detach per parameter access
@@ -436,7 +433,7 @@ class TritonSequence(SequenceSteps):
                                    self._dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase 1: Categorize tensors and assign slots
-        self._categorize_and_assign_slots(tensors, ops_by_uid, graph_output_ids)
+        self._categorize_and_assign_slots(tensors, ops_by_uid, set(self.dag.get("output_tensor_ids", [])))
 
         # Phase 2: Symbolic context
         sym_ctx = self.dag.get("symbolic_context", {})
@@ -573,21 +570,22 @@ class TritonSequence(SequenceSteps):
         if not detach_uids:
             return
 
-        self._apply_rewire_to_remaining_ops(
-            rewire, detach_uids, ops_metadata, execution_order)
+        self._apply_rewire_to_remaining_ops(rewire, detach_uids, ops_metadata, execution_order)
+
+        self.detach_rewire = {**getattr(self, "detach_rewire", {}), **rewire}
 
         # Rewire DAG-level outputs.
-        dag_outputs = self.dag.get("output_tensor_ids", [])
-        if dag_outputs:
-            new_dag_outputs = [rewire.get(t, t) for t in dag_outputs]
-            if new_dag_outputs != dag_outputs:
-                self.dag["output_tensor_ids"] = new_dag_outputs
+        if self.dag.get("output_tensor_ids"):
+            self.dag["output_tensor_ids"] = [rewire.get(t, t) for t in self.dag["output_tensor_ids"]]
 
-        # Transfer is_output flag on tensor metadata.
+        # Transfer is_output flag and semantic output_name on tensor metadata.
         for out_tid, in_tid in rewire.items():
-            out_meta = tensors.get(out_tid, {})
-            if out_meta.get("is_output") and in_tid in tensors:
-                tensors[in_tid]["is_output"] = True
+            out_meta, in_meta = tensors.get(out_tid, {}), tensors.get(in_tid)
+            if in_meta is not None:
+                if out_meta.get("is_output"):
+                    in_meta["is_output"] = True
+                if out_meta.get("output_name") and not in_meta.get("output_name"):
+                    in_meta["output_name"] = out_meta["output_name"]
 
     def _apply_cse_plan(
         self,
@@ -949,31 +947,26 @@ class TritonSequence(SequenceSteps):
 
         Layout: [weights | inputs | intermediates]
         """
-        weights = []
-        inputs = []
-        intermediates = []
-
+        weights, inputs, intermediates, extra_outputs = [], [], [], []
         for tid, tdata in tensors.items():
-            # folded_const tensors (const_fold frontier) lost their
-            # producer - their value arrives at bind time like a weight
-            # (R30 mirror of the compiled categorization).
-            if tid.startswith("param::") or tid.startswith("buffer::") \
-                    or tdata.get("folded_const"):
-                weights.append(tid)
-            elif tid.startswith("input::"):
-                inputs.append(tid)
-            else:
-                intermediates.append(tid)
-
+            # folded_const tensors (const_fold frontier) arrive at bind time like weights.
+            (weights if tid.startswith(("param::", "buffer::")) or tdata.get("folded_const")
+             else inputs if tid.startswith("input::") else intermediates).append(tid)
             if tdata.get("is_output") or tid in graph_output_ids:
-                if tid not in self._output_ids:
-                    self._output_ids.append(tid)
+                extra_outputs.append(tid)
 
-        # Check ops for additional output tensors
-        for _, op_data in ops_meta.items():
-            for out_id in op_data.get("output_tensor_ids", []):
-                if out_id not in tensors and out_id not in self._tid_to_slot:
-                    intermediates.append(out_id)
+        # Include op outputs absent from tensors (e.g. reassembled ops) and preserve
+        # exact declared order of dag["output_tensor_ids"] before any extra outputs.
+        op_outputs = list(dict.fromkeys(
+            oid for op in ops_meta.values() for oid in op.get("output_tensor_ids", ())))
+        intermediates.extend(oid for oid in op_outputs if oid not in tensors and oid not in self._tid_to_slot)
+        extra_outputs.extend(oid for oid in op_outputs if oid in graph_output_ids)
+        known = set(tensors) | set(op_outputs)
+        self._output_ids = list(dict.fromkeys([
+            *self._output_ids,
+            *(t for t in (self.dag.get("output_tensor_ids") or ()) if t in known),
+            *extra_outputs,
+        ]))
 
         # Assign slots in order
         slot = 0
@@ -3060,7 +3053,7 @@ class TritonSequence(SequenceSteps):
         ids = output_ids or self._output_ids
         outputs = {}
         for tid in ids:
-            slot = self._tid_to_slot.get(tid)
+            slot = self._tid_to_slot.get(getattr(self, "detach_rewire", {}).get(tid, tid))
             if slot is not None and self._arena[slot] is not None:
                 outputs[tid] = self._arena[slot]
         return outputs
