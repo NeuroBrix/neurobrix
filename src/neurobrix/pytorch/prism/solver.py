@@ -3183,7 +3183,7 @@ class PrismSolver:
             busy.busy_replan = dict(busy_replan)
             return busy
         finally:
-            self.__dict__.pop("_declared_fusions", None); self.__dict__.pop("_declared_normalized", None)
+            for _k in ("_declared_fusions", "_declared_normalized", "_declared_tensor_symbols"): self.__dict__.pop(_k, None)
             self._oom_declined, self._oom_observed = frozenset(), {}
 
     def _busy_readings(self, profile):
@@ -4148,26 +4148,23 @@ class PrismSolver:
         # ids that actually appear in a dimension.
         def _symbol_ids_in(dim, into):
             if isinstance(dim, dict):
-                if dim.get("type") == "symbol" and dim.get("id"):
-                    into.add(dim["id"])
+                if dim.get("type") == "symbol" and dim.get("id"): into.add(dim["id"])
                 for key in ("left", "right", "base", "value", "operand"):
-                    if key in dim:
-                        _symbol_ids_in(dim[key], into)
-                for v in dim.get("args", []) or []:
-                    _symbol_ids_in(v, into)
+                    if key in dim: _symbol_ids_in(dim[key], into)
+                for v in dim.get("args", []) or []: _symbol_ids_in(v, into)
             elif isinstance(dim, (list, tuple)):
-                for v in dim:
-                    _symbol_ids_in(v, into)
+                for v in dim: _symbol_ids_in(v, into)
             elif isinstance(dim, str):
                 for _sid in syms:
-                    if re.search(rf"\b{re.escape(_sid)}\b", dim):
-                        into.add(_sid)
+                    if re.search(rf"\b{re.escape(_sid)}\b", dim): into.add(_sid)
 
-        used_by_tensors = set()
-        for _t in (graph.get("tensors") or {}).values():
-            ss = (_t or {}).get("symbolic_shape")
-            dims = ss.get("dims") if isinstance(ss, dict) else ss
-            _symbol_ids_in(dims, used_by_tensors)
+        _ts_memo = self.__dict__.setdefault("_kept_tensor_symbols" if getattr(self, "keeps_fusions", False) else "_declared_tensor_symbols", {})
+        if (_hit := _ts_memo.get(id(graph))) is None or _hit[0] is not graph or _hit[1] != tuple(syms):
+            _u = set()
+            for _t in (graph.get("tensors") or {}).values():
+                ss = (_t or {}).get("symbolic_shape"); _symbol_ids_in(ss.get("dims") if isinstance(ss, dict) else ss, _u)
+            _ts_memo[id(graph)] = _hit = (graph, tuple(syms), frozenset(_u))
+        used_by_tensors = _hit[2]
 
         bound_to_request = set(output_symbols(graph))       # sized at its declared greatest, or said unbounded
         try:

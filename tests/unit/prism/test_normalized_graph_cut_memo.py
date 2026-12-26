@@ -380,3 +380,68 @@ def test_normalized_graph_is_not_mutated_by_partitioner_or_profiler(branch):
 
     snap_after = json.dumps(norm_g, sort_keys=True)
     assert snap_after == snap_before
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_scale_activations_tensor_symbols_memoized_and_purged(branch, monkeypatch):
+    """`used_by_tensors` in `_scale_activations_to_request` walks tensors once per graph:
+    kept across rungs when `keeps_fusions=True`, purged after `solve_smart` when False."""
+    mods = _branch_modules(branch)
+    PrismSolver = mods["solver_mod"].PrismSolver
+
+    class _CountingDict(dict):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.values_calls = 0
+
+        def values(self):
+            self.values_calls += 1
+            return super().values()
+
+    tensors = _CountingDict({
+        "x": {"shape": [1, 8, 16], "dtype": "float16", "symbolic_shape": {"dims": [{"type": "symbol", "id": "S"}, 16]}},
+        "y": {"shape": [1, 8, 16], "dtype": "float16", "symbolic_shape": {"dims": [{"type": "symbol", "id": "S"}, 16]}},
+    })
+    graph = {
+        "component_name": "model",
+        "inputs": ["x"],
+        "outputs": ["y"],
+        "execution_order": [],
+        "tensors": tensors,
+        "ops": {},
+        "symbolic_context": {"symbols": {"S": {"name": "seq_len", "trace_value": 8}}},
+    }
+    comp = SimpleNamespace(name="model", graph=graph)
+    ic_a = mods["prof_mod"].InputConfig(batch_size=1, seq_len=16)
+    ic_b = mods["prof_mod"].InputConfig(batch_size=1, seq_len=32)
+
+    # keeps_fusions=True: walks tensors ONCE across multiple requests with different seq_len
+    kept = PrismSolver()
+    kept.keeps_fusions = True
+    r1 = kept._scale_activations_to_request(comp, 1024, ic_a)
+    r2 = kept._scale_activations_to_request(comp, 1024, ic_b)
+    r3 = kept._scale_activations_to_request(comp, 1024, ic_a)
+    assert tensors.values_calls == 1
+    assert "_kept_tensor_symbols" in kept.__dict__
+    assert r1 == r3
+
+    # keeps_fusions=False: walks once within solve_smart, matches kept results, purged in finally
+    tensors.values_calls = 0
+    plain = PrismSolver()
+
+    def fake_solve(self, c, prof, ic=None, serve_mode=False, mode=mods["mode_a"]):
+        ra = self._scale_activations_to_request(comp, 1024, ic_a)
+        rb = self._scale_activations_to_request(comp, 1024, ic_b)
+        assert ra == r1 and rb == r2
+        assert "_declared_tensor_symbols" in self.__dict__
+        return SimpleNamespace(strategy="single_gpu", execution_door=None, kv_cache_plan=None)
+
+    monkeypatch.setattr(PrismSolver, "solve", fake_solve)
+    plain.solve_smart(SimpleNamespace(cache_path=None), SimpleNamespace(), ic_a, mode=mods["mode_a"], replan=False)
+    assert tensors.values_calls == 1
+    assert "_declared_tensor_symbols" not in plain.__dict__
+
+    # Second solve_smart recomputes once
+    plain.solve_smart(SimpleNamespace(cache_path=None), SimpleNamespace(), ic_a, mode=mods["mode_a"], replan=False)
+    assert tensors.values_calls == 2
+    assert "_declared_tensor_symbols" not in plain.__dict__

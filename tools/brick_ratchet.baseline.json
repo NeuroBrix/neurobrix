@@ -367,7 +367,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
-    96,
+    93,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._score_strategy": [
@@ -667,7 +667,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
-    96,
+    93,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._score_strategy": [
@@ -778,9 +778,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2115,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5109,
+   "src/neurobrix/pytorch/prism/solver.py": 5106,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5634,
+   "src/neurobrix/triton/prism/solver.py": 5631,
    "src/neurobrix/triton/sequence.py": 1840
   },
   "mute": [],
