@@ -36,7 +36,7 @@ def _measured_record(tmp_path):
     from neurobrix.kernels import census_table as T
     CI.install()
     CI.reset()
-    T.dtypes_of("(4, 'fp16', 'fp32')")
+    T.table_path("v", "p", 16)
     m = CI.take()
     sys.settrace(None)
     units, files = CI.units_and_files(m)
@@ -52,7 +52,7 @@ def _tree(tmp_path):
 
 def test_an_executed_unit_moves_and_an_unexecuted_one_does_not(tmp_path, a_communication_root):
     rec = _measured_record(tmp_path)
-    assert f"repo:{REL}::dtypes_of" in rec["units"], sorted(rec["units"])
+    assert f"repo:{REL}::table_path" in rec["units"], sorted(rec["units"])
     assert f"repo:{REL}::key_line" not in rec["units"]          # never called: not an input
     assert f"repo:{REL}::<module>" in rec["units"]               # its constants are
     root = _tree(tmp_path)
@@ -61,9 +61,8 @@ def test_an_executed_unit_moves_and_an_unexecuted_one_does_not(tmp_path, a_commu
     (root / REL).write_text(src.replace('return f"{kernel_qual}::{key_repr_text}"',
                                         'return f"{kernel_qual}:::{key_repr_text}"'))
     assert CI.static_move(rec, repo=root) == ""                  # key_line edited: not what was derived from
-    (root / REL).write_text(src.replace('return ",".join(x for x in tup if isinstance(x, str))',
-                                        'return ";".join(x for x in tup if isinstance(x, str))'))
-    assert CI.static_move(rec, repo=root) == f"code repo:{REL}::dtypes_of changed"
+    (root / REL).write_text(src.replace('f"{int(memory_class)}g.jsonl"', 'f"{int(memory_class)}gb.jsonl"'))
+    assert CI.static_move(rec, repo=root) == f"code repo:{REL}::table_path changed"
     (root / REL).write_text(src.replace('COLUMNS = ("model",', 'COLUMNS = ("model", "extra",'))
     assert CI.static_move(rec, repo=root) == f"code repo:{REL}::<module> changed"
 

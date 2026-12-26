@@ -35,8 +35,7 @@ PROFILE = "c4140-4xv100-16GB-nvlink"          # a committed profile: its memory 
 
 def _row(model, key="(64, 64, 64, 'fp16')", mode="triton"):
     return {"model": model, "container": "c0ffee", "mode": mode, "rungs_mb": [4096],
-            "ops": ["aten.mm::0"], "kernel": "matmul", "key": key,
-            "dtype": "fp16", "tool": "test"}
+            "ops": ["aten.mm::0"], "kernel": "matmul", "key": key, "tool": "test"}
 
 
 # --- the table -------------------------------------------------------------------------------

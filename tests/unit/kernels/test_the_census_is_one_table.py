@@ -20,8 +20,7 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 
 def _row(model, key, container="aaaa", mode="triton", rung=16384):
     return {"model": model, "container": container, "mode": mode, "rungs_mb": [rung], "ops": [None],
-            "kernel": "matmul", "key": key,
-            "dtype": T.dtypes_of(key), "tool": "t"}
+            "kernel": "matmul", "key": key, "tool": "t"}
 
 
 K1 = "(19, 2048, 2048, True, True, 'fp16', 'fp16', 'fp16')"
@@ -39,7 +38,6 @@ def test_rows_are_sorted_and_deduplicated(tmp_path):
     assert n == 2
     assert [r["rungs_mb"] for r in T.read(p)] == [[8192, 16384], [16384]]
     assert [r["model"] for r in T.read(p)] == ["A", "B"]
-    assert T.dtypes_of(K1) == "fp16,fp16,fp16"
 
 
 def test_a_model_censused_again_replaces_its_rows(tmp_path):
@@ -56,6 +54,25 @@ def test_a_row_without_a_column_is_refused(tmp_path):
     p.write_text('{"model": "A", "kernel": "k", "key": "(1,)"}\n')
     with pytest.raises(ValueError, match="without"):
         T.read(p)
+
+
+def test_a_column_the_table_no_longer_holds_is_refused_by_name_and_migrated_once(workshop_configuration, tmp_path):
+    """The `dtype` column repeated what the key names (6.4 MB of a table a git host refuses past 100 MB)."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    p = tmp_path / "16g.jsonl"
+    T.write(p, [_row("A", K1), _row("A", K2)])
+    now = p.read_bytes()
+    p.write_text("".join(json.dumps(dict(json.loads(line), dtype="fp16")) + "\n" for line in now.decode().splitlines()))
+    with pytest.raises(ValueError, match=r"a row with \['dtype'\].*migrate"):
+        T.read(p)
+    tool = Path(__file__).resolve().parents[3] / "tools" / "census_table.py"
+    said = [subprocess.run([sys.executable, str(tool), "migrate", str(p)], capture_output=True, text=True, check=True).stdout
+            for _ in range(2)]
+    assert p.read_bytes() == now
+    assert "2 of 2 rows converted" in said[0] and "already converted (2 rows)" in said[1]
 
 
 def test_a_key_is_found_by_its_line(tmp_path):

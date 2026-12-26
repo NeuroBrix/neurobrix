@@ -13,7 +13,7 @@ from neurobrix.kernels import census_table as T
 def test_a_write_leaves_only_the_table(tmp_path):
     path = T.table_path("v", "p", 16, root=tmp_path)
     row = {"model": "m", "container": "c", "mode": "triton", "rungs_mb": None, "ops": ["op::0"],
-           "kernel": "k.kernel", "key": "(1, 'fp16')", "dtype": "fp16", "tool": "t"}
+           "kernel": "k.kernel", "key": "(1, 'fp16')", "tool": "t"}
     T.replace_model(path, "m", [row])
     assert sorted(p.name for p in path.parent.iterdir()) == ["16g.jsonl"]
 

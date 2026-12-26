@@ -5,6 +5,7 @@ encoder at (32, 1, 655360, ...) and the fp64 time embedding of two diffusion mod
 import collections
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -68,6 +69,48 @@ def test_the_measure_reads_a_value_as_it_is_stored_whatever_the_last_op_casts(mo
     amax = LK.ROW_REDUCE["amax"]
     alone, cast = ([row for row in _launches(monkeypatch, islands=there) if row[1] == amax] for there in ((), ("wave",)))
     assert alone and cast == alone
+
+
+def _view(op_type, reads, makes, **attributes):
+    return {"op_type": f"aten::{op_type}", "input_tensor_ids": [reads] if isinstance(reads, str) else reads, "output_tensor_ids": [makes],
+            "attributes": attributes}
+
+
+REPEATED = {"spread": _view("expand", "mask", "wide_mask"), "like": _view("expand_as", ["mask", "wide_mask"], "like_mask"),
+            "heads": _view("view", "wide_mask", "flat"), "turn": _view("permute", "wide_mask", "turned", dims=[0, 2, 1, 3]),
+            "same": _view("_to_copy", "wide_mask", "kept"), "cast": _view("to", "wide_mask", "narrowed"), "store": _view("reshape", "wide_mask", "stored"),
+            "full": _view("contiguous", "mask", "scaled")}
+REPEATED_SHAPES = {"mask": (2, 1, 1, 6), "wide_mask": (2, 4, 5, 6), "like_mask": (2, 4, 5, 6), "flat": (2, 20, 6), "turned": (2, 5, 4, 6),
+                   "kept": (2, 4, 5, 6), "narrowed": (2, 4, 5, 6), "stored": (2, 20, 6), "scaled": (2, 1, 1, 6)}
+
+
+def _launched(monkeypatch):
+    """{op of REPEATED: the elements `range_census.observe` measures of what the library makes of the same call}."""
+    import nbxtensor as nt
+    import numpy as np
+    from neurobrix.triton import range_census
+    mask = nt.from_numpy(np.arange(12, dtype=np.float32).reshape(2, 1, 1, 6), device="cpu")
+    wide = mask.expand(2, 4, 5, 6)
+    made = {"spread": wide, "like": mask.expand_as(wide), "heads": wide.view(2, 20, 6), "turn": wide.permute(0, 2, 1, 3),
+            "same": wide.to(DType.float32), "cast": wide.to(DType.float16), "store": wide.reshape(2, 20, 6), "full": mask.contiguous()}
+    sizes, absolute = {}, np.abs
+    for uid, value in made.items():
+        monkeypatch.setattr(np, "abs", lambda arr, uid=uid: sizes.setdefault(uid, arr.size) and absolute(arr))
+        range_census.observe(SimpleNamespace(observe_host=lambda *a: None), uid, value)
+    monkeypatch.setattr(np, "abs", absolute)
+    return sizes
+
+
+@pytest.mark.parametrize("only", [None, frozenset(REPEATED) - {"spread"}], ids=["whole", "a piece that starts after the expand"])
+def test_an_axis_a_value_repeats_is_measured_once_as_the_first_run_measures_it(monkeypatch, only):
+    """An expanded mask holds one row of itself: the census keyed the measure of the whole S x S view, up to 2^37 elements."""
+    dtypes = {t: DType.float16 if t == "narrowed" else DType.float32 for t in REPEATED_SHAPES}
+    derived = {uid: key for uid, _k, key in D._range_measure_rows(
+        {"execution_order": list(REPEATED)}, REPEATED, REPEATED_SHAPES.__getitem__, dtypes.__getitem__, only, LK)}
+    launched = _launched(monkeypatch)
+    assert set(launched.values()) == {12, 240}, "both a repeated value and a stored one are met"
+    assert derived == {uid: LK.row_reduce_launches("amax", 1, n, dtypes[REPEATED[uid]["output_tensor_ids"][0]])[0][1]
+                       for uid, n in launched.items() if only is None or uid in only}
 
 
 @pytest.mark.parametrize("cut", [2, ("chain", 2, 1, ("conv", "next"))], ids=["in bands", "in a chain of bands"])

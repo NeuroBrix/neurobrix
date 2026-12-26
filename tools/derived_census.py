@@ -248,11 +248,11 @@ def walked_lengths(greatest: dict, derive, what: str, classes: dict = None, side
     return found
 
 
-def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str, sides=None) -> set:
+def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str, graph: dict) -> set:
     """The launches `derive(symbols)` gives a component at every length its producers may hand it. `fed`:
     `connections.lengths_fed`; `made` {producer: its symbols' values, a length it makes at the greatest}; `symbols`: the
-    component's own values, those of `fed` replaced at each length walked (`walked_lengths`); `sides(symbols)`: the side
-    of the profile's split classes its lengths fall on there."""
+    component's own values, those of `fed` replaced at each length walked (`walked_lengths`); `graph`: the component's, whose
+    written lengths say on which side of the profile's split classes each binding falls (`length_sides`)."""
     from neurobrix.core.runtime import symexpr
     from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
     greatest = {(producer, sid): made[producer][sid] for producer, extent in fed.values()
@@ -264,8 +264,7 @@ def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, w
             known = {**made[producer], **{s: n for (of, s), n in at_n.items() if of == producer}}
             here[sid] = symexpr.evaluate(extent, lambda s, _node=None, known=known: known[s], symexpr.SHAPE)
         return here
-    return walked_lengths(greatest, lambda at_n: derive(bound(at_n)), what,
-                          sides=None if sides is None else lambda at_n: sides(bound(at_n)))
+    return walked_lengths(greatest, lambda at_n: derive(bound(at_n)), what, sides=lambda at_n: length_sides(graph, bound(at_n)))
 
 
 def _fixed_tensors(g: dict) -> set:
@@ -680,13 +679,32 @@ def _widening_check_rows(g, ops, shape, dt, only, LK) -> list:
     return rows
 
 
+def _as_the_view_it_is(op, dt) -> dict:
+    """`op` under the name of the view it returns when its own does not say it: an `expand_as` is an expand to the shape
+    of its result, a cast to the dtype a value already has returns that value."""
+    kind, ins = op["op_type"], op.get("input_tensor_ids") or ()
+    if kind == "aten::expand_as":
+        return {**op, "op_type": "aten::expand"}
+    if kind in ("aten::to", "aten::_to_copy") and dt(ins[0]) == dt(op["output_tensor_ids"][0]):
+        return {**op, "op_type": "aten::alias"}
+    return op
+
+
 def _range_measure_rows(g, ops, shape, dt, only, LK) -> list:
     """The measure a float16 component's first run takes of every floating output (`triton/range_census.observe`: amax of
     |x| over the whole tensor, one row, in the dtype the run stores it in - fp64 included; a complex one on its real
-    view)."""
+    view). An axis a value repeats without storing it (an expanded mask, a view of it) is measured once."""
+    from neurobrix.core.runtime.operand_layout import OperandLayouts
+    from neurobrix.triton.prism.operand_rules import LibraryRules
     parts = {"complex64": LK.F32, "complex128": LK.DType.float64}
-    rows = []
+    rows, layouts = [], OperandLayouts(LibraryRules())
     for uid in g["execution_order"]:
+        view = _as_the_view_it_is(ops[uid], dt)
+        for tid in ops[uid].get("output_tensor_ids") or ():
+            try:                                                # followed through the ops another piece runs as well
+                layouts.made(uid, view, tid, shape)
+            except (AnnotationContradiction, NegativeExtent):   # refused by name where its op is keyed
+                continue
         if only is not None and uid not in only:
             continue
         for at, tid in enumerate(ops[uid].get("output_tensor_ids") or ()):
@@ -695,7 +713,7 @@ def _range_measure_rows(g, ops, shape, dt, only, LK) -> list:
             x = LK.F32 if at and ops[uid]["op_type"] == "aten::native_layer_norm" else dt(tid)
             pair = x.name in parts
             x = parts.get(x.name, x)
-            dims = shape(tid)
+            dims = [1 if step == 0 else d for d, step in zip(*layouts.of(tid, shape))]
             if at and ops[uid]["op_type"] == "aten::native_layer_norm":
                 # one value for each normalized row of the output, whatever extent the build wrote on the statistic
                 dims = shape(ops[uid]["output_tensor_ids"][0])
@@ -3178,8 +3196,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                         tiled_tf=plan_tiling(plan, comp)[1], bounded=ic.flow.born_lengths(g))
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
                            walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
-                                              f"{a.model}/{comp}", sides=functools.partial(
-                                                  length_sides, sequence_graph(a.model, comp, c["dtype"], a.mode))))
+                                              f"{a.model}/{comp}", sequence_graph(a.model, comp, c["dtype"], a.mode)))
         # A model that reads phonemes is planned at its longest segment: the plan's own map at each shorter one.
         spoken = None if fed or not segment else (segment, lambda n, g=g, sids=tuple(syms): {
             sid: int(v) for sid, v in ActivationProfiler(g).build_symbol_map(
@@ -3770,7 +3787,7 @@ def table(a) -> int:
                     for uid, q_, key in sorted(derived, key=lambda t: (t[1], t[2], t[0] or "")):
                         rows.append({"model": model, "container": container, "mode": mode,
                                      "rungs_mb": [int(rung)] if rung is not None else None, "ops": [uid], "kernel": q_, "key": key,
-                                     "dtype": T.dtypes_of(key), "tool": f"derived_census {rev}"})
+                                     "tool": f"derived_census {rev}"})
         if not rows and not refused and not keyless and not unrunnable:
             refused.append("every request, mode and rung derived no key and placed no keyless op - not the "
                            "knowledge that the model forms none")

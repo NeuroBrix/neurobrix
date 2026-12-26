@@ -1,6 +1,7 @@
 """A float16 model runs at two precisions (`core/runtime/precision_contract`): its first run has no record of its ranges and
 stores its products in fp32, the later ones read the record that run wrote and store them in fp16. And every decode step ends
 with a draw no graph holds (`triton/samplers.sample_next_id`). `tools/derived_census` derives the keys of all three."""
+import functools
 import json
 import os
 import sys
@@ -91,6 +92,7 @@ def test_each_command_of_a_campaign_is_derived_after_the_models_own(tmp_path, mo
             f.write(request[1] + "\n")
         return set(), {"components": []}, None, {}
     monkeypatch.setattr(DC, "derive_keys", derive)
+    monkeypatch.setattr(DC, "_derive_jobs", functools.partial(DC._derive_jobs, start_method="fork"))    # a spawned worker (macOS) reads the tool anew, without `derive`
     DC.main(["table", "--models", "m", "--hardware", "v100-16g", "--rungs", "4096", "--modes", "triton", "--table", "nvidia/x",
              "--logs", str(tmp_path / "logs"), "--requests", str(tmp_path / "asked.json")])
     assert sorted(asked.read_text().splitlines()) == ["and another", "its own", "of the campaign"]

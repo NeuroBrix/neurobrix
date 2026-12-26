@@ -447,7 +447,6 @@ def tool_revision() -> str:
 def table_rows(model: str, container: str, mode: str, rung: int, keys: list, op_keys: list) -> list:
     """The census table's rows for one shadow run: one per key, with the graph ops the shadow recorded
     forming it - None for a key it formed outside any graph op (a flow's own call)."""
-    from neurobrix.kernels import census_table as T
     ops_of = {}
     for op, line in op_keys:
         ops_of.setdefault(line, set()).add(op)
@@ -456,7 +455,7 @@ def table_rows(model: str, container: str, mode: str, rung: int, keys: list, op_
         kernel, _, key = line.partition("::")
         rows.append({"model": model, "container": container, "mode": mode,
                      "rungs_mb": [int(rung)] if rung else None, "ops": sorted(ops_of.get(line) or [None], key=lambda o: o or ""),
-                     "kernel": kernel, "key": key, "dtype": T.dtypes_of(key), "tool": TOOL_REV})
+                     "kernel": kernel, "key": key, "tool": TOOL_REV})
     return rows
 
 

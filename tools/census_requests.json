@@ -167,6 +167,22 @@
    "4.0",
    "--seed",
    "42"
+  ],
+  [
+   "--prompt",
+   "a bear building a log cabin in the snow covered mountains",
+   "--width",
+   "1024",
+   "--height",
+   "1024",
+   "--steps",
+   "25",
+   "--cfg",
+   "4.0",
+   "--seed",
+   "42",
+   "--guidance-mode",
+   "classifier_free"
   ]
  ],
  "gemma-4-12B-it": [

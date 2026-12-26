@@ -24,8 +24,7 @@ one JSON object per line, one line per (model, mode, kernel, key), sorted, with 
                table); None and a uid without a number are written as they are. `write` codes the
                list and `read` gives the uids back: no caller sees an entry
     kernel     the kernel's qualified name
-    key        the key tuple as the certifier reads it (`key_repr`) - the bucketed shape class
-    dtype      the dtypes the key names, in order
+    key        the key tuple as the certifier reads it (`key_repr`) - the bucketed shape class; it names its dtypes
     tool       the census tool's tree revision
 
 The census tool writes it, the certifier reads it and nothing else, and a confirmation run's refusal
@@ -42,7 +41,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-COLUMNS = ("model", "container", "mode", "rungs_mb", "ops", "kernel", "key", "dtype", "tool")
+COLUMNS = ("model", "container", "mode", "rungs_mb", "ops", "kernel", "key", "tool")
 
 #: The table's root inside the engine package, beside the certified directory. Tests redirect it.
 ROOT = Path(__file__).resolve().parents[1] / "config" / "census"
@@ -55,16 +54,6 @@ def table_path(vendor: str, profile: str, memory_class: int, root: Optional[Path
 def key_line(kernel_qual: str, key_repr_text: str) -> str:
     """The key as one line - the form the certifier reads and the census records."""
     return f"{kernel_qual}::{key_repr_text}"
-
-
-def dtypes_of(key_repr_text: str) -> str:
-    """The dtype names a key carries, in order ('fp16,fp16,fp32'), read from its repr."""
-    import ast
-    try:
-        tup = ast.literal_eval(key_repr_text)
-    except (ValueError, SyntaxError):
-        return ""
-    return ",".join(x for x in tup if isinstance(x, str))
 
 
 def _required(path: Path) -> Path:
@@ -103,6 +92,10 @@ def read(path: Path) -> List[Dict]:
         missing = [c for c in COLUMNS if c not in row]
         if missing:
             raise ValueError(f"{path}:{n}: a row without {missing}")
+        extra = sorted(set(row) - set(COLUMNS))
+        if extra:
+            raise ValueError(f"{path}:{n}: a row with {extra}, which the table does not hold - convert the table once "
+                             f"with `python tools/census_table.py migrate {path}`")
         if not ops_are_coded(row["ops"]):
             raise ValueError(f"{path}:{n}: an ops column that lists every uid of a name - convert the table once with "
                              f"`python tools/census_table.py migrate {path}`")
