@@ -95,19 +95,27 @@ def _image_gen_latent_inputs(flow, comp: str, dag: Dict[str, Any], input_config)
     if not isinstance(ig, dict):
         return {}
     comps = ig.get("components") or {}
-    if comp not in (comps.get("denoiser"), comps.get("vae")):
+    if comp not in (comps.get("denoiser"), comps.get("denoiser_with_reference"), comps.get("vae"), comps.get("vae_encoder")):
         return {}
     h = getattr(input_config, "height", None) or ig.get("height")
     w = getattr(input_config, "width", None) or ig.get("width")
     scale = (ig.get("vae") or {}).get("vae_scale_factor") or getattr(input_config, "vae_scale", None)
     if not (h and w and scale):
         return {}
-    lh, lw = int(h) // int(scale), int(w) // int(scale)
+    is_enc = comp == comps.get("vae_encoder")
+    sh, sw = (int(h), int(w)) if is_enc else (int(h) // int(scale), int(w) // int(scale))
     out: Dict[str, list] = {}
     for tensor in (dag.get("tensors") or {}).values():
         name, shape = tensor.get("input_name"), tensor.get("shape")
         if name and isinstance(shape, (list, tuple)) and len(shape) == 4:
-            out[name] = [int(shape[0]), int(shape[1]), lh, lw]
+            if is_enc:
+                b = 1
+            elif comp == comps.get("denoiser_with_reference"):
+                img_cfg = (getattr(input_config, "resolved", None) or {}).get("global.image_guidance_scale")
+                b = 2 if (img_cfg is not None and float(img_cfg) <= 1.0) else 4
+            else:
+                b = int(shape[0])
+            out[name] = [b, int(shape[1]), sh, sw]
     return out
 
 

@@ -35,7 +35,7 @@
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    219,
+    217,
     4
    ],
    "src/neurobrix/cli/commands/validate.py::cmd_validate": [
@@ -163,7 +163,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    193,
+    120,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
@@ -523,7 +523,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
-    181,
+    111,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [

@@ -383,6 +383,73 @@ class CFGSteps:
         from neurobrix.core.config.container_contract import ContractRefusal
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): cfg_formula {formula!r} is not in {CFG_FORMULAS}.")
 
+    @staticmethod
+    def apply_reference_guidance(passes: dict, formula: str, guidance_scale: float, image_scale: float):
+        """Combine the passes of a denoiser declaring `config.reference_guidance` (contract 2.2.3, Amendment 62).
+        `passes` maps each declared pass name ("none", "image", "text", "both") to its denoiser prediction.
+        Pure arithmetic on whatever tensor type the branch hands in (torch, nbxtensor or numpy)."""
+        if formula == "image_then_text":
+            u, i, f = passes["none"], passes["image"], passes["both"]
+            return u + image_scale * (i - u) + guidance_scale * (f - i)
+        if formula == "image_only":
+            u, i = passes["none"], passes["image"]
+            return u + image_scale * (i - u)
+        if formula == "image_after_text":
+            t, f = passes["text"], passes["both"]
+            return t + image_scale * (f - t)
+        if formula == "text_only":
+            u, t = passes["none"], passes["text"]
+            return u + guidance_scale * (t - u)
+        if formula == "text_after_image":
+            i, f = passes["image"], passes["both"]
+            return i + guidance_scale * (f - i)
+        if formula == "image_plus_text":
+            u, i, t = passes["none"], passes["image"], passes["text"]
+            return u + guidance_scale * (t - u) + image_scale * (i - u)
+        from neurobrix.core.config.container_contract import ContractRefusal
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): reference_guidance formula {formula!r} is not in {REFERENCE_GUIDANCE_FORMULAS}."
+        )
+
+
+REFERENCE_GUIDANCE_PASSES = ("none", "image", "text", "both")
+REFERENCE_GUIDANCE_FORMULAS = (
+    "image_then_text",
+    "image_only",
+    "image_after_text",
+    "text_only",
+    "text_after_image",
+    "image_plus_text",
+)
+
+
+def reference_guidance_spec(cache_path, component: str) -> dict:
+    """Contract 2.2.3 `config.reference_guidance` of `component` (Amendment 62): `active_above`, `passes`, `formulas`,
+    and `default`, every key required and refused by name when absent or unknown."""
+    from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
+    config, where = component_config(cache_path, component)
+    rg = read_fact(config, "reference_guidance", where=where, kind=dict)
+    sub = f"{where} reference_guidance"
+    active_above = float(read_fact(rg, "active_above", where=sub, kind=float))
+    passes = list(read_fact(rg, "passes", where=sub, kind=list))
+    if tuple(passes) != REFERENCE_GUIDANCE_PASSES:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): {sub} passes={passes!r}; expected {list(REFERENCE_GUIDANCE_PASSES)!r}."
+        )
+    formulas = read_fact(rg, "formulas", where=sub, kind=dict)
+    unknown = sorted(k for k in formulas if k not in REFERENCE_GUIDANCE_FORMULAS)
+    if not formulas or unknown:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): {sub} formulas has invalid keys {unknown or list(formulas)!r}; "
+            f"allowed: {list(REFERENCE_GUIDANCE_FORMULAS)!r}."
+        )
+    default = read_fact(rg, "default", where=sub, kind=str)
+    if default not in formulas:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): {sub} default={default!r} is not in declared formulas {sorted(formulas)!r}."
+        )
+    return {"active_above": active_above, "passes": passes, "formulas": dict(formulas), "default": default}
+
 
 def guidance_embedding_component(topology: dict):
     """The first loop component that takes a `guidance` input (a guidance-embedding model,

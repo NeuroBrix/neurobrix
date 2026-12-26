@@ -115,3 +115,18 @@ def validate_stt_params(language: Optional[str], task: Optional[str], caps: Dict
         tasks = stt.get("tasks") or []
         if task_norm not in tasks:
             raise errors.unsupported("task", f"this container does not declare task {task_norm!r}")
+
+
+def parse_image_edit_params(body: dict, params: dict, number_fn) -> None:
+    """Parse Amendment 62 reference-image editing fields from an image generation HTTP body."""
+    img_cfg = number_fn(body, "image_guidance_scale", float, 0)
+    if img_cfg is not None:
+        params["image_cfg"] = img_cfg
+    if body.get("reference_guidance") not in (None, ""):
+        params["reference_guidance"] = str(body["reference_guidance"])
+    if body.get("translate_prompt") is not None:
+        val = body["translate_prompt"]
+        if not isinstance(val, bool):
+            from neurobrix.serving.openai_api import errors
+            raise errors.ApiError(400, "`translate_prompt` must be a boolean", param="translate_prompt")
+        params["translate_prompt"] = val

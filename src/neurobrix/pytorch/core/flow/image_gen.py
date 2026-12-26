@@ -2,26 +2,8 @@
 
 Runs INSTEAD of the vlm text decode when the request asks --mode image
 and the container declares topology.flow.image_gen (the registry-
-emitted contract: condition layout, guidance, scheduler). The leg
-mirrors the vendor pipeline op-for-op:
-
-  prompt ids (chat template) + per-scale appended gen spans
-  [start, patch x s^2, end] (scales from the contract; gen_mask marks
-  patch positions)
-    -> words embeds + QUERY-TOKEN CONSTANTS spliced at the gen
-       positions (runtime/image_gen_constants.safetensors - static
-       learned tensors, an .nbx constant per the conds.pt precedent)
-    -> LM ENCODER pass (no AR decode; M-RoPE positions; principal
-       hidden out)
-    -> LAST scale's gen hiddens -> condition_connector component
-       (proj_in -> non-causal qwen2 -> proj_out -> normalize, all
-       in-graph) -> prompt_embeds
-    -> FlowMatchEuler loop (OUR scheduler factory; shift/steps from
-       the contract) with 2-chunk CFG through OUR CFG engine
-       (negative = zero embeds, vendor contract) over the
-       image_denoiser component (ToClipMLP + pooled IN-GRAPH)
-    -> image_vae decode leg -> resolved["global.output_image"]
-       (the CLI writes the PNG; the flow never writes files)
+emitted contract: condition layout, guidance, scheduler, and optional
+reference image editing per Amendment 62).
 
 Every model value is read at its contract place (core.flow.image_gen.image_gen_facts):
 no model names, no literals (ZERO FALLBACK on missing contract keys).
@@ -33,18 +15,18 @@ from typing import Any, Dict
 import torch
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.pytorch import run_stream
-from neurobrix.core.flow.image_gen import guided_prediction, image_gen_facts, log  # this file's pure names: one object, shared state
-from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents
+from neurobrix.core.flow.image_gen import (
+    guided_prediction, guided_reference_prediction, image_gen_facts, log,
+)
+from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents, encoded_latents
 
 
 class ImageGenLeg(FlowLeg):
     """Compiled-engine image-gen leg over the flow.image_gen contract."""
 
-
     def _load_query_tokens(self) -> Dict[str, torch.Tensor]:
         """Load the query-token constants from the container asset
-        (runtime/image_gen_constants.safetensors - the conds.pt loading
-        precedent). Keys: <prefix>.{s}x{s}."""
+        (runtime/image_gen_constants.safetensors). Keys: <prefix>.{s}x{s}."""
         from pathlib import Path
         from neurobrix.pytorch.core.io.direct_safetensors import read_safetensors
         base = Path(self.ctx.pkg.cache_path
@@ -58,40 +40,72 @@ class ImageGenLeg(FlowLeg):
                 "contract (query-token constants).")
         return read_safetensors(asset)
 
-    # ── the leg ──
+    def _encode_reference(self, facts: dict, device, latents_dtype) -> torch.Tensor:
+        """Encode `global.image_gen_reference` through `vae_encoder` (cast once to its compute dtype), apply
+        `(z - shift_factor) * scaling_factor`, and return `ref_x` in `latents_dtype`."""
+        ref_raw = self.resolved["global.image_gen_reference"]
+        enc_dtype = self.ctx.compute_dtype(facts["vae_encoder"])
+        ref_t = ref_raw if isinstance(ref_raw, torch.Tensor) else torch.from_numpy(ref_raw)
+        ref_in = ref_t.to(dtype=enc_dtype).to(device=device)
+        ref_z = self._run(facts["vae_encoder"], sample=ref_in)
+        if isinstance(ref_z, (tuple, list)):
+            ref_z = ref_z[0]
+        ref_x = encoded_latents(ref_z, facts["vae_encoder_latents"])
+        return ref_x.to(dtype=latents_dtype)
 
-    def _denoise_image_latents(self, facts, cond, device):
-        """Draw the latents from the run's stream and run the declared scheduler with 2-chunk CFG."""
+    def _denoise_image_latents(self, facts, prompt_embeds, neg_embeds, device):
+        """Draw the latents from the run's stream and run the declared scheduler with 2-chunk or 4-chunk CFG."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         from neurobrix.core.flow.step_cache import StepCache
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
         scheduler = SchedulerFactory.create(*facts["scheduler"])
         dtype = self.ctx.compute_dtype(facts["denoiser"])
         steps, vae_scale = facts["steps"], facts["vae_scale_factor"]
+        latents_dtype = getattr(torch, scheduler.latents_dtype)
         latents = run_stream.next_normal(
             (1, facts["latents"].channels, facts["height"] // vae_scale, facts["width"] // vae_scale),
-            getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=getattr(torch, scheduler.latents_dtype))
+            getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=latents_dtype)
+        ref_x = self._encode_reference(facts, device, latents_dtype) if bool(facts.get("has_reference")) else None
+        do_img_cfg = (
+            ref_x is not None
+            and facts["image_guidance_scale"] > facts["reference_guidance"]["active_above"]
+        )
+        img_zero = torch.zeros_like(ref_x) if ref_x is not None else None
+        if do_img_cfg:
+            txt_batch = torch.cat([neg_embeds, neg_embeds, prompt_embeds, prompt_embeds], dim=0)
+            ref_batch = torch.cat([img_zero, ref_x, img_zero, ref_x], dim=0).to(dtype)
+            n_passes = 4
+            pass_names = facts["reference_guidance"]["passes"]
+        else:
+            txt_batch = torch.cat([neg_embeds, prompt_embeds], dim=0)
+            ref_batch = torch.cat([ref_x, ref_x], dim=0).to(dtype) if ref_x is not None else None
+            n_passes = 2
+            pass_names = None
+
         scheduler.set_timesteps(steps)
-        # F1 step cache (drift tier, opt-in) - the shared brick, same
-        # config channels as the diffusion flow (registry step_cache /
-        # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
-        # observed on the post-guidance prediction; a skip reuses it
-        # while the scheduler still advances the timestep.
         sc = StepCache.setup(self.ctx, steps)
         for i, t in enumerate(scheduler.timesteps):
             if sc is not None and sc.should_skip(i):
                 guided = sc.prev_pred
             else:
                 value, t_dtype = model_timestep(t, facts["convention"])
-                noise_pred = self._run(
-                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
-                    timestep=torch.full((2,), value, device=device, dtype=getattr(torch, t_dtype)),
-                    encoder_hidden_states=cond, return_dict=False,
+                call_kwargs = dict(
+                    hidden_states=torch.cat([latents] * n_passes, dim=0).to(dtype),
+                    timestep=torch.full((n_passes,), value, device=device, dtype=getattr(torch, t_dtype)),
+                    encoder_hidden_states=txt_batch,
+                    return_dict=False,
                 )
+                if ref_batch is not None:
+                    call_kwargs["ref_hidden_states"] = ref_batch
+                noise_pred = self._run(facts["denoiser"], **call_kwargs)
                 if isinstance(noise_pred, (tuple, list)):
                     noise_pred = noise_pred[0]
-                uncond, text = noise_pred.chunk(2)
-                guided = guided_prediction(uncond, text, facts, i, t)
+                if do_img_cfg:
+                    chunks = noise_pred.chunk(4)
+                    guided = guided_reference_prediction(dict(zip(pass_names, chunks)), facts, i, t)
+                else:
+                    uncond, text = noise_pred.chunk(2)
+                    guided = guided_prediction(uncond, text, facts, i, t)
                 if sc is not None:
                     sc.observe(guided)
             latents = scheduler.step(guided, latents)
@@ -107,19 +121,11 @@ class ImageGenLeg(FlowLeg):
         device = state["device"]
         self._device = device
         log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={facts['steps']} "
-                  f"cfg={facts['guidance_scale']} seed={facts['seed']}")
-        # ── 1. connector → prompt embeds ─────────────────────────────
-        # The condition ENCODER pass lives in the vlm splice branch
-        # (the gen spans + query-token constants ride the six-input
-        # splice contract; the graph splices them) - the leg receives
-        # the LAST scale's gen hiddens ready for the bridge.
-        gen_hidden = state["gen_hidden"]  # [1, s², H]
+                  f"cfg={facts['guidance_scale']} ref={bool(facts.get('has_reference'))} seed={facts['seed']}")
+        gen_hidden = state["gen_hidden"]  # [1, s^2, H]
         prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0  # vendor contract
-        cond = torch.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
-        # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
-        latents = self._denoise_image_latents(facts, cond, device)
-        # ── 6. VAE decode ─────────────────────────────────────────────
+        latents = self._denoise_image_latents(facts, prompt_embeds, neg_embeds, device)
         z = decoded_latents(latents.float(), facts["latents"])
         image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image

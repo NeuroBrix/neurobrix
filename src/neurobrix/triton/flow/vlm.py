@@ -655,6 +655,79 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
     # ─── M-RoPE masked-splice contract (bailingmm class; R30 mirror) ──
 
+    def _translate_image_gen_turn(self, vlm, defaults, request, counts, lm_name, token_rows, dtype, logits_of, eos_ids, hidden_size, _zero_stub, turn):
+        from neurobrix.core.flow.image_gen import prompt_translation_spec, translate_messages_text
+        resolved = self.ctx.variable_resolver.resolved
+        spec = prompt_translation_spec(defaults)
+        def _translate_one(tr_prompt: str) -> str:
+            tr_turn = placed_prompt(self.ctx, vlm, [{"role": "user", "content": tr_prompt}], (), [])
+            tr_held, tr_next = on_three_planes(tr_turn.segments())
+            tr_cur, tr_gen = token_rows([list(tr_turn.ids)], dtype=dtype), []
+            for _ in range(spec["limit"]):
+                ng = len(tr_gen)
+                pos_np = (np.concatenate([tr_held, np.broadcast_to(np.arange(tr_next, tr_next + ng, dtype=np.int64)[None, None, :], (3, 1, ng))], axis=2)
+                          if ng else tr_held)
+                fp = Tensor.from_numpy(np.ascontiguousarray(pos_np))
+                zmask = Tensor.from_numpy(np.zeros((1, int(tr_cur.shape[1]), hidden_size), dtype=bool))
+                for k, v in (("inputs_embeds", tr_cur), ("position_ids", fp), ("image_pos_masks", zmask),
+                             ("audio_pos_masks", zmask), ("image_embeds", _zero_stub), ("audio_embeds", _zero_stub)):
+                    resolved[k] = resolved[f"global.{k}"] = v
+                self._execute_component(lm_name, "forward", None)
+                h_tr = self._get_component_output(lm_name)
+                tok = int(np.argmax(logits_of(h_tr.narrow(1, int(h_tr.shape[1]) - 1, 1).contiguous()).to_numpy()[0, -1, :]))
+                if tok in eos_ids:
+                    break
+                tr_gen.append(tok)
+                tr_cur = nbxtensor.cat([tr_cur, token_rows([[tok]], dtype=dtype)], dim=1)
+            return self.ctx.modules["tokenizer"].decode(tr_gen, skip_special_tokens=True)
+        new_msgs = translate_messages_text(request.messages, spec, _translate_one)
+        return placed_prompt(self.ctx, vlm, new_msgs, request.visuals, counts) if new_msgs != request.messages else turn
+
+    def _run_image_gen_splice(self, vlm, defaults, request, counts, lm_name, lm_cfg, token_rows, logits_of, eos_ids, hidden_size, img_embeds, aud_src, _zero_stub, dtype, turn):
+        resolved = self.ctx.variable_resolver.resolved
+        ig_c = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
+        if not ig_c:
+            raise RuntimeError("ZERO FALLBACK: --mode image on a build without topology.flow.image_gen (P-OMNI-GEN image leg).")
+        from neurobrix.core.flow.image_gen import build_image_gen_spans, require as _ig_req
+        from neurobrix.triton.flow.image_gen import ImageGenLeg
+        _scales = [int(s) for s in _ig_req(ig_c, "img_gen_scales", "condition layout")]
+        _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_n}_token_id", where=LM_CONFIG, kind=int) for _n in ("", "_start", "_end"))
+        _qtp = str(_ig_req(ig_c, "query_tokens_constant", "query tokens"))
+        if resolved.get("global.translate_prompt"):
+            turn = self._translate_image_gen_turn(vlm, defaults, request, counts, lm_name, token_rows, dtype, logits_of, eos_ids, hidden_size, _zero_stub, turn)
+        _gen_ids, _gen_pos, _segments = build_image_gen_spans(turn.ids, turn, _scales, _ptok, _stok, _etok)
+        _ctx_ig = token_rows([_gen_ids], dtype=dtype)
+        _S_ig, _leg = int(_ctx_ig.shape[1]), ImageGenLeg(self)
+        _qts = _leg._load_query_tokens_np()
+        try:
+            _img_src_np = np.concatenate([np.ascontiguousarray(_qts[f"{_qtp}.{_s}x{_s}"]) for _s in _scales], axis=0)
+        except KeyError as _ke:
+            raise RuntimeError(f"ZERO FALLBACK: query-token constant {_ke} absent from the container asset.") from _ke
+        _q_embeds = Tensor.from_numpy(_img_src_np).to(dtype)
+        _img_src_ig = nbxtensor.cat([img_embeds, _q_embeds], dim=0) if img_embeds is not None else _q_embeds
+        _img_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
+        for _lo, _hi in turn.spans("image", "video"):
+            _img_mask_np[0, _lo:_hi, :] = True
+        _img_mask_np[0, np.asarray(_gen_pos, dtype=np.int64), :] = True
+        _aud_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
+        _pos_np = on_three_planes(_segments).held
+        for _k, _v in (("inputs_embeds", _ctx_ig), ("position_ids", Tensor.from_numpy(np.ascontiguousarray(_pos_np))),
+                       ("image_pos_masks", Tensor.from_numpy(_img_mask_np)), ("audio_pos_masks", Tensor.from_numpy(_aud_mask_np)),
+                       ("image_embeds", _img_src_ig), ("audio_embeds", aud_src)):
+            resolved[_k] = resolved[f"global.{_k}"] = _v
+        self._execute_component(lm_name, "forward", None)
+        _lm_out = self._get_component_output(lm_name)
+        if _lm_out is None:
+            raise RuntimeError("ZERO FALLBACK: the condition LM produced no output on the image-gen encoder pass.")
+        _last_s = _scales[-1]
+        _last_pos0 = _gen_pos[-_last_s * _last_s]
+        _gen_hidden = _lm_out.narrow(1, _last_pos0, _last_s * _last_s).contiguous().to(dtype)
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(lm_name)
+            release_flow_memory(self.ctx.primary_device)
+        _leg.run({"gen_hidden": _gen_hidden})
+        return self._resolved_with_the_prefilled_ids(_gen_ids)
+
     def _execute_mrope_masked_splice(self, vlm: Dict[str, Any],
                                      lm_tensors: Dict[str, Any]
                                      ) -> Dict[str, Any]:
@@ -740,77 +813,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # Byte-mirror of the compiled branch; host builds are numpy,
         # device tensors Tensor.
         if str(resolved.get("global.mode") or "") == "image":
-            ig_c = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
-            if not ig_c:
-                raise RuntimeError(
-                    "ZERO FALLBACK: --mode image on a build without "
-                    "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            from neurobrix.triton.flow.image_gen import ImageGenLeg
-            from neurobrix.core.flow.image_gen import require as _ig_req
-            _scales = [int(s) for s in
-                       _ig_req(ig_c, "img_gen_scales", "condition layout")]
-            _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_name}_token_id", where=LM_CONFIG, kind=int)
-                                   for _name in ("", "_start", "_end"))
-            _qtp = str(_ig_req(ig_c, "query_tokens_constant",
-                               "query tokens"))
-            _gen_ids = list(ids)
-            _gen_pos: List[int] = []
-            _segments = [("text", len(ids), None)]
-            for _s in _scales:
-                _gen_ids.append(_stok)
-                _segments.append(("text", 1, None))
-                _b0 = len(_gen_ids)
-                _gen_ids.extend([_ptok] * (_s * _s))
-                _gen_pos.extend(range(_b0, _b0 + _s * _s))
-                _segments.append(("visual", _s * _s, (1, 1, _s * _s, 1.0)))
-                _gen_ids.append(_etok)
-                _segments.append(("text", 1, None))
-            _ctx_ig = token_rows([_gen_ids], dtype=dtype)
-            _S_ig = int(_ctx_ig.shape[1])
-            _leg = ImageGenLeg(self)
-            _qts = _leg._load_query_tokens_np()
-            try:
-                _img_src_np = np.concatenate(
-                    [np.ascontiguousarray(_qts[f"{_qtp}.{_s}x{_s}"])
-                     for _s in _scales], axis=0)               # [Σs², H]
-            except KeyError as _ke:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: query-token constant {_ke} absent "
-                    f"from the container asset.") from _ke
-            _img_src_ig = Tensor.from_numpy(_img_src_np).to(dtype)
-            _img_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
-            _img_mask_np[0, np.asarray(_gen_pos, dtype=np.int64), :] = True
-            _aud_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
-            _pos_np = on_three_planes(_segments).held
-            for _key, _value in (
-                    ("inputs_embeds", _ctx_ig),
-                    ("position_ids", Tensor.from_numpy(
-                        np.ascontiguousarray(_pos_np))),
-                    ("image_pos_masks", Tensor.from_numpy(_img_mask_np)),
-                    ("audio_pos_masks", Tensor.from_numpy(_aud_mask_np)),
-                    ("image_embeds", _img_src_ig),
-                    ("audio_embeds", aud_src)):
-                resolved[_key] = _value
-                resolved[f"global.{_key}"] = _value
-            _log.debug(f"   [{lm_name}] Image-gen ENCODER pass "
-                       f"(S={_S_ig}, gen tokens={len(_gen_pos)})...")
-            self._execute_component(lm_name, "forward", None)
-            _lm_out = self._get_component_output(lm_name)
-            if _lm_out is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: the condition LM produced no output "
-                    "on the image-gen encoder pass.")
-            _last_s = _scales[-1]
-            _last_pos0 = _gen_pos[-_last_s * _last_s]
-            _gen_hidden = _lm_out.narrow(
-                1, _last_pos0, _last_s * _last_s).contiguous().to(dtype)
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(lm_name)
-                release_flow_memory(self.ctx.primary_device)
-            _leg.run({
-                "gen_hidden": _gen_hidden,
-            })
-            return self._resolved_with_the_prefilled_ids(_gen_ids)
+            return self._run_image_gen_splice(vlm, defaults, request, counts, lm_name, lm_cfg, token_rows, logits_of, eos_ids, hidden_size, img_embeds, aud_src, _zero_stub, dtype, turn)
 
         base_positions_np, next_pos = on_three_planes(turn.segments())
 

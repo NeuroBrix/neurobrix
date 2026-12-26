@@ -1,139 +1,119 @@
 """Generative-image leg (P-OMNI-GEN model 2/3) - triton engines (R33-pure).
 
-Mirror of core/flow/image_gen.py over the SAME flow.image_gen contract
+Mirror of pytorch/core/flow/image_gen.py over the SAME flow.image_gen contract
 and the SAME component graphs - Tensor end-to-end, zero torch (R33).
-The two branches draw the initial latents from the same seeded stream
-(`neurobrix.triton.run_stream`): identical seed, identical latents, so they
-can only diverge through kernel numerics (R30 by construction).
-
-Structure is the compiled leg's, section for section:
-
-  1. condition_connector run on the LAST scale's gen hiddens (delivered
-     by the vlm splice branch) -> prompt_embeds; negative = zero embeds
-     (vendor contract).
-  2. The declared scheduler's loop (TritonSchedulerFactory over
-     modules/scheduler/scheduler_config.json) with 2-chunk CFG over the
-     denoiser component; its timestep, guidance formula and prediction
-     sign are the denoiser's declared step convention.
-  3. image_vae decode leg (the VAE's declared scaling/shift factors) ->
-     resolved["global.output_image"] (the CLI writes the PNG; the flow
-     never writes files).
-
-Every model value is read at its contract place (core.flow.image_gen.image_gen_facts):
-no model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
-import nbxtensor
+import logging
 import time
 from typing import Any, Dict
 
+import nbxtensor
 import numpy as np
 
 from nbxtensor import DType, Tensor
+from neurobrix.core.flow.base import FlowLeg
+from neurobrix.core.flow.image_gen import guided_prediction, guided_reference_prediction, image_gen_facts
+from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents, encoded_latents
 from neurobrix.triton import run_stream
-from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
-from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
-from neurobrix.core.flow.image_gen import guided_prediction, image_gen_facts
-from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents
-import logging
+from neurobrix.triton.flow.speech import SpeechLeg
+
 _log = logging.getLogger(__name__)
 
 
 class ImageGenLeg(FlowLeg):
     """Triton-engine image-gen leg over the flow.image_gen contract."""
 
-    _dev: int = 0   # bound to the gen-hidden tap's device in run()
-
-    # ── component plumbing (dual-write + run, compiled-leg idiom) ──
-
-    _run = SpeechLeg._run   # the same dual-write + run, the output moved to the leg's device
+    _dev: int = 0
+    _run = SpeechLeg._run
 
     def _load_query_tokens_np(self) -> Dict[str, np.ndarray]:
-        """Load the query-token constants from the container asset
-        (runtime/image_gen_constants.safetensors) as HOST numpy arrays -
-        the vlm splice branch pins them onto the LM's device. Keys:
-        <prefix>.{s}x{s}."""
+        """Load the query-token constants from runtime/image_gen_constants.safetensors as HOST numpy arrays."""
         from pathlib import Path
         from safetensors import safe_open
-        base = Path(self.ctx.pkg.cache_path
-                    if hasattr(self.ctx.pkg, "cache_path")
-                    else self.ctx.pkg.path)
+        base = Path(self.ctx.pkg.cache_path if hasattr(self.ctx.pkg, "cache_path") else self.ctx.pkg.path)
         asset = base / "runtime" / "image_gen_constants.safetensors"
         if not asset.exists():
             raise RuntimeError(
                 "ZERO FALLBACK: runtime/image_gen_constants.safetensors "
-                "absent from the container - rebuild with the image_gen "
-                "contract (query-token constants).")
-        out: Dict[str, np.ndarray] = {}
+                "absent from the container - rebuild with the image_gen contract (query-token constants).")
         with safe_open(str(asset), framework="np", device="cpu") as f:
-            for k in f.keys():
-                out[k] = f.get_tensor(k)
-        return out
+            return {k: f.get_tensor(k) for k in f.keys()}
 
-    # ── the leg ──
+    def _encode_reference(self, facts: dict, latents_dtype) -> Tensor:
+        """Encode `global.image_gen_reference` through `vae_encoder` and apply `(z - shift_factor) * scaling_factor`."""
+        ref_raw = self.resolved["global.image_gen_reference"]
+        enc_dtype = self.ctx.compute_dtype(facts["vae_encoder"])
+        ref_t = ref_raw if isinstance(ref_raw, Tensor) else Tensor.from_numpy(np.ascontiguousarray(ref_raw), device=self._dev)
+        ref_in = ref_t.to(enc_dtype)
+        ref_z = self._run(facts["vae_encoder"], sample=ref_in)
+        if isinstance(ref_z, (tuple, list)):
+            ref_z = ref_z[0]
+        return encoded_latents(ref_z, facts["vae_encoder_latents"]).to(latents_dtype)
+
+    def _denoise_image_latents(self, facts: dict, prompt_embeds: Tensor, neg_embeds: Tensor) -> Tensor:
+        """Draw latents from the run's stream and run the declared scheduler with 2-chunk or 4-chunk CFG."""
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
+        from neurobrix.triton.flow.step_cache import StepCache
+        from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
+        scheduler = TritonSchedulerFactory.create(*facts["scheduler"])
+        steps, vae_scale, lat_ch = facts["steps"], facts["vae_scale_factor"], facts["latents"].channels
+        latents_dtype = getattr(DType, scheduler.latents_dtype)
+        latents = run_stream.normal(
+            (1, lat_ch, facts["height"] // vae_scale, facts["width"] // vae_scale),
+            getattr(DType, scheduler.noise_dtype), self._dev,
+        ).to(latents_dtype)
+        ref_x = self._encode_reference(facts, latents_dtype) if bool(facts.get("has_reference")) else None
+        do_img_cfg = ref_x is not None and facts["image_guidance_scale"] > facts["reference_guidance"]["active_above"]
+        if do_img_cfg:
+            img_zero = ref_x * 0.0
+            txt_batch = nbxtensor.cat([neg_embeds, neg_embeds, prompt_embeds, prompt_embeds], dim=0)
+            ref_batch = nbxtensor.cat([img_zero, ref_x, img_zero, ref_x], dim=0).to(latents_dtype)
+            n_passes, pass_names = 4, facts["reference_guidance"]["passes"]
+        else:
+            txt_batch = nbxtensor.cat([neg_embeds, prompt_embeds], dim=0)
+            ref_batch = nbxtensor.cat([ref_x, ref_x], dim=0).to(latents_dtype) if ref_x is not None else None
+            n_passes, pass_names = 2, None
+        scheduler.set_timesteps(steps)
+        sc = StepCache.setup(self.ctx, steps)
+        for i, t in enumerate(scheduler.timesteps):
+            if sc is not None and sc.should_skip(i):
+                guided = sc.prev_pred
+            else:
+                value, t_dtype = model_timestep(t, facts["convention"])
+                call_kwargs = dict(
+                    hidden_states=nbxtensor.cat([latents] * n_passes, dim=0).to(DType.float32),
+                    timestep=Tensor.from_numpy(np.full((n_passes,), value, dtype=t_dtype), device=self._dev),
+                    encoder_hidden_states=txt_batch, return_dict=False,
+                )
+                if ref_batch is not None:
+                    call_kwargs["ref_hidden_states"] = ref_batch
+                noise_pred = self._run(facts["denoiser"], **call_kwargs)
+                if isinstance(noise_pred, (tuple, list)):
+                    noise_pred = noise_pred[0]
+                if do_img_cfg:
+                    cs = int(noise_pred.shape[0]) // 4
+                    chunks = [noise_pred.narrow(0, k * cs, cs).contiguous() for k in range(4)]
+                    guided = guided_reference_prediction(dict(zip(pass_names, chunks)), facts, i, t)
+                else:
+                    half = int(noise_pred.shape[0]) // 2
+                    guided = guided_prediction(noise_pred.narrow(0, 0, half).contiguous(),
+                                               noise_pred.narrow(0, half, half).contiguous(), facts, i, t)
+                if sc is not None:
+                    sc.observe(guided)
+            latents = scheduler.step(guided, latents)
+        if sc is not None:
+            sc.report()
+        return latents
 
     def run(self, state: Dict[str, Any]) -> None:
         facts = image_gen_facts(self.ctx, self.resolved)
         t0 = time.perf_counter()
-        gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
+        gen_hidden: Tensor = state["gen_hidden"]
         self._dev = int(gen_hidden.device.index)
-        steps = facts["steps"]
-        _log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={steps} "
-                   f"cfg={facts['guidance_scale']} seed={facts['seed']}")
-
-        # ── 1. connector → prompt embeds ─────────────────────────────
         prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
-        neg_embeds = prompt_embeds * 0.0                     # vendor contract
-        cond = nbxtensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
-
-        # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
-        from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
-        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
-        scheduler = TritonSchedulerFactory.create(*facts["scheduler"])
-        vae_scale, lat_ch = facts["vae_scale_factor"], facts["latents"].channels
-        h_lat, w_lat = facts["height"] // vae_scale, facts["width"] // vae_scale
-        latents = run_stream.normal((1, lat_ch, h_lat, w_lat), getattr(DType, scheduler.noise_dtype), self._dev).to(
-            getattr(DType, scheduler.latents_dtype))
-        scheduler.set_timesteps(steps)
-        # F1 step cache (drift tier, opt-in) - the shared brick, same
-        # config channels as the diffusion flow (registry step_cache /
-        # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
-        # observed on the post-guidance prediction; a skip reuses it
-        # while the scheduler still advances the timestep. R30 mirror
-        # of the compiled leg.
-        from neurobrix.triton.flow.step_cache import StepCache
-        _sc = StepCache.setup(self.ctx, steps)
-        for i, t in enumerate(scheduler.timesteps):
-            if _sc is not None and _sc.should_skip(i):
-                guided = _sc.prev_pred
-                latents = scheduler.step(guided, latents)
-                if (i + 1) % 5 == 0:
-                    _log.debug(f"   [image_gen] step {i + 1}/{steps}")
-                continue
-            lat_in = nbxtensor.cat([latents, latents], dim=0).to(DType.float32)
-            value, t_dtype = model_timestep(t, facts["convention"])
-            t_in = Tensor.from_numpy(np.full((2,), value, dtype=t_dtype), device=self._dev)
-            noise_pred = self._run(
-                facts["denoiser"], hidden_states=lat_in,
-                timestep=t_in, encoder_hidden_states=cond,
-                return_dict=False)
-            if isinstance(noise_pred, (tuple, list)):
-                noise_pred = noise_pred[0]
-            half = int(noise_pred.shape[0]) // 2
-            uncond = noise_pred.narrow(0, 0, half).contiguous()
-            text = noise_pred.narrow(0, half, half).contiguous()
-            guided = guided_prediction(uncond, text, facts, i, t)
-            if _sc is not None:
-                _sc.observe(guided)
-            latents = scheduler.step(guided, latents)
-            if (i + 1) % 5 == 0:
-                _log.debug(f"   [image_gen] step {i + 1}/{steps}")
-        if _sc is not None:
-            _sc.report()
-
-        # ── 3. VAE decode ─────────────────────────────────────────────
+        latents = self._denoise_image_latents(facts, prompt_embeds, prompt_embeds * 0.0)
         z = decoded_latents(latents.to("float32"), facts["latents"])
         image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image
-        dt = time.perf_counter() - t0
-        _log.debug(f"   [image_gen] image {list(image.shape)} in {dt:.1f}s")
+        _log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")

@@ -285,7 +285,11 @@ def _add_diffusion_and_thinking_args(p):
     p.add_argument('--control-scale', type=float, default=None, dest='control_scale',
                    help='VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control)')
     p.add_argument('--image-cfg', type=float, default=None, dest='image_cfg',
-                   help='How strongly the images given pull the video (a video model guided by its images)')
+                   help='How strongly the reference image pulls the output (image editing or image-guided video)')
+    p.add_argument('--reference-guidance', type=str, default=None, dest='reference_guidance',
+                   help='Reference guidance formula when editing an image (e.g. image_then_text, image_only, text_after_image)')
+    p.add_argument('--translate-prompt', action='store_true', default=None, dest='translate_prompt',
+                   help='Translate a non-English image prompt using the model before generating (when declared)')
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
                    help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--strength', type=float, default=None, dest='strength',
