@@ -42,7 +42,7 @@ def host(shape):
     ctypes.memmove(t.data_ptr(), a.ctypes.data, a.nbytes)
     return t
 
-attrs = {"num_experts": E, "top_k": 2, "norm_topk_prob": True,
+attrs = {"num_experts": E, "top_k": 2, "norm_topk_prob": True, "activation": "silu",
          "gate_scores_tid": "gs", "hidden_states_tid": "h",
          "stacked_experts": {"input_linear_tid": "in", "output_linear_tid": "out",
          "ffn_dim": F, "input_linear_in_axis": 0, "gate_offset": 0, "output_linear_in_axis": 0},

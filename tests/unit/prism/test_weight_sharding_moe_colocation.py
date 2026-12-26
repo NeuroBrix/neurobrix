@@ -58,7 +58,7 @@ def test_triton_colocate_moe_weight_shards_and_b2_b3(tmp_path, monkeypatch):
     monkeypatch.setattr(tr_moe, "fused_moe", lambda *a, **kw: "OK")
     gs = SimpleNamespace(device=SimpleNamespace(kind="cuda", index=0))
     cb = SimpleNamespace(device=SimpleNamespace(kind="cuda", index=1))
-    assert tr_moe.execute_moe_fused(gs, gs, [], [], [], 8, 128, choice_routing={"score_func": "sigmoid"}, choice_bias=cb) == "OK"
+    assert tr_moe.execute_moe_fused(gs, gs, [], [], [], 8, 128, choice_routing={"score_func": "sigmoid"}, choice_bias=cb, activation="silu") == "OK"
     assert seen["cb_dev"] == 0
 
     # B2 + R3b: run_moe_held_on_card syncs select + select_for_launch to card and restores op.device_idx (restore_dev)
@@ -70,7 +70,7 @@ def test_triton_colocate_moe_weight_shards_and_b2_b3(tmp_path, monkeypatch):
     out_h = tr_moe.run_moe_held_on_card(
         ("cuda:1", ([], [], [])), hs, None, None, None, None,
         top_k=8, num_experts=128, norm_topk_prob=True, cache_key="k", expert_layer="l", choice_routing=None,
-        restore_dev=2,
+        restore_dev=2, activation="silu",
     )
     assert out_h.device.index == 0
     assert calls == [("select", 1), ("launch", 1), ("select", 2), ("launch", 2)]

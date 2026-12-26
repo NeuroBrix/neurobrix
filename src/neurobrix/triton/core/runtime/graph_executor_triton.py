@@ -1221,7 +1221,8 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
     """Execute MoE fused op in triton sequential mode - delegates to triton/moe.py (the library's `fused_moe`)."""
     from neurobrix.triton.moe import execute_moe_fused
 
-    from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
+    from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists, read_moe_activation
+    activation = read_moe_activation(attrs)
 
     # Multi-gate blend: routing was computed in-graph by N gates and a
     # per-token modality mask blend (see moe_fusion._detect_gate_blends).
@@ -1265,7 +1266,8 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
             topk_indices=_to_card(store.get(idx_tid)) if blended else None,
             topk_weights=_to_card(store.get(w_tid)) if blended else None,
             weights_per_call=False, expert_store=None, expert_layer=_layer,
-            choice_routing=choice_routing, choice_bias=_to_card(store.get(cb_tid)) if cb_tid else None)
+            choice_routing=choice_routing, choice_bias=_to_card(store.get(cb_tid)) if cb_tid else None,
+            activation=activation)
         _nbx_device.select(home)
         return out if out.device.index == home else transfer_tensor(out, home)
     return execute_moe_fused(
@@ -1286,6 +1288,7 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
         expert_store=None if attrs.get("stacked_experts") else getattr(self, "_expert_store", None),
         expert_layer=None if attrs.get("stacked_experts") else attrs["expert_gate_weight_ids"][0],
         choice_routing=choice_routing, choice_bias=store.get(cb_tid) if cb_tid else None,
+        activation=activation,
     )
 
 

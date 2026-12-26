@@ -131,7 +131,7 @@ def test_the_triton_store_with_a_two_layer_prefetch_is_byte_for_byte_the_residen
         out = execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h),
                                 [mk(x) for x in g], [mk(x) for x in u], [mk(x) for x in d],
                                 top_k=TOP_K, num_experts=TE, norm_topk_prob=False, cache_key=key,
-                                expert_store=store_, expert_layer=L if store_ is not None else None)
+                                expert_store=store_, expert_layer=L if store_ is not None else None, activation="silu")
         return np.asarray(out.numpy())
     try:
         refs = {L: run(L, None, f"resident-{L}") for L in ("L0", "L1")}

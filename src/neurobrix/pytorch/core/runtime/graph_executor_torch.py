@@ -540,7 +540,9 @@ def execute_moe_fused(self, op_data: Dict[str, Any]) -> Any:
     topk_weights_tid = attrs.get("topk_weights_tid")
     blended = topk_indices_tid is not None and topk_weights_tid is not None
     hidden_states_tid = attrs["hidden_states_tid"]
+    from neurobrix.core.runtime.graph.moe_fusion import read_moe_activation
     top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"]
+    activation = read_moe_activation(attrs, op_data.get("op_uid", ""))
     choice_routing = attrs.get("choice_routing")
     cb_tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
 
@@ -588,7 +590,7 @@ def execute_moe_fused(self, op_data: Dict[str, Any]) -> Any:
     else:
         scores, indices = _topk_routing(gate_scores, hidden_states.device, top_k, norm_topk_prob)
 
-    output = _run_experts(attrs, store, hidden_states, scores, indices, w_dtype, num_experts)
+    output = _run_experts(attrs, store, hidden_states, scores, indices, w_dtype, num_experts, activation)
     # Restore original shape if input was 3D
     if len(orig_shape) == 3:
         output = output.reshape(orig_shape)
@@ -646,7 +648,7 @@ def _topk_routing(gate_scores, compute_dev, top_k: int, norm_topk_prob: bool):
     return scores, indices
 
 
-def _run_experts(attrs: dict, store: dict, hidden_states, scores, indices, w_dtype, num_experts: int):
+def _run_experts(attrs: dict, store: dict, hidden_states, scores, indices, w_dtype, num_experts: int, activation: str):
     """Each expert's SwiGLU FFN on the tokens routed to it, scatter-added into the output weighted by its score:
     the tokens sorted by expert, the experts walked in order, each operand on the hidden states' device."""
     gate_weight_ids, up_weight_ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"]
@@ -676,8 +678,9 @@ def _run_experts(attrs: dict, store: dict, hidden_states, scores, indices, w_dty
         expert_input = _on(expert_input, _dev)
         expert_token_ids = _on(expert_token_ids, _dev)
 
-        # SwiGLU FFN
-        gate = F.silu(expert_input @ gate_w.t())
+        from neurobrix.pytorch.core.runtime.graph.expert_store import apply_moe_activation
+        # Gated FFN (silu / gelu / gelu_tanh)
+        gate = apply_moe_activation(expert_input @ gate_w.t(), activation)
         up = expert_input @ up_w.t()
         expert_out = (gate * up) @ down_w.t()
 

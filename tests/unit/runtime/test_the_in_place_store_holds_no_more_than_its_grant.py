@@ -111,7 +111,7 @@ def test_bindings_and_pinned_tables_together_stay_inside_the_grant(tmp_path):
             logits = rng.standard_normal((1, E)).astype(np.float32)
             execute_moe_fused(Tensor.from_numpy(logits), Tensor.from_numpy(h), g, u, d, top_k=TOP_K,
                               num_experts=E, norm_topk_prob=False, cache_key=f"L{li}",
-                              expert_store=store, expert_layer=f"L{li}")
+                              expert_store=store, expert_layer=f"L{li}", activation="silu")
             bound, pinned = _held(spans)
             orphans = [b for b, n in pinned.items() if n < 0 or not any(s <= b < s + bn for s, bn in bound.items())]
             assert not orphans, (f"call {call}: {len(orphans)} pinned wrap(s) over pages no binding holds any more "

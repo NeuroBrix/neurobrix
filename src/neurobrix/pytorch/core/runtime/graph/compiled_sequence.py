@@ -1466,8 +1466,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
           verbatim. Normalization already happened per gate in the graph, so
           `norm_topk_prob` is deliberately NOT applied in this mode.
         """
-        import torch.nn.functional as F
+        from neurobrix.core.runtime.graph.moe_fusion import read_moe_activation
         from neurobrix.pytorch.core.dtype.engine import routing_upcast_fp32
+        from neurobrix.pytorch.core.runtime.graph.expert_store import apply_moe_activation
 
         attrs = op_data.get("attributes", {})
         output_tensor_ids = op_data.get("output_tensor_ids", [])
@@ -1477,12 +1478,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         topk_indices_tid = attrs.get("topk_indices_tid")
         topk_weights_tid = attrs.get("topk_weights_tid")
         hidden_states_tid = attrs["hidden_states_tid"]
-        gate_weight_ids = attrs["expert_gate_weight_ids"]
-        up_weight_ids = attrs["expert_up_weight_ids"]
-        down_weight_ids = attrs["expert_down_weight_ids"]
-        top_k = attrs["top_k"]
-        num_experts = attrs["num_experts"]
-        norm_topk_prob = attrs["norm_topk_prob"]
+        gate_weight_ids, up_weight_ids, down_weight_ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"], attrs["expert_down_weight_ids"]
+        top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"]
+        _activation = read_moe_activation(attrs, op_uid)
         choice_routing, choice_bias_slot = resolve_choice_routing_slot(attrs, self._tensor_id_to_slot)
 
         # Resolve tensor IDs to arena slots (compile-time)
@@ -1743,7 +1741,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                     if _hs_host is None:
                         _hs_host = hidden_states.to("cpu")
                     _store.run_host_expert(_host_expert(expert_id), _hs_host, expert_token_ids,
-                                           scores.flatten()[perm[start:end]].unsqueeze(-1), w_dtype, _compute_dev, output, to_card)
+                                           scores.flatten()[perm[start:end]].unsqueeze(-1), w_dtype, _compute_dev, output, to_card, _activation)
                     start = end
                     continue
                 elif _store is not None:
@@ -1772,7 +1770,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 if expert_token_ids.device != _dev:
                     expert_token_ids = to_card(expert_token_ids, _dev)
 
-                gate = F.silu(expert_input @ gate_w.t())
+                gate = apply_moe_activation(expert_input @ gate_w.t(), _activation)
                 up = expert_input @ up_w.t()
                 expert_out = (gate * up) @ down_w.t()
 

@@ -19,6 +19,53 @@ _SCORE_VIEW = frozenset({"aten::view", "aten::reshape", "aten::_unsafe_view", "a
 _RESHAPE = frozenset({"aten::view", "aten::reshape", "aten::_unsafe_view", "aten::contiguous", "aten::clone"})
 _VIEW_LIKE = _RESHAPE | frozenset({"aten::unsqueeze", "aten::squeeze", "aten::expand", "aten::slice", "aten::select"})
 _GROUP_STOP = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::_grouped_mm", "aten::linear", "aten::embedding"})
+SUPPORTED_MOE_ACTIVATIONS = frozenset({"silu", "gelu", "gelu_tanh"})
+SUPPORTED_MOE_ACT_OPS = frozenset({"aten::silu", "aten::gelu"})
+
+
+def read_moe_activation(attrs: Dict[str, Any], op_uid: str = "") -> str:
+    """Read and validate the required `activation` attribute of a `custom::moe_fused` op (no silent default)."""
+    if "activation" not in attrs or not attrs["activation"]:
+        raise ValueError(f"ZERO FALLBACK: custom::moe_fused {op_uid} is missing required attribute 'activation'")
+    act = attrs["activation"]
+    if act not in SUPPORTED_MOE_ACTIVATIONS:
+        raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {act!r}")
+    return act
+
+
+def parse_moe_activation_op(op: Dict[str, Any], declined_cls):
+    """Map an expert gate activation op (`aten::silu` or `aten::gelu`) to its canonical name or `declined_cls`."""
+    ot = op.get("op_type")
+    if ot == "aten::silu":
+        return "silu"
+    if ot == "aten::gelu":
+        attrs = op.get("attributes") or {}
+        approx = (attrs.get("kwargs") or {}).get("approximate", attrs.get("approximate"))
+        if approx is None:
+            args = attrs.get("args") or []
+            if len(args) > 1:
+                approx = args[1].get("value") if isinstance(args[1], dict) else args[1]
+        if approx in (None, "none"):
+            return "gelu"
+        if approx == "tanh":
+            return "gelu_tanh"
+        return declined_cls(f"unsupported aten::gelu approximate={approx!r}")
+    return declined_cls(f"unsupported MoE gate activation op {ot!r}")
+
+
+def layer_activation_from_ops(ops: Dict[str, Any], moe_op_uids: Set[str], topk_uid: str, declined_cls) -> str:
+    """Read the unique expert activation (`silu`/`gelu`/`gelu_tanh`) from a per-expert MoE subgraph."""
+    acts = set()
+    for uid in moe_op_uids:
+        op = ops.get(uid) or {}
+        if op.get("op_type") in SUPPORTED_MOE_ACT_OPS:
+            act = parse_moe_activation_op(op, declined_cls)
+            if isinstance(act, declined_cls):
+                raise ValueError(f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: {act.reason}")
+            acts.add(act)
+    if len(acts) != 1:
+        raise ValueError(f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: expected 1 MoE activation, found {sorted(acts)}")
+    return next(iter(acts))
 
 
 class ChoiceRoutingPlan(NamedTuple):
@@ -384,11 +431,117 @@ def _only_consumer(consumer_map, tid: str) -> Optional[str]:
     return cs[0] if len(cs) == 1 else None
 
 
-def _parse_sorted_offsets(ops, consumer_map, indices_tid: str, interior: Set[str], declined_cls):
-    """Walk ``indices_tid -> view -> sort -> inv_sort`` and ``histc/bincount -> cumsum -> offs_tid``."""
-    idx_cs = [c for c in consumer_map.get(indices_tid, []) if c not in interior]
-    if len(idx_cs) != 1 or ops.get(idx_cs[0], {}).get("op_type") not in _RESHAPE:
-        return declined_cls(f"choice top-k indices {indices_tid} do not feed a single reshape into sorted dispatch")
+def _parse_inv_perm(ops, consumer_map, producer_map, perm_tid: str, interior: Set[str], declined_cls):
+    """Resolve inverse permutation from either ``aten::sort(perm)`` or ``empty_like(perm) + arange + index_put``."""
+    s1 = [c for c in consumer_map.get(perm_tid, []) if ops.get(c, {}).get("op_type") == "aten::sort"]
+    if len(s1) == 1 and len(ops[s1[0]].get("output_tensor_ids", [])) >= 2:
+        interior.add(s1[0])
+        return ops[s1[0]]["output_tensor_ids"][1]
+    ips = [c for c in consumer_map.get(perm_tid, []) if ops.get(c, {}).get("op_type") == "aten::index_put"]
+    if len(ips) != 1:
+        return declined_cls(f"expected inverse aten::sort or empty_like+arange+index_put on perm {perm_tid}")
+    ip_uid = ips[0]
+    ip_op = ops[ip_uid]
+    ip_attrs = ip_op.get("attributes") or {}
+    acc = (ip_attrs.get("kwargs") or {}).get("accumulate", ip_attrs.get("accumulate"))
+    if acc:
+        return declined_cls(f"inverse permutation index_put {ip_uid} uses accumulate=True")
+    ip_ins = _in_tids(ip_op)
+    if len(ip_ins) < 3 or ip_ins[1] != perm_tid:
+        return declined_cls(f"inverse permutation index_put {ip_uid} does not index empty_like by perm {perm_tid}")
+    buf_tid, vals_tid = ip_ins[0], ip_ins[2]
+    buf_uid = producer_map.get(buf_tid)
+    if (
+        ops.get(buf_uid, {}).get("op_type") != "aten::empty_like"
+        or _in0(ops[buf_uid]) != perm_tid
+        or consumer_map.get(buf_tid, []) != [ip_uid]
+    ):
+        return declined_cls(f"inverse permutation buffer {buf_tid} is not empty_like(perm)")
+    v_uid = producer_map.get(vals_tid)
+    extra_v: Set[str] = set()
+    if ops.get(v_uid, {}).get("op_type") == "aten::_to_copy" and consumer_map.get(vals_tid, []) == [ip_uid]:
+        extra_v.add(v_uid)
+        vals_tid = _in0(ops[v_uid])
+        v_uid = producer_map.get(vals_tid)
+    if ops.get(v_uid, {}).get("op_type") != "aten::arange":
+        return declined_cls(f"inverse permutation values {vals_tid} are not produced by aten::arange")
+    v_cs = consumer_map.get(vals_tid, [])
+    if v_cs != ([next(iter(extra_v))] if extra_v else [ip_uid]):
+        return declined_cls(f"inverse permutation arange {vals_tid} escapes to unexpected consumers {v_cs}")
+    interior |= {buf_uid, v_uid, ip_uid} | extra_v
+    return ip_op["output_tensor_ids"][0]
+
+
+def _verify_indices_bounded_by_topk(ops, tensors, producer_map, indices_tid: str, E: int, declined_cls):
+    """Verify ``indices_tid`` is the indices output of an ``aten::topk`` over expert axis of size ``E``."""
+    tk_uid = producer_map.get(indices_tid)
+    tk_op = ops.get(tk_uid) or {}
+    outs = tk_op.get("output_tensor_ids", [])
+    if tk_op.get("op_type") != "aten::topk" or len(outs) < 2 or outs[1] != indices_tid:
+        return declined_cls(
+            f"sentinel mask on expert_ids >= {E} cannot be removed: {indices_tid} is not aten::topk indices"
+        )
+    score_tid = _in0(tk_op)
+    sh = _tshape(tensors, score_tid)
+    tk_sa = _sargs(tk_op)
+    dim = optional_argument(tk_op.get("attributes") or {}, "dim", 2)
+    if dim is None and len(tk_sa) > 1:
+        dim = tk_sa[1]
+    if not sh or len(sh) < 2 or int(sh[-1]) != E or (dim is not None and dim not in (-1, len(sh) - 1)):
+        return declined_cls(
+            f"sentinel mask on expert_ids >= {E} cannot be removed: topk score shape {sh} (dim={dim}) does not bound ids to [0, {E})"
+        )
+    return None
+
+
+def _parse_sorted_id_consumers(ops, tensors, consumer_map, producer_map, cur: str, indices_tid: str, E: int, interior: Set[str], declined_cls):
+    """Classify consumers of sorted expert ids into the histogram path and optional EP sentinel guards."""
+    hist_cs: List[str] = []
+    sentinel_mask_tid: Optional[str] = None
+    for cu in consumer_map.get(cur, []):
+        ot = ops.get(cu, {}).get("op_type")
+        if ot in ("aten::_to_copy", "aten::histc", "aten::bincount"):
+            hist_cs.append(cu)
+        elif ot == "aten::ge":
+            ge_sa = _sargs(ops[cu])
+            ge_val = (ops[cu].get("attributes") or {}).get("other", ge_sa[0] if ge_sa else None)
+            if ge_val != E or sentinel_mask_tid is not None:
+                return declined_cls(f"unexpected aten::ge consumer {cu} (other={ge_val}, E={E}) on sorted expert ids")
+            unsq_uid = _only_consumer(consumer_map, ops[cu]["output_tensor_ids"][0])
+            if unsq_uid is None or ops.get(unsq_uid, {}).get("op_type") != "aten::unsqueeze":
+                return declined_cls(f"sentinel mask aten::ge {cu} does not feed a single aten::unsqueeze")
+            u_sa = _sargs(ops[unsq_uid])
+            u_dim = (ops[unsq_uid].get("attributes") or {}).get("dim", u_sa[0] if u_sa else None)
+            if u_dim not in (-1, 1):
+                return declined_cls(f"sentinel mask aten::unsqueeze {unsq_uid} has dim={u_dim}, expected -1")
+            interior |= {cu, unsq_uid}
+            sentinel_mask_tid = ops[unsq_uid]["output_tensor_ids"][0]
+        elif ot == "aten::clamp":
+            c_attrs = ops[cu].get("attributes") or {}
+            c_sa = _sargs(ops[cu])
+            c_max = (c_attrs.get("kwargs") or {}).get("max", c_attrs.get("max", c_sa[-1] if c_sa else None))
+            if c_max != E - 1:
+                return declined_cls(f"unexpected aten::clamp {cu} max={c_max} (expected {E - 1}) on sorted expert ids")
+            c_out = ops[cu]["output_tensor_ids"][0]
+            if any(cc not in interior for cc in consumer_map.get(c_out, [])):
+                return declined_cls(f"sentinel aten::clamp output {c_out} escapes grouped_mm interior")
+            interior.add(cu)
+        else:
+            return declined_cls(f"unexpected consumer {ot!r} ({cu}) of sorted expert ids {cur}")
+    if sentinel_mask_tid is not None:
+        sec_err = _verify_indices_bounded_by_topk(ops, tensors, producer_map, indices_tid, E, declined_cls)
+        if sec_err is not None:
+            return sec_err
+    if len(hist_cs) != 1:
+        return declined_cls(f"expected 1 histogram path on sorted expert ids {cur}, found {hist_cs}")
+    return hist_cs[0], sentinel_mask_tid
+
+
+def _parse_sorted_offsets(ops, tensors, consumer_map, producer_map, indices_tid: str, E: int, interior: Set[str], declined_cls):
+    """Walk ``indices_tid -> view -> sort -> inv_perm``, optional EP sentinel guard, and ``histc/bincount -> cumsum``."""
+    idx_cs = [c for c in consumer_map.get(indices_tid, []) if c not in interior and ops.get(c, {}).get("op_type") in _RESHAPE]
+    if len(idx_cs) != 1:
+        return declined_cls(f"top-k indices {indices_tid} do not feed a single reshape into sorted dispatch")
     interior.add(idx_cs[0])
     flat_idx_tid = ops[idx_cs[0]]["output_tensor_ids"][0]
 
@@ -399,11 +552,9 @@ def _parse_sorted_offsets(ops, consumer_map, indices_tid: str, interior: Set[str
     sort0_outs = ops[s0[0]]["output_tensor_ids"]
     perm_tid = sort0_outs[1]
 
-    s1 = [c for c in consumer_map.get(perm_tid, []) if ops.get(c, {}).get("op_type") == "aten::sort"]
-    if len(s1) != 1 or len(ops[s1[0]].get("output_tensor_ids", [])) < 2:
-        return declined_cls(f"expected 1 inverse aten::sort on perm {perm_tid}")
-    interior.add(s1[0])
-    inv_perm_tid = ops[s1[0]]["output_tensor_ids"][1]
+    inv_perm_tid = _parse_inv_perm(ops, consumer_map, producer_map, perm_tid, interior, declined_cls)
+    if isinstance(inv_perm_tid, declined_cls):
+        return inv_perm_tid
 
     offs_f = [c for c in consumer_map.get(perm_tid, []) if ops.get(c, {}).get("op_type") == "aten::index" and flat_idx_tid in _in_tids(ops[c])]
     if len(offs_f) == 1:
@@ -414,8 +565,11 @@ def _parse_sorted_offsets(ops, consumer_map, indices_tid: str, interior: Set[str
     else:
         return declined_cls("sorted expert ids do not feed histogram/bincount")
 
-    cu = _only_consumer(consumer_map, cur)
-    if cu is not None and ops.get(cu, {}).get("op_type") == "aten::_to_copy":
+    parsed_cs = _parse_sorted_id_consumers(ops, tensors, consumer_map, producer_map, cur, indices_tid, E, interior, declined_cls)
+    if isinstance(parsed_cs, declined_cls):
+        return parsed_cs
+    cu, sentinel_mask_tid = parsed_cs
+    if ops.get(cu, {}).get("op_type") == "aten::_to_copy":
         interior.add(cu)
         cur = ops[cu]["output_tensor_ids"][0]
         cu = _only_consumer(consumer_map, cur)
@@ -426,7 +580,7 @@ def _parse_sorted_offsets(ops, consumer_map, indices_tid: str, interior: Set[str
     if cu is None or ops.get(cu, {}).get("op_type") != "aten::cumsum":
         return declined_cls("expected aten::cumsum for grouped_mm offsets")
     interior.add(cu)
-    return perm_tid, inv_perm_tid, ops[cu]["output_tensor_ids"][0]
+    return perm_tid, inv_perm_tid, ops[cu]["output_tensor_ids"][0], sentinel_mask_tid
 
 
 def _resolve_gmm_slabs(ops, tensors, producer_map, gmm0_uid: str, gmm1_uid: str, E: int, interior: Set[str], declined_cls):
@@ -468,14 +622,55 @@ def _resolve_one_slab(ops, tensors, producer_map, w_arg_tid: str, E: int, interi
     return w_tid, transposed
 
 
-def _walk_sorted_hidden_to_2d(ops, producer_map, sorted_hidden_tid: str, perm_tid: str, interior: Set[str], declined_cls):
-    """Walk ``sorted_hidden_tid`` backward through perm index and token-index arange chain to ``hidden_2d_tid``."""
-    sh_uid = producer_map.get(sorted_hidden_tid)
+def _is_zero_masked_fill(op: Dict[str, Any], mask_tid: str) -> bool:
+    """Return True if ``op`` is ``aten::masked_fill(x, mask_tid, 0.0)``."""
+    if op.get("op_type") != "aten::masked_fill":
+        return False
+    ins = _in_tids(op)
+    if len(ins) < 2 or ins[1] != mask_tid:
+        return False
+    attrs = op.get("attributes") or {}
+    kw = attrs.get("kwargs") or {}
+    sa = _sargs(op)
+    val = kw.get("value", attrs.get("value", sa[0] if sa else None))
+    return isinstance(val, (int, float)) and float(val) == 0.0
+
+
+def _walk_sorted_hidden_to_2d(
+    ops, producer_map, sorted_hidden_tid: str, perm_tid: str, k: int,
+    sentinel_mask_tid: Optional[str], interior: Set[str], declined_cls,
+):
+    """Walk ``sorted_hidden_tid`` backward through optional masked_fill and perm index (double or ``perm // k``) to ``hidden_2d_tid``."""
+    cur = sorted_hidden_tid
+    pu = producer_map.get(cur)
+    if sentinel_mask_tid is not None and pu is not None and _is_zero_masked_fill(ops.get(pu) or {}, sentinel_mask_tid):
+        interior.add(pu)
+        cur = _in0(ops[pu])
+
+    sh_uid = producer_map.get(cur)
     if ops.get(sh_uid, {}).get("op_type") != "aten::index":
-        return declined_cls(f"gmm0 input {sorted_hidden_tid} is not produced by aten::index")
+        return declined_cls(f"gmm0 input {cur} is not produced by aten::index")
     sh_ins = _in_tids(ops[sh_uid])
-    if len(sh_ins) < 2 or sh_ins[1] != perm_tid:
-        return declined_cls(f"gmm0 input index {sh_uid} is not permuted by perm {perm_tid}")
+    if len(sh_ins) < 2:
+        return declined_cls(f"gmm0 input index {sh_uid} lacks (hidden, index)")
+
+    if sh_ins[1] != perm_tid:
+        # transformers 5.8.1 single-index form: hidden_2d[perm // k]
+        div_uid = producer_map.get(sh_ins[1])
+        div_op = ops.get(div_uid) or {}
+        dt = div_op.get("op_type")
+        div_sa = _sargs(div_op)
+        div_attrs = div_op.get("attributes") or {}
+        div_kw = div_attrs.get("kwargs") or {}
+        rm = div_kw.get("rounding_mode", div_attrs.get("rounding_mode"))
+        is_floor = (dt == "aten::floor_divide") or (dt == "aten::div" and rm == "floor")
+        if not is_floor or _in_tids(div_op) != [perm_tid] or not div_sa or div_sa[0] != k:
+            return declined_cls(
+                f"gmm0 input index {sh_uid} is neither permuted by perm {perm_tid} nor indexed by floor_divide(perm, k={k})"
+            )
+        interior |= {sh_uid, div_uid}
+        return sh_ins[0]
+
     interior.add(sh_uid)
     exp_hid_uid = producer_map.get(sh_ins[0])
     if ops.get(exp_hid_uid, {}).get("op_type") != "aten::index":
@@ -502,11 +697,15 @@ def _walk_sorted_hidden_to_2d(ops, producer_map, sorted_hidden_tid: str, perm_ti
     return eh_ins[0]
 
 
-def _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, weights_tid: str, perm_tid: str, inv_perm_tid: str, gmm1_out: str, hidden_2d_tid: str, k: int, H: int, interior: Set[str], declined_cls):
-    """Walk weighted combine, unsort, reshape, sum, optional cast/reshape, and match ``hidden_tid``."""
+def _walk_gmm_combine_exit(
+    ops, tensors, consumer_map, producer_map, weights_tid: str, perm_tid: str, inv_perm_tid: str,
+    gmm1_out: str, hidden_2d_tid: str, k: int, H: int, sentinel_mask_tid: Optional[str],
+    interior: Set[str], declined_cls,
+):
+    """Walk weighted combine, optional weight unsqueeze and sentinel masked_fill, unsort, reshape, sum, and match ``hidden_tid``."""
     w_view_uid = _only_consumer(consumer_map, weights_tid)
     if w_view_uid is None or ops.get(w_view_uid, {}).get("op_type") not in _RESHAPE:
-        return declined_cls(f"choice weights {weights_tid} do not feed a single reshape into grouped_mm dispatch")
+        return declined_cls(f"routing weights {weights_tid} do not feed a single reshape into grouped_mm dispatch")
     interior.add(w_view_uid)
     w_flat_tid = ops[w_view_uid]["output_tensor_ids"][0]
     w_perm_uid = _only_consumer(consumer_map, w_flat_tid)
@@ -515,11 +714,32 @@ def _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, weights_tid
     interior.add(w_perm_uid)
     sorted_w_tid = ops[w_perm_uid]["output_tensor_ids"][0]
 
+    w_unsq_uid = _only_consumer(consumer_map, sorted_w_tid)
+    if w_unsq_uid is not None:
+        w_unsq_op = ops.get(w_unsq_uid) or {}
+        if w_unsq_op.get("op_type") == "aten::unsqueeze":
+            u_sa = _sargs(w_unsq_op)
+            u_dim = (w_unsq_op.get("attributes") or {}).get("dim", u_sa[0] if u_sa else None)
+            if u_dim in (-1, 1):
+                interior.add(w_unsq_uid)
+                sorted_w_tid = w_unsq_op["output_tensor_ids"][0]
+        elif w_unsq_op.get("op_type") in _RESHAPE:
+            cand = w_unsq_op["output_tensor_ids"][0]
+            csh = _tshape(tensors, cand)
+            if csh and len(csh) == 2 and int(csh[1]) == 1:
+                interior.add(w_unsq_uid)
+                sorted_w_tid = cand
+
     mul_uid = _only_consumer(consumer_map, gmm1_out)
     if mul_uid is None or ops.get(mul_uid, {}).get("op_type") != "aten::mul" or set(_in_tids(ops[mul_uid])) != {gmm1_out, sorted_w_tid}:
         return declined_cls(f"gmm1 output {gmm1_out} is not weighted by sorted routing weights {sorted_w_tid}")
     interior.add(mul_uid)
     cur = ops[mul_uid]["output_tensor_ids"][0]
+
+    mf_uid = _only_consumer(consumer_map, cur)
+    if sentinel_mask_tid is not None and mf_uid is not None and _is_zero_masked_fill(ops.get(mf_uid) or {}, sentinel_mask_tid):
+        interior.add(mf_uid)
+        cur = ops[mf_uid]["output_tensor_ids"][0]
 
     unsort_uid = _only_consumer(consumer_map, cur)
     if unsort_uid is None or ops.get(unsort_uid, {}).get("op_type") != "aten::index" or _in_tids(ops[unsort_uid])[:2] != [cur, inv_perm_tid]:
@@ -587,20 +807,82 @@ def _verify_gmm_closure(ops, consumer_map, producer_map, interior: Set[str], all
     return None
 
 
+def _feeds_gmm_weight_perm(ops, consumer_map, w_tid: str, perm_tid: str) -> bool:
+    """Return True if ``w_tid`` feeds a single reshape followed by ``aten::index(..., perm_tid)``."""
+    w_view_uid = _only_consumer(consumer_map, w_tid)
+    if w_view_uid is None or ops.get(w_view_uid, {}).get("op_type") not in _RESHAPE:
+        return False
+    w_flat_tid = ops[w_view_uid]["output_tensor_ids"][0]
+    w_perm_uid = _only_consumer(consumer_map, w_flat_tid)
+    return (
+        w_perm_uid is not None
+        and ops.get(w_perm_uid, {}).get("op_type") == "aten::index"
+        and _in_tids(ops[w_perm_uid])[:2] == [w_flat_tid, perm_tid]
+    )
+
+
+def _walk_plain_router_weights(ops, consumer_map, topk_weights_tid: str, perm_tid: str, declined_cls):
+    """Walk forward from ``topk`` values through in-graph router postprocessing; return ``(weights_tid, renorm)``."""
+    w_cur, renorm = topk_weights_tid, False
+    for _ in range(8):
+        if _feeds_gmm_weight_perm(ops, consumer_map, w_cur, perm_tid):
+            return w_cur, renorm
+        wcs = consumer_map.get(w_cur, [])
+        if sorted(ops.get(u, {}).get("op_type", "") for u in wcs) == ["aten::div", "aten::sum"]:
+            res = _parse_renorm_pair(ops, consumer_map, w_cur, wcs, set(), declined_cls)
+            if isinstance(res, declined_cls):
+                return res
+            w_cur, renorm = res[0], True
+            continue
+        if len(wcs) == 1 and ops.get(wcs[0], {}).get("op_type") in (
+            "aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax",
+        ):
+            w_cur = ops[wcs[0]]["output_tensor_ids"][0]
+            continue
+        break
+    return declined_cls(
+        f"plain router top-k weights {topk_weights_tid} do not reach grouped_mm weight permutation {perm_tid}"
+    )
+
+
+def _resolve_gmm_router_seeds(ops, tensors, topk_uid: str, choice_plan: Optional[ChoiceRoutingPlan], declined_cls):
+    """Return ``(E, k, indices_tid, interior)`` for either a choice_score or in-graph plain router."""
+    if choice_plan is not None:
+        return choice_plan.num_experts, choice_plan.top_k, choice_plan.indices_tid, set(choice_plan.routing_ops)
+    topk = ops[topk_uid]
+    k = topk_k(topk)
+    if k is None or k <= 1:
+        return declined_cls("top-k selects at most one expert")
+    tsh = _tshape(tensors, _in0(topk))
+    if not tsh or len(tsh) < 2 or not _topk_largest(topk):
+        return declined_cls(f"top-k {topk_uid} does not select largest scores over an expert axis ({tsh})")
+    outs = topk.get("output_tensor_ids", [])
+    if len(outs) < 2:
+        return declined_cls(f"top-k {topk_uid} lacks (values, indices) outputs")
+    return int(tsh[-1]), k, outs[1], set()
+
+
 def fuse_grouped_mm_stacked_layer(
     dag, ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
-    *, choice_plan: ChoiceRoutingPlan, declared_norm=None, tok,
+    *, choice_plan: Optional[ChoiceRoutingPlan], declared_norm=None, tok,
     declined_cls, split_halves_fn, stacked_fused_op_fn,
 ):
-    """Match and fuse a stacked-expert MoE block dispatched via ``aten::_grouped_mm``."""
-    E, k = choice_plan.num_experts, choice_plan.top_k
-    interior: Set[str] = set(choice_plan.routing_ops)
+    """Match and fuse a stacked-expert MoE block dispatched via ``aten::_grouped_mm`` (choice_score or in-graph plain router)."""
     order_pos = {u: i for i, u in enumerate(execution_order)}
+    seeds = _resolve_gmm_router_seeds(ops, tensors, topk_uid, choice_plan, declined_cls)
+    if isinstance(seeds, declined_cls):
+        return seeds
+    E, k, indices_tid, interior = seeds
 
-    so = _parse_sorted_offsets(ops, consumer_map, choice_plan.indices_tid, interior, declined_cls)
+    so = _parse_sorted_offsets(ops, tensors, consumer_map, producer_map, indices_tid, E, interior, declined_cls)
     if isinstance(so, declined_cls):
         return so
-    perm_tid, inv_perm_tid, offs_tid = so
+    perm_tid, inv_perm_tid, offs_tid, sentinel_mask_tid = so
+
+    w_info = (choice_plan.weights_tid, choice_plan.norm_topk_prob) if choice_plan is not None else _walk_plain_router_weights(ops, consumer_map, ops[topk_uid]["output_tensor_ids"][0], perm_tid, declined_cls)
+    if isinstance(w_info, declined_cls):
+        return w_info
+    weights_tid, graph_norm = w_info
 
     gmm_uids = [c for c in consumer_map.get(offs_tid, []) if ops.get(c, {}).get("op_type") == "aten::_grouped_mm"]
     if len(gmm_uids) != 2 or len(consumer_map.get(offs_tid, [])) != 2:
@@ -619,54 +901,69 @@ def fuse_grouped_mm_stacked_layer(
     halves = split_halves_fn(ops, consumer_map, split_uid, tensors, F)
     if isinstance(halves, declined_cls):
         return halves
-    gate_offset, silu_uid, swiglu_mul_uid = halves
+    gate_offset, act_uid, swiglu_mul_uid, activation = halves
     if ops[swiglu_mul_uid]["output_tensor_ids"][0] != swiglu_in_tid:
-        return declined_cls("SwiGLU output does not feed gmm1")
-    interior |= {split_uid, silu_uid, swiglu_mul_uid}
+        return declined_cls("gated activation output does not feed gmm1")
+    interior |= {split_uid, act_uid, swiglu_mul_uid}
 
-    hidden_2d_tid = _walk_sorted_hidden_to_2d(ops, producer_map, sorted_hidden_tid, perm_tid, interior, declined_cls)
+    hidden_2d_tid = _walk_sorted_hidden_to_2d(ops, producer_map, sorted_hidden_tid, perm_tid, k, sentinel_mask_tid, interior, declined_cls)
     if isinstance(hidden_2d_tid, declined_cls):
         return hidden_2d_tid
-    ex = _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, choice_plan.weights_tid, perm_tid, inv_perm_tid, ops[gmm1_uid]["output_tensor_ids"][0], hidden_2d_tid, k, H, interior, declined_cls)
+    ex = _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, weights_tid, perm_tid, inv_perm_tid, ops[gmm1_uid]["output_tensor_ids"][0], hidden_2d_tid, k, H, sentinel_mask_tid, interior, declined_cls)
     if isinstance(ex, declined_cls):
         return ex
     hidden_tid, exit_tid = ex
 
-    allowed_in = {hidden_tid, choice_plan.logits_tid, w_in, w_out} | ({choice_plan.choice_bias_tid} if choice_plan.choice_bias_tid is not None else set())
+    allowed_in = ({hidden_tid, choice_plan.logits_tid, w_in, w_out} | ({choice_plan.choice_bias_tid} if choice_plan.choice_bias_tid is not None else set())) if choice_plan is not None else {hidden_tid, indices_tid, weights_tid, w_in, w_out}
     err = _verify_gmm_closure(ops, consumer_map, producer_map, interior, allowed_in, exit_tid, declined_cls)
     if err is not None:
         return err
-    return _emit_and_place_gmm_op(ops, execution_order, tensors, consumer_map, producer_map, topk_uid, choice_plan, declared_norm, tok, interior, hidden_tid, exit_tid, w_in, w_out, H, F, in_axis, gate_offset, out_in_axis, stacked_fused_op_fn, declined_cls)
+    return _emit_and_place_gmm_op(ops, execution_order, tensors, consumer_map, producer_map, topk_uid, choice_plan, declared_norm, tok, interior, hidden_tid, exit_tid, w_in, w_out, E, k, H, F, in_axis, gate_offset, out_in_axis, activation, indices_tid, weights_tid, graph_norm, stacked_fused_op_fn, declined_cls)
 
 
 def _emit_and_place_gmm_op(
     ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
-    choice_plan: ChoiceRoutingPlan, declared_norm, tok, interior: Set[str],
+    choice_plan: Optional[ChoiceRoutingPlan], declared_norm, tok, interior: Set[str],
     hidden_tid: str, exit_tid: str, w_in: str, w_out: str,
-    H: int, F: int, in_axis: int, gate_offset: int, out_in_axis: int,
+    E: int, k: int, H: int, F: int, in_axis: int, gate_offset: int, out_in_axis: int,
+    activation: str, indices_tid: str, weights_tid: str, graph_norm: bool,
     stacked_fused_op_fn, declined_cls,
 ):
     """Validate norm_topk_prob, build the stacked fused MoE op, and place it in ``execution_order``."""
-    if declared_norm is not None and bool(declared_norm) != choice_plan.norm_topk_prob:
+    if declared_norm is not None and bool(declared_norm) != graph_norm:
         raise RuntimeError(
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
-            f"norm_topk_prob={choice_plan.norm_topk_prob} - fix the data at its source.")
+            f"norm_topk_prob={graph_norm} - fix the data at its source.")
     parent = ops[topk_uid].get("parent_module", "") or ""
     bm = re.match(rf"({re.escape(tok['layers'])}\.\d+)", parent)
     fused_uid = f"moe_fused::{bm.group(1) if bm else topk_uid}"
     if fused_uid in ops:
         fused_uid = f"moe_fused::{topk_uid}"
-    fused_op = stacked_fused_op_fn(
-        tensors, fused_uid, top_k=choice_plan.top_k, num_experts=choice_plan.num_experts, F=F, H=H,
-        hidden_tid=hidden_tid, gate_scores_tid=choice_plan.logits_tid, in_tid=w_in, out_tid=w_out, exit_tid=exit_tid,
-        in_axis=in_axis, gate_offset=gate_offset, out_in_axis=out_in_axis,
-        norm_topk_prob=choice_plan.norm_topk_prob, choice_bias_tid=choice_plan.choice_bias_tid,
-        extra_attrs={"routing_from_graph": "choice_score", "choice_routing": choice_plan.to_dict()},
-    )
+    if choice_plan is not None:
+        fused_op = stacked_fused_op_fn(
+            tensors, fused_uid, top_k=k, num_experts=E, F=F, H=H,
+            hidden_tid=hidden_tid, gate_scores_tid=choice_plan.logits_tid, in_tid=w_in, out_tid=w_out, exit_tid=exit_tid,
+            in_axis=in_axis, gate_offset=gate_offset, out_in_axis=out_in_axis,
+            norm_topk_prob=choice_plan.norm_topk_prob, activation=activation,
+            choice_bias_tid=choice_plan.choice_bias_tid,
+            extra_attrs={"routing_from_graph": "choice_score", "choice_routing": choice_plan.to_dict()},
+        )
+        dep_tids = [hidden_tid, choice_plan.logits_tid] + (
+            [choice_plan.choice_bias_tid] if choice_plan.choice_bias_tid is not None else []
+        )
+    else:
+        fused_op = stacked_fused_op_fn(
+            tensors, fused_uid, top_k=k, num_experts=E, F=F, H=H,
+            hidden_tid=hidden_tid, gate_scores_tid=None, in_tid=w_in, out_tid=w_out, exit_tid=exit_tid,
+            in_axis=in_axis, gate_offset=gate_offset, out_in_axis=out_in_axis,
+            norm_topk_prob=graph_norm, activation=activation,
+            topk_indices_tid=indices_tid, topk_weights_tid=weights_tid,
+            extra_attrs={"routing_from_graph": "in_graph_topk"},
+        )
+        dep_tids = [hidden_tid, indices_tid, weights_tid]
     new_order = [u for u in execution_order if u not in interior]
     pos = {u: i for i, u in enumerate(new_order)}
-    dep_tids = [hidden_tid, choice_plan.logits_tid] + ([choice_plan.choice_bias_tid] if choice_plan.choice_bias_tid is not None else [])
     latest = max((pos[p] for p in (producer_map.get(t) for t in dep_tids) if p in pos), default=-1)
     earliest = min((pos[c] for c in consumer_map.get(exit_tid, []) if c in pos), default=len(new_order))
     if latest + 1 > earliest:
@@ -753,3 +1050,28 @@ def select_one_layer_routing_seeds(blend, choice_plan, topk_uid: str, topk_data:
         raise RuntimeError(f"[MoE Fusion] Cannot find gate_scores input for {topk_uid}")
     moe_op_uids.add(topk_uid)
     return gate_scores_tid, topk_data["output_tensor_ids"][0], topk_data["output_tensor_ids"][1]
+def split_halves_from_graph(ops, consumer_map, split_uid, tensors, F: int, declined_cls):
+    """Read the gate|up halves and activation (`silu`/`gelu`/`gelu_tanh`) off an ``aten::split`` op."""
+    sp = ops.get(split_uid) or {}
+    if sp.get("op_type") != "aten::split":
+        return declined_cls(f"the gate|up projection is not split by one aten::split (found {sp.get('op_type')!r})")
+    outs = sp.get("output_tensor_ids", [])
+    ish = _tshape(tensors, _in0(sp))
+    vals = [a.get("value") for a in sp.get("attributes", {}).get("args", []) if a.get("type") == "scalar"]
+    size = vals[0] if vals else sp.get("attributes", {}).get("split_size")
+    dim = vals[1] if len(vals) > 1 else sp.get("attributes", {}).get("dim", 0)
+    if not ish or len(outs) != 2 or size != F or dim not in (-1, len(ish) - 1) or ish[-1] != 2 * F:
+        return declined_cls(f"the gate|up split is not two halves of F={F} on the last dim (outs={len(outs)}, size={size}, dim={dim}, input={ish})")
+    acts = [(i, cu) for i, t in enumerate(outs) for cu in consumer_map.get(t, []) if ops.get(cu, {}).get("op_type") in SUPPORTED_MOE_ACT_OPS]
+    if len(acts) != 1:
+        other = [ops.get(cu, {}).get("op_type") for t in outs for cu in consumer_map.get(t, []) if ops.get(cu, {}).get("op_type") != "aten::mul"]
+        return declined_cls(f"the gate|up halves feed {len(acts)} supported activation(s) (found {other}; expected one aten::silu or aten::gelu)")
+    g_idx, act_uid = acts[0]
+    activation = parse_moe_activation_op(ops[act_uid], declined_cls)
+    if isinstance(activation, declined_cls):
+        return activation
+    up_tid, act_out = outs[1 - g_idx], ops[act_uid]["output_tensor_ids"][0]
+    muls = [cu for cu in consumer_map.get(act_out, []) if ops.get(cu, {}).get("op_type") == "aten::mul" and set(_in_tids(ops[cu])) == {act_out, up_tid}]
+    if len(muls) != 1 or len(consumer_map.get(act_out, [])) != 1 or consumer_map.get(up_tid, []) != muls:
+        return declined_cls(f"{activation}(gate) and the up half do not meet in exactly one aten::mul (not a gated MLP)")
+    return g_idx * F, act_uid, muls[0], activation

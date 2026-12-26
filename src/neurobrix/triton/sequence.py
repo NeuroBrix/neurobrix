@@ -1154,10 +1154,9 @@ class TritonSequence(SequenceSteps):
         topk_indices_tid = attrs.get("topk_indices_tid")
         topk_weights_tid = attrs.get("topk_weights_tid")
         hidden_states_tid = attrs["hidden_states_tid"]
-        gate_weight_ids = attrs["expert_gate_weight_ids"]
-        up_weight_ids = attrs["expert_up_weight_ids"]
-        down_weight_ids = attrs["expert_down_weight_ids"]
-        top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"]
+        from neurobrix.core.runtime.graph.moe_fusion import read_moe_activation
+        gate_weight_ids, up_weight_ids, down_weight_ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"], attrs["expert_down_weight_ids"]
+        top_k, num_experts, norm_topk_prob, _activation = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"], read_moe_activation(attrs, op_uid)
         choice_routing = attrs.get("choice_routing")
         choice_bias_slot = self._tid_to_slot[choice_routing["choice_bias_tid"]] if isinstance(choice_routing, dict) and choice_routing["choice_bias_tid"] is not None else None
 
@@ -1240,7 +1239,7 @@ class TritonSequence(SequenceSteps):
                     None if _cb_slot is None else arena[_cb_slot],
                     top_k=_k, num_experts=_ne, norm_topk_prob=_norm,
                     cache_key=_cache_key, expert_layer=_layer_key, choice_routing=_choice_routing,
-                    restore_dev=_op_ref[0].device_idx if _op_ref else None,
+                    restore_dev=_op_ref[0].device_idx if _op_ref else None, activation=_activation,
                 )
             if _stacked_attrs is not None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
@@ -1270,7 +1269,7 @@ class TritonSequence(SequenceSteps):
                 topk_indices=None if _ti_slot is None else arena[_ti_slot],
                 topk_weights=None if _tw_slot is None else arena[_tw_slot],
                 weights_per_call=_per_call, expert_store=_seq._expert_store, expert_layer=_layer_key,
-                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot],
+                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation,
             )
 
         # Output slots
