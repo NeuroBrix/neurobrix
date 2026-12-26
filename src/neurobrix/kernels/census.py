@@ -74,23 +74,48 @@ def extent_ids(ids: list, n: int) -> list:
     return (ids + [ids[-1]] * max(0, n - len(ids)))[:n]
 
 
-def bisect_extent(lo: int, hi: int, at) -> None:
-    """Every key class of an extent in [lo, hi], met once: `at(n)` answers the key set at n (and
-    remembers it); between two extents whose sets differ, the midpoint, until the differing pair
-    is adjacent. Keys are monotone step functions of the extent (a bucket top, an exact extent),
-    so two extents with one set bracket a range with that set. The ONE bisection: the shadow's
-    `walk_extent` runs the flow at n; the derived census derives the keys at n."""
-    at(lo)          # both ends, always: a range of one or two extents has no midpoint to reach them
-    at(hi)
+def bisect_extent(lo: int, hi: int, at, sides=None) -> dict:
+    """Every key class of an extent in [lo, hi], met once: `at(n)` answers the key set at n, asked
+    once each; between two extents whose sets differ, the midpoint, until the differing pair
+    is adjacent. The ONE bisection: the shadow's `walk_extent` runs the flow at n; the derived
+    census derives the keys at n.
+
+    A key is a step function of the extent (a bucket top, an exact extent), except on a ladder row
+    that sets the multiples of a size apart: there each step holds two classes that ALTERNATE, and
+    two extents with one set say nothing of the lengths between them that fall on the other side.
+    `sides(n)` tells on which side every length formed at n falls (any hashable; None when no
+    ladder splits a step). Within a range the bisection closed, one extent of every side is asked for.
+
+    Answers {n: the extent asked for whose keys n has}, for every n of [lo, hi]."""
+    keys = {lo: at(lo)}       # both ends, always: a range of one or two extents has no midpoint to reach them
+    if hi != lo:
+        keys[hi] = at(hi)
     stack = [(lo, hi)]
     while stack:
         a, b = stack.pop()
-        if b - a <= 1 or at(a) == at(b):
+        if b - a <= 1 or keys[a] == keys[b]:
             continue
         m = (a + b) // 2
-        at(m)
+        keys[m] = at(m)
         stack.append((m, b))
         stack.append((a, m))
+    stands, closed = {}, []                       # `closed`: [first, last, ...] extents asked for with one key set
+    for n in sorted(keys):
+        if closed and keys[closed[-1][1]] == keys[n]:
+            closed[-1].append(closed[-1][1])
+            closed[-1][1] = n
+        else:
+            closed.append([n, n])
+    side_of = sides or (lambda _n: None)
+    for a, b, *inside in closed:
+        met = {side_of(n): n for n in (a, b, *inside)}
+        for n in range(a, b + 1):
+            side = side_of(n)
+            if side not in met:
+                at(n)
+                met[side] = n
+            stands[n] = met[side]
+    return stands
 
 
 def active() -> bool:
