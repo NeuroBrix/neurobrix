@@ -42,7 +42,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 from neurobrix.core.aten_names import STORAGE_SHARERS, VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
-from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, STORAGE_SHARERS, ViewStorage
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, ViewStorage
 from neurobrix.core.runtime.operand_layout import OperandLayouts
 from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
@@ -636,18 +636,46 @@ class LayerPartitioner:
             for s in segs
         ]
         depth = max(1, int(part.prefetch_depth))
-        held: Set[int] = set(part.resident)
-        while held:
-            res = self._replay_held_reserved(seg_weights, seg_op_events, held, depth, expandable, budget_bytes)
-            if res <= budget_bytes:
-                streamed = sorted((s.weight_bytes for i, s in enumerate(segs) if i not in held), reverse=True)
-                alloc_peak = sum(segs[i].weight_bytes for i in held) + sum(streamed[:depth]) + part.peak_live_bytes
-                part.resident = sorted(held)
-                part.peak_resident_bytes = max(alloc_peak, res)
-                return
-            held.remove(min(held, key=lambda i: (segs[i].weight_bytes, -i)))
-        part.resident = []
-        part.peak_resident_bytes = 0
+        drop_order = sorted(part.resident, key=lambda i: (segs[i].weight_bytes, -i))
+        n_held = len(drop_order)
+
+        def _try(m: int) -> int:
+            return self._replay_held_reserved(
+                seg_weights, seg_op_events, set(drop_order[m:]), depth, expandable, budget_bytes
+            )
+
+        def _apply(m: int, res: int) -> None:
+            held = set(drop_order[m:])
+            streamed = sorted((s.weight_bytes for i, s in enumerate(segs) if i not in held), reverse=True)
+            alloc_peak = sum(segs[i].weight_bytes for i in held) + sum(streamed[:depth]) + part.peak_live_bytes
+            part.resident, part.peak_resident_bytes = sorted(held), max(alloc_peak, res)
+
+        if n_held == 0:
+            part.resident, part.peak_resident_bytes = [], 0
+            return
+        if (res0 := _try(0)) <= budget_bytes:
+            return _apply(0, res0)
+        if n_held == 1:
+            part.resident, part.peak_resident_bytes = [], 0
+            return
+        if (res1 := _try(1)) <= budget_bytes:
+            return _apply(1, res1)
+        lo, hi, hi_res, step = 1, n_held, None, 2
+        while lo + step < n_held:
+            cand = lo + step
+            if (res := _try(cand)) <= budget_bytes:
+                hi, hi_res = cand, res
+                break
+            lo, step = cand, step * 2
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if (res := _try(mid)) <= budget_bytes:
+                hi, hi_res = mid, res
+            else:
+                lo = mid
+        if hi_res is not None:
+            return _apply(hi, hi_res)
+        part.resident, part.peak_resident_bytes = [], 0
 
     def _held_pieces(self, part: Partition, budget_bytes: int) -> Tuple[Set[int], int]:
         """The pieces of `part` held between runs - the largest first, each while the device still holds the held

@@ -3140,40 +3140,28 @@ class PrismSolver:
         its price is never below it (`observed_demand`)."""
         from neurobrix.core.memory.observed_demand import load_persisted as _load_obs, merge_observed as _merge_obs
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
-        _cp = getattr(container, "cache_path", None)
-        _model_key = _rmn(_cp) if _cp else None
-        _arch_key = str(profile.devices[0].architecture) if getattr(profile, "devices", None) else ""
-        _persisted_obs = _load_obs(_model_key, engine_of(mode), _arch_key) if (_model_key and _arch_key) else {}
-        self._oom_declined = frozenset(declined or ())
-        self._oom_observed = _merge_obs(_persisted_obs, observed)
+        _mk = _rmn(_cp) if (_cp := getattr(container, "cache_path", None)) else None
+        _ak = str(profile.devices[0].architecture) if getattr(profile, "devices", None) else ""
+        self._oom_declined, self._oom_observed = frozenset(declined or ()), _merge_obs(_load_obs(_mk, engine_of(mode), _ak) if (_mk and _ak) else {}, observed)
         try:
-            plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
-            door = getattr(plan, "execution_door", None)
-            if not door or not replan:
-                # `replan=False` (a dry --explain-plan): the plan of the pool's FACTS, the moment said beside it - a table
-                # of plans is reproducible on a loaded machine (Apple silicon's 4-job table read its own workers as other
-                # applications and re-planned 7 cells, 2026-10-26 23:27)
-                return plan
-            caps, host_free, held = self._busy_readings(profile)
-            if not caps and host_free is None:
-                return plan                      # nothing live to re-plan on: the door stands as it was said
-            first = (plan.strategy, float(plan.total_memory_mb or 0.0))
-            # The host pool is set against a plan's whole host side, the process's resident memory included; the free
-            # reading excludes what this process already holds, so that is given back to it (`_unified_host_pool_mb`).
-            resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
-            self._busy_caps = caps
-            self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
-            free_now = host_free if host_free is not None else min(caps.values())
-            # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning -
-            # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
-            # the user can do about it. On a card the figures are the door's own (`execution_door_mb`); on a unified
-            # pool the host side the unified door reads. The host side stood for a card too: Sana on a V100-16GB with
-            # 3 452 MB free read "lacks 30,088 MB" on the compiled engine and "lacks 0 MB" on the Triton one.
-            _dm, _fp = (plan.execution_door_mb if host_free is None else None), plan.host_footprint or {}
-            # the free figure is the re-plan's reading (`caps`), the one the busy plan was solved on, never the door's
-            # earlier one: memory released between the two read "lacks" the door's shortfall beside the re-plan's own
-            _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
-                (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            cached = getattr(self, "busy_session", None) if (replan and getattr(self, "reuse_busy_readings", False)) else None
+            if cached is not None:
+                caps, busy_host_pool_mb, held, door, note, busy_replan = cached
+            else:
+                plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
+                door = getattr(plan, "execution_door", None)
+                if not door or not replan:
+                    return plan
+                caps, host_free, held = self._busy_readings(profile)
+                if not caps and host_free is None:
+                    return plan
+                _fp = plan.host_footprint or {}
+                _dm = plan.execution_door_mb if host_free is None else None
+                busy_host_pool_mb = None if host_free is None else host_free + int(_fp.get("resident_bytes", 0)) / (1 << 20)
+                free_now = host_free if host_free is not None else min(caps.values())
+                _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
+                    (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            self._busy_caps, self._busy_host_pool_mb = caps, busy_host_pool_mb
             try:
                 busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             except RuntimeError as refusal:
@@ -3182,21 +3170,20 @@ class PrismSolver:
             finally:
                 self._busy_caps, self._busy_host_pool_mb = None, None
             if getattr(busy, "execution_door", None):
-                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
-                                   f"other applications) - the smaller plan does not fit either: {busy.execution_door}")
-            # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
-            _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
-            _runs = SP.strategy_run(busy)      # the plan that runs, as it runs
-            note = (f"machine busy: {held:.0f} MB taken by other applications - the fast plan {first[0]}"
-                    f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
-                    f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
-                    f"which fits what is free; close an application to get the fast plan back")
-            logging.getLogger(__name__).warning("Prism: %s", note)       # said once; the plan's record keeps it
+                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by other applications) - the smaller plan does not fit either: {busy.execution_door}")
+            if cached is None:
+                _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
+                note = (f"machine busy: {held:.0f} MB taken by other applications - the fast plan {plan.strategy}{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
+                        f"it lacks {max(0.0, _need - _free):,.0f} MB; running {SP.strategy_run(busy)} instead{_t(getattr(busy, 'estimated_s', None))}, which fits what is free; close an application to get the fast plan back")
+                logging.getLogger(__name__).warning("Prism: %s", note)
+                busy_replan = {"from": plan.strategy, "free_now_mb": free_now, "held_by_others_mb": held, "said": note}
+                if getattr(self, "reuse_busy_readings", False):
+                    self.busy_session = (caps, busy_host_pool_mb, held, door, note, busy_replan)
             busy.selection_reason = f"{note}; {busy.selection_reason}"
-            busy.busy_replan = {"from": first[0], "free_now_mb": free_now, "held_by_others_mb": held, "said": note}
+            busy.busy_replan = dict(busy_replan)
             return busy
         finally:
-            self.__dict__.pop("_declared_fusions", None)      # the fused graphs end with the planning (one graph each)
+            self.__dict__.pop("_declared_fusions", None)
             self._oom_declined, self._oom_observed = frozenset(), {}
 
     def _busy_readings(self, profile):
