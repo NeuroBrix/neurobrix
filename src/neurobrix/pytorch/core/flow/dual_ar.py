@@ -187,9 +187,8 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # graph's cumsum and offset by the cache; the prefill (and the recompute oracle) the grid.
             feed_t = _steps.feed(inp_t, inp_t[:, :, -1:])
             pos = int(feed_t.shape[2]) - 1
-            _steps.before_run()
-            out = slow_exec.run({"inp": feed_t})
-            _steps.after_run()
+            with _steps:
+                out = slow_exec.run({"inp": feed_t})
             logits = out.get("logits") if isinstance(out, dict) else out
             hidden = out.get("hidden_states") if isinstance(out, dict) else None
             if logits is None or hidden is None:

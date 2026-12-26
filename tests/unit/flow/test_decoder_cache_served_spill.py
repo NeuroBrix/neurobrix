@@ -678,6 +678,12 @@ def test_triton_encoder_decoder_without_window_sets_decode_budget_zero(monkeypat
     assert inter.cache.window_ceiling == 0
     assert inter.cache.decode_budget == 0
 
+    # Warm refresh (_refresh_triton_interceptor): eff_window == 0 must keep decode_budget == 0 (kills QA #4007 budwarm)
+    inter2 = open_decoder_cache(ctx, "language_model", max_tokens=256)
+    assert inter2 is inter
+    assert inter2.cache.window_ceiling == 0
+    assert inter2.cache.decode_budget == 0
+
 
 def test_pytorch_consecutive_guided_requests_and_beam_reorders_without_gc():
     torch = pytest.importorskip("torch")

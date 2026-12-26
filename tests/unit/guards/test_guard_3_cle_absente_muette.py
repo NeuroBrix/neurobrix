@@ -314,8 +314,11 @@ def test_contract_refusal_on_both_branches_audio_vlm_and_ar(tmp_path):
     from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_preprocess
     from neurobrix.triton.core.flow.audio_utils import preprocess_text_input as tr_preprocess
-    from neurobrix.pytorch.core.flow.vlm import VLMEngine
     from neurobrix.triton.flow.vlm import TritonVLMEngine
+    try:
+        from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    except ModuleNotFoundError:
+        VLMEngine = None
 
     # 1. audio_utils.preprocess_text_input (both branches)
     for fn in (pt_preprocess, tr_preprocess):
@@ -329,7 +332,7 @@ def test_contract_refusal_on_both_branches_audio_vlm_and_ar(tmp_path):
             fn(ctx)
 
     # 2. VLMEngine._configure_moe & TritonVLMEngine._configure_moe (both branches)
-    for cls in (VLMEngine, TritonVLMEngine):
+    for cls in ([c for c in (VLMEngine, TritonVLMEngine) if c is not None]):
         inst = cls.__new__(cls)
         seen = []
         fake_exec = SimpleNamespace(set_moe_config=lambda **kw: seen.append(kw))
@@ -355,8 +358,11 @@ def test_contract_refusal_on_ar_strategy_cold_yarn_and_iterative_steps(tmp_path)
     from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.cli.commands.run import _apply_cold_yarn
     from neurobrix.core.flow.iterative_steps import IterativeSteps
-    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
     from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+    try:
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    except ModuleNotFoundError:
+        AutoregressiveHandler = None
 
     # 1. _apply_cold_yarn: wrong type for defaults.max_tokens refuses
     pkg_yarn = SimpleNamespace(defaults={"max_tokens": "bad"})
@@ -372,6 +378,7 @@ def test_contract_refusal_on_ar_strategy_cold_yarn_and_iterative_steps(tmp_path)
     with pytest.raises(ContractRefusal, match="audio_token_id"):
         mm_token_ids({"lm_config": {"audio_token_id": "bad"}})
     assert mm_token_ids({"lm_config": {"audio_token_id": 10, "image_token_id": None}}) == {10}
+    assert mm_token_ids({"lm_config": {"audio_token_id": 10, "image_token_id": 20, "video_token_id": 30}}) == {10, 20, 30}
 
     # 2. IterativeSteps._init_masked_start & _run_consistency_if_selected
     cdir = tmp_path / "iter1"
@@ -396,8 +403,10 @@ def test_contract_refusal_on_ar_strategy_cold_yarn_and_iterative_steps(tmp_path)
 
     # 3. AutoregressiveHandler._create_strategy & TritonAutoregressiveHandler._create_strategy (both branches)
     for cls, mod_path in (
-        (AutoregressiveHandler, "neurobrix.pytorch.core.flow.autoregressive"),
-        (TritonAutoregressiveHandler, "neurobrix.triton.flow.autoregressive"),
+        pair for pair in (
+            (AutoregressiveHandler, "neurobrix.pytorch.core.flow.autoregressive"),
+            (TritonAutoregressiveHandler, "neurobrix.triton.flow.autoregressive"),
+        ) if pair[0] is not None
     ):
         for bad_defaults, missing_key in (
             ({"codebook_size": 16384}, "lm_vocab_size"),
@@ -511,3 +520,151 @@ def test_mutation_read_fact_with_constant_fallback_is_caught(tmp_path):
         "src/neurobrix/const_fallback.py::bad_else_const::'threshold'",
         "src/neurobrix/const_fallback.py::bad_then_const::'canvas_color'",
     }
+
+
+def test_flux_masked_start_forwarding_hw_refusal_and_non_nullable_optional_keys(tmp_path):
+    """QA #3939 flux dues: forward threshold/canvas_color, refuse missing height/width, refuse None on non-nullable keys."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import numpy as np
+    import pytest
+    from PIL import Image
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.flow.iterative_steps import IterativeSteps
+    from neurobrix.core.flow.speech import mm_token_ids
+    from neurobrix.core.flow.step_cache import StepCache
+    from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_preprocess
+    from neurobrix.triton.core.flow.audio_utils import preprocess_text_input as tr_preprocess
+    from neurobrix.triton.flow.vlm import TritonVLMEngine
+    try:
+        from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    except ModuleNotFoundError:
+        VLMEngine = None
+
+    ref_path = tmp_path / "ref.png"
+    in_path = tmp_path / "in.png"
+    mask_path = tmp_path / "m.png"
+    Image.new("RGB", (16, 16), (10, 20, 30)).save(ref_path)
+    Image.new("RGB", (16, 16), (40, 50, 60)).save(in_path)
+    Image.new("L", (16, 16), 128).save(mask_path)
+
+    cdir = tmp_path / "ms_fwd"
+    (cdir / "components" / "denoiser").mkdir(parents=True)
+
+    def _make_steps(ms_cfg, resolved, defaults=None):
+        (cdir / "components" / "denoiser" / "profile.json").write_text(
+            json.dumps({"config": {"masked_start": ms_cfg}}), encoding="utf-8",
+        )
+        steps = IterativeSteps.__new__(IterativeSteps)
+        steps.ctx = SimpleNamespace(
+            pkg=SimpleNamespace(
+                cache_path=str(cdir),
+                topology={"flow": {"loop": {"components": ["denoiser"]}}},
+                defaults={} if defaults is None else defaults,
+            ),
+            variable_resolver=SimpleNamespace(resolved=resolved),
+            binned_request=None,
+        )
+        steps._masked_start_bucket_fn = lambda: (lambda h, w: (h, w))
+        steps._stage_masked_start_encoder_image = lambda _img, _bhw: None
+        steps._rebind_reference_size = lambda _vr, _bhw: None
+        return steps
+
+    # 1. threshold=0.3 and canvas_color=7 reach prepare_inpaint_mask and prepare_reference_canvas (reference mode)
+    seen_ref = {}
+    seen_mask = {}
+
+    def _fake_ref_canvas(ref_im, *, requested_hw, bucket_fn, canvas_color):
+        seen_ref["canvas_color"] = canvas_color
+        return ref_im, Image.new("L", (16, 16), 128), requested_hw
+
+    def _fake_inpaint_mask(mask_pil, *, bucket_hw, latent_hw, threshold):
+        seen_mask["threshold"] = threshold
+        return np.zeros((1, 1, latent_hw[0], latent_hw[1]), dtype=np.float32)
+
+    ms_cfg = {"mask": {"threshold": 0.3}, "reference": {"canvas_color": 7}}
+    steps_ref = _make_steps(
+        ms_cfg,
+        {"global.requested_height": 64, "global.requested_width": 64, "global.reference_image": str(ref_path)},
+    )
+    with patch("neurobrix.core.module.vision.masked_start_modes.prepare_reference_canvas", side_effect=_fake_ref_canvas),          patch("neurobrix.core.module.vision.masked_start_modes.prepare_inpaint_mask", side_effect=_fake_inpaint_mask):
+        steps_ref._init_masked_start()
+    assert seen_ref == {"canvas_color": 7}
+    assert seen_mask == {"threshold": 0.3}
+
+    # 2. threshold=0.3 reaches prepare_inpaint_mask in inpaint mode
+    seen_mask.clear()
+    steps_inp = _make_steps(
+        {"mask": {"threshold": 0.3}},
+        {
+            "global.requested_height": 64,
+            "global.requested_width": 64,
+            "global.input_image": str(in_path),
+            "global.mask_image": str(mask_path),
+        },
+    )
+    with patch("neurobrix.core.module.vision.masked_start_modes.prepare_inpaint_mask", side_effect=_fake_inpaint_mask):
+        steps_inp._init_masked_start()
+    assert seen_mask == {"threshold": 0.3}
+
+    # 3. Missing height / width without requested_hw, binned_request or global.height/width refuses (no silent 1024)
+    for bad_defaults, missing_key in (
+        ({}, "height"),
+        ({"height": None, "width": 64}, "height"),
+        ({"height": 64}, "width"),
+        ({"height": 64, "width": None}, "width"),
+    ):
+        steps_hw = _make_steps(ms_cfg, {"global.reference_image": str(ref_path)}, defaults=bad_defaults)
+        with pytest.raises(ContractRefusal, match=missing_key):
+            steps_hw._init_masked_start()
+
+    # 4. Non-nullable optional keys refuse None explicitly
+    # 4a. masked_start: None
+    steps_ms_none = _make_steps(
+        None,
+        {"global.requested_height": 64, "global.requested_width": 64, "global.reference_image": str(ref_path)},
+    )
+    with pytest.raises(ContractRefusal, match="masked_start"):
+        steps_ms_none._init_masked_start()
+
+    # 4b. guidance_embedding_switch / cfg_active_above / self_attention_skip: None
+    for key in ("guidance_embedding_switch", "cfg_active_above", "self_attention_skip"):
+        (cdir / "components" / "denoiser" / "profile.json").write_text(
+            json.dumps({"config": {key: None}}), encoding="utf-8",
+        )
+        steps_g = IterativeSteps.__new__(IterativeSteps)
+        steps_g.ctx = SimpleNamespace(
+            pkg=SimpleNamespace(cache_path=str(cdir), topology={}, defaults={}),
+            variable_resolver=SimpleNamespace(resolved={}),
+        )
+        steps_g._step_sigma_and_sched = lambda _vr, _d: (None, "euler", 0, 0.5)
+        with pytest.raises(ContractRefusal, match=key):
+            steps_g._prepare_step_guidance("denoiser", np.zeros((1, 4, 8, 8)), True, 7.5)
+
+    # 4c. step_cache: None
+    ctx_sc = SimpleNamespace(
+        pkg=SimpleNamespace(defaults={"step_cache": None}),
+        variable_resolver=SimpleNamespace(resolved={}),
+    )
+    with pytest.raises(ContractRefusal, match="step_cache"):
+        StepCache.setup(ctx_sc, 10)
+
+    # 4d. tts_prompt_template: None (both branches)
+    for fn in (pt_preprocess, tr_preprocess):
+        ctx_tts = SimpleNamespace(
+            pkg=SimpleNamespace(defaults={"tts_prompt_template": None}),
+            variable_resolver=SimpleNamespace(resolved={"global.prompt": "hello"}),
+            modules={},
+            primary_device="cpu",
+        )
+        with pytest.raises(ContractRefusal, match="tts_prompt_template"):
+            fn(ctx_tts)
+
+    # 4e. lm_config: None (speech + both VLM branches)
+    with pytest.raises(ContractRefusal, match="lm_config"):
+        mm_token_ids({"lm_config": None})
+    for cls in ([c for c in (VLMEngine, TritonVLMEngine) if c is not None]):
+        inst = cls.__new__(cls)
+        with pytest.raises(ContractRefusal, match="lm_config"):
+            inst._configure_moe({"lm_config": None}, SimpleNamespace(set_moe_config=lambda **_kw: None))

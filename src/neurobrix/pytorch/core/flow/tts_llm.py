@@ -151,9 +151,8 @@ class TTSLLMEngine(ComponentFlowHandler):
         self.ctx.variable_resolver.resolved["inputs_embeds"] = feed
         self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
         self.ctx.variable_resolver.resolved["position_ids"] = position_ids
-        steps.before_run()
-        self._execute_component(lm_name, "forward", None)
-        steps.after_run()
+        with steps:
+            self._execute_component(lm_name, "forward", None)
         out = self._get_component_output(lm_name)
         if out is None:
             return None

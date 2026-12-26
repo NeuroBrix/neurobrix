@@ -62,6 +62,15 @@ class _Steps:
     def after_run(self):
         self.log.append("after")
 
+    def __enter__(self):
+        self.before_run()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.after_run()
+        return False
+
 
 def _speak(monkeypatch, tokens, max_tokens, pace=0, without=()):
     from neurobrix.triton.core.flow import audio_utils

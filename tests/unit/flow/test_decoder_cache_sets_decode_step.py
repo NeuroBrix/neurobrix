@@ -4,6 +4,8 @@ Pure Python (no torch), runnable in both nbx_t214 and nbx_notorch.
 """
 from __future__ import annotations
 
+import gc
+import weakref
 from types import SimpleNamespace
 import pytest
 
@@ -127,7 +129,8 @@ def test_open_decoder_cache_attaches_executor_and_resets_after_interrupted_step(
 
     wrapper = dc.open_decoder_cache(ctx, "model.decoder", max_tokens=16)
     assert wrapper is fake_wrapper
-    assert wrapper.decode_executor is ex
+    assert wrapper.decode_executor_ref() is ex
+    assert not hasattr(wrapper, "decode_executor")
     assert ex.decode_step is False
 
     steps = dc.DecodeSteps(wrapper)
@@ -146,7 +149,8 @@ def test_open_decoder_cache_attaches_executor_and_resets_after_interrupted_step(
     # A fresh open_decoder_cache must reset executor.decode_step back to False
     wrapper2 = dc.open_decoder_cache(ctx, "model.decoder", max_tokens=16)
     assert wrapper2 is fake_wrapper
-    assert wrapper2.decode_executor is ex
+    assert wrapper2.decode_executor_ref() is ex
+    assert not hasattr(wrapper2, "decode_executor")
     assert ex.decode_step is False
 
 
@@ -209,3 +213,62 @@ def test_branched_decode_steps_arms_and_disarms_and_stub_without_executor_is_noo
     stub_steps.after_run()
     stub_steps.before_run()
     stub_steps.after_run()
+
+
+def test_open_decoder_cache_weakref_breaks_executor_wrapper_cycle_without_gc(monkeypatch):
+    """QA #4001 (1): open_decoder_cache keeps a weakref to executor so dropping both frees executor with gc disabled."""
+    _patch_open_decoder_cache_deps(monkeypatch)
+
+    def _open_and_drop():
+        ex = _FakeExecutor(_minimal_dag())
+        fake_wrapper = _FakeWrapper()
+        ex._decoder_kv_wrapper = fake_wrapper
+        ctx = SimpleNamespace(
+            executors={"model.decoder": ex},
+            scope=None,
+            plan=SimpleNamespace(kv_cache_plan=None),
+        )
+        wrapper = dc.open_decoder_cache(ctx, "model.decoder", max_tokens=16)
+        assert wrapper is fake_wrapper
+        assert wrapper.decode_executor_ref() is ex
+        assert not hasattr(wrapper, "decode_executor")
+        return weakref.ref(ex)
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        ex_ref = _open_and_drop()
+        assert ex_ref() is None
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def test_decode_steps_context_manager_disarms_on_exception_and_advances_on_success():
+    """QA #4001 (2): `with steps:` guarantees executor.decode_step=False and does not advance runs on exception."""
+    ex = _FakeExecutor()
+    wrapper = _FakeWrapper(ex)
+    steps = dc.DecodeSteps(wrapper)
+
+    # Prefill step succeeds via context manager
+    with steps as entered:
+        assert entered is steps
+        assert ex.decode_step is False
+        ex.run()
+    assert ex.decode_step is False
+    assert steps.runs == 1
+
+    # Cached decode step raises: decode_step must fall back to False immediately, runs must stay 1
+    with pytest.raises(RuntimeError, match="boom"):
+        with steps:
+            assert ex.decode_step == 1
+            raise RuntimeError("boom")
+    assert ex.decode_step is False
+    assert steps.runs == 1
+
+    # Next cached decode step succeeds: armed to 1 during run, disarmed to False after, runs becomes 2
+    with steps:
+        assert ex.decode_step == 1
+        ex.run()
+    assert ex.decode_step is False
+    assert steps.runs == 2

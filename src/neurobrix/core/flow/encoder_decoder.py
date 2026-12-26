@@ -162,9 +162,8 @@ class WindowedTranscription:
         step = self._beam_steps[beam]
         fed: List[int] = step.feed(list(ids), list(ids[-1:]))
         self._bind("global.input_ids", self._place_ids(np.array([fed], dtype=np.int64)))
-        step.before_run()
-        self._run(self._decoder)
-        step.after_run()
+        with step:
+            self._run(self._decoder)
         hidden = self._output(self._decoder)
         first = len(ids) - int(hidden.shape[1])
         rows = [self._row(self._logits_of(hidden[:, i - first:i - first + 1, :])) for i in at]
