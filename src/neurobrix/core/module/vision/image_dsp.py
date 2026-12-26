@@ -57,12 +57,13 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
 
 #: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
 #: upright, the crop and the resample always, the two linear options with the linear resample only
-_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear", "nearest"),
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"),
+             "intermediate": ("round", "floor"), "resample": ("lanczos", "bicubic", "linear", "nearest"),
              "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
-_PIL_FILTERS = {"lanczos": "LANCZOS", "bicubic": "BICUBIC"}
+_PIL_FILTERS = {"lanczos": "LANCZOS", "bicubic": "BICUBIC", "linear": "BILINEAR"}
 
 
 def _check_fit(fit) -> None:
@@ -76,16 +77,21 @@ def _check_fit(fit) -> None:
             raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.{k} = {v!r} is not a fit this engine "
                                f"reproduces ({_FIT_KEYS})")
     linear = fit.get("resample") == "linear"
-    missing = sorted(k for k in ("exif_transpose", "crop", "resample") + (_LINEAR_OPTIONS if linear else ()) if k not in fit)
+    pil_linear = linear and fit.get("crop") == "fill_center" and "align_corners" not in fit
+    req_linear = ("antialias",) if pil_linear else (_LINEAR_OPTIONS if linear else ())
+    missing = sorted(k for k in ("exif_transpose", "crop", "resample") + req_linear if k not in fit)
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit declares no {missing}")
     stray = [k for k in _LINEAR_OPTIONS if k in fit and not linear]
     if stray:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.{stray} are options of the linear resample, not of "
                            f"{fit['resample']!r} (a PIL filter)")
-    if fit["crop"] == "fill_center" and linear:
-        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
-                           f"({sorted(_PIL_FILTERS)}): no vendor this engine reproduces fills by the linear resample")
+    if "intermediate" in fit and fit["crop"] != "fill_center":
+        raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.intermediate = {fit['intermediate']!r} is only "
+                           f"valid with crop = 'fill_center', not {fit['crop']!r}")
+    if fit["crop"] == "fill_center" and linear and not pil_linear:
+        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' with resample = 'linear' "
+                           "resamples on 8-bit PIL (antialias: true, no align_corners)")
     if fit["resample"] == "nearest" and fit["crop"] != "none":
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.crop = {fit['crop']!r} with the nearest resample: the vendor "
                            "this engine reproduces takes the nearest pixels of the whole image")
@@ -113,26 +119,37 @@ def picture_np(path: str, height: int, width: int, fit: dict, keep_size: bool) -
     return np.ascontiguousarray(fitted.transpose(2, 0, 1))[np.newaxis]
 
 
-def _filled(img, h: int, w: int, pil_filter: str):
-    """The image resampled until it fills h x w, then cut at its centre (hpcaitech/Open-Sora@7ad6a96a
-    `opensora/datasets/utils.py:275-291`; `round` is Python's, a half going to the even number)."""
+def _filled(img, h: int, w: int, pil_filter: str, intermediate: str = "round"):
+    """The image resampled until it fills h x w, then cut at its centre (`round` = hpcaitech/Open-Sora@7ad6a96a
+    `opensora/datasets/utils.py:275-291`, `floor` = inclusionAI/Ming@f542163f `bailingmm_utils.py:591-595`)."""
     from PIL import Image
     rh, rw = h / img.height, w / img.width
-    high, wide = (h, round(img.width * rh)) if rh > rw else (round(img.height * rw), w)
+    if intermediate == "floor":
+        high, wide = (h, int(img.width * h / img.height)) if rh > rw else (int(img.height * w / img.width), w)
+    else:
+        high, wide = (h, round(img.width * rh)) if rh > rw else (round(img.height * rw), w)
     img = img.resize((wide, high), getattr(Image, pil_filter))
     top, left = round((high - h) / 2.0), round((wide - w) / 2.0)
     return img.crop((left, top, left + w, top + h))
 
 
+def fit_pil_condition(img, height: int, width: int, fit: dict) -> np.ndarray:
+    """Fit an already-loaded PIL RGB image as `fit` (`condition_image_fit`) declares, returning [1, 3, H, W] float32 in [-1, 1]."""
+    fitted = _fit_condition(img.convert("RGB"), int(height), int(width), fit)
+    return np.ascontiguousarray(fitted.transpose(2, 0, 1))[np.newaxis]
+
+
 def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
     """The conditioning image fitted as the vendor's own preprocessing declares (`fit`, the container's
     `condition_image_fit`), in its order: a centre crop to the target's aspect first when declared (Allegro-TI2V),
-    then the declared resample to h x w - PIL's LANCZOS / BICUBIC (VaeImageProcessor's resize, CogVideoX / Wan), or
-    the antialiased linear in numpy (Allegro's `F.interpolate`). `fill_center` resamples first, until the image fills
-    h x w, then cuts its centre (Open-Sora). HWC float32 in [-1, 1]."""
+    then the declared resample to h x w - PIL's LANCZOS / BICUBIC / BILINEAR (VaeImageProcessor's resize,
+    CogVideoX / Wan / Ming), or the antialiased linear in numpy (Allegro's `F.interpolate`). `fill_center` resamples
+    first, until the image fills h x w, then cuts its centre (Open-Sora / Ming). HWC float32 in [-1, 1]."""
     _check_fit(fit)
     if fit["crop"] == "fill_center":
-        img = _filled(img, h, w, _PIL_FILTERS[fit["resample"]])
+        img = _filled(img, h, w, _PIL_FILTERS[fit["resample"]], fit.get("intermediate", "round"))
+        if fit["resample"] == "linear":
+            return ((np.asarray(img, dtype=np.float32) / np.float32(255.0)) - np.float32(0.5)) * np.float32(2.0)
     if fit["crop"] == "center":
         i, j, nh, nw = _center_crop_box(img.height, img.width, h, w)
         img = img.crop((j, i, j + nw, i + nh))

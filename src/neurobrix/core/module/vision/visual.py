@@ -69,6 +69,11 @@ def read_visual(cache_path, sense: str, path: str, detail: Optional[Mapping[str,
     if sense == "video" and detail and {"video_sound", "stack_frames"} & set(detail):
         facts = _as_heard(facts, facts_of_container(cache_path), "video_sound" in detail)
     facts = with_detail(facts, sense, detail)
+    if sense == "image" and detail and "_image_gen_input_pixels" in detail:
+        if "image_min_pixels" not in detail and "min_pixels" in facts:
+            facts = {**facts, "min_pixels": int(detail["_image_gen_input_pixels"])}
+        if "image_max_pixels" not in detail and "max_pixels" in facts:
+            facts = {**facts, "max_pixels": int(detail["_image_gen_input_pixels"])}
     if sense == "image":
         frames, seconds = [read_photo(path, facts["exif_transpose"], facts.get("background_color"))], [None]
     else:
@@ -177,6 +182,17 @@ def fitted_size(height: int, width: int, factor: int, least: float, most: float,
         high = math.ceil(height * beta / factor) * factor
         wide = math.ceil(width * beta / factor) * factor
     return high, wide
+
+
+def pre_resized_image(cache_path, path: str):
+    """The image at `path` opened as RGB (`exif_transpose`) and brought through `preprocessor_config.json :: pre_resize`
+    when declared (contract 2.6 `flow.image_gen.reference`, Amendment 62): PIL Image."""
+    facts = visual_facts(cache_path, "image")
+    img = read_photo(path, facts["exif_transpose"], facts.get("background_color"))
+    if first := facts.get("pre_resize"):
+        size = _pre_resized_size(img.height, img.width, first, "image", 1)
+        img = _resized(img, *size, first["resample"])
+    return img
 
 
 def _pre_resized_size(height: int, width: int, first: Mapping[str, int], sense: str, frames: int) -> Tuple[int, int]:

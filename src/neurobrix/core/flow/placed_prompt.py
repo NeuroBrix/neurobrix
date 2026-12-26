@@ -131,9 +131,13 @@ def read_request(ctx, vlm: Mapping[str, Any]) -> VLMRequest:
         raise RuntimeError(f"ZERO FALLBACK: the conversation shows {len(media_of(messages, *SEEN))} image(s) or video(s) and "
                            f"'{name}' carries {len(visuals)}.")
     sounds = tuple(sounds_of(resolved))
-    if resolved.get("global.mode") == "image" and (visuals or sounds):
-        raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this request also carries an "
-                           "image, a video or a sound.")
+    if resolved.get("global.mode") == "image":
+        if sounds or any(v.sense != "image" for v in visuals):
+            raise RuntimeError("ZERO FALLBACK: --mode image does not accept videos or sounds.")
+        ref_decl = ((ctx.pkg.topology.get("flow") or {}).get("image_gen") or {}).get("reference")
+        if visuals and not isinstance(ref_decl, dict):
+            raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this container declares no "
+                               "flow.image_gen.reference for image editing.")
     return VLMRequest(messages, tuple(visuals), sounds)
 
 

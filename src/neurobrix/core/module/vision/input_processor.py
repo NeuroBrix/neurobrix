@@ -210,14 +210,57 @@ def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: 
     return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, detail)}
 
 
-def conversation_visuals(topology: dict, cache_path: Path, messages, detail: Optional[dict] = None) -> dict:
+def image_gen_detail(topology: dict, mode: Optional[str], detail: Optional[dict]) -> Optional[dict]:
+    """For `--mode image` on a container declaring `flow.image_gen.input_pixels` (Amendment 62), pass that pixel budget
+    to the vision processor unless the request explicitly overrode `--image-min-pixels` / `--image-max-pixels`."""
+    if mode != "image":
+        return detail
+    ig = (topology.get("flow") or {}).get("image_gen")
+    if not isinstance(ig, dict) or ig.get("input_pixels") is None:
+        return detail
+    return {**(detail or {}), "_image_gen_input_pixels": int(ig["input_pixels"])}
+
+
+def prepare_image_gen_reference(topology: dict, model_name: Optional[str], cache_path: Path, image_path: str) -> dict:
+    """Prepare the reference image for `flow.image_gen.reference` (Amendment 62):
+    RGB -> `pre_resize` -> `resolution_binning` bin -> `condition_image_fit` -> [1, 3, H, W] float32 in [-1, 1]."""
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.module.vision.visual import pre_resized_image
+    from neurobrix.core.runtime.resolution.resolution_binning import classify, read_contract
+    from neurobrix.core.runtime.size_policy import condition_image_fit_of
+    ig = (topology.get("flow") or {}).get("image_gen") or {}
+    ref = ig.get("reference")
+    if not isinstance(ref, dict):
+        return {}
+    where = "topology.json flow.image_gen.reference"
+    read_fact(ref, "picture", where=where, kind=str, allowed=("first",))
+    read_fact(ref, "seen_by_condition_lm", where=where, kind=bool)
+    read_fact(ref, "size", where=where, kind=str, allowed=("from_reference",))
+    pre = pre_resized_image(cache_path, image_path)
+    binning = read_contract(topology)
+    if binning is None or not binning.bins:
+        raise RuntimeError("ZERO FALLBACK: flow.image_gen.reference requires flow.resolution_binning.bins.")
+    bin_h, bin_w = classify(pre.height, pre.width, binning)
+    fit = condition_image_fit_of(topology, model_name or str(cache_path))
+    ref_np = image_dsp.fit_pil_condition(pre, bin_h, bin_w, fit)
+    return {"global.image_gen_reference": ref_np, "global.height": int(bin_h), "global.width": int(bin_w)}
+
+
+def conversation_visuals(topology: dict, cache_path: Path, messages, detail: Optional[dict] = None, *,
+                         mode: Optional[str] = None, model_name: Optional[str] = None) -> dict:
     """The images and the videos the turns of a conversation hold, in order, under the variable its container names; empty
     for a request that states no turn, or whose turns show nothing."""
     from neurobrix.core.flow.conversation import SEEN, media_of
     shown = media_of(messages or (), *SEEN)
     if not shown:
         return {}
-    return {_visual_variable(_reads_images(topology)): read_visuals(cache_path, [(part["type"], part["path"]) for part in shown], detail)}
+    eff_detail = image_gen_detail(topology, mode, detail)
+    out = {_visual_variable(_reads_images(topology)): read_visuals(cache_path, [(part["type"], part["path"]) for part in shown], eff_detail)}
+    if mode == "image":
+        first_img = next((part["path"] for part in shown if part["type"] == "image"), None)
+        if first_img is not None:
+            out.update(prepare_image_gen_reference(topology, model_name, cache_path, first_img))
+    return out
 
 
 def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: Path, path: str, place: int, height: int,
@@ -255,7 +298,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
                          video_path: Optional[str] = None,
                          video_at: Optional[str] = None,
                          video_frames: Optional[int] = None,
-                         detail: Optional[dict] = None) -> dict:
+                         detail: Optional[dict] = None,
+                         mode: Optional[str] = None) -> dict:
     """Image file → the ``global.*`` inputs dict, data-driven from the build.
 
     Single source of truth shared by the CLI cold path
@@ -303,7 +347,10 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     inputs: dict = {}
     vlm = _reads_images(topology)
     if vlm:
-        inputs[_visual_variable(vlm)] = read_visual(cache_path, "image", image_path, detail)
+        eff_detail = image_gen_detail(topology, mode, detail)
+        inputs[_visual_variable(vlm)] = read_visual(cache_path, "image", image_path, eff_detail)
+        if mode == "image" and image_path:
+            inputs.update(prepare_image_gen_reference(topology, model_name, cache_path, image_path))
     else:
         # A clip zero-padded to the run's frames when the creator pads it (contract 2.6 flow.pad_image_to_num_frames,
         # the I2V video models); a run without frames has no temporal axis to pad.

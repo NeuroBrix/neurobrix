@@ -71,7 +71,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "video_frames": "--video-frames", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "no_voice": "--no-voice", "exaggeration": "--exaggeration", "tts_model": "--tts-model", "text_reading": "--text-reading", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
-         "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
+         "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "reference_guidance": "--reference-guidance", "translate_prompt": "--translate-prompt", "control_scale": "--control-scale",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
          "speed": "--speed", "split_pattern": "--split-pattern", "tagger": "--tagger", "phonemes": "--phonemes",
@@ -107,7 +107,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
-MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",), "lora_path": ("image",), "lora_scale": ("image",),
+MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "image_cfg": ("image",), "reference_guidance": ("image",), "translate_prompt": ("image",), "negative_prompt": ("image",), "lora_path": ("image",), "lora_scale": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages", *(name for name in DETAIL if name != "fps"))}}
@@ -174,8 +174,42 @@ def _starts_from_an_image(m: Model, given: Mapping[str, Any]) -> bool:
     return not _asks_one_picture(m, given) and any(name in given for name in ("input_image", "last_image"))
 
 
+def _has_an_image(given: Mapping[str, Any]) -> bool:
+    if given.get("input_image") or given.get("image_path"):
+        return True
+    for turn in given.get("messages") or ():
+        content = turn.get("content") if isinstance(turn, Mapping) else None
+        if isinstance(content, list) and any(isinstance(pt, Mapping) and pt.get("type") == "image" for pt in content):
+            return True
+    return False
+
+
+def _has_text(given: Mapping[str, Any]) -> bool:
+    if given.get("prompt"):
+        return True
+    for turn in given.get("messages") or ():
+        content = turn.get("content") if isinstance(turn, Mapping) else None
+        if isinstance(content, str) and content.strip():
+            return True
+        if isinstance(content, list) and any(isinstance(pt, Mapping) and pt.get("type") == "text" and str(pt.get("text") or "").strip() for pt in content):
+            return True
+    return False
+
+
+def _edits_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    """Image editing via `flow.image_gen.reference` (Amendment 62): `--mode image` with at least one image."""
+    ig = m.flow.get("image_gen")
+    return isinstance(ig, Mapping) and isinstance(ig.get("reference"), Mapping) and given.get("mode") == "image" and _has_an_image(given)
+
+
+def _edits_an_image_from_reference_size(m: Model, given: Mapping[str, Any]) -> bool:
+    return _edits_an_image(m, given) and m.flow["image_gen"]["reference"].get("size") == "from_reference"
+
+
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
     """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
+    if _edits_an_image(m, given):
+        return True
     from neurobrix.core.cfg_steps import guidance_passes_of
     images = _starts_from_an_image(m, given) or ("video" in given and _is_told_a_video(m))
     return images and guidance_passes_of(m.cache_path, m.topology, None, True) == 3
@@ -216,6 +250,8 @@ def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _reads_video_shape(m: Model, given: Mapping[str, Any]) -> bool:
+    if _edits_an_image_from_reference_size(m, given):
+        return False
     return not (_folds_a_clip(m) and bool(given.get("video")))
 
 
@@ -505,6 +541,8 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "reasoning_effort": lambda m, g: _template_declares(m, "reasoning_effort"),
     "template_args": lambda m, g: _has_chat_template(m),
     "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
+    "reference_guidance": _edits_an_image,
+    "translate_prompt": lambda m, g: isinstance(m.defaults.get("prompt_translation"), Mapping) and g.get("mode") == "image",
     "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
     "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
     "messages": _converses, "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
@@ -600,7 +638,10 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**{**shown, **kept}))
     if several and mode is not None:
         heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
-        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard
+        edited = ("input_image", "messages", "image_min_pixels", "image_max_pixels") if (
+            mode == "image" and isinstance((model.flow.get("image_gen") or {}).get("reference"), Mapping)
+        ) else ()
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard and o not in edited
                    and not (o == "system" and "system_prompt" in model.defaults)]
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
@@ -715,6 +756,19 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
             raise RefusedInput("--task", f"{model.name} has no task {given['task']!r}: it does {', '.join(tasks)}.")
     if wrong := refused_task(model.defaults, given):
         raise (RefusedInput if given.get(wrong[0]) else MissingInput)(FLAGS[wrong[0]], f"{model.name}: {wrong[1]}")
+    if mode == "image" and model.family != "upscaler" and not _has_text(given):
+        raise MissingInput("--prompt", f"{model.name}: --mode image needs a text prompt: pass --prompt.")
+    if given.get("reference_guidance") is not None and _edits_an_image(model, {**given, "mode": mode}):
+        from neurobrix.core.cfg_steps import reference_guidance_spec
+        denoiser_ref = ((model.flow.get("image_gen") or {}).get("components") or {}).get("denoiser_with_reference")
+        if denoiser_ref:
+            spec = reference_guidance_spec(model.cache_path, denoiser_ref)
+            if given["reference_guidance"] not in spec["formulas"]:
+                raise RefusedInput(
+                    "--reference-guidance",
+                    f"{model.name}: unknown reference_guidance {given['reference_guidance']!r}; "
+                    f"choose from {sorted(spec['formulas'])!r}.",
+                )
     if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
             model.topology, model.cache_path, given):
         raise RefusedInput(FLAGS[wrong[0]], wrong[1])
