@@ -3859,6 +3859,8 @@ class PrismSolver:
 
     def _read_defaults(self, container) -> Optional[Dict]:
         """Read defaults.json from cache; None for no container (a caller planning a graph alone)."""
+        if container is None or not container.cache_path:
+            return None
         return memo_read_defaults(container)
 
     def _activation_widths(self, comp, container, profiler, input_config,
@@ -8166,6 +8168,8 @@ class PrismSolver:
 
     def _stored_dtypes_by_component(self, container) -> Dict[str, set]:
         """Per-component {stored floating dtypes} from the weights index (what a load converts FROM)."""
+        if getattr(container, "cache_path", None) is None:
+            return {}
         return memo_stored_dtypes_by_component(container)
 
     def _kv_reserve_beside(self, container, sorted_comps, streamed, resident_beside: int, cost=None):
@@ -8253,6 +8257,8 @@ class PrismSolver:
         or unreadable means the partitioner sizes from the graph's own
         shape/dtype instead, which it already knows how to do.
         """
+        if getattr(container, "cache_path", None) is None:
+            return {}
         return memo_weight_sizes_by_component(container)
 
     def _try_cpu_streaming(

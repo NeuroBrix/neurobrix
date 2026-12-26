@@ -17,12 +17,15 @@ _ACTIVE_PLAN_MEMO: ContextVar[Optional[Dict[str, Dict[Any, Any]]]] = ContextVar(
 
 def active_plan_memo() -> Optional[Dict[str, Dict[Any, Any]]]:
     """Return the active PrismSolver session memo dict, or None outside a solve session."""
-    return _ACTIVE_PLAN_MEMO.get()
+    memo = _ACTIVE_PLAN_MEMO.get()
+    if memo is None:
+        return None
+    return memo
 
 
 def plan_memo_bucket(name: str) -> Optional[Dict[Any, Any]]:
     """Return the named compartment of the active session memo, or None outside a session."""
-    memo = _ACTIVE_PLAN_MEMO.get()
+    memo = active_plan_memo()
     if memo is None:
         return None
     return memo.setdefault(name, {})
