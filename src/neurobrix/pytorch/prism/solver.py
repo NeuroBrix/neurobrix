@@ -7966,6 +7966,10 @@ class PrismSolver:
                     _family = str(getattr(container, "family", "") or next((m.get("family") for a in ("manifest", "_manifest") if isinstance(m := getattr(container, a, None), dict) and m.get("family")), "") or "")
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
+                # A MoE LM packaged under another family is fused by the runtime once its flow
+                # declares it (`GraphExecutor.set_moe_config`); the plan must cut that fused graph -
+                # Qwen3-Omni's thinker, 12 132 ops -> 4 300. The same rule the weight sizing applies
+                # (`_declares_moe`), so a plan sizes and cuts one graph.
                 _moe = self._moe_declaration(graph, container)
                 if _moe is not None: moe_declared[comp_name] = _moe
                 graph = _normalized[comp_name] if comp_name in _normalized else _normalized.setdefault(comp_name, self._normalized_for_cut(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, self._run_dtype(comp_name), _moe))
