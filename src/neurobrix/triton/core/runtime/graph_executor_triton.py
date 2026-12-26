@@ -640,7 +640,7 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     _cal.end_of_run(census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
     declared_output_ids = getattr(self, "_triton_declared_output_ids", None)
     if declared_output_ids is None:
-        declared_output_ids = list(self._dag.get("output_tensor_ids") or [])
+        declared_output_ids = list((getattr(self, "_dag", None) or {}).get("output_tensor_ids") or [])
     if declared_output_ids:
         return self._triton_seq.gather_outputs(declared_output_ids)
     outputs = self._triton_seq.gather_outputs()
