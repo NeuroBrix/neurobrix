@@ -125,13 +125,13 @@ def test_block_scatter_regular_component_respects_block_card_reserve(branch):
             overhead_bytes=0,
         ),
     }
-    # At fgp_utilization_target=0.85, each 2,000 MB block costs ~2,352.9 MB.
-    # cuda:0 & cuda:1 (16,000 MB each) take 5 blocks (~11,764.7 MB), leaving ~4,235.3 MB
-    # (~235 MB above the 4,000 MB reserve) - too tight for 1,000 MB lm_head.
+    # Each 2,000 MB block counts its true 2,000 MB weight (no packing inflation).
+    # cuda:0 & cuda:1 (14,500 MB each) take 5 blocks (10,000 MB), leaving 4,500 MB
+    # (500 MB above the 4,000 MB reserve) - too tight for 1,000 MB lm_head.
     # cuda:2 (5,000 MB) holds 0 blocks (reserve=0) and comfortably hosts lm_head.
     devices = [
-        _make_device(mod.DeviceState, "cuda:0", 16000.0),
-        _make_device(mod.DeviceState, "cuda:1", 16000.0),
+        _make_device(mod.DeviceState, "cuda:0", 14500.0),
+        _make_device(mod.DeviceState, "cuda:1", 14500.0),
         _make_device(mod.DeviceState, "cuda:2", 5000.0),
     ]
     profile = SimpleNamespace(topology=None)
@@ -187,11 +187,11 @@ def test_block_scatter_declines_when_regular_component_would_eat_every_card_rese
             overhead_bytes=0,
         ),
     }
-    # Both cards have 16,000 MB: 5 blocks (~11,764.7 MB) leave ~4,235.3 MB.
+    # Both cards have 14,500 MB: 5 blocks (10,000 MB) leave 4,500 MB.
     # Neither card can add 1,000 MB lm_head without violating the 4,000 MB reserve.
     devices = [
-        _make_device(mod.DeviceState, "cuda:0", 16000.0),
-        _make_device(mod.DeviceState, "cuda:1", 16000.0),
+        _make_device(mod.DeviceState, "cuda:0", 14500.0),
+        _make_device(mod.DeviceState, "cuda:1", 14500.0),
     ]
     profile = SimpleNamespace(topology=None)
 

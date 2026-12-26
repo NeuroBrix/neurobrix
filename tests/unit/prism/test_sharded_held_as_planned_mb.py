@@ -114,14 +114,14 @@ def test_place_block_across_gpus_honors_act_reserve_mb(branch: str):
     s, _ = _solver(branch, {})
     key_sizes = {"k0": int(4000 * MB), "k1": int(4000 * MB)}
     # 10 000 MB card with 4 000 MB used -> 6 000 MB free.
-    # total_key = (4000 + 0) * 1.05 = 4200 MB. With act_reserve_mb=2500 MB -> 6700 > 6000 -> must refuse.
+    # True key weight = 4000 MB (no 1.05 inflation). With act_reserve_mb=2500 MB -> 6500 > 6000 -> must refuse.
     d0 = _dev("cuda:0", capacity_mb=10000.0, used_mb=4000.0)
     d1 = _dev("cuda:1", capacity_mb=10000.0, used_mb=4000.0)
-    assert s._place_block_across_gpus("t", 0, ["k0", "k1"], key_sizes, 0.0, [d0, d1], "float16", act_reserve_mb=2500.0) is None
-    # With act_reserve_mb=1500 MB -> 4200 + 1500 = 5700 <= 6000 -> fits 1 key per card.
+    assert s._place_block_across_gpus("t", 0, ["k0", "k1"], key_sizes, [d0, d1], "float16", act_reserve_mb=2500.0) is None
+    # With act_reserve_mb=1500 MB -> 4000 + 1500 = 5500 <= 6000 -> fits 1 key per card.
     d0 = _dev("cuda:0", capacity_mb=10000.0, used_mb=4000.0)
     d1 = _dev("cuda:1", capacity_mb=10000.0, used_mb=4000.0)
-    placed = s._place_block_across_gpus("t", 0, ["k0", "k1"], key_sizes, 0.0, [d0, d1], "float16", act_reserve_mb=1500.0)
+    placed = s._place_block_across_gpus("t", 0, ["k0", "k1"], key_sizes, [d0, d1], "float16", act_reserve_mb=1500.0)
     assert placed == {"k0": "cuda:0", "k1": "cuda:1"}
 
 
@@ -130,7 +130,7 @@ def test_fgp_sequential_forwards_act_reserve_mb_to_place_block_fn(branch: str):
     fgp = importlib.import_module(f"neurobrix.{branch}.prism.fgp_sequential")
     seen_reserve: list[float] = []
 
-    def _spy(comp_name, bnum, bkeys, scaled_ks, act_per_block, fresh, model_dtype, act_reserve_mb=0.0):
+    def _spy(comp_name, bnum, bkeys, scaled_ks, fresh, model_dtype, act_reserve_mb=0.0):
         seen_reserve.append(act_reserve_mb)
         return {k: fresh[0].device_string for k in bkeys}
 
@@ -145,6 +145,6 @@ def test_fgp_sequential_forwards_act_reserve_mb_to_place_block_fn(branch: str):
     }
     mem = SimpleNamespace(weight_mb=9500.0, activation_mb=1000.0)
     d0, d1 = _dev("cuda:0", capacity_mb=10000.0), _dev("cuda:1", capacity_mb=10000.0)
-    res = fgp.place_component_fgp_sequential("t", mem, blocks, [d0, d1], "float16", 0.95, _spy)
+    res = fgp.place_component_fgp_sequential("t", mem, blocks, [d0, d1], "float16", _spy)
     assert res is not None
     assert seen_reserve == [1000.0]
