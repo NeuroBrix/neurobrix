@@ -128,11 +128,11 @@ def release_kv_wrapper_on_executor(ex, wrapper, *, kv_tier=None, devices: Option
     """Single PyTorch release path for a KV wrapper on `ex`."""
     from neurobrix.core.runtime.held_interceptors import park_kv_holder, retire_kv_owner
     cache = getattr(wrapper, "cache", None)
-    park_kv_holder(kv_tier, cache, _wrapper_holder(wrapper))
+    park_kv_holder(kv_tier, cache, _wrapper_holder(wrapper), wrapper)
     retire_kv_owner(ex, owner=wrapper, cache=cache)
-    released = int(cache.release()) if (cache is not None and hasattr(cache, "release")) else 0
     if cache is not None and devices is not None:
         devices.update(_cache_devices(cache))
+    released = int(cache.release()) if (cache is not None and hasattr(cache, "release")) else 0
     _drop_wrapper_interceptors(ex, ex.__dict__, wrapper)
     return released
 

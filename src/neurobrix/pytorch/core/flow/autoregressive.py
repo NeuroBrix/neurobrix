@@ -1238,7 +1238,7 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         from dataclasses import astuple
         from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
         from neurobrix.pytorch.core.runtime.executor import (
-            KV_MEMO, KV_TAKEN, release_decoder_kv_on_executor,
+            KV_MEMO, KV_TAKEN, release_decoder_kv_on_executor, release_kv_wrapper_on_executor,
         )
         alone = self.ctx.scope is None or self.ctx.scope.alone()
         if alone and (
@@ -1265,8 +1265,7 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                 if kv_wrapper is not None:
                     kv_wrapper.reset_for_new_sequence()
                 for stale in list(_memo.values()):
-                    if hasattr(getattr(stale, "cache", None), "release"):
-                        stale.cache.release()
+                    release_kv_wrapper_on_executor(executor, stale)
                 _memo.clear()
                 if kv_wrapper is not None:
                     self._bind_served_wrapper(executor, kv_wrapper, lm_config)

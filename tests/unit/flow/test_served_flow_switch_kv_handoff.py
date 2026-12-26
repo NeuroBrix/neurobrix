@@ -524,7 +524,7 @@ def test_pytorch_served_flow_switch_kv_handoff_parity_and_recompile_count(monkey
         return last
 
     def _run_ar_request(prefill_len: int, decode_steps: int, with_holder: bool = False) -> np.ndarray:
-        # Mirror AutoregressiveFlowHandler._acquire_kv_wrapper handoff
+        # Mirror AutoregressiveHandler._acquire_kv_wrapper handoff
         if ex.__dict__.get("_decoder_kv_wrapper") is not None:
             release_decoder_kv_on_executor(ex)
         assert ex.__dict__.get("_decoder_kv_wrapper") is None
@@ -804,3 +804,249 @@ def test_triton_served_flow_switch_kv_handoff_parity_and_recompile_count(monkeyp
     # 6. Switch VLM -> AR again -> 1 recompile (total 4)
     _run_ar_request(4, 1)
     assert compile_count[0] == 4
+
+
+# ── 5. Real AR handlers + QA regression guards (KV_MEMO key, _cache_devices order, holder clear) ─────
+
+def test_real_pytorch_acquire_kv_wrapper_releases_decoder_kv_and_stale_memo(monkeypatch):
+    """Calls the REAL AutoregressiveHandler._acquire_kv_wrapper (kills mutant removing
+    release_decoder_kv_on_executor on PyTorch AR side) and verifies stale KV_MEMO entries go
+    through release_kv_wrapper_on_executor (marking them released for hold())."""
+    torch = pytest.importorskip("torch")
+    from dataclasses import dataclass
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.core.runtime.held_interceptors import held, hold
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
+    from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+
+    @dataclass
+    class _Cfg:
+        tag: str
+
+    class _Cache:
+        def __init__(self, tag):
+            self.tag = tag
+            self.holder = None
+            self.spilled = False
+            self.released = 0
+            self.k_pools = {0: torch.zeros(2)}
+            self.v_pools = {0: torch.zeros(2)}
+        def release(self):
+            self.released += 1
+            self.k_pools.clear()
+            self.v_pools.clear()
+            return 2048
+
+    class _Wrap:
+        def __init__(self, tag):
+            self.tag = tag
+            self.cache = _Cache(tag)
+        def reset_for_new_sequence(self):
+            pass
+        def hook(self, *a, **kw):
+            return None
+
+    ex = GraphExecutor(family="vlm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="compiled")
+    dec_w = _Wrap("decoder")
+    stale_w = _Wrap("stale_memo")
+    ex._decoder_kv_wrapper = dec_w
+    ex.register_op_uid_interceptors({"aten.scaled_dot_product_attention::0": dec_w.hook})
+    ex.register_op_interceptors({"aten::scaled_dot_product_attention": stale_w.hook})
+    ex.__dict__[KV_MEMO] = {("other",): stale_w}
+    stale_snap = held(ex)
+
+    monkeypatch.setattr(StateCacheFactory, "config", staticmethod(lambda *a, **k: _Cfg("cur")))
+    monkeypatch.setattr(StateCacheFactory, "create", staticmethod(lambda *a, **k: _Wrap("new_ar")))
+
+    handler = object.__new__(AutoregressiveHandler)
+    handler.ctx = SimpleNamespace(scope=None, kv_tier=None, plan=SimpleNamespace(kv_cache_plan=None))
+    monkeypatch.setattr(handler, "_bind_served_wrapper", lambda ex_, w_, cfg_: setattr(ex_, "_kv_served_wrapper", w_))
+
+    got = handler._acquire_kv_wrapper(ex, kv_session=SimpleNamespace(), kv_wrapper=None, lm_config={}, device="cpu", dtype=torch.float32, hardware=None)
+    assert got.tag == "new_ar"
+    # Decoder KV MUST have been released by the real _acquire_kv_wrapper
+    assert ex.__dict__.get("_decoder_kv_wrapper") is None
+    assert dec_w.cache.released == 1
+    assert "aten.scaled_dot_product_attention::0" not in ex._op_uid_interceptors
+    # Stale memo MUST have been released through the single path (hold() cannot restore it)
+    assert stale_w.cache.released == 1
+    assert not ex.__dict__.get(KV_MEMO)
+    ex._op_interceptors.clear()
+    hold(ex, stale_snap)
+    assert "aten::scaled_dot_product_attention" not in ex._op_interceptors
+
+
+def test_real_triton_get_or_create_kv_cache_releases_decoder_kv(monkeypatch):
+    """Calls the REAL TritonAutoregressiveHandler._get_or_create_kv_cache (kills mutant
+    removing release_decoder_kv_on_executor on Triton AR side)."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.triton import replay as _replay
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    monkeypatch.setattr(_replay, "drop_plans_by_contribution", lambda pred: None)
+
+    class _Cache:
+        def __init__(self):
+            self.uid = 505
+            self.holder = None
+            self.k_pools = []
+            self.v_pools = []
+            self.released = 0
+        def release(self):
+            self.released += 1
+
+    class _Itc:
+        def __init__(self):
+            self.cache = _Cache()
+        def intercept(self, *a, **kw):
+            return None
+
+    ex = GraphExecutor(family="vlm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="triton")
+    dec_itc = _Itc()
+    ex._decoder_kv_interceptor = dec_itc
+    ex.register_op_uid_interceptors({"aten.scaled_dot_product_attention::0": dec_itc.intercept})
+
+    # Pre-seed a matching AR memo cache so _get_or_create_kv_cache returns without GPU allocation
+    from neurobrix.triton.flow import autoregressive as t_ar
+    ar_cache = SimpleNamespace(uid=606, holder=None, decode_budget=0, window_ceiling=0, reset=lambda: None, clear=lambda: None, ensure_capacity=lambda n: None)
+    kv_params = {"num_layers": 1, "num_kv_heads": 2, "head_dim": 4, "max_cache_len": 16, "window_ceiling": 0, "decode_budget": 16, "kv_quant": "none"}
+    monkeypatch.setattr(t_ar, "session_kv_params", lambda *a, **k: dict(kv_params))
+    key = tuple(sorted((k, str(v)) for k, v in kv_params.items() if k not in ("window_ceiling", "decode_budget")))
+    from neurobrix.triton.core.runtime.executor import KV_MEMO
+    ex.__dict__[KV_MEMO] = {key: ar_cache}
+
+    handler = object.__new__(TritonAutoregressiveHandler)
+    handler.ctx = SimpleNamespace(scope=None, kv_tier=None, plan=SimpleNamespace(kv_cache_plan=None))
+
+    got = handler._get_or_create_kv_cache(ex, {}, "none", None, decode_budget=16)
+    assert got is ar_cache
+    assert ex.__dict__.get("_decoder_kv_interceptor") is None
+    assert dec_itc.cache.released == 1
+    assert "aten.scaled_dot_product_attention::0" not in ex._op_uid_interceptors
+
+
+def test_pytorch_open_decoder_cache_releases_stateless_kv_memo_and_clears_holder_without_tier(monkeypatch):
+    """QA bugs 1 & 3:
+    - Stateless PyTorch text request leaves ONLY KV_MEMO ('_kv_wrapper_memo', no _kv_served_wrapper):
+      open_decoder_cache MUST release it (reads KV_MEMO from PyTorch executor, not Triton's string).
+    - Session without kv_tier OR with spilled=True MUST still have cache.holder cleared to None on handoff."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.core.flow import decoder_cache as dc
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.core.runtime.executor import KV_MEMO
+
+    class _Cache:
+        def __init__(self, spilled=False):
+            self.holder = SimpleNamespace(token_ids=[1, 2, 3, 4])
+            self.spilled = spilled
+            self.released = 0
+        def tier_length(self):
+            return 4
+        def release(self):
+            self.released += 1
+            return 2048
+
+    class _Wrap:
+        def __init__(self, spilled=False):
+            self.cache = _Cache(spilled=spilled)
+            self.holder = self.cache.holder
+        def reset_for_new_sequence(self):
+            pass
+        def get_interceptors(self):
+            return {"aten::scaled_dot_product_attention": self.hook}
+        def hook(self, *a, **kw):
+            return None
+        def intercept_arange(self, *a, **kw):
+            return None
+        def intercept_position_slice(self, *a, **kw):
+            return None
+        def intercept_position_cumsum(self, *a, **kw):
+            return None
+
+    monkeypatch.setattr("neurobrix.core.flow.decoder_kv.positions_are_offset_by", lambda _p: True)
+    monkeypatch.setattr(
+        "neurobrix.core.flow.decoder_kv.decoder_self_attention_plan",
+        lambda _d: {
+            "self_attn_uids": ["aten.scaled_dot_product_attention::0"],
+            "cross_attn_uids": [],
+            "arange_uids": [],
+            "position_slice_uids": [],
+            "position_cumsum_uids": [],
+            "positions_input": "position_ids",
+            "num_layers": 1,
+            "num_heads": 2,
+            "head_dim": 4,
+        },
+    )
+    monkeypatch.setattr(dc, "_reset_recurrent_state", lambda _ex, _dag: None)
+    monkeypatch.setattr(dc, "_bind_compiled_spill", lambda *a, **k: None)
+    monkeypatch.setattr("neurobrix.core.runtime.lm_facts.decoder_cache_reach", lambda _ctx: (0, None))
+    monkeypatch.setattr(
+        "neurobrix.core.runtime.lm_facts.decoder_cache_from_plan",
+        lambda *a, **k: SimpleNamespace(max_cache_len=64, initial_cache_len=0, num_layers=1, num_kv_heads=2, k_head_dim=4, v_head_dim=4),
+    )
+    monkeypatch.setattr("neurobrix.core.runtime.lm_facts.decoder_cache_facts", lambda _d: {})
+    monkeypatch.setattr("neurobrix.core.state.kv_tier.spill_binding_key", lambda *a, **k: ("k",))
+    monkeypatch.setattr(dc, "_make_compiled_wrapper", lambda *a, **k: _Wrap())
+
+    for spilled, kv_tier in ((False, None), (True, SimpleNamespace(park=lambda *a: None))):
+        ex = GraphExecutor(family="vlm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="compiled")
+        ex.load_graph_from_dict(copy.deepcopy(_lm_switch_dag()))
+        stateless_w = _Wrap(spilled=spilled)
+        # ONLY KV_MEMO populated (no _kv_served_wrapper!)
+        ex.__dict__[KV_MEMO] = {("stateless",): stateless_w}
+        ex.register_op_interceptors({"aten::scaled_dot_product_attention": stateless_w.hook})
+        ctx = SimpleNamespace(executors={"lm": ex}, scope=None, plan=SimpleNamespace(kv_cache_plan=None), kv_tier=kv_tier)
+
+        dc.open_decoder_cache(ctx, "lm", max_tokens=16)
+        assert stateless_w.cache.released == 1
+        assert not ex.__dict__.get(KV_MEMO)
+        assert stateless_w.cache.holder is None
+        assert stateless_w.holder is None
+
+
+def test_pytorch_release_kept_kv_caches_reads_devices_before_release(monkeypatch):
+    """QA bug 2: _cache_devices(cache) MUST be read BEFORE cache.release() clears k_pools/v_pools
+    so _release_device_memory is called with the cache's actual device(s)."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.core.runtime import executor as pt_exec
+
+    class _PoolCache:
+        def __init__(self):
+            self.holder = None
+            self.k_pools = {0: torch.zeros(4, device="cpu")}
+            self.v_pools = {0: torch.zeros(4, device="cpu")}
+        def release(self):
+            self.k_pools.clear()
+            self.v_pools.clear()
+            return 32
+
+    released_devs: List[str] = []
+    monkeypatch.setattr(pt_exec, "_release_device_memory", lambda dev: released_devs.append(dev))
+
+    ex = GraphExecutor(family="llm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="compiled")
+    w = SimpleNamespace(cache=_PoolCache(), holder=None)
+    ex._kv_served_wrapper = w
+    rt = SimpleNamespace(executors={"lm": ex})
+
+    assert pt_exec._release_kept_kv_caches_of(rt) == 32
+    assert released_devs == ["cpu"]
+
+
+def test_triton_release_clears_holder_when_no_kv_tier_or_spilled(monkeypatch):
+    """QA bug 3 (Triton mirror): holder is unconditionally cleared on handoff even when kv_tier is
+    None or cache.spilled is True."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.triton import replay as _replay
+    from neurobrix.triton.core.runtime.executor import KV_MEMO, release_autoregressive_kv_on_executor
+
+    monkeypatch.setattr(_replay, "drop_plans_by_contribution", lambda pred: None)
+
+    for spilled, kv_tier in ((False, None), (True, SimpleNamespace(park=lambda *a: None))):
+        ex = GraphExecutor(family="vlm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="triton")
+        c = SimpleNamespace(uid=888, holder=SimpleNamespace(token_ids=[1, 2]), spilled=spilled, k_pools=[], v_pools=[], tier_length=lambda: 2)
+        ex.__dict__[KV_MEMO] = {("k",): c}
+        release_autoregressive_kv_on_executor(ex, kv_tier=kv_tier)
+        assert c.holder is None

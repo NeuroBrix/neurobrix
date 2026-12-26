@@ -81,9 +81,9 @@ def _refresh_triton_interceptor(interceptor, kv, kv_tier, window: int, max_token
 
 
 def _handoff_ar_cache(ctx, executor) -> None:
+    from neurobrix.triton.core.runtime.executor import KV_MEMO, release_autoregressive_kv_on_executor
     ex_dict = getattr(executor, "__dict__", {})
-    if ex_dict.get("_kv_cache_memo") or ex_dict.get("_recurrent_state") is not None:
-        from neurobrix.triton.core.runtime.executor import release_autoregressive_kv_on_executor
+    if ex_dict.get(KV_MEMO) or ex_dict.get("_recurrent_state") is not None:
         release_autoregressive_kv_on_executor(executor, kv_tier=getattr(ctx, "kv_tier", None))
 
 

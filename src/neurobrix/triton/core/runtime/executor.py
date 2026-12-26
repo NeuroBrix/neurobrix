@@ -117,7 +117,7 @@ def release_triton_kv_on_executor(ex, *, owner=None, cache=None, kv_tier=None) -
     from neurobrix.triton import replay as _replay
     from neurobrix.triton.flow.private_cache import retire_predicate
     cache = cache if cache is not None else (getattr(owner, "cache", None) if owner is not None else None)
-    park_kv_holder(kv_tier, cache, getattr(cache, "holder", None))
+    park_kv_holder(kv_tier, cache, getattr(cache, "holder", None), owner)
     retire_kv_owner(ex, owner=owner, cache=cache)
     released = 0
     if cache is not None:

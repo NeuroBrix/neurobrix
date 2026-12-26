@@ -249,13 +249,15 @@ def owned_op_types(ex_dict: dict, map_attr: str, seq_attr: str, owner: Any, cach
     return out
 
 
-def park_kv_holder(kv_tier: Any, cache: Any, holder: Any) -> None:
-    """Park a live KV `holder` in `kv_tier` if `cache` is not already spilled and has parked length."""
+def park_kv_holder(kv_tier: Any, cache: Any, holder: Any, owner: Any) -> None:
+    """Park a live KV `holder` in `kv_tier` if eligible, and unconditionally clear `holder` on `cache`/`owner`."""
     if kv_tier is not None and cache is not None and holder is not None:
         if not getattr(cache, "spilled", False) and hasattr(cache, "tier_length") and cache.tier_length():
             kv_tier.park(holder.token_ids, cache)
-            if hasattr(cache, "holder"):
-                cache.holder = None
+    if cache is not None and hasattr(cache, "holder"):
+        cache.holder = None
+    if owner is not None and hasattr(owner, "holder"):
+        owner.holder = None
 
 
 def drop_uid_owner(ex: Any, ex_dict: dict, owner: Any, extra_uids=()) -> None:
