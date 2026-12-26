@@ -1129,3 +1129,96 @@ def test_plan_time_contract_session_memo_matches_live_multistep(branch, tmp_path
             seen.add((got.safe, got.why[:25], len(got.narrow_op_uids)))
 
     assert len(seen) > 6
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_plan_time_contract_invalidates_on_mtime_at_constant_size(branch, tmp_path, monkeypatch):
+    """Anti-mutant test: replacing st.st_mtime_ns with 0 in _calibration_file_stat must fail.
+
+    Rewrites the calibration file in place with strictly identical byte size (st_size unchanged)
+    and an explicitly advanced st_mtime_ns inside the same use_plan_session_memo session.
+    """
+    import os
+    from neurobrix.core.dtype import calibration as cal_mod
+    from neurobrix.core.runtime import precision_contract as pc_mod
+
+    mods = _branch_modules(branch)
+    pc_cache = mods["pc_mod"]
+    rw_mod = mods["rw_mod"]
+
+    cache_dir = tmp_path / "model_cache_mtime"
+    cache_dir.mkdir()
+    (cache_dir / "manifest.json").write_text(
+        json.dumps({"model_name": "synth_model_mtime"}), encoding="utf-8"
+    )
+    cal_store = tmp_path / "cal_store_mtime"
+    cal_store.mkdir()
+
+    dag = {
+        "tensors": {
+            "x": {"shape": [1, 4], "dtype": "float16"},
+            "y": {"shape": [1, 4], "dtype": "float16"},
+            "z": {"shape": [1, 4], "dtype": "float16"},
+        },
+        "ops": {
+            "op_a": {"op_type": "aten::linear", "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]},
+            "op_b": {"op_type": "aten::add", "input_tensor_ids": ["y"], "output_tensor_ids": ["z"]},
+        },
+    }
+    sig = cal_mod.graph_signature(dag)
+    cal_file = cal_store / "synth_model_mtime_comp_a.json"
+
+    def _write(max_val: float) -> None:
+        rec = cal_mod.CalibrationRecord(
+            model_name="synth_model_mtime",
+            component="comp_a",
+            graph_signature=sig,
+            passes=1,
+            max_abs={"op_a": max_val, "op_b": 1.0},
+            prefer={},
+        )
+        rec.save(cal_file)
+
+    monkeypatch.setattr(
+        cal_mod,
+        "store_path",
+        lambda model_name, component, branch=None: cal_store / f"{model_name}_{component}.json",
+    )
+    monkeypatch.setattr(cal_mod, "census_exists", lambda *a, **k: False)
+    monkeypatch.delenv(pc_mod.FLAG_ENV, raising=False)
+    monkeypatch.delenv(pc_mod.HEADROOM_ENV, raising=False)
+
+    load_calls = 0
+    orig_load_cal = pc_mod.load_calibration
+
+    def spy_load_cal(*a, **kw):
+        nonlocal load_calls
+        load_calls += 1
+        return orig_load_cal(*a, **kw)
+
+    monkeypatch.setattr(pc_mod, "load_calibration", spy_load_cal)
+
+    solver = SimpleNamespace(keeps_fusions=False)
+    with pc_cache.use_plan_session_memo(solver):
+        _write(100.001)
+        st1 = cal_file.stat()
+        res_a = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert res_a.safe is True
+        assert "op_a" not in res_a.fp32_op_uids
+        assert load_calls == 1
+
+        _write(50000.0)
+        os.utime(cal_file, ns=(st1.st_atime_ns, st1.st_mtime_ns + 1_000_000))
+        st2 = cal_file.stat()
+        assert st2.st_size == st1.st_size
+        assert st2.st_mtime_ns != st1.st_mtime_ns
+
+        res_b = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert res_b != res_a
+        assert res_b.safe is True
+        assert "op_a" in res_b.fp32_op_uids
+        assert load_calls == 2
+
+        res_c = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
+        assert res_c == res_b
+        assert load_calls == 2
