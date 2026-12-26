@@ -11,7 +11,7 @@ The initial latents are the next draw of the run's seeded stream, in the
 scheduler's declared `noise_dtype`.
 """
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 import torch
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.pytorch import run_stream
@@ -53,7 +53,7 @@ class ImageGenLeg(FlowLeg):
         ref_x = encoded_latents(ref_z, facts["vae_encoder_latents"])
         return ref_x.to(dtype=latents_dtype)
 
-    def _denoise_image_latents(self, facts, prompt_embeds, neg_embeds, device, ref_x: Optional[torch.Tensor] = None):
+    def _denoise_image_latents(self, facts, prompt_embeds, neg_embeds, device):
         """Draw the latents from the run's stream and run the declared scheduler with 2-chunk or 4-chunk CFG."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         from neurobrix.core.flow.step_cache import StepCache
@@ -65,8 +65,7 @@ class ImageGenLeg(FlowLeg):
         latents = run_stream.next_normal(
             (1, facts["latents"].channels, facts["height"] // vae_scale, facts["width"] // vae_scale),
             getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=latents_dtype)
-        if ref_x is None and facts["has_reference"]:
-            ref_x = self._encode_reference(facts, device, latents_dtype)
+        ref_x = self._encode_reference(facts, device, latents_dtype) if facts["has_reference"] else None
         do_img_cfg = (
             ref_x is not None
             and facts["image_guidance_scale"] > facts["reference_guidance"]["active_above"]
