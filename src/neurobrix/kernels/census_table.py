@@ -193,7 +193,8 @@ def write(path: Path, rows: Iterable[Dict]) -> int:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             for row in out:
-                fh.write(json.dumps({**row, "ops": encode_ops(row["ops"])}, sort_keys=True) + "\n")
+                fh.write(json.dumps({**row, "ops": encode_ops(row["ops"])}, sort_keys=True,
+                                    separators=(",", ":")) + "\n")    # a git host refuses a file past 100 MB
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, 0o644)

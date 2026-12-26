@@ -4978,31 +4978,83 @@ and `whisper-large-v3-turbo` (rows 8 to 64, 1536, 64), and 18 of the two Sana mo
 15360, 16384, 61440, 65536 and 262144 image positions, both ways), the positions of the sizes their containers declare:
 1024x1024 and 960x1024, 4096x4096 and 3840x4096.
 
-## 2026-12-25 - owed on Volta: 81 settings the census asks for, and the lengths still to be derived (#3971)
+## 2026-12-26 - owed on Volta: the settings of the complete census, by model (#4023)
 
-Beside the 298 batched products of the section above, the census of nvidia/volta names 81 keys with no certified setting.
-They come from the audio and video inputs of the vision-language models and from the decode lengths of `chatterbox`, and
-were derived after the last certification lot was closed. A key asked for by several models counts once in the total and
-once per model below. Until a key is certified, the runtime sweeps it at its first launch and keeps the result in the
-user's local replay cache.
+The census of nvidia/volta now names every key the 130 derivations of the catalogue form, on 16 GB and on 32 GB: the decode
+step from the second token on, the audio and video inputs, the prompt lengths of image creation, and every length a
+spoken request forms. Its 64,681 keys are answered by a certified setting except the ones below. A key asked for by several
+models counts once in a total and once per model in the table. Until a key is certified, the runtime sweeps it at its
+first launch and keeps the result in the user's local replay cache.
 
-| model | 16 GB | 32 GB | kernels |
-|---|---|---|---|
-| `chatterbox` | 8 | 0 | `conv2d.forward` 8 |
-| `gemma-4-12B-it` | 8 | 8 | `layernorm.forward` 2, `matmul` 4, `matmul.addmm` 1, `sum.forward` 1 |
-| `gemma-4-26B-A4B-it` | 13 | 13 | `baddbmm` 1, `matmul` 8, `mean.forward` 3, `sum.forward` 1 |
-| `gemma-4-31B-it` | 28 | 28 | `baddbmm` 1, `matmul` 23, `mean.forward` 3, `sum.forward` 1 |
-| `gemma-4-E4B-it` | 22 | not derived | `baddbmm` 3, `depthwise_conv2d` 2, `layernorm.forward` 2, `matmul` 10, `matmul.addmm` 2, `mean.forward` 2, `sum.forward` 1 |
-| `GLM-4.1V-9B-Thinking` | 9 | 9 | `attention.flash_m8n8k4` 1, `layernorm.forward` 1, `matmul` 7 |
-| `medgemma-2-26B-A4B-it` | 13 | 13 | `baddbmm` 1, `matmul` 8, `mean.forward` 3, `sum.forward` 1 |
-| `medgemma-2-E4B-it` | 21 | not derived | `baddbmm` 3, `conv2d.forward` 2, `depthwise_conv2d` 1, `layernorm.forward` 2, `matmul` 10, `mean.forward` 2, `sum.forward` 1 |
+- **Settings** (15,334 keys): certified lot by lot, the model that lacks the fewest first.
+- **Patches** (17,520 keys): a `conv2d.forward` whose kernel is its whole input, one key per number of patches. They wait
+  for the class of that number (#4021), whose loss is measured first; then only the keys the classes keep are certified.
+- **Attention** (535 keys): fp32 queries, keys and values of components whose containers are being rebuilt in their own
+  dtype (#4010). The rebuilt containers ask for other keys.
+- **Rows 57 to 63** (315 keys): `matmul` and `matmul.addmm` with an fp32 output and an M bucket of 64. The matrix unit takes such
+  a product at 64 rows, not from 57 to 63: these launch the FMA kernel and form the key, while the certifier judges
+  the bucket at 64 and leaves the key out. The rule is `launch_keys.key_has_a_choice` of nbxtensor.
+- **Batched products** (238 keys): the keys of the section above (#3985) that the complete census still asks for.
+- **Sizes to correct** (5 keys): `amax.forward` over 2^35 to 2^38 elements, asked for by `Qwen3-Omni-30B-A3B-Instruct` and
+  `mochi-1-preview`. No card holds such an operand: the size the census gives them is to be corrected, not certified.
 
-The census also lacks rows that are still being derived; their keys are not counted above:
+Each cell gives the keys on 16 GB, then on 32 GB.
 
-- the decode step from the second token on (it started at the end of the prompt): on 16 GB,
-  `Qwen3-30B-A3B-Thinking-2507`, `Qwen3-Coder-30B-A3B-Instruct`, `canary-qwen-2.5b`, `gemma-4-12B-it`, `gemma-4-26B-A4B-it`, `gemma-4-31B-it`, `gemma-4-E4B-it`, `granite-3.1-1b-a400m-instruct`, `granite-speech-3.3-8b`, `medgemma-2-26B-A4B-it`, `medgemma-2-E4B-it`, `orpheus-3b-0.1-ft`, `s1-mini`; on 32 GB, the 33 models with a decode step;
-- the audio and video inputs, both memories: `Ming-Lite-Omni-1.5`, `MiniCPM-o-4_5`, `Qwen3-Omni-30B-A3B-Instruct`, `Qwen3-VL-30B-A3B-Thinking`, `Qwen3.8-27B`;
-- the prompt lengths of image creation and the text answer of `Janus-Pro-7B`, both memories;
-- all the rows of `gemma-4-E4B-it` and `medgemma-2-E4B-it` on 32 GB but one: their derivation read an image kept outside
-  the repository, which no other machine finds, so it is withheld and done again on an image of the repository. The
-  settings it asked for are certified, except those the 16 GB column counts.
+| model | settings | patches | attention | rows 57 to 63 |
+|---|---|---|---|---|
+| `Allegro` | 3 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Allegro-TI2V` | 3 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `canary-qwen-2.5b` | 76 / 76 | 0 / 0 | 0 / 0 | 16 / 16 |
+| `chatterbox` | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 |
+| `CogVideoX-2b` | 213 / 213 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `CogVideoX-5b-I2V` | 88 / 88 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `DeepSeek-Coder-V2-Lite-Instruct` | 66 / 71 | 0 / 0 | 0 / 0 | 16 / 16 |
+| `deepseek-moe-16b-chat` | 37 / 37 | 0 / 0 | 0 / 0 | 12 / 12 |
+| `DeepSeek-Prover-V2-7B` | 4 / 13 | 0 / 0 | 0 / 0 | 6 / 6 |
+| `Devstral-Small-2-24B-Instruct-2512` | 1402 / 1452 | 0 / 0 | 40 / 27 | 19 / 19 |
+| `Flex.1-alpha` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `gemma-4-12B-it` | 197 / 244 | 0 / 0 | 20 / 16 | 12 / 12 |
+| `gemma-4-26B-A4B-it` | 524 / 598 | 0 / 0 | 20 / 16 | 11 / 11 |
+| `gemma-4-31B-it` | 605 / 735 | 0 / 0 | 15 / 18 | 10 / 10 |
+| `gemma-4-E4B-it` | 227 / 225 | 0 / 0 | 1 / 1 | 14 / 14 |
+| `GLM-4.1V-9B-Thinking` | 597 / 597 | 10244 / 10244 | 79 / 64 | 19 / 19 |
+| `GLM-4.7-Flash` | 335 / 386 | 0 / 0 | 7 / 0 | 18 / 18 |
+| `granite-3.1-1b-a400m-instruct` | 74 / 74 | 0 / 0 | 0 / 0 | 6 / 6 |
+| `granite-speech-3.3-8b` | 24 / 25 | 0 / 0 | 42 / 42 | 16 / 16 |
+| `HAT-HAT-S_SRx4` | 4 / 4 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Janus-Pro-7B` | 0 / 5 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `Kokoro-82M` | 0 / 0 | 0 / 0 | 0 / 0 | 15 / 15 |
+| `medgemma-2-26B-A4B-it` | 465 / 554 | 0 / 0 | 35 / 31 | 11 / 11 |
+| `medgemma-2-E4B-it` | 180 / 236 | 0 / 0 | 1 / 1 | 14 / 14 |
+| `Ming-Lite-Omni-1.5` | 2254 / 2254 | 1868 / 1868 | 97 / 85 | 32 / 32 |
+| `MiniCPM-o-4_5` | 3575 / 3565 | 0 / 0 | 65 / 65 | 29 / 29 |
+| `mochi-1-preview` | 21 / 2 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Open-Sora-v2` | 75 / 181 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `orpheus-3b-0.1-ft` | 41 / 46 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `Phi-4-reasoning` | 135 / 167 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `PixArt-Sigma-XL-2-1024-MS` | 7 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `PixArt-XL-2-1024-MS` | 70 / 74 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Qwen2.5-Coder-14B-Instruct` | 127 / 127 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Qwen2.5-Coder-7B-Instruct` | 45 / 42 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Qwen3-30B-A3B-Thinking-2507` | 81 / 82 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Qwen3-Coder-30B-A3B-Instruct` | 55 / 60 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Qwen3-Omni-30B-A3B-Instruct` | 3107 / 3117 | 3463 / 3463 | 184 / 158 | 45 / 45 |
+| `Qwen3-VL-30B-A3B-Thinking` | 769 / 758 | 3929 / 3929 | 159 / 133 | 11 / 11 |
+| `Qwen3.8-27B` | 741 / 760 | 3929 / 3929 | 169 / 133 | 14 / 14 |
+| `Real-ESRGAN-RealESRGAN_x2` | 10 / 10 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Real-ESRGAN-RealESRGAN_x4plus` | 87 / 87 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Real-ESRGAN-RealESRGAN_x8` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `s1-mini` | 1723 / 1723 | 0 / 0 | 0 / 0 | 13 / 13 |
+| `SANA-Video_2B_720p` | 8 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Sana_1600M_1024px_MultiLing` | 26 / 26 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Sana_1600M_4Kpx_BF16` | 100 / 111 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `TinyLlama-1.1B-Chat-v1.0` | 0 / 0 | 0 / 0 | 0 / 0 | 8 / 8 |
+| `VibeVoice-1.5B` | 517 / 517 | 0 / 0 | 0 / 0 | 7 / 7 |
+| `Voxtral-Mini-3B-2507` | 51 / 51 | 0 / 0 | 0 / 0 | 11 / 11 |
+| `Wan2.1-I2V-14B-480P` | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.1-T2V-1.3B` | 3 / 7 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.1-VACE-1.3B` | 6 / 6 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `Wan2.2-I2V-A14B` | 3 / 12 | 0 / 0 | 0 / 0 | 0 / 0 |
+| `whisper-large` | 8 / 8 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `whisper-large-v3-turbo` | 0 / 0 | 0 / 0 | 0 / 0 | 9 / 9 |
+| `Z-Image-Turbo` | 11 / 11 | 0 / 0 | 0 / 0 | 0 / 0 |
