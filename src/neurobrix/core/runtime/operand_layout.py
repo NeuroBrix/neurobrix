@@ -52,7 +52,8 @@ class OperandLayouts:
         self._rules = rules
         self._laid: Dict[Any, Laid] = {}
 
-    def _of(self, tid: Any, shape_of: Any, row_major: bool = False) -> Laid:
+    def of(self, tid: Any, shape_of: Any, row_major: bool = False) -> Laid:
+        """How the value `tid` lies, once the op that makes it ran."""
         laid = self._laid.get(tid)
         return laid if laid is not None and not row_major else self._rules.row_major(_sizes(shape_of(tid)))
 
@@ -60,7 +61,7 @@ class OperandLayouts:
         """`op` made `out`: remembered when it does not lie row-major."""
         reads = [t for t in op.get("input_tensor_ids") or () if t is not None]
         if reads and (op.get("op_type") in STORAGE_SHARERS or any(t in self._laid for t in reads)):
-            laid = self._rules.result(uid, op, [self._of(t, shape_of) for t in reads], _sizes(shape_of(out)))
+            laid = self._rules.result(uid, op, [self.of(t, shape_of) for t in reads], _sizes(shape_of(out)))
             if laid is not None:
                 self._laid[out] = laid
 
@@ -75,7 +76,7 @@ class OperandLayouts:
         reads = [t for t in op.get("input_tensor_ids") or () if t is not None]
         if not (self._rules.copies_a_row_major_one(op.get("op_type") or "") or any(t in self._laid for t in reads)):
             return 0
-        operands, shape = [self._of(t, shape_of, t in cast) for t in reads], _sizes(shape_of(op["output_tensor_ids"][0]))
+        operands, shape = [self.of(t, shape_of, t in cast) for t in reads], _sizes(shape_of(op["output_tensor_ids"][0]))
         times: Dict[Any, int] = {}
         for i, n in Counter(self._rules.copied(op, operands, shape)).items():
             times[reads[i]] = max(n, times.get(reads[i], 0))
