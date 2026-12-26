@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import weakref
 from pathlib import Path
 from typing import Any, Dict, Optional
 import logging
@@ -67,7 +68,7 @@ def _compiled_cache_bounds(kv, reach: Optional[int], window: int) -> tuple:
 
 def _make_compiled_wrapper(ctx, executor, plan: dict, dec_name: str, kv, kv_plan,
                            ceiling: int, initial: int, ceiling_is_window: bool):
-    """Build a compiled KVCacheAttentionWrapper from `kv` and the executing card'''s vendor page params."""
+    """Build a compiled KVCacheAttentionWrapper from `kv` and the executing card's vendor page params."""
     from neurobrix import branch_door
     from neurobrix.core.runtime.lm_facts import decoder_masks
     KVCacheAttentionWrapper, KVCacheConfig = branch_door.names(
@@ -162,7 +163,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     _reset_recurrent_state(executor, dag)
     wrapper.reset_for_new_sequence()
     wrapper.image_spans = tuple(image_spans)
-    wrapper.decode_executor = executor
+    wrapper.decode_executor_ref = weakref.ref(executor)
     from neurobrix.core.runtime.held_interceptors import KV_TAKEN
     executor.__dict__[KV_TAKEN] = wrapper
     return wrapper
@@ -218,9 +219,15 @@ class DecodeSteps:
     def feed(self, whole, last):
         return last if self.one_token else whole
 
+    def _executor(self):
+        ref = getattr(self.wrapper, "decode_executor_ref", None)
+        if ref is not None:
+            return ref()
+        return getattr(self.wrapper, "decode_executor", None)
+
     def disarm(self) -> None:
         """Reset the executor's decode_step flag to False (safe cleanup after an interrupted run)."""
-        ex = getattr(self.wrapper, "decode_executor", None)
+        ex = self._executor()
         if ex is not None:
             ex.decode_step = False
 
@@ -236,7 +243,7 @@ class DecodeSteps:
             # openaudio's first cached token was rotated at position 0 on the Triton engine (4 % off the oracle at
             # its first step, 2026-10-19 02:46; the compiled step was bit-identical).
             self.wrapper.update_position_offset()
-        ex = getattr(self.wrapper, "decode_executor", None)
+        ex = self._executor()
         if ex is not None:
             ex.decode_step = 1 if self.one_token else False
 
@@ -245,6 +252,17 @@ class DecodeSteps:
         self.runs += 1
         if self.wrapper is not None and self.runs == 1:
             self.wrapper.set_decode_mode(actual_seq_len=1)
+
+    def __enter__(self) -> "DecodeSteps":
+        self.before_run()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if exc_type is not None:
+            self.disarm()
+        else:
+            self.after_run()
+        return False
 
 
 class KeptRows:

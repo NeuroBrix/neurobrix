@@ -41,11 +41,26 @@ def _loops():
         yield mod.__name__, inspect.getsource(mod)
 
 
+def _steps_vars_in_with(src: str) -> set[str]:
+    import textwrap
+    tree = ast.parse(textwrap.dedent(src))
+    return {
+        item.context_expr.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        for item in node.items
+        if isinstance(item.context_expr, ast.Name) and "steps" in item.context_expr.id
+    }
+
+
 def test_every_decode_loop_opens_the_one_cache_and_walks_its_steps():
     pytest.importorskip("torch")
     for name, src in _loops():
-        for needle in ("open_decoder_cache(", "DecodeSteps(", ".before_run()", ".after_run()", ".feed("):
+        for needle in ("open_decoder_cache(", "DecodeSteps(", ".feed("):
             assert needle in src, f"{name} decodes without {needle}: it re-forwards its whole context"
+        assert _steps_vars_in_with(src), (
+            f"{name} decodes without `with <steps>:` around DecodeSteps: it re-forwards or leaks decode_step"
+        )
 
 
 def test_the_triton_opener_imports_no_torch():

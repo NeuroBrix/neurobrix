@@ -132,7 +132,10 @@ def test_3_decoder_cache_strips_torch_prefix_for_kv_cache_config(monkeypatch):
     monkeypatch.setattr(decoder_cache, "claim_for_uid_hooks", lambda _c: None)
     monkeypatch.setattr(decoder_cache, "_interceptor_of_each_op", lambda w, p, d: {})
 
-    fake_exec = SimpleNamespace(_dag={"ops": {}}, vendor="nvidia", arch="sm70", register_op_uid_interceptors=lambda x: None)
+    class _WeakNS(SimpleNamespace):
+        pass
+
+    fake_exec = _WeakNS(_dag={"ops": {}}, vendor="nvidia", arch="sm70", register_op_uid_interceptors=lambda x: None)
     fake_ctx = SimpleNamespace(
         executors={"decoder": fake_exec},
         compute_dtype=lambda _n: torch.float16,

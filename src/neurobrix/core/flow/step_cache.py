@@ -46,7 +46,7 @@ class StepCache:
         channel opts in; raises on a partial config (ZERO FALLBACK)."""
         from neurobrix.core.config.container_contract import read_fact
         raw_cfg = (
-            read_fact(ctx.pkg.defaults, "step_cache", where="runtime/defaults.json", kind=dict, nullable=True)
+            read_fact(ctx.pkg.defaults, "step_cache", where="runtime/defaults.json", kind=dict)
             if "step_cache" in ctx.pkg.defaults else None
         )
         resolved = ctx.variable_resolver.resolved

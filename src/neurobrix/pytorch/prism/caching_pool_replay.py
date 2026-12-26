@@ -22,6 +22,7 @@ compiled engine runs):
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import Dict, Iterable, List, Optional, Tuple
 
 MIN_BLOCK = 512
@@ -64,10 +65,16 @@ def expandable_segments(settings: Optional[str]) -> bool:
 
 
 class _Block:
-    __slots__ = ("segment", "start", "size", "free")
+    __slots__ = ("small", "start", "size", "free", "prev", "next")
 
-    def __init__(self, segment: List["_Block"], start: int, size: int):
-        self.segment, self.start, self.size, self.free = segment, start, size, True
+    def __init__(self, small: bool, start: int, size: int,
+                 prev: Optional["_Block"] = None, nxt: Optional["_Block"] = None):
+        self.small = small
+        self.start = start
+        self.size = size
+        self.free = True
+        self.prev = prev
+        self.next = nxt
 
 
 class CachingPool:
@@ -76,20 +83,47 @@ class CachingPool:
     def __init__(self, expandable: bool):
         self.expandable = bool(expandable)
         self.reserved = 0
-        self._segments: Dict[bool, List[List[_Block]]] = {True: [], False: []}     # small? -> its segments
+        self._free_keys: Dict[bool, List[Tuple[int, int]]] = {True: [], False: []}
+        self._free_blocks: Dict[bool, List[_Block]] = {True: [], False: []}
+        self._tail: Dict[bool, Optional[_Block]] = {True: None, False: None}
+        self._next_start: Dict[bool, int] = {True: 0, False: 0}
         self._held: Dict[object, _Block] = {}
+
+    def _add_free(self, block: _Block) -> None:
+        keys = self._free_keys[block.small]
+        blocks = self._free_blocks[block.small]
+        key = (block.size, block.start)
+        idx = bisect_left(keys, key)
+        keys.insert(idx, key)
+        blocks.insert(idx, block)
+
+    def _remove_free(self, block: _Block) -> None:
+        keys = self._free_keys[block.small]
+        blocks = self._free_blocks[block.small]
+        idx = bisect_left(keys, (block.size, block.start))
+        keys.pop(idx)
+        blocks.pop(idx)
 
     def alloc(self, key, nbytes: int) -> None:
         if int(nbytes) <= 0:
             return
         size = _up(max(int(nbytes), MIN_BLOCK), MIN_BLOCK)
         small = size <= SMALL_SIZE
-        block = self._best_fit(small, size) or self._grow(small, size)
+        block = self._best_fit(small, size)
+        if block is not None:
+            self._remove_free(block)
+        else:
+            block = self._grow(small, size)
         rest = block.size - size
         if rest > SMALL_SIZE if not (small or self.expandable) else rest >= MIN_BLOCK:
-            seg = block.segment
-            seg.insert(seg.index(block) + 1, _Block(seg, block.start + size, rest))
+            rem = _Block(small, block.start + size, rest, prev=block, nxt=block.next)
+            if block.next is not None:
+                block.next.prev = rem
+            elif self.expandable:
+                self._tail[small] = rem
+            block.next = rem
             block.size = size
+            self._add_free(rem)
         block.free = False
         self._held[key] = block
 
@@ -98,39 +132,58 @@ class CachingPool:
         if block is None:
             return
         block.free = True
-        seg = block.segment
-        i = seg.index(block)
-        if i + 1 < len(seg) and seg[i + 1].free:
-            block.size += seg.pop(i + 1).size
-        if i > 0 and seg[i - 1].free:
-            seg[i - 1].size += seg.pop(i).size
+        nxt = block.next
+        if nxt is not None and nxt.free:
+            self._remove_free(nxt)
+            block.size += nxt.size
+            block.next = nxt.next
+            if nxt.next is not None:
+                nxt.next.prev = block
+            elif self.expandable:
+                self._tail[block.small] = block
+        prv = block.prev
+        if prv is not None and prv.free:
+            self._remove_free(prv)
+            prv.size += block.size
+            prv.next = block.next
+            if block.next is not None:
+                block.next.prev = prv
+            elif self.expandable:
+                self._tail[block.small] = prv
+            block = prv
+        self._add_free(block)
 
     def _best_fit(self, small: bool, size: int) -> Optional[_Block]:
-        fits = [b for seg in self._segments[small] for b in seg if b.free and b.size >= size]
-        return min(fits, key=lambda b: (b.size, b.start)) if fits else None
+        keys = self._free_keys[small]
+        idx = bisect_left(keys, (size, -1))
+        if idx >= len(keys):
+            return None
+        return self._free_blocks[small][idx]
 
     def _grow(self, small: bool, size: int) -> _Block:
         """The block a request no free block holds is served from: a new fixed segment, or the expandable segment's
         last block grown by whole pages (a new block at its end when the last one is held)."""
-        segments = self._segments[small]
         if not self.expandable:
             grant = SMALL_BUFFER if small else (LARGE_BUFFER if size < MIN_LARGE_ALLOC else _up(size, ROUND_LARGE))
-            seg: List[_Block] = []
-            seg.append(_Block(seg, sum(s[-1].start + s[-1].size for s in segments), grant))
-            segments.append(seg)
+            start = self._next_start[small]
+            self._next_start[small] = start + grant
             self.reserved += grant
-            return seg[0]
-        if not segments:
-            segments.append([])
-        seg = segments[0]
-        last = seg[-1] if seg and seg[-1].free else None
-        grant = _up(size - (last.size if last else 0), SMALL_BUFFER if small else LARGE_BUFFER)
+            return _Block(small, start, grant)
+        tail = self._tail[small]
+        last = tail if (tail is not None and tail.free) else None
+        grant = _up(size - (last.size if last is not None else 0), SMALL_BUFFER if small else LARGE_BUFFER)
         self.reserved += grant
+        self._next_start[small] += grant
         if last is not None:
+            self._remove_free(last)
             last.size += grant
             return last
-        seg.append(_Block(seg, seg[-1].start + seg[-1].size if seg else 0, grant))
-        return seg[-1]
+        start = self._next_start[small] - grant
+        block = _Block(small, start, grant, prev=tail)
+        if tail is not None:
+            tail.next = block
+        self._tail[small] = block
+        return block
 
 
 def reserved_bytes(events: Iterable[Tuple], expandable: bool) -> int:

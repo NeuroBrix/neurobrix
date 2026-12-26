@@ -679,3 +679,187 @@ def test_solve_served_reuses_busy_readings_across_prefill_raise_rungs(monkeypatc
     plain_solver.solve_smart(container, profile, cfg, serve_mode=True, mode="compiled", replan=True)
     assert len(busy_reading_calls) == 2
     assert len(solve_calls) == 4
+
+
+def test_caching_pool_bit_exact_against_linear_oracle():
+    """Bit-for-bit equivalence of O(log F) CachingPool against a simple linear reference oracle across
+    240 randomized alloc/free sequences (expandable=False and expandable=True, mixing small/large blocks,
+    held weights, and streamed/transient allocations)."""
+    import random
+    from neurobrix.pytorch.prism.caching_pool_replay import (
+        LARGE_BUFFER, MIN_BLOCK, MIN_LARGE_ALLOC, ROUND_LARGE, SMALL_BUFFER, SMALL_SIZE, _up,
+    )
+
+    class _LinearOracle:
+        def __init__(self, expandable: bool):
+            self.expandable = expandable
+            self.reserved = 0
+            self.segments = {True: [], False: []}
+            self.held = {}
+
+        def alloc(self, key, nbytes: int) -> None:
+            if int(nbytes) <= 0:
+                return
+            size = _up(max(int(nbytes), MIN_BLOCK), MIN_BLOCK)
+            small = size <= SMALL_SIZE
+            fits = [b for seg in self.segments[small] for b in seg if b[3] and b[2] >= size]
+            if fits:
+                blk = min(fits, key=lambda b: (b[2], b[1]))
+            else:
+                segs = self.segments[small]
+                if not self.expandable:
+                    grant = SMALL_BUFFER if small else (LARGE_BUFFER if size < MIN_LARGE_ALLOC else _up(size, ROUND_LARGE))
+                    seg = []
+                    blk = [seg, sum(s[-1][1] + s[-1][2] for s in segs), grant, True]
+                    seg.append(blk)
+                    segs.append(seg)
+                    self.reserved += grant
+                else:
+                    if not segs:
+                        segs.append([])
+                    seg = segs[0]
+                    last = seg[-1] if seg and seg[-1][3] else None
+                    grant = _up(size - (last[2] if last else 0), SMALL_BUFFER if small else LARGE_BUFFER)
+                    self.reserved += grant
+                    if last is not None:
+                        last[2] += grant
+                        blk = last
+                    else:
+                        blk = [seg, seg[-1][1] + seg[-1][2] if seg else 0, grant, True]
+                        seg.append(blk)
+            rest = blk[2] - size
+            if rest > SMALL_SIZE if not (small or self.expandable) else rest >= MIN_BLOCK:
+                seg = blk[0]
+                seg.insert(seg.index(blk) + 1, [seg, blk[1] + size, rest, True])
+                blk[2] = size
+            blk[3] = False
+            self.held[key] = blk
+
+        def free(self, key) -> None:
+            blk = self.held.pop(key, None)
+            if blk is None:
+                return
+            blk[3] = True
+            seg = blk[0]
+            i = seg.index(blk)
+            if i + 1 < len(seg) and seg[i + 1][3]:
+                blk[2] += seg.pop(i + 1)[2]
+            if i > 0 and seg[i - 1][3]:
+                seg[i - 1][2] += seg.pop(i)[2]
+
+    for seed in range(240):
+        expandable = (seed % 2 == 1)
+        rng = random.Random(403300 + seed)
+        pool = CachingPool(expandable)
+        oracle = _LinearOracle(expandable)
+        live_keys = []
+        held_keys = set()
+        next_id = 0
+        n_steps = rng.randint(40, 120)
+        for _ in range(n_steps):
+            if not live_keys or rng.random() < 0.62:
+                kind = rng.random()
+                if kind < 0.03:
+                    sz = 0
+                elif kind < 0.38:
+                    sz = rng.choice([128, 512, 1024, 65536, 512 * 1024, SMALL_SIZE - 512, SMALL_SIZE])
+                elif kind < 0.72:
+                    sz = rng.randint(SMALL_SIZE + 1, MIN_LARGE_ALLOC + 2 * MIB)
+                else:
+                    sz = rng.randint(MIN_LARGE_ALLOC, 36 * MIB)
+                k = ("k", next_id)
+                next_id += 1
+                pool.alloc(k, sz)
+                oracle.alloc(k, sz)
+                if sz > 0:
+                    if rng.random() < 0.25:
+                        held_keys.add(k)
+                    else:
+                        live_keys.append(k)
+            else:
+                idx = rng.randrange(len(live_keys))
+                k = live_keys.pop(idx)
+                pool.free(k)
+                oracle.free(k)
+                if rng.random() < 0.05:
+                    pool.free(k)
+                    oracle.free(k)
+            assert pool.reserved == oracle.reserved, f"seed={seed} expandable={expandable}: {pool.reserved} != {oracle.reserved}"
+        for k in live_keys:
+            pool.free(k)
+            oracle.free(k)
+            assert pool.reserved == oracle.reserved
+
+
+def test_fit_held_to_pool_recovers_non_monotone_bumps(monkeypatch):
+    """Non-monotone bumps in `_replay_held_reserved(m)` must not lose held segments:
+    - n_held=4 with m=2 valid and m=3 bump > budget keeps 2 segments (not 0);
+    - N=64 with m=12 valid, m=13 bump > budget, m>=14 valid retains m=12 with no duplicate replay."""
+    budget = 500 * MIB
+
+    # Case 1: n_held = 4, m = 2 valid, m = 3 bump > budget -> keeps 2 segments (not 0)
+    g4, ws4 = _build_chain_graph([10, 11, 12, 13], act_mb=2, seam_mb=1)
+    lp4 = LayerPartitioner(g4, ws4, compute_dtype_bytes=2, prefetch_depth=1, allocator_expandable=True)
+    p4 = lp4.partition(22 * MIB)
+    assert p4.fits and len(p4.segments) == 4
+    p4.resident = list(range(4))
+    drop4 = sorted(p4.resident, key=lambda i: (p4.segments[i].weight_bytes, -i))
+    seen4 = []
+
+    def _bump4(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
+        m = 4 - len(held_set)
+        seen4.append(m)
+        return (budget - 2 * MIB) if m == 2 else (budget + 4 * MIB)
+
+    monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_bump4))
+    lp4._fit_held_to_pool(p4, budget, True)
+    assert p4.resident == sorted(drop4[2:]), f"expected 2 kept segments, got {p4.resident}"
+    assert len(seen4) == len(set(seen4)), f"duplicate m replayed: {seen4}"
+
+    # Case 2: N = 64, m = 12 valid, m = 13 > budget, m >= 14 valid -> retains m = 12
+    weights_mb = [10 + (i % 7) for i in range(64)]
+    g64, ws64 = _build_chain_graph(weights_mb, act_mb=2, seam_mb=1)
+    lp64 = LayerPartitioner(g64, ws64, compute_dtype_bytes=2, prefetch_depth=1, allocator_expandable=True)
+    p64 = lp64.partition(22 * MIB)
+    assert p64.fits and len(p64.segments) == 64
+    p64.resident = list(range(64))
+    drop64 = sorted(p64.resident, key=lambda i: (p64.segments[i].weight_bytes, -i))
+    seen64 = []
+
+    def _bump64(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
+        m = 64 - len(held_set)
+        seen64.append(m)
+        if m == 12 or m >= 14:
+            return budget - MIB
+        return budget + 4 * MIB
+
+    monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_bump64))
+    lp64._fit_held_to_pool(p64, budget, True)
+    assert p64.resident == sorted(drop64[12:]), f"expected m=12 kept segments, got {len(p64.resident)} held"
+    assert len(seen64) == len(set(seen64)), f"duplicate m replayed: {seen64}"
+
+
+def test_fit_held_to_pool_monotone_m36_probe_sequence_kills_lo_mid_plus_1(monkeypatch):
+    """Monotone N=64 with threshold m=36 (immediately after mid=35 fails):
+    verifies exact resident set AND that the first 12 exponential+binary probes are
+    [0, 1, 3, 7, 15, 31, 63, 47, 39, 35, 37, 36], deterministically killing mutant `lo = mid + 1`."""
+    weights_mb = [10 + (i % 7) for i in range(64)]
+    graph, ws = _build_chain_graph(weights_mb, act_mb=2, seam_mb=1)
+    lp = LayerPartitioner(graph, ws, compute_dtype_bytes=2, prefetch_depth=1, allocator_expandable=True)
+    part = lp.partition(22 * MIB)
+    assert part.fits and len(part.segments) == 64
+    part.resident = list(range(64))
+    drop_order = sorted(part.resident, key=lambda i: (part.segments[i].weight_bytes, -i))
+    budget = 500 * MIB
+    probes = []
+
+    def _replay_m36(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
+        m = 64 - len(held_set)
+        probes.append(m)
+        return (budget - (m - 36) * MIB) if m >= 36 else (budget + (36 - m) * MIB)
+
+    monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_replay_m36))
+    lp._fit_held_to_pool(part, budget, True)
+    assert part.resident == sorted(drop_order[36:])
+    assert probes[:12] == [0, 1, 3, 7, 15, 31, 63, 47, 39, 35, 37, 36], f"unexpected probes: {probes}"
+    assert len(probes) == len(set(probes)), f"duplicate probes: {probes}"
