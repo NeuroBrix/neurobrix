@@ -337,7 +337,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         'dag', 'op_resolver', 'device', 'dtype',
         '_ops', '_arena', '_release_from',
         '_tensor_id_to_slot', '_slot_to_tensor_id',
-        '_weight_tensor_ids', '_input_tensor_ids', '_output_tensor_ids',
+        '_weight_tensor_ids', '_input_tensor_ids', '_output_tensor_ids', 'detach_rewire',
         '_num_weights', '_num_inputs', '_num_intermediates',
         '_compiled', '_next_slot',
         '_shape_resolver',  # SymbolicShapeResolver for runtime symbol resolution

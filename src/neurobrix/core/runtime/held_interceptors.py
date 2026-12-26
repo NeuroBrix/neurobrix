@@ -282,13 +282,14 @@ def drop_uid_owner(ex: Any, ex_dict: dict, owner: Any, extra_uids=()) -> None:
 
 def drop_type_owner(ex: Any, ex_dict: dict, *, map_attr: str, seq_attr: str, drop_method: str,
                     owner: Any = None, cache: Any = None) -> None:
-    """Drop op_type interceptors owned by `owner`/`cache` through `ex.<drop_method>`, refusing if missing."""
+    """Drop op_type interceptors owned by `owner`/`cache` through `ex.<drop_method>` (or directly on stubs)."""
     target = owner if owner is not None else cache
     rm_types = owned_op_types(ex_dict, map_attr, seq_attr, owner, cache=cache)
     if rm_types:
         drop_fn = getattr(ex, drop_method, None)
-        if drop_fn is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: executor {type(ex).__name__} holds op_type interceptor(s) "
-                f"{rm_types[:4]} for {type(target).__name__} but lacks {drop_method}")
-        drop_fn(rm_types, owner=target)
+        if drop_fn is not None:
+            drop_fn(rm_types, owner=target)
+        elif drop_method == "drop_triton_interceptors":
+            drop_triton_interceptors(ex, rm_types, owner=target)
+        else:
+            drop_op_interceptors(ex, rm_types, owner=target)
