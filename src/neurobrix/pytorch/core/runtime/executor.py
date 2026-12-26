@@ -132,7 +132,7 @@ def release_kv_wrapper_on_executor(ex, wrapper, *, kv_tier=None, devices: Option
     retire_kv_owner(ex, owner=wrapper, cache=cache)
     if cache is not None and devices is not None:
         devices.update(_cache_devices(cache))
-    released = int(cache.release()) if (cache is not None and hasattr(cache, "release")) else 0
+    released = int(cache.release() or 0) if (cache is not None and hasattr(cache, "release")) else 0
     _drop_wrapper_interceptors(ex, ex.__dict__, wrapper)
     return released
 

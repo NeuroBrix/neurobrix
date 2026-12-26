@@ -104,10 +104,9 @@ def _refresh_compiled_wrapper(wrapper, kv, kv_tier, window: int, ceiling: int, c
 
 def _handoff_ar_cache(ctx, executor) -> None:
     from neurobrix import branch_door
-    KV_MEMO, release_ar = branch_door.names(
-        "core.runtime.executor", "", "KV_MEMO", "release_autoregressive_kv_on_executor", mode="compiled")
-    ex_dict = getattr(executor, "__dict__", {})
-    if ex_dict.get("_kv_served_wrapper") is not None or ex_dict.get(KV_MEMO) or ex_dict.get("_recurrent_state") is not None:
+    release_ar = branch_door.names(
+        "core.runtime.executor", "", "release_autoregressive_kv_on_executor", mode="compiled")[0]
+    if callable(release_ar):
         release_ar(executor, kv_tier=getattr(ctx, "kv_tier", None))
 
 
