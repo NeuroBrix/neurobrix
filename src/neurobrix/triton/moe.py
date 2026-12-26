@@ -232,7 +232,8 @@ def execute_moe_fused(
     expert_layer=None,
     choice_routing=None,
     choice_bias=None,
-    activation: str = "silu",
+    *,
+    activation: str,
 ):
     """One fused MoE op of the Triton engine (`nbxtensor.nn.functional.fused_moe`, whose arguments these are), with
     the engine's switches read and its diagnostics attached. `cache_key` names the call in the diagnostics;
@@ -257,10 +258,11 @@ def execute_moe_fused(
             weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    eff_norm = False if (gate_scores is None and topk_indices is not None and topk_weights is not None) else norm_topk_prob
     return fused_moe(
         gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
         activation=activation,
-        norm_topk_prob=norm_topk_prob, topk_indices=topk_indices, topk_weights=topk_weights,
+        norm_topk_prob=eff_norm, topk_indices=topk_indices, topk_weights=topk_weights,
         weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
         int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
         dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
@@ -288,7 +290,7 @@ def run_moe_held_on_card(
     expert_layer,
     choice_routing,
     restore_dev=None,
-    activation: str = "silu",
+    activation: str,
 ):
     """Run a held-on-peer-card MoE block with full select + select_for_launch sync (#3546)."""
     from nbxtensor import device as _nbx_dev

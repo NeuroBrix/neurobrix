@@ -822,17 +822,17 @@ def _feeds_gmm_weight_perm(ops, consumer_map, w_tid: str, perm_tid: str) -> bool
 
 
 def _walk_plain_router_weights(ops, consumer_map, topk_weights_tid: str, perm_tid: str, declined_cls):
-    """Walk forward from ``topk`` values through in-graph router postprocessing (renorm, per_expert_scale, cast) to the tensor entering ``grouped_mm``."""
-    w_cur = topk_weights_tid
+    """Walk forward from ``topk`` values through in-graph router postprocessing; return ``(weights_tid, renorm)``."""
+    w_cur, renorm = topk_weights_tid, False
     for _ in range(8):
         if _feeds_gmm_weight_perm(ops, consumer_map, w_cur, perm_tid):
-            return w_cur
+            return w_cur, renorm
         wcs = consumer_map.get(w_cur, [])
         if sorted(ops.get(u, {}).get("op_type", "") for u in wcs) == ["aten::div", "aten::sum"]:
             res = _parse_renorm_pair(ops, consumer_map, w_cur, wcs, set(), declined_cls)
             if isinstance(res, declined_cls):
                 return res
-            w_cur = res[0]
+            w_cur, renorm = res[0], True
             continue
         if len(wcs) == 1 and ops.get(wcs[0], {}).get("op_type") in (
             "aten::mul", "aten::_to_copy", "aten::softmax", "aten::_softmax",
@@ -879,9 +879,10 @@ def fuse_grouped_mm_stacked_layer(
         return so
     perm_tid, inv_perm_tid, offs_tid, sentinel_mask_tid = so
 
-    weights_tid = choice_plan.weights_tid if choice_plan is not None else _walk_plain_router_weights(ops, consumer_map, ops[topk_uid]["output_tensor_ids"][0], perm_tid, declined_cls)
-    if isinstance(weights_tid, declined_cls):
-        return weights_tid
+    w_info = (choice_plan.weights_tid, choice_plan.norm_topk_prob) if choice_plan is not None else _walk_plain_router_weights(ops, consumer_map, ops[topk_uid]["output_tensor_ids"][0], perm_tid, declined_cls)
+    if isinstance(w_info, declined_cls):
+        return w_info
+    weights_tid, graph_norm = w_info
 
     gmm_uids = [c for c in consumer_map.get(offs_tid, []) if ops.get(c, {}).get("op_type") == "aten::_grouped_mm"]
     if len(gmm_uids) != 2 or len(consumer_map.get(offs_tid, [])) != 2:
@@ -917,7 +918,7 @@ def fuse_grouped_mm_stacked_layer(
     err = _verify_gmm_closure(ops, consumer_map, producer_map, interior, allowed_in, exit_tid, declined_cls)
     if err is not None:
         return err
-    return _emit_and_place_gmm_op(ops, execution_order, tensors, consumer_map, producer_map, topk_uid, choice_plan, declared_norm, tok, interior, hidden_tid, exit_tid, w_in, w_out, E, k, H, F, in_axis, gate_offset, out_in_axis, activation, indices_tid, weights_tid, stacked_fused_op_fn, declined_cls)
+    return _emit_and_place_gmm_op(ops, execution_order, tensors, consumer_map, producer_map, topk_uid, choice_plan, declared_norm, tok, interior, hidden_tid, exit_tid, w_in, w_out, E, k, H, F, in_axis, gate_offset, out_in_axis, activation, indices_tid, weights_tid, graph_norm, stacked_fused_op_fn, declined_cls)
 
 
 def _emit_and_place_gmm_op(
@@ -925,15 +926,15 @@ def _emit_and_place_gmm_op(
     choice_plan: Optional[ChoiceRoutingPlan], declared_norm, tok, interior: Set[str],
     hidden_tid: str, exit_tid: str, w_in: str, w_out: str,
     E: int, k: int, H: int, F: int, in_axis: int, gate_offset: int, out_in_axis: int,
-    activation: str, indices_tid: str, weights_tid: str,
+    activation: str, indices_tid: str, weights_tid: str, graph_norm: bool,
     stacked_fused_op_fn, declined_cls,
 ):
     """Validate norm_topk_prob, build the stacked fused MoE op, and place it in ``execution_order``."""
-    if choice_plan is not None and declared_norm is not None and bool(declared_norm) != choice_plan.norm_topk_prob:
+    if declared_norm is not None and bool(declared_norm) != graph_norm:
         raise RuntimeError(
             f"ZERO FALLBACK: [MoE Fusion] {topk_uid}: the registry declares "
             f"norm_topk_prob={bool(declared_norm)} but the container's graph computes "
-            f"norm_topk_prob={choice_plan.norm_topk_prob} - fix the data at its source.")
+            f"norm_topk_prob={graph_norm} - fix the data at its source.")
     parent = ops[topk_uid].get("parent_module", "") or ""
     bm = re.match(rf"({re.escape(tok['layers'])}\.\d+)", parent)
     fused_uid = f"moe_fused::{bm.group(1) if bm else topk_uid}"
@@ -956,7 +957,7 @@ def _emit_and_place_gmm_op(
             tensors, fused_uid, top_k=k, num_experts=E, F=F, H=H,
             hidden_tid=hidden_tid, gate_scores_tid=None, in_tid=w_in, out_tid=w_out, exit_tid=exit_tid,
             in_axis=in_axis, gate_offset=gate_offset, out_in_axis=out_in_axis,
-            norm_topk_prob=False, activation=activation,
+            norm_topk_prob=graph_norm, activation=activation,
             topk_indices_tid=indices_tid, topk_weights_tid=weights_tid,
             extra_attrs={"routing_from_graph": "in_graph_topk"},
         )

@@ -43,9 +43,11 @@ def _add_grouped_mm_581_ops(
     act_op: str = "aten::silu",
     act_approximate: Optional[str] = None,
     use_div_floor: bool = False,
+    div_rounding_mode: Optional[str] = "floor",
     floor_divisor: Optional[int] = None,
     use_reshape_weight_col: bool = False,
     include_sentinel: bool = True,
+    sentinel_ge_val: Optional[int] = None,
     dtype: str = "float32",
     parent: str = "block.1.ffn",
 ) -> str:
@@ -87,9 +89,10 @@ def _add_grouped_mm_581_ops(
     add_op("gmm.sort0", "aten::sort", ["flat_idx"], ["expert_ids_g", "perm"], [[S], [S]], ["int64", "int64"])
     # 4: perm // k
     if use_div_floor:
+        div_kw = {"rounding_mode": div_rounding_mode} if div_rounding_mode is not None else {}
         add_op("gmm.floor_div", "aten::div", ["perm"], ["tok_ids"], [[S]], ["int64"],
                attrs={"args": [{"type": "tensor", "tensor_id": "perm"}, {"type": "scalar", "value": div_k}],
-                      "kwargs": {"rounding_mode": "floor"}})
+                      "kwargs": div_kw})
     else:
         add_op("gmm.floor_div", "aten::floor_divide", ["perm"], ["tok_ids"], [[S]], ["int64"],
                attrs={"args": [{"type": "tensor", "tensor_id": "perm"}, {"type": "scalar", "value": div_k}]})
@@ -107,8 +110,9 @@ def _add_grouped_mm_581_ops(
     gmm0_in_tid = "sel_h_g"
     if include_sentinel:
         # 10-13: EP sentinel guard
+        ge_v = E if sentinel_ge_val is None else sentinel_ge_val
         add_op("gmm.ge", "aten::ge", ["expert_ids_g"], ["sent_raw"], [[S]], ["bool"],
-               attrs={"args": [{"type": "tensor", "tensor_id": "expert_ids_g"}, {"type": "scalar", "value": E}]})
+               attrs={"args": [{"type": "tensor", "tensor_id": "expert_ids_g"}, {"type": "scalar", "value": ge_v}]})
         add_op("gmm.unsq_sent", "aten::unsqueeze", ["sent_raw"], ["sent_mask"], [[S, 1]], ["bool"],
                attrs={"args": [{"type": "tensor", "tensor_id": "sent_raw"}, {"type": "scalar", "value": -1}], "dim": -1})
         add_op("gmm.clamp", "aten::clamp", ["expert_ids_g"], ["clamped_ids"], [[S]], ["int64"],
@@ -181,9 +185,12 @@ def _make_gemma_plain_router_581_dag(
     act_op: str = "aten::gelu",
     act_approximate: Optional[str] = "tanh",
     use_div_floor: bool = False,
+    div_rounding_mode: Optional[str] = "floor",
     floor_divisor: Optional[int] = None,
     use_reshape_weight_col: bool = False,
     include_sentinel: bool = True,
+    sentinel_ge_val: Optional[int] = None,
+    include_renorm: bool = True,
     dtype: str = "float32",
 ) -> Dict[str, Any]:
     """Build a Gemma4TextRouter (softmax -> topk -> div(sum) -> mul(per_expert_scale[idx])) + 5.8.1 grouped_mm DAG."""
@@ -229,14 +236,17 @@ def _make_gemma_plain_router_581_dag(
     add_op("router.topk", "aten::topk", ["router_probs"], ["topk_w", "topk_i"], [[T, K], [T, K]], [dtype, "int64"],
            attrs={"args": [{"type": "tensor", "tensor_id": "router_probs"}, {"type": "scalar", "value": K}, {"type": "scalar", "value": -1},
                            {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]})
-    add_op("router.sum", "aten::sum", ["topk_w"], ["topk_sum"], [[T, 1]],
-           attrs={"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "list", "value": [-1]}, {"type": "scalar", "value": True}],
-                  "dim": [-1], "keepdim": True})
-    add_op("router.div", "aten::div", ["topk_w", "topk_sum"], ["w_norm"], [[T, K]])
+    w_before_scale = "topk_w"
+    if include_renorm:
+        add_op("router.sum", "aten::sum", ["topk_w"], ["topk_sum"], [[T, 1]],
+               attrs={"args": [{"type": "tensor", "tensor_id": "topk_w"}, {"type": "list", "value": [-1]}, {"type": "scalar", "value": True}],
+                      "dim": [-1], "keepdim": True})
+        add_op("router.div", "aten::div", ["topk_w", "topk_sum"], ["w_norm"], [[T, K]])
+        w_before_scale = "w_norm"
     add_op("router.scale_idx", "aten::index", ["param::block.1.ffn.router.per_expert_scale", "topk_i"], ["scale_sel"], [[T, K]],
            attrs={"args": [{"type": "tensor", "tensor_id": "param::block.1.ffn.router.per_expert_scale"},
                            {"type": "tensor_tuple", "tensor_ids": ["topk_i"]}]})
-    add_op("router.scale_mul", "aten::mul", ["w_norm", "scale_sel"], ["w_scaled"], [[T, K]])
+    add_op("router.scale_mul", "aten::mul", [w_before_scale, "scale_sel"], ["w_scaled"], [[T, K]])
 
     exit_tid = _add_grouped_mm_581_ops(
         ops, tensors, order,
@@ -245,8 +255,8 @@ def _make_gemma_plain_router_581_dag(
         w_out_tid="param::block.1.ffn.expert.down",
         T=T, E=E, K=K, H=H, F_dim=F_dim,
         act_op=act_op, act_approximate=act_approximate,
-        use_div_floor=use_div_floor, floor_divisor=floor_divisor,
-        use_reshape_weight_col=use_reshape_weight_col, include_sentinel=include_sentinel,
+        use_div_floor=use_div_floor, div_rounding_mode=div_rounding_mode, floor_divisor=floor_divisor,
+        use_reshape_weight_col=use_reshape_weight_col, include_sentinel=include_sentinel, sentinel_ge_val=sentinel_ge_val,
         dtype=dtype,
     )
     return {
@@ -374,7 +384,7 @@ def test_case_b_gemma_plain_router_581_gelu_fuses_and_keeps_per_expert_scale(
     attrs = dag["ops"][moe_uids[0]]["attributes"]
     assert attrs["activation"] == expected_act
     assert attrs["gate_scores_tid"] is None
-    assert attrs["norm_topk_prob"] is False
+    assert attrs["norm_topk_prob"] is True
     assert attrs["topk_indices_tid"] == "topk_i"
     assert attrs["topk_weights_tid"] == "w_scaled"
     # Router ops (including per_expert_scale indexing and mul) MUST remain in graph before custom::moe_fused
@@ -724,3 +734,149 @@ def test_pytorch_executors_refuse_missing_or_unknown_activation_and_single_drop_
                 "top_k": 2, "num_experts": 4, "norm_topk_prob": True,
             },
         })
+# ---------------------------------------------------------------------------
+# 4. Real GraphExecutor.set_moe_config contract on BOTH branches (PyTorch + Triton)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode", ["compiled", "triton_compiled"])
+@pytest.mark.parametrize("include_renorm", [True, False])
+@pytest.mark.parametrize("pre_fused", [True, False])
+def test_real_set_moe_config_matches_plain_router_graph_renorm_both_branches(mode, include_renorm, pre_fused):
+    if mode == "compiled":
+        pytest.importorskip("torch")
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    def _make_ex():
+        dag = _make_gemma_plain_router_581_dag(
+            act_op="aten::gelu", act_approximate="tanh", include_renorm=include_renorm,
+        )
+        if pre_fused:
+            detect_and_fuse_moe(dag, family="llm", norm_topk_prob=include_renorm, declared=True, tokens=_MOE_TOKENS)
+        ex = GraphExecutor.__new__(GraphExecutor)
+        ex.mode = mode
+        ex._dag = dag
+        ex._source_dag = None
+        ex._component_from = None
+        ex._component_name = "lm"
+        ex._cache_path = None
+        ex.family = "llm"
+        ex._moe_norm_topk_prob = True
+        ex._moe_declared = False
+        ex._compiled_seq = None
+        ex._triton_seq = None
+        ex._dtype_engine = None
+        ex._enrolled_measurement = None
+        ex._sequential_dispatcher = None
+        ex._weight_map_held = None
+        ex._ctx = None
+        ex._resolver = None
+        ex._contract_is_short = None
+        ex._plan_aliased_ops = lambda: None
+        return ex
+
+    # Matching registry declaration -> accepted
+    ex_ok = _make_ex()
+    ex_ok.set_moe_config(norm_topk_prob=include_renorm)
+    moe_ops = [op for op in ex_ok._dag["ops"].values() if op.get("op_type") == "custom::moe_fused"]
+    assert len(moe_ops) == 1
+    assert moe_ops[0]["attributes"]["norm_topk_prob"] is include_renorm
+
+    # Contradicting registry declaration -> ZERO FALLBACK RuntimeError
+    ex_bad = _make_ex()
+    with pytest.raises(RuntimeError, match="norm_topk_prob"):
+        ex_bad.set_moe_config(norm_topk_prob=not include_renorm)
+
+
+def test_sentinel_ge_wrong_threshold_and_non_floor_div_are_refused():
+    # Du 1a: aten::ge(expert_ids_g, E + 1) != E must be refused
+    dag_ge = _make_gemma_plain_router_581_dag(E=6, sentinel_ge_val=7)
+    with pytest.raises(RuntimeError, match="aten::ge"):
+        detect_and_fuse_moe(dag_ge, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+
+    # Du 1b: aten::div(perm, k) WITHOUT rounding_mode="floor" must be refused
+    dag_div = _make_gemma_plain_router_581_dag(use_div_floor=True, div_rounding_mode=None)
+    with pytest.raises(RuntimeError, match="floor_divide"):
+        detect_and_fuse_moe(dag_div, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+
+
+def test_triton_moe_requires_activation_and_never_double_normalizes_in_graph_topk(monkeypatch):
+    import neurobrix.triton.moe as tr_moe
+
+    # Du 2: activation has no silent default in triton/moe.py
+    with pytest.raises(TypeError):
+        tr_moe.execute_moe_fused(None, "hs", [], [], [], 2, 4)
+    with pytest.raises(TypeError):
+        tr_moe.run_moe_held_on_card(
+            ("cuda:0", ([], [], [])), "hs", None, None, None, None,
+            top_k=2, num_experts=4, norm_topk_prob=True, cache_key="k",
+            expert_layer="l", choice_routing=None,
+        )
+
+    # in_graph_topk (gate_scores=None, topk_indices/topk_weights provided) with norm_topk_prob=True
+    # must pass norm_topk_prob=False to fused_moe so weights are never double-normalized
+    seen = []
+    monkeypatch.setattr(tr_moe, "fused_moe", lambda *a, **kw: seen.append(kw) or "OK")
+    tr_moe.execute_moe_fused(
+        None, "hs", [], [], [], 2, 4,
+        norm_topk_prob=True, topk_indices="idx", topk_weights="w", activation="gelu_tanh",
+    )
+    assert len(seen) == 1
+    assert seen[0]["norm_topk_prob"] is False
+    assert seen[0]["activation"] == "gelu_tanh"
+
+
+@pytest.mark.parametrize("T", [1, 5])
+@pytest.mark.parametrize("act_name", ["silu", "gelu", "gelu_tanh"])
+def test_triton_plain_router_numerical_matches_vendor_oracle_on_gpu(T, act_name):
+    import numpy as np
+    import nbxtensor as nt
+    import neurobrix.triton.moe as tr_moe
+
+    if not nt.device.available():
+        pytest.skip("GPU device required for nbxtensor fused_moe numerical check")
+
+    rng = np.random.default_rng(4030 + T)
+    E, K, H, F_dim = 6, 2, 32, 32
+    hidden = rng.standard_normal((T, H)).astype(np.float16)
+    logits = rng.standard_normal((T, E)).astype(np.float32)
+    per_expert_scale = np.array([0.25, 2.40, 0.40, 3.10, 0.75, 1.85], dtype=np.float32)
+    w_g = (rng.standard_normal((E, F_dim, H)) * 0.2).astype(np.float16)
+    w_u = (rng.standard_normal((E, F_dim, H)) * 0.2).astype(np.float16)
+    w_d = (rng.standard_normal((E, H, F_dim)) * 0.2).astype(np.float16)
+
+    # Gemma4TextRouter in fp32
+    shifted = logits - logits.max(axis=-1, keepdims=True)
+    probs = np.exp(shifted) / np.exp(shifted).sum(axis=-1, keepdims=True)
+    tk_i = np.argsort(-probs, axis=-1)[:, :K].astype(np.int64)
+    tk_w = np.take_along_axis(probs, tk_i, axis=-1)
+    tk_w = (tk_w / tk_w.sum(axis=-1, keepdims=True)) * per_expert_scale[tk_i]
+
+    # fp64 oracle
+    oracle = np.zeros((T, H), dtype=np.float64)
+    for t in range(T):
+        x = hidden[t].astype(np.float64)
+        for j in range(K):
+            e = int(tk_i[t, j])
+            g = x @ w_g[e].astype(np.float64).T
+            u = x @ w_u[e].astype(np.float64).T
+            if act_name == "silu":
+                act = g / (1.0 + np.exp(-g))
+            elif act_name == "gelu":
+                from math import erf, sqrt
+                act = 0.5 * g * (1.0 + np.vectorize(erf)(g / sqrt(2.0)))
+            else:
+                act = 0.5 * g * (1.0 + np.tanh(np.sqrt(2.0 / np.pi) * (g + 0.044715 * (g ** 3))))
+            oracle[t] += float(tk_w[t, j]) * ((act * u) @ w_d[e].astype(np.float64).T)
+
+    # Pass norm_topk_prob=True (as Gemma registry declares) to verify Triton does NOT double-normalize
+    out = tr_moe.execute_moe_fused(
+        None, nt.from_numpy(hidden),
+        [nt.from_numpy(w_g[e]) for e in range(E)],
+        [nt.from_numpy(w_u[e]) for e in range(E)],
+        [nt.from_numpy(w_d[e]) for e in range(E)],
+        top_k=K, num_experts=E, norm_topk_prob=True,
+        topk_indices=nt.from_numpy(tk_i), topk_weights=nt.from_numpy(tk_w.astype(np.float32)),
+        activation=act_name,
+    )
+    got = np.asarray(out.numpy(), dtype=np.float64)
+    assert np.allclose(got, oracle, atol=2e-2, rtol=2e-2)

@@ -29,7 +29,7 @@ def test_the_arguments_reach_the_op_as_given(recorded):
     M, seen = recorded
     store, gs, h, g, u, d, ti, tw = (object() for _ in range(8))
     assert M.execute_moe_fused(gs, h, g, u, d, 4, 16, norm_topk_prob=False, cache_key="k", topk_indices=ti,
-                               topk_weights=tw, weights_per_call=True, expert_store=store, expert_layer="L3") == "out"
+                               topk_weights=tw, weights_per_call=True, expert_store=store, expert_layer="L3", activation="silu") == "out"
     (a, k), = seen
     assert a == (gs, h, g, u, d, 4, 16), a
     assert {n: k[n] for n in ("norm_topk_prob", "topk_indices", "topk_weights", "weights_per_call", "store", "layer",
@@ -50,7 +50,7 @@ def test_a_switch_is_read_once_at_import_and_reaches_the_op(recorded, monkeypatc
     try:
         assert getattr(fresh, const) is taken, (switch, value)
         monkeypatch.setattr(fresh, "fused_moe", lambda *a, **k: seen.append((a, k)) or "out")
-        fresh.execute_moe_fused(None, None, [], [], [], 2, 4)
+        fresh.execute_moe_fused(None, None, [], [], [], 2, 4, activation="silu")
         assert seen[-1][1][arg] is taken
     finally:
         monkeypatch.undo()
@@ -59,9 +59,9 @@ def test_a_switch_is_read_once_at_import_and_reaches_the_op(recorded, monkeypatc
 
 def test_the_memory_log_is_asked_by_its_switch(recorded, monkeypatch):
     M, seen = recorded
-    M.execute_moe_fused(None, None, [], [], [], 2, 4)
+    M.execute_moe_fused(None, None, [], [], [], 2, 4, activation="silu")
     monkeypatch.setattr(M, "_LOG_MEMORY", True)
-    M.execute_moe_fused(None, None, [], [], [], 2, 4)
+    M.execute_moe_fused(None, None, [], [], [], 2, 4, activation="silu")
     assert [k["log_memory"] for _, k in seen] == [False, True]
 
 
@@ -72,7 +72,7 @@ def test_the_dump_is_attached_and_filtered_by_its_switch(recorded, monkeypatch, 
     monkeypatch.setattr(M, "_MOE_DIAG_ENV", diag)
     read = []
     monkeypatch.setattr(M, "host_values", lambda t: read.append(t) or __import__("numpy").zeros(3))
-    M.execute_moe_fused(None, None, [], [], [], 2, 4, cache_key=key)
+    M.execute_moe_fused(None, None, [], [], [], 2, 4, cache_key=key, activation="silu")
     dump = seen[0][1]["dump"]
     if not diag:
         assert dump is None, "a dump attached with the diagnostic off"

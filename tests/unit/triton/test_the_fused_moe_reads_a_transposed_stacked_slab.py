@@ -81,7 +81,7 @@ def test_the_grouped_gemm_reads_the_transposed_views(where, g_off, renorm, needs
     gate, up, down = expert_weight_lists(attrs, {"in": W_in, "out": W_out}.get)
     out = execute_moe_fused(gs, hs, gate, up, down, top_k=K_, num_experts=E,
                             norm_topk_prob=renorm,
-                            cache_key=f"transposed-slab-{where}-{g_off}-{renorm}")
+                            cache_key=f"transposed-slab-{where}-{g_off}-{renorm}", activation="silu")
     got = np.asarray(out.numpy(), dtype=np.float64).reshape(T, H)
     ref = _oracle(h, probs, w_in, w_out, g_off, renorm)
     rel = np.abs(got - ref).max() / np.abs(ref).max()

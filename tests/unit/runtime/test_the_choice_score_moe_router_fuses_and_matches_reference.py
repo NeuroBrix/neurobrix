@@ -434,7 +434,7 @@ def test_triton_execute_moe_fused_delegates_choice_routing_without_torch(monkeyp
     }
     res = M.execute_moe_fused(
         logits, "hidden", [], [], [], top_k=2, num_experts=8, norm_topk_prob=True,
-        choice_routing=spec, choice_bias=bias,
+        choice_routing=spec, choice_bias=bias, activation="silu",
     )
     assert res == "ok"
     (a, k), = seen
