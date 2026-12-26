@@ -3183,7 +3183,7 @@ class PrismSolver:
             busy.busy_replan = dict(busy_replan)
             return busy
         finally:
-            self.__dict__.pop("_declared_fusions", None)
+            for _k in ("_declared_fusions", "_declared_normalized", "_declared_tensor_symbols"): self.__dict__.pop(_k, None)
             self._oom_declined, self._oom_observed = frozenset(), {}
 
     def _busy_readings(self, profile):
@@ -3944,6 +3944,20 @@ class PrismSolver:
             memo[id(graph)] = hit
         return hit[2]
 
+    def _normalized_for_cut(self, graph, mode: str, family: str, container, comp_name: str, compute_dtype, moe_decl: Optional[bool]):
+        """Normalized copy of `graph` for layer-streaming cuts, memoized per PrismSolver instance."""
+        from neurobrix.core.dtype import calibration as _cal
+        from neurobrix.core.runtime.precision_contract import measured_by_this_run
+        from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
+        from neurobrix.pytorch.prism.runtime_widths import plan_time_contract
+        base, cache_path, eff_family = (graph if moe_decl is None else self._fused_as_declared(graph, moe_decl)), getattr(container, "cache_path", None), ("" if moe_decl is not None else family)
+        fp32 = plan_time_contract(cache_path, comp_name, base, compute_dtype).fp32_op_uids if cache_path else frozenset()
+        memo = self.__dict__.setdefault("_kept_normalized" if getattr(self, "keeps_fusions", False) else "_declared_normalized", {})
+        key = (id(graph), comp_name, mode, eff_family, moe_decl, str(compute_dtype), fp32, bool(measured_by_this_run(cache_path, comp_name, base, compute_dtype)), bool(_cal.census_exists(comp_name or base.get("component_name"))), os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1")
+        if (hit := memo.get(key)) is None or hit[0] is not graph:
+            memo[key] = hit = (graph, normalize_for_container(base, mode, eff_family, container, comp_name, compute_dtype))
+        return hit[1]
+
     def _moe_declaration(self, graph, container) -> Optional[bool]:
         """The declaration the runtime fuses this graph's experts on, as the `norm_topk_prob` the
         fused op carries, or None: the package declares `lm_config.num_experts > 1`, the graph
@@ -4134,26 +4148,23 @@ class PrismSolver:
         # ids that actually appear in a dimension.
         def _symbol_ids_in(dim, into):
             if isinstance(dim, dict):
-                if dim.get("type") == "symbol" and dim.get("id"):
-                    into.add(dim["id"])
+                if dim.get("type") == "symbol" and dim.get("id"): into.add(dim["id"])
                 for key in ("left", "right", "base", "value", "operand"):
-                    if key in dim:
-                        _symbol_ids_in(dim[key], into)
-                for v in dim.get("args", []) or []:
-                    _symbol_ids_in(v, into)
+                    if key in dim: _symbol_ids_in(dim[key], into)
+                for v in dim.get("args", []) or []: _symbol_ids_in(v, into)
             elif isinstance(dim, (list, tuple)):
-                for v in dim:
-                    _symbol_ids_in(v, into)
+                for v in dim: _symbol_ids_in(v, into)
             elif isinstance(dim, str):
                 for _sid in syms:
-                    if re.search(rf"\b{re.escape(_sid)}\b", dim):
-                        into.add(_sid)
+                    if re.search(rf"\b{re.escape(_sid)}\b", dim): into.add(_sid)
 
-        used_by_tensors = set()
-        for _t in (graph.get("tensors") or {}).values():
-            ss = (_t or {}).get("symbolic_shape")
-            dims = ss.get("dims") if isinstance(ss, dict) else ss
-            _symbol_ids_in(dims, used_by_tensors)
+        _ts_memo = self.__dict__.setdefault("_kept_tensor_symbols" if getattr(self, "keeps_fusions", False) else "_declared_tensor_symbols", {})
+        if (_hit := _ts_memo.get(id(graph))) is None or _hit[0] is not graph or _hit[1] != tuple(syms):
+            _u = set()
+            for _t in (graph.get("tensors") or {}).values():
+                ss = (_t or {}).get("symbolic_shape"); _symbol_ids_in(ss.get("dims") if isinstance(ss, dict) else ss, _u)
+            _ts_memo[id(graph)] = _hit = (graph, tuple(syms), frozenset(_u))
+        used_by_tensors = _hit[2]
 
         bound_to_request = set(output_symbols(graph))       # sized at its declared greatest, or said unbounded
         try:
@@ -7946,38 +7957,17 @@ class PrismSolver:
                 # design-rejected (the Plan dataclass), so the graph is normalized HERE instead
                 # and both sides then speak about the same ops.
                 from neurobrix.core.optim.passes.normalize import graph_fingerprint
-                from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
                 # The family lives in the MANIFEST, not the topology - checked, because reading
                 # the wrong file returned "" and silently skipped the MoE fusion, which is the
                 # single largest rewrite (11 722 ops -> 2 678 on DeepSeek) and therefore the one
                 # that moves the boundaries most.
-                _family = ""
                 try:
-                    _family = str(getattr(container, "family", "") or "")
-                    for _attr in ("manifest", "_manifest"):
-                        if _family:
-                            break
-                        _man = getattr(container, _attr, None) or {}
-                        if isinstance(_man, dict):
-                            _family = str(_man.get("family") or "")
-                    # manifest.family is required by contract (no legacy topology.family fallback)
+                    _family = str(getattr(container, "family", "") or next((m.get("family") for a in ("manifest", "_manifest") if isinstance(m := getattr(container, a, None), dict) and m.get("family")), "") or "")
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
-                # A MoE LM packaged under another family is fused by the runtime once its flow
-                # declares it (`GraphExecutor.set_moe_config`); the plan must cut that fused graph -
-                # Qwen3-Omni's thinker, 12 132 ops -> 4 300. The same rule the weight sizing applies
-                # (`_declares_moe`), so a plan sizes and cuts one graph.
                 _moe = self._moe_declaration(graph, container)
-                if _moe is not None:
-                    moe_declared[comp_name] = _moe
-                if comp_name not in _normalized:
-                    # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
-                    # declared fusion normalize_for_branch would apply): only the branch's rewrites are left, the RoPE fusion
-                    # asked with what the plan knows of the component (`normalize_for_container`)
-                    _normalized[comp_name] = normalize_for_container(
-                        graph if _moe is None else self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), _family if _moe is None else "",
-                        container, comp_name, self._run_dtype(comp_name))
-                graph = _normalized[comp_name]
+                if _moe is not None: moe_declared[comp_name] = _moe
+                graph = _normalized[comp_name] if comp_name in _normalized else _normalized.setdefault(comp_name, self._normalized_for_cut(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, self._run_dtype(comp_name), _moe))
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a
                 # second time (and not the graph's own size for it, the partitioner's fallback).

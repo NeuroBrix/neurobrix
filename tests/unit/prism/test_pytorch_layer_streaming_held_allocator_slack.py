@@ -795,7 +795,7 @@ def test_fit_held_to_pool_recovers_non_monotone_bumps(monkeypatch):
     """Non-monotone bumps in `_replay_held_reserved(m)` must not lose held segments:
     - n_held=4 with m=2 valid and m=3 bump > budget keeps 2 segments (not 0);
     - N=64 with m=12 valid, m=13 bump > budget, m>=14 valid retains m=12 with no duplicate replay."""
-    budget = 500 * MIB
+    budget = 900 * MIB
 
     # Case 1: n_held = 4, m = 2 valid, m = 3 bump > budget -> keeps 2 segments (not 0)
     g4, ws4 = _build_chain_graph([10, 11, 12, 13], act_mb=2, seam_mb=1)
@@ -814,6 +814,7 @@ def test_fit_held_to_pool_recovers_non_monotone_bumps(monkeypatch):
     monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_bump4))
     lp4._fit_held_to_pool(p4, budget, True)
     assert p4.resident == sorted(drop4[2:]), f"expected 2 kept segments, got {p4.resident}"
+    assert p4.peak_resident_bytes == budget - 2 * MIB
     assert len(seen4) == len(set(seen4)), f"duplicate m replayed: {seen4}"
 
     # Case 2: N = 64, m = 12 valid, m = 13 > budget, m >= 14 valid -> retains m = 12
@@ -829,13 +830,16 @@ def test_fit_held_to_pool_recovers_non_monotone_bumps(monkeypatch):
     def _bump64(seg_weights, seg_op_events, held_set, depth, expandable, budget_bytes=None):
         m = 64 - len(held_set)
         seen64.append(m)
-        if m == 12 or m >= 14:
+        if m == 12:
+            return budget - 3 * MIB
+        if m >= 14:
             return budget - MIB
         return budget + 4 * MIB
 
     monkeypatch.setattr(LayerPartitioner, "_replay_held_reserved", staticmethod(_bump64))
     lp64._fit_held_to_pool(p64, budget, True)
     assert p64.resident == sorted(drop64[12:]), f"expected m=12 kept segments, got {len(p64.resident)} held"
+    assert p64.peak_resident_bytes == budget - 3 * MIB
     assert len(seen64) == len(set(seen64)), f"duplicate m replayed: {seen64}"
 
 
@@ -863,3 +867,42 @@ def test_fit_held_to_pool_monotone_m36_probe_sequence_kills_lo_mid_plus_1(monkey
     assert part.resident == sorted(drop_order[36:])
     assert probes[:12] == [0, 1, 3, 7, 15, 31, 63, 47, 39, 35, 37, 36], f"unexpected probes: {probes}"
     assert len(probes) == len(set(probes)), f"duplicate probes: {probes}"
+
+
+def test_caching_pool_grown_block_coalesces_with_previous_block_layout():
+    """Freeing a grown expandable block AFTER its previous block must coalesce into one block
+    matching the exact expected block layout (kills mutant setting grown block prev=None)."""
+    from neurobrix.pytorch.prism.caching_pool_replay import CachingPool
+
+    # (small, sz_a, sz_b, expected_coalesced_free_size)
+    # small=True: SMALL_SEG=2MiB; a(1MiB)+b1(1MiB) fills seg, grown(1MiB) grows by 2MiB -> 3MiB free after freeing b1 then grown
+    # small=False: LARGE_SEG=20MiB; a(10MiB)+b1(10MiB) fills seg, grown(20MiB) grows by 20MiB -> 30MiB free after freeing b1 then grown
+    for small, sz_a, sz_b, expected_free in (
+        (True, 1 * MIB, 1 * MIB, 3 * MIB),
+        (False, 10 * MIB, 20 * MIB, 30 * MIB),
+    ):
+        pool = CachingPool(expandable=True)
+        pool.alloc("a", sz_a)
+        pool.alloc("b1", sz_a)
+        pool.alloc("grown", sz_b)
+        reserved_before = pool.reserved
+
+        # Free the predecessor of the grown block first, then free the grown block itself
+        pool.free("b1")
+        pool.free("grown")
+
+        # Walk backward from _tail to verify exact doubly-linked block layout
+        layout = []
+        cur = pool._tail[small]
+        while cur is not None:
+            layout.append((cur.start, cur.size, cur.free))
+            cur = cur.prev
+        layout.reverse()
+        expected_layout = [(0, sz_a, False), (sz_a, expected_free, True)]
+        assert layout == expected_layout, f"small={small}: layout mismatch {layout} != {expected_layout}"
+        assert pool._free_keys[small] == [(expected_free, sz_a)]
+
+        # Allocating across the former boundary (staying in the same pool class) must not grow reserved bytes
+        reuse_sz = 1 * MIB if small else expected_free
+        pool.alloc("combined", reuse_sz)
+        assert pool.reserved == reserved_before
