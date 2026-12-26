@@ -778,9 +778,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2115,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5106,
+   "src/neurobrix/pytorch/prism/solver.py": 5076,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5631,
+   "src/neurobrix/triton/prism/solver.py": 5595,
    "src/neurobrix/triton/sequence.py": 1840
   },
   "mute": [],
@@ -881,6 +881,7 @@
    "src/neurobrix/triton/prism/owed_facts.py": "src/neurobrix/pytorch/prism/owed_facts.py",
    "src/neurobrix/triton/prism/per_card_kv.py": "src/neurobrix/pytorch/prism/per_card_kv.py",
    "src/neurobrix/triton/prism/plan_advice.py": "src/neurobrix/pytorch/prism/plan_advice.py",
+   "src/neurobrix/triton/prism/plan_cache.py": "src/neurobrix/pytorch/prism/plan_cache.py",
    "src/neurobrix/triton/prism/prefill_chunk.py": "src/neurobrix/pytorch/prism/prefill_chunk.py",
    "src/neurobrix/triton/prism/profiler.py": "src/neurobrix/pytorch/prism/profiler.py",
    "src/neurobrix/triton/prism/quant_price.py": "src/neurobrix/pytorch/prism/quant_price.py",

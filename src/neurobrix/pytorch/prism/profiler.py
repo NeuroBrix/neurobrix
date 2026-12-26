@@ -624,8 +624,19 @@ def dag_last_uses(dag: Dict[str, Any]) -> Dict[str, str]:
     The rule itself is `core/runtime/liveness.py`, the one the Triton sequence and
     the compiled sequential executor free by (stage B P1, 2026-10-10).
     """
+    from neurobrix.pytorch.prism.plan_cache import plan_memo_bucket
     order = dag.get("execution_order", [])
-    return {tid: order[idx] for tid, idx in _liveness.last_uses(order, dag.get("ops", {})).items()}
+    ops = dag.get("ops", {})
+    bucket = plan_memo_bucket("dag_last_uses")
+    if bucket is not None:
+        hit = bucket.get(id(dag))
+        if (hit is not None and hit[0] is dag and hit[1] is order
+                and hit[2] == len(order) and hit[3] is ops and hit[4] == len(ops)):
+            return dict(hit[5])
+    res = {tid: order[idx] for tid, idx in _liveness.last_uses(order, ops).items()}
+    if bucket is not None:
+        bucket[id(dag)] = (dag, order, len(order), ops, len(ops), res)
+    return dict(res)
 
 
 class ActivationProfiler:
@@ -901,8 +912,19 @@ class ActivationProfiler:
     def _cross_attention_uids(self) -> frozenset:
         """The graph's cross-attentions (`lm_facts.cross_attention_uids`), read once: the attentions no cache is read at."""
         if self._cross_attention is None:
+            from neurobrix.pytorch.prism.plan_cache import plan_memo_bucket
+            bucket = plan_memo_bucket("cross_attention_uids")
+            ops = self.dag.get("ops", {})
+            if bucket is not None:
+                hit = bucket.get(id(self.dag))
+                if hit is not None and hit[0] is self.dag and hit[1] is ops and hit[2] == len(ops):
+                    self._cross_attention = hit[3]
+                    return self._cross_attention
             from neurobrix.core.runtime.lm_facts import cross_attention_uids
-            self._cross_attention = cross_attention_uids(self.dag)
+            uids = cross_attention_uids(self.dag)
+            if bucket is not None:
+                bucket[id(self.dag)] = (self.dag, ops, len(ops), uids)
+            self._cross_attention = uids
         return self._cross_attention
 
     def fused_moe_transient_bytes(self, op: Dict[str, Any], symbol_map: Dict[str, int], widths) -> int:

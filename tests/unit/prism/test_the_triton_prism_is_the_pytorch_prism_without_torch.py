@@ -91,6 +91,9 @@ TRITON_ONLY = {
     # card's deferred-free queue (`memory_budget.planned_drain_cliff_bytes`), which the PyTorch engine never queues
     # (`plan_bounded_cards`: the cards whose residency is granted after the cache, net of that queue at its cliff)
     "per_card_kv.py": {"kv_card_room_map", "compute_fgp_drain_costs_mb", "plan_bounded_cards"},
+    # Triton-only per-solve caches (sharing, _compute_memory); both branches share the session memo helpers
+    "plan_cache.py": {"init_solve_caches", "clear_solve_caches", "memory_cache_key", "restore_memory_result",
+                      "capture_memory_result", "lookup_memory_cache", "store_memory_cache", "cached_device_sharing"},
     "prefill_chunk.py": {"certified_times", "chunk_record"},
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
@@ -113,7 +116,7 @@ def _members(path: Path):
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
 # that PyTorch Prism does not carry; conv3d_chunks.py reads what nbxtensor declares a 3-D convolution holds, whole or in
 # chunks of frames: torch runs its own, and its plans fit the tiles of the creators' largest requests without it.
-TRITON_ONLY_MODULES = {"plan_cache.py", "conv3d_chunks.py"}
+TRITON_ONLY_MODULES = {"conv3d_chunks.py"}
 # ... and the PyTorch Prism prices what only the compiled engine holds: the captured decode steps' sequence graphs
 # (sequence_graph_reserve.py; the Triton engine captures none), through torch's caching allocator replayed
 # (caching_pool_replay.py; the Triton engine allocates through the library, whose pool its Prism replays).
