@@ -46,8 +46,10 @@ def test_the_store_is_keyed_by_the_operand_the_product_is_given(monkeypatch, saf
     keys = [k for _uid, kernel, k in D.derive_component("m", "c", "float16", "triton", {}, False, 1 << 30, 1, 8,
                                                          collections.Counter())
             if kernel == LK.BADDBMM]
-    assert keys == [LK.bmm_launches(ROWS, INNER, COLUMNS, DType.float16, DType.float16, False, contract_half=safe)[0][1]]
-    assert keys[0][-2] == stored
+    given, *pinned = keys
+    assert given == LK.bmm_launches(ROWS, INNER, COLUMNS, DType.float16, DType.float16, False, contract_half=safe)[0][1]
+    assert given[-2] == stored
+    assert [key[-2] for key in pinned] == (["fp32"] if safe else [])     # the island a calibration record may make of it
 
 
 @pytest.mark.parametrize("safe", [True, False])

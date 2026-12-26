@@ -16,7 +16,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 import derived_census as D  # noqa: E402
-from neurobrix.core.flow import placed_prompt, sound_passes  # noqa: E402
+from neurobrix.core.flow import placed_prompt, sound_passes, spoken_prompt  # noqa: E402
 from tests.unit.decoder_facts import decoding  # noqa: E402
 
 TOWER, PROJ, H = "ear", "ear_proj", 32
@@ -112,9 +112,9 @@ def _decoder_feed(monkeypatch, contract, tensors, seen=(), heard=()):
     sites' names; the context the prompt is written from is kept in `_decoder_feed.ctx`."""
     fed = {}
 
-    def sounds(_model, _topo, _plan, ctx, *_a):
+    def sounds(_model, _topo, _plan, ctx, _lm, given, *_a):
         _decoder_feed.ctx = ctx
-        return [(TOWER, {})], [5] * len(heard), (5 * len(heard), H)
+        return [(TOWER, {})], [5] * len(given), (5 * len(given), H)
     monkeypatch.setattr(D, "vlm_contract", lambda *_a: contract)
     monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
     monkeypatch.setattr(D, "raw_graph", lambda _model, _comp: {"tensors": tensors})
@@ -122,7 +122,7 @@ def _decoder_feed(monkeypatch, contract, tensors, seen=(), heard=()):
     monkeypatch.setattr(D, "_visual_steps", lambda *_a: ([("eye", {})], (4, H), {"output_0": [4, H], "output_1": [4, H]}))
     monkeypatch.setattr(D, "_sound_steps", sounds)
     monkeypatch.setattr(placed_prompt, "conversation_of", lambda *_a: None)
-    monkeypatch.setattr(placed_prompt, "placed_prompt", lambda _ctx, _v, _said, _visuals, counts: N(ids=[0] * (9 + sum(counts))))
+    monkeypatch.setattr(placed_prompt, "placed_prompt", lambda _ctx, _v, _said, _visuals, counts, _voice: N(ids=[0] * (9 + sum(counts))))
     monkeypatch.setattr(D, "_decoder_sites", lambda _m, _lm, _plan, first, feed: fed.update(first=first, feed=feed(9)) or [])
     topo = decoding("vlm", "lm", components=["eye", TOWER], vlm={"vision_component": "eye", "audio_component": TOWER})
     sites = D._vlm_sites("M", topo, {}, {}, list(seen), list(heard), "say")
@@ -140,8 +140,49 @@ def test_a_splicing_decoder_takes_the_vectors_of_each_sense_and_one_row_for_the_
     assert (names, first, feed[image], feed[sound]) == (["vision tower"], 9, [8, H], [1, H])
 
 
+def test_the_voice_a_request_speaks_in_is_the_first_sound_heard(monkeypatch):
+    from neurobrix.core.flow import reference_turn
+    lm = {"input::inputs_embeds": {"shape": [1, 7, H]}, "input::position_ids": {"shape": [1, 7]}}
+    monkeypatch.setattr(reference_turn, "reference_turn", lambda *_a: N(sound="voice.wav"))
+    names, first, feed = _decoder_feed(monkeypatch, "masked", lm, heard=["a.wav"])
+    assert (names, first, feed["audio_embeds"]) == (["audio tower"], 19, [10, H])
+
+
 def test_a_decoder_that_reads_levels_has_none_of_a_sound_and_all_of_the_pictures(monkeypatch):
     lm = {"input::inputs_embeds": {"shape": [1, 7, H]}, "input::position_ids": {"shape": [3, 1, 7]},
           "input::deepstack_visual_embeds.0": {"shape": [4, H]}}
     assert _decoder_feed(monkeypatch, "splice", lm, heard=["a.wav"])[2]["deepstack_visual_embeds.0"] == [0, H]
     assert _decoder_feed(monkeypatch, "splice", lm, seen=["x", "y"])[2]["deepstack_visual_embeds.0"] == [8, H]
+
+
+SAID = decoding("vlm", "lm", components=["eye", TOWER], vlm={"vision_component": "eye", "audio_component": TOWER},
+                speech={"condition_type": spoken_prompt.CONDITION})
+
+
+def _asked(**given):
+    return N(**{**dict.fromkeys(("input_image", "input_video", "audio", "reference_audio", "reference_text", "speaker", "no_voice")),
+                "mode": "audio", **given})
+
+
+def test_a_text_said_in_a_given_voice_runs_the_voice_alone(monkeypatch):
+    """The language model and the towers do not run (`shared_steps._says_the_prompt`): the request was counted as one with
+    nothing to see or hear, and refused the whole model's keys.
+    Injection: `vlm_request` or `extent_sites` without its question to `says_a_given_text` -> RED."""
+    monkeypatch.setattr(D, "vlm_runs", lambda _topo, seen, heard: ("lm", seen, heard))
+    monkeypatch.setattr(D, "_spoken_answer_sites", lambda *_a: [("the voice", 1, 9, None)])
+    monkeypatch.setattr(D, "_vlm_sites", lambda *_a: [("the towers", 1, 9, None)])
+    said, answered = _asked(reference_audio="voice.wav"), _asked(audio="a.wav")
+    assert D.vlm_request(SAID, said) == (set(), [])
+    assert D.vlm_request(SAID, answered) == (("lm", False, True), [])
+    assert D.vlm_request(SAID, _asked(input_video="x.mp4")) == (("lm", True, False), [])
+    assert D.vlm_request(SAID, _asked())[1] == ["a request with no image, video or sound"]
+
+    def sites(args):
+        return [one[0] for one in D.extent_sites("M", SAID, {}, {"components": []}, "say", audio_path=args.audio, voice=D.voice_asked(args))]
+    assert sites(said) == ["the voice"]
+    assert sites(answered)[0] == "the towers"
+
+
+def test_a_model_that_says_a_given_text_asks_for_both_uses_of_its_voice():
+    ming = [r for r in json.loads((REPO / "tools" / "census_requests.json").read_text())["Ming-Lite-Omni-1.5"] if "audio" in r]
+    assert [("--audio" in r, "--reference-audio" in r) for r in ming] == [(True, False), (False, True)]

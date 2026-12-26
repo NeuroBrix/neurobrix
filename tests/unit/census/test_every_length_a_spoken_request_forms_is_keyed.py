@@ -135,7 +135,7 @@ def test_a_speech_token_voice_is_keyed_over_its_reference_and_the_codes_it_says(
               "voice_encoder_dsp": {"sample_rate": 16000, "hop_length": 160, "partial_hop_frames": 77, "partial_frames": 160, "n_mels": 40}}
     cond, other = speech_model.COND_ENCODER, "cond_other"
     graphs = {"speaker_encoder": _inputs(mel=[1, 5, 81]), "speech_tokenizer": _inputs(mel=[1, 128, 5], n=[1]),
-              "ve": _inputs(mels=[3, 160, 40]), "flow_encoder": _inputs(codes=[1, 5], spk=[1, 192], prompt=[1, 4, 80]),
+              "ve": _inputs(mels=[3, 160, 40]), "flow_encoder": _inputs(codes=[1, 5], spk=[1, 192], prompt_feat=[1, 4, 80]),
               "vocoder": _inputs(mel=[1, 80, 5]), "watermark": _inputs(wave=[1, 5]),
               cond: _inputs(speaker_emb=[2, 256], cond_prompt_speech_tokens=[2, 7]), other: _inputs(prompt_ids=[1, 7])}
     monkeypatch.setattr(D, "raw_graph", lambda model, comp: graphs[comp])
@@ -158,7 +158,7 @@ def test_a_speech_token_voice_is_keyed_over_its_reference_and_the_codes_it_says(
     lo, hi, chain = site("speech codes")
     assert not sites and (lo, hi) == (2, 1260)                       # the longest voice of the container, then the codes said
     enc, dec, voc, (mark, heard) = chain(300)
-    assert enc == ("flow_encoder", {"codes": [1, 300], "spk": [1, 192], "prompt": [1, 520, 80]})
+    assert enc == ("flow_encoder", {"codes": [1, 300], "spk": [1, 192], "prompt_feat": [1, 520, 80]})
     assert dec == ("flow_decoder", {"x": [2, 80, 600], "mask": [2, 1, 600], "mu": [2, 80, 600], "t": [2], "spks": [2, 80], "cond": [2, 80, 600]})
     assert voc == ("vocoder", {"mel": [1, 80, 80]})
     assert mark == "watermark" and heard({"output_0": [1, 100]}) == {"wave": [1, 67]}

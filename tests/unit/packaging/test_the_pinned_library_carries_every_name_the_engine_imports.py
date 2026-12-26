@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import importlib
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,13 @@ def test_the_pinned_library_carries_every_name_the_engine_imports():
         if name != "*" and not hasattr(mod, name) and not _submodule(module, name):
             missing.append(f"{module}.{name} ({where})")
     assert not missing, f"the library the pin {pin} admits lacks what the engine imports: {missing}"
+
+
+def test_every_workflow_installs_the_library_the_engine_pins():
+    """A workflow that installs the library by a commit names the engine's own pin: on 2026-12-25 the Windows host tier
+    still installed the commit of an older pin, so its green said nothing of the engine it was read for."""
+    pin = _library_pin().pin_of(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"])
+    named = {(path.name, commit) for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+             for commit in re.findall(r"nbxtensor(?:\.git)?@([0-9a-f]{7,40})\b", path.read_text(encoding="utf-8"))}
+    assert named, "no workflow installs the library by a commit: this comparison reads nothing"
+    assert {commit for _, commit in named} == {pin.commit}, (named, pin)
