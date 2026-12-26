@@ -225,8 +225,8 @@ class TritonCFGEngine(CFGSteps):
         orig_timestep = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.loop_state.get(self._ctx.loop_id))
 
         # Batch inputs: [uncond, cond] - align dtypes before cat
-        if hasattr(neg_hidden, 'dtype') and hasattr(pos_hidden, 'dtype') and neg_hidden.dtype != pos_hidden.dtype:
-            neg_hidden = neg_hidden.to(pos_hidden.dtype)
+        if hasattr(neg_hidden, 'nbx_dtype') and hasattr(pos_hidden, 'nbx_dtype') and neg_hidden.nbx_dtype != pos_hidden.nbx_dtype:
+            neg_hidden = neg_hidden.to(pos_hidden.nbx_dtype)
         batched_hidden, batched_state = self._batch_guidance_tensors(
             neg_hidden, pos_hidden, current_state, unguided_state, n, pag_scale, nt.cat, stg_spec=stg_spec) if hasattr(current_state, 'dtype') else (
             nt.cat(([neg_hidden, pos_hidden, pos_hidden] if pag_scale is not None else [neg_hidden] * (n - 1) + [pos_hidden]), dim=0), current_state)
@@ -239,10 +239,10 @@ class TritonCFGEngine(CFGSteps):
                 _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(mask_var)), pos_hidden,
                 _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(f"{encoder_comp}.negative_attention_mask", None)),
                 neg_hidden, encoder_comp, mask_var)
-            if neg_mask.dtype != pos_mask.dtype:
-                neg_mask = neg_mask.to(pos_mask.dtype)
+            if neg_mask.nbx_dtype != pos_mask.nbx_dtype:
+                neg_mask = neg_mask.to(pos_mask.nbx_dtype)
             import numpy as _np
-            _ones_fn = lambda m: Tensor.from_numpy(_np.ones(tuple(int(d) for d in m.shape), dtype=_np.int64), device=m.device.index).to(m.dtype)
+            _ones_fn = lambda m: Tensor.from_numpy(_np.ones(tuple(int(d) for d in m.shape), dtype=_np.int64), device=m.device.index).to(m.nbx_dtype)
             batched_mask = self._batch_guidance_masks(neg_mask, pos_mask, n, pag_scale, nt.cat, _ones_fn, stg_spec=stg_spec)
 
         # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
