@@ -40,8 +40,16 @@ from neurobrix.pytorch.prism.chunked_region import TokenAxis
 from neurobrix.pytorch.strategies.value_parking import to_device
 from neurobrix.pytorch.strategies.tiled_norm import group_norm_apply, norm_statistics
 from neurobrix.core.dtype.config import graph_dtype_name
-from neurobrix.core.runtime.graph_executor import output_key
+from neurobrix.core.runtime.graph_executor import GraphExecutor, output_key
 from neurobrix.core.runtime.symexpr import SHAPE, evaluate
+
+
+def _unload_executor_weights(ex: Any, *, keep_compiled: bool) -> None:
+    """Evict `ex`'s weights, preserving its compiled sequence when `keep_compiled` is requested on a real executor."""
+    if keep_compiled and isinstance(ex, (GraphExecutor, ChunkedPiece)):
+        ex.unload_weights(keep_compiled=True)
+    else:
+        ex.unload_weights()
 
 
 class ChunkedPiece:
@@ -165,15 +173,28 @@ class ChunkedPiece:
                 outside, groups=[g for g in groups if g and g[0] not in inside],
                 planned=[u for u in planned if u in outside])
 
+    def drop_op_uid_interceptors(self, op_uids) -> int:
+        """Drop per-op_uid interceptors from this piece's holder (mirroring `register_op_uid_interceptors`)."""
+        inside = set(self._axis.order[self._first:self._last + 1])
+        outside = [u for u in op_uids if u not in inside]
+        if not outside:
+            return 0
+        drop_fn = getattr(self._holder, "drop_op_uid_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: chunked piece holder {type(self._holder).__name__} "
+                f"holds op_uid interceptor(s) {outside[:4]} but lacks drop_op_uid_interceptors")
+        return drop_fn(outside)
+
     def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
         self._nbx = (nbx_path, component)
         self._holder.load_weights(nbx_path, component, *args, **kwargs)
         self._loaded = True
 
-    def unload_weights(self) -> None:
+    def unload_weights(self, *, keep_compiled: bool = False) -> None:
         for ex in self._passes or ():
-            ex.unload_weights()
-        self._holder.unload_weights()
+            _unload_executor_weights(ex, keep_compiled=keep_compiled)
+        _unload_executor_weights(self._holder, keep_compiled=keep_compiled)
         self._loaded = False
         # What the last run kept is read BEFORE the unload (`tensors_of_last_run`, the executor's contract: the
         # unload drops the arena and the capture both). Kept past it, every sliced stretch held its assembled output on
@@ -348,7 +369,7 @@ class ChunkedPiece:
             try:
                 self._run_pass(cp, ex, names, given, reads, done, total, inner, sliced_in, args, kwargs)
             finally:
-                ex.unload_weights()
+                _unload_executor_weights(ex, keep_compiled=True)
         self._last_run = {t: done[t] for t in plan.outputs if t in done}
         self._norm_stats = {}
         meta = self._dag.get("tensors") or {}

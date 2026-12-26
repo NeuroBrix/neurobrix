@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, op_argument, optional_argument, stated_argument
 
@@ -567,8 +567,39 @@ def apply_sequence_fusion_passes(
     from the unfused silu -> fp16-store -> mul chain.
     """
     from neurobrix.core.dtype import calibration as _cal
-    if _cal.active_census(dag.get("component_name")) is not None:
+    if _cal.census_exists(dag.get("component_name")):
         return
     if os.environ.get("NBX_DISABLE_SWIGLU_FUSION") != "1":
         fuse_swiglu_ops(tensors, ops_by_uid, exec_order, fp32_op_uids)
     apply_fusion_store_passes(tensors, ops_by_uid, exec_order, fp32_op_uids)
+
+
+def apply_sequence_rope_fusion(
+    component_name: Optional[str],
+    tensors: Dict[str, Any],
+    ops_metadata: Dict[str, Any],
+    execution_order: List[str],
+    fp32_op_uids: FrozenSet[str] | Set[str] | None = frozenset(),
+    op_uid_interceptors: Iterable[str] = (),
+    op_interceptors: Iterable[str] = (),
+    skip_fusion_store: bool = False,
+) -> int:
+    """THE RoPE fusion rule of the Triton branch: fuse Q/K rotate_half pairs into ``custom::rope_fused``
+    unless NBX_DISABLE_ROPE_FUSION=1, `skip_fusion_store` is True, or a calibration census exists for
+    `component_name`, and never over an op pinned in `fp32_op_uids` or intercepted by uid or op_type.
+    Returns the number of pairs fused."""
+    from neurobrix.core.dtype import calibration as _cal
+    from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
+    if (
+        os.environ.get("NBX_DISABLE_ROPE_FUSION") == "1"
+        or skip_fusion_store
+        or _cal.census_exists(component_name)
+    ):
+        return 0
+    typed = frozenset(op_interceptors)
+    blocked = (
+        set(fp32_op_uids or ())
+        | set(op_uid_interceptors)
+        | {u for u in execution_order if (ops_metadata.get(u) or {}).get("op_type") in typed}
+    )
+    return fuse_rope_ops(tensors, ops_metadata, execution_order, blocked)

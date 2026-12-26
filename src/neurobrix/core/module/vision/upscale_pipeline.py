@@ -295,10 +295,9 @@ def container_upscale_scale(cache_path: Path, topology: Mapping[str, Any]) -> in
     from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
     comps = list((topology.get("components") or {}).keys())
     for comp in comps:
-        try:
-            cfg, where = component_config(cache_path, comp)
-        except Exception:
+        if not (Path(cache_path) / "components" / comp / "profile.json").is_file():
             continue
+        cfg, where = component_config(cache_path, comp)
         if isinstance(cfg, Mapping) and "upscale" in cfg:
             return int(read_fact(cfg, "upscale", where=where, kind=int))
     raise ContractRefusal("ZERO FALLBACK (red line 23): no upscaler component declares `config.upscale` in profile.json.")

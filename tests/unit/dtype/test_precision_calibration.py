@@ -702,3 +702,35 @@ def test_op_degrees_follows_execution_order_not_dict_order():
     degs = cal.op_degrees(dag)
     assert degs["aten.pow::producer"] == pytest.approx(2.0)
     assert degs["aten.mul::consumer"] == pytest.approx(3.0)
+
+
+def test_islands_from_calibration_follows_execution_order():
+    """When `ops` dict order disagrees with `execution_order`, propagation follows `execution_order`."""
+    from neurobrix.core.dtype import calibration as cal
+    dag = {
+        "tensors": {
+            "t_in": {"dtype": "float16"},
+            "t_mid": {"dtype": "float16"},
+            "t_out": {"dtype": "float16"},
+        },
+        # Consumer intentionally listed BEFORE producer in `ops` dict:
+        "ops": {
+            "aten.add::consumer": {
+                "op_type": "aten::add",
+                "input_tensor_ids": ["t_mid", "t_in"],
+                "output_tensor_ids": ["t_out"],
+            },
+            "aten.mm::producer": {
+                "op_type": "aten::mm",
+                "input_tensor_ids": ["t_in"],
+                "output_tensor_ids": ["t_mid"],
+            },
+        },
+        "execution_order": ["aten.mm::producer", "aten.add::consumer"],
+    }
+    max_abs = {"aten.mm::producer": 50000.0, "aten.add::consumer": 1.0}
+    pinned = cal.islands_from_calibration(dag, max_abs, bound=16376.0)
+    assert "aten.mm::producer" in pinned
+    assert "aten.add::consumer" in pinned, (
+        "Consumer reading an over-range tensor must be pinned when execution_order places producer first"
+    )

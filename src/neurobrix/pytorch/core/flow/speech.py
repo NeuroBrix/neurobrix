@@ -119,8 +119,8 @@ class SpeechLeg(FlowLeg):
         sequences = input_ids + generated_ids
         # [1, S0+n-1, 2048] (embedded context) and [1, S0+n-1, 2048] (thinker hidden tap)
         thinker_embed, thinker_hidden = state["context_embeds"].to(device), state["hidden_tap"].to(device)
-        lm_cfg = self.ctx.pkg.defaults.get("lm_config", {})
-        mm_ids = {int(lm_cfg.get(k)) for k in ("audio_token_id", "image_token_id", "video_token_id") if lm_cfg.get(k) is not None}
+        from neurobrix.core.flow.speech import mm_token_ids
+        mm_ids = mm_token_ids(self.ctx.pkg.defaults)
         im_start, system_tok, user_tok, assistant_tok = chatml_ids
         c_tproj, c_hproj, c_cemb = slots["text_projection"], slots["hidden_projection"], slots["codec_embedding"]
         im_starts = [i for i, t in enumerate(input_ids) if t == im_start] + [len(sequences)]

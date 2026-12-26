@@ -193,28 +193,75 @@ class GraphReloadMixin:
         self._dag = dag
         self._init_from_dag()
 
-    def reload_from_source_graph(self) -> None:
-        """Reload normally from source graph under current precision contract, keeping weights in VRAM."""
+    def _drop_compiled_sequences_and_caches(self, *, restore_triton_constants: bool = False) -> None:
+        """Drop pre-compiled sequences (PyTorch and Triton) and stale graph/contract caches."""
         from neurobrix import branch_door as _bd
-        is_sub = self._contract_from is not None
-        prev_comp = self._component_name
-        raw_dag = self.source_graph()
-        if self._compiled_seq is not None:
-            self._compiled_seq.drop_slots(weights=True)
+        cseq = getattr(self, "_compiled_seq", None)
+        if cseq is not None:
+            cseq.drop_slots(weights=True)
             self._compiled_seq = None
-        if self.mode in _bd.TRITON_MODES:
+        if getattr(self, "mode", None) in _bd.TRITON_MODES:
             tside = self._triton_side()
             tside.end_triton_run_tensors(self)
             if getattr(self, "_triton_seq", None) is not None:
                 self._drop_triton_sequence()
             tside.retire_size_cache(self)
-            tside.restore_fp32_constants(self)
+            if restore_triton_constants:
+                tside.restore_fp32_constants(self)
         self._sequential_dispatcher = self._weight_map_held = self._ctx = self._resolver = self._contract_is_short = None
-        self._weights_bound = self._devices_computed = False
         if hasattr(self, "_tritonseq_captured"):
             self._tritonseq_captured = {}
         for k in ("_tseq_loader_consumers", "_triton_seq_view", "_contract_at_first_compile", "_unpinned"):
             self.__dict__.pop(k, None)
+
+    def _patch_fused_moe_norm_topk(self, norm_topk_prob: bool) -> None:
+        if not self._dag:
+            return
+        for _uid, op in self._dag.get("ops", {}).items():
+            if op.get("op_type") != "custom::moe_fused":
+                continue
+            _a = op.setdefault("attributes", {})
+            if _a.get("routing_from_graph"):
+                if bool(_a.get("norm_topk_prob")) != bool(norm_topk_prob):
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: {_uid}: the registry declares "
+                        f"norm_topk_prob={bool(norm_topk_prob)} but the container's graph "
+                        f"computes norm_topk_prob={bool(_a.get('norm_topk_prob'))} - "
+                        "fix the data at its source.")
+                continue
+            if _a.get("routing_rewritten"):
+                continue
+            _a["norm_topk_prob"] = norm_topk_prob
+
+    def _refresh_contract_after_moe_fusion(self) -> None:
+        """After late declared MoE fusion rewrote self._dag (and patched norm_topk_prob):
+        discard any unfused measurement enrolled by this load, re-resolve the precision contract
+        on the fused graph, re-plan aliases without stale keys, and drop pre-compiled sequences."""
+        enrolled = getattr(self, "_enrolled_measurement", None)
+        if enrolled is not None:
+            from neurobrix.core.dtype import calibration as _cal
+            cache_path = getattr(self, "_cache_path", None)
+            comp_name = getattr(self, "_component_name", None)
+            if _cal.current_census(comp_name, cache_path) is enrolled:
+                _cal.discard_component_measurement(cache_path, comp_name)
+            self._enrolled_measurement = None
+        if getattr(self, "_dtype_engine", None) is not None:
+            self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = (
+                self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)
+            )
+            self._dtype_engine.set_precision_contract(
+                self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids
+            )
+        self._plan_aliased_ops()
+        self._drop_compiled_sequences_and_caches()
+
+    def reload_from_source_graph(self) -> None:
+        """Reload normally from source graph under current precision contract, keeping weights in VRAM."""
+        is_sub = self._contract_from is not None
+        prev_comp = self._component_name
+        raw_dag = self.source_graph()
+        self._drop_compiled_sequences_and_caches(restore_triton_constants=True)
+        self._weights_bound = self._devices_computed = False
         self.load_graph_from_dict(raw_dag)
         if is_sub and prev_comp:
             self._component_name = prev_comp

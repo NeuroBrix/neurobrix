@@ -57,11 +57,19 @@ def prompt_margin_of(container: Any, defaults: Mapping[str, Any]) -> int:
     """The prompt positions a cache is priced with: the container's default, plus the places of an image of a model that
     answers about images (`visual_facts.image_places`), and never less than the text a model carries from one window of a
     recording to the next (`stt_longform.prompt_margin`)."""
+    import json
+    from pathlib import Path
     from neurobrix.core.module.audio.stt_longform import prompt_margin as before_a_window
     margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
-    if ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
+    topo = getattr(container, "topology", None)
+    cpath = getattr(container, "cache_path", None)
+    if topo is None and cpath is not None:
+        tpath = Path(cpath) / "topology.json"
+        if tpath.exists():
+            topo = json.loads(tpath.read_text(encoding="utf-8"))
+    if ((topo or {}).get("flow") or {}).get("vlm") and cpath is not None:
         from neurobrix.core.module.vision.visual_facts import image_places
-        margin += image_places(container.cache_path)
+        margin += image_places(cpath)
     return max(margin, before_a_window(defaults))
 
 
@@ -73,10 +81,13 @@ container names a length: the length the command's own help offers for `--max-co
 
 def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool, prompt_rows: int = 0, answer: int = 1) -> int:
     """The fewest cached positions a plan is accepted with: one turn (max_tokens + margin), two when serving;
-    64 when the container declares no max_tokens, and never fewer than the `prompt_rows` a run reads and `answer` tokens more."""
+    64 when the container declares no max_tokens (or `prompt_margin + answer` when serving a container whose margin
+    exceeds `DEFAULT_PROMPT_MARGIN`, such as a VLM image prompt), and never fewer than `prompt_rows` + `answer`."""
     if not max_tokens:
-        return max(64, int(prompt_rows) + int(answer))
-    return int(max_tokens) * (2 if serve else 1) + int(prompt_margin)
+        base = max(64, int(prompt_margin) + int(answer)) if (serve and int(prompt_margin) > DEFAULT_PROMPT_MARGIN) else 64
+        return max(base, int(prompt_rows) + int(answer))
+    floor = int(max_tokens) * (2 if serve else 1) + int(prompt_margin)
+    return max(floor, int(prompt_rows) + int(max_tokens)) if (serve and int(prompt_rows) > 0) else floor
 
 
 def validate_max_context(max_context: Optional[int]) -> Optional[int]:

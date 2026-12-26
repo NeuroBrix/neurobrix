@@ -492,6 +492,23 @@ class IterativeSteps:
         self._apg_state = None
         self._frame_start_clean = None
 
+    def _find_masked_start(self):
+        """Return `(masked_start_dict, where)` from the first loop component declaring it, else `(None, "")`."""
+        from pathlib import Path
+        from neurobrix.core.config.container_contract import component_config, read_fact
+        if self.ctx.pkg.cache_path is None:
+            return None, ""
+        loop_comps = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+        for c in loop_comps:
+            if not (Path(self.ctx.pkg.cache_path) / "components" / c / "profile.json").is_file():
+                continue
+            cfg, comp_where = component_config(self.ctx.pkg.cache_path, c)
+            if "masked_start" in cfg:
+                cand = read_fact(cfg, "masked_start", where=comp_where, kind=dict, nullable=True)
+                if cand is not None:
+                    return cand, f"{comp_where}.masked_start"
+        return None, ""
+
     def _init_masked_start(self) -> None:
         """Arm C11 PixArt-XL inpaint/reference state with real container `resolution_binning` on `(H, 2*W)`."""
         self._masked_start_mode = None
@@ -508,17 +525,8 @@ class IterativeSteps:
         has_ref = bool(vr.resolved.get("global.reference_image"))
         if not (has_img or has_mask or has_ref):
             return
-        from neurobrix.core.config.container_contract import ContractRefusal, component_config
-        loop_comps = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
-        ms_cfg = None
-        for c in loop_comps:
-            try:
-                cfg, _ = component_config(self.ctx.pkg.cache_path, c)
-            except (ContractRefusal, FileNotFoundError, KeyError):
-                continue
-            if isinstance(cfg, dict) and isinstance(cfg.get("masked_start"), dict):
-                ms_cfg = cfg["masked_start"]
-                break
+        from neurobrix.core.config.container_contract import read_fact
+        ms_cfg, ms_where = self._find_masked_start()
         if ms_cfg is None:
             return
         from PIL import Image
@@ -539,9 +547,11 @@ class IterativeSteps:
             w = int(vr.resolved.get("global.width") or defaults.get("width") or 1024)
         self._masked_start_req_hw = (h, w)
         bucket_fn = self._masked_start_bucket_fn()
-        thr = float((ms_cfg.get("mask") or {}).get("threshold", 0.5))
+        mask_cfg = read_fact(ms_cfg, "mask", where=ms_where, kind=dict)
+        thr = float(read_fact(mask_cfg, "threshold", where=f"{ms_where}.mask", kind=(int, float)))
         if self._masked_start_mode == "reference" and isinstance(vr.resolved.get("global.reference_image"), str):
-            c_col = int((ms_cfg.get("reference") or {}).get("canvas_color", 255))
+            ref_cfg = read_fact(ms_cfg, "reference", where=ms_where, kind=dict)
+            c_col = int(read_fact(ref_cfg, "canvas_color", where=f"{ms_where}.reference", kind=int))
             ref_im = Image.open(vr.resolved["global.reference_image"]).convert("RGB")
             canvas, mask_pil, bhw = prepare_reference_canvas(ref_im, requested_hw=(h, w), bucket_fn=bucket_fn, canvas_color=c_col)
             self._masked_start_mask = prepare_inpaint_mask(mask_pil, bucket_hw=bhw, latent_hw=(bhw[0] // 8, bhw[1] // 8), threshold=thr)
@@ -721,14 +731,14 @@ class IterativeSteps:
         cfg, comp_where = component_config(self.ctx.pkg.cache_path, comp_name)
         batch = int(scaled_state.shape[0])
         solver, sched_name, step_i, sigma_t = self._step_sigma_and_sched(vr, defaults)
-        sw = cfg.get("guidance_embedding_switch") if isinstance(cfg, dict) else None
+        sw = read_fact(cfg, "guidance_embedding_switch", where=comp_where, kind=dict, nullable=True) if "guidance_embedding_switch" in cfg else None
         embed_guidance_flag = None
         if isinstance(sw, dict) and sw.get("input"):
             g_spec = resolve_embedded_or_cfg_guidance(defaults, vr.resolved)
             embed_guidance_flag = int(g_spec["use_guidance_embedding"])
             if g_spec["mode"] == "classifier_free":
                 do_cfg = bool(g_spec["do_cfg"])
-        cfg_above = cfg.get("cfg_active_above") if isinstance(cfg, dict) else None
+        cfg_above = read_fact(cfg, "cfg_active_above", where=comp_where, kind=(int, float), nullable=True) if "cfg_active_above" in cfg else None
         if do_cfg and cfg_above is not None and float(guidance_scale) <= float(cfg_above):
             do_cfg = False
         trunc = vr.resolved.get("global.cfg_truncation", defaults.get("cfg_truncation"))
@@ -739,7 +749,7 @@ class IterativeSteps:
             if (n_train - t_raw) / n_train > float(trunc):
                 do_cfg = False
         pag_scale, pag_skip_spec = None, None
-        skip_decl = cfg.get("self_attention_skip") if isinstance(cfg, dict) else None
+        skip_decl = read_fact(cfg, "self_attention_skip", where=comp_where, kind=dict, nullable=True) if "self_attention_skip" in cfg else None
         pag = resolve_pag_config(defaults, vr.resolved, scheduler_name=sched_name) if (isinstance(skip_decl, dict) and skip_decl.get("input")) else None
         gi_decl = defaults.get("guidance_interval")
         req_gi = vr.resolved.get("global.guidance_interval")
@@ -777,14 +787,12 @@ class IterativeSteps:
         from neurobrix.core.module.vision.masked_start_modes import consistency_decode_loop, resolve_decoder_choice
         if resolve_decoder_choice(defaults, vr.resolved) != "consistency_decoder":
             return False
-        from neurobrix.core.config.container_contract import ContractRefusal, component_config
+        from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
         if "consistency_decoder" not in (self.ctx.pkg.topology.get("components") or {}):
             raise ContractRefusal("ZERO FALLBACK (red line 23): --decoder consistency_decoder requested, but topology declares no consistency_decoder component.")
         import numpy as np
         cfg, where = component_config(self.ctx.pkg.cache_path, "consistency_decoder")
-        cd_cfg = cfg.get("consistency_decode") if isinstance(cfg, dict) else None
-        if not isinstance(cd_cfg, dict):
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares no consistency_decode block for consistency_decoder.")
+        cd_cfg = read_fact(cfg, "consistency_decode", where=where, kind=dict)
         lat = vr.get(state_key)
         lat_np = self._to_numpy_f32(lat)
 

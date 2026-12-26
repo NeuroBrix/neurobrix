@@ -189,6 +189,21 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                  else vectors[sense][:, start:end].to(dtype) for sense, start, end in turn.pieces()]
         return nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
 
+    def _configure_moe(self, defaults: Dict[str, Any], lm_exec) -> Dict[str, Any]:
+        """Read optional `lm_config` via `read_fact` and configure MoE normalization on `lm_exec` when declared."""
+        lm_cfg = (
+            read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict, nullable=True) or {}
+            if "lm_config" in defaults else {}
+        )
+        n_exp = (
+            read_fact(lm_cfg, "num_experts", where=LM_CONFIG, kind=int, nullable=True)
+            if "num_experts" in lm_cfg else None
+        )
+        if n_exp is not None and n_exp > 1 and lm_exec is not None:
+            norm_topk = read_fact(lm_cfg, "norm_topk_prob", where=LM_CONFIG, kind=bool)
+            lm_exec.set_moe_config(norm_topk_prob=norm_topk)
+        return lm_cfg
+
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
         vlm = flow.get("vlm", {})
@@ -251,16 +266,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # Declared-MoE fusion - R30 mirror of the compiled vlm flow (the
         # Stage-1 wall-5 class: without it only build-fired experts run
         # and logits go near-uniform ⇒ degenerate repetition).
-        lm_cfg = self.ctx.pkg.defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        _lm_exec = self.ctx.executors.get(lm_name)
-        if _n_exp is not None and _n_exp > 1 and _lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        self._configure_moe(self.ctx.pkg.defaults, self.ctx.executors.get(lm_name))
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -541,16 +547,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                       else [eos_token_id])
 
         # Declared-MoE fusion mirror (data-driven; no-op on dense builds).
-        lm_cfg = defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        _lm_exec = self.ctx.executors.get(lm_name)
-        if _n_exp is not None and _n_exp > 1 and _lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        self._configure_moe(defaults, self.ctx.executors.get(lm_name))
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -722,16 +719,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         # Declared-MoE fusion mirror (data-driven; no-op on dense builds).
-        lm_cfg = defaults.get("lm_config", {})
-        _n_exp = lm_cfg.get("num_experts")
-        _lm_exec = self.ctx.executors.get(lm_name)
-        if _n_exp is not None and _n_exp > 1 and _lm_exec is not None:
-            _norm_topk = lm_cfg.get("norm_topk_prob")
-            if _norm_topk is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: norm_topk_prob missing from lm_config "
-                    "for MoE model - add moe.norm_topk_prob to the registry.")
-            _lm_exec.set_moe_config(norm_topk_prob=_norm_topk)
+        lm_cfg = self._configure_moe(defaults, self.ctx.executors.get(lm_name))
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
@@ -760,7 +748,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
             from neurobrix.triton.flow.image_gen import ImageGenLeg
-            from neurobrix.triton.flow.image_gen import _require as _ig_req
+            from neurobrix.core.flow.image_gen import require as _ig_req
             _scales = [int(s) for s in
                        _ig_req(ig_c, "img_gen_scales", "condition layout")]
             _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_name}_token_id", where=LM_CONFIG, kind=int)

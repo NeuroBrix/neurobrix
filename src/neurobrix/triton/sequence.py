@@ -11,14 +11,13 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-from .fusion_store import apply_sequence_fusion_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
+from .fusion_store import apply_sequence_fusion_passes, apply_sequence_rope_fusion, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.fingerprint import hashed_span
 from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
-from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
 from neurobrix.triton.kernels.classification import kernel_for as _kernel_for
 from neurobrix.triton.range_census import observe as _observe_census
 # When the cause is the allocator refusing, say what would have made it fit.
@@ -433,8 +432,8 @@ class TritonSequence(SequenceSteps):
         # after its fusion store). 14 ops per layer (slice×4, neg×2, cat×2,
         # mul×4, add×2). NBX_DISABLE_ROPE_FUSION=1 keeps the chains, to isolate
         # the fused op against the chain the op-by-op path runs.
-        if os.environ.get("NBX_DISABLE_ROPE_FUSION") != "1":
-            fuse_rope_ops(tensors, ops_by_uid, exec_order)
+        apply_sequence_rope_fusion(self.dag.get("component_name"), tensors, ops_by_uid, exec_order,
+                                   self._dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
 
         # Phase 1: Categorize tensors and assign slots
         self._categorize_and_assign_slots(tensors, ops_by_uid, graph_output_ids)
@@ -926,15 +925,10 @@ class TritonSequence(SequenceSteps):
         the epilogue op is dropped and its output tid rewired to its
         input tid.
         """
-        from neurobrix.core.optim.passes.fusion_vertical import PLAN_KEY
-        from .fusion_vertical_lower import lower_fusion_vertical_groups
-
-        plan = self.dag.get(PLAN_KEY)
-        if not plan:
-            return
-        graph_outputs = set(self.dag.get("output_tensor_ids", []))
-        rewire, drops, fused, skipped = lower_fusion_vertical_groups(
-            plan, graph_outputs, tensors, ops_metadata, execution_order
+        from .fusion_vertical_lower import apply_sequence_fusion_vertical
+        rewire, drops, fused, skipped = apply_sequence_fusion_vertical(
+            self.dag, tensors, ops_metadata, execution_order,
+            self._dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors,
         )
         if fused:
             self._apply_rewire_to_remaining_ops(rewire, drops, ops_metadata, execution_order)

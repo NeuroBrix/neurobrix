@@ -145,12 +145,8 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
     read, rows = orig_read, orig_rows
     req_decode = params.get("max_tokens")
     eff_decode = int(req_decode or getattr(planned, "decode_tokens", None) or defaults.get("max_tokens") or 0)
-    exceeds_cache = (
-        is_conversing
-        and max_cache_len is not None
-        and int(max_cache_len) > 0
-        and (int(orig_rows or 0) + eff_decode) > int(max_cache_len)
-    )
+    has_cache = is_conversing and max_cache_len is not None and int(max_cache_len) > 0
+    exceeds_cache = has_cache and (int(orig_rows or 0) + eff_decode) > int(max_cache_len)
     if read is not None and not (read.seen or read.heard or read.messages) and not exceeds_cache:
         read = rows = None                                                 # a text alone is prefilled as the plan has it
     one_pass = kind in ONE_PASS and params.get("prompt")
@@ -172,6 +168,8 @@ def _spoken_config(params, planned, defaults, topology, cache_path, max_cache_le
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
+    elif has_cache and not exceeds_cache:
+        rows = None                                                        # decoder prefills in planned chunks within the cache
     if rows:
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again; within
         # the window of a model that declares one (a voice is held by its tables of positions, checked where they are read)
@@ -195,9 +193,12 @@ def _another_decoder(asked: Any, planned: Any) -> bool:
 
 
 def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
-    """Populate per-instance FlowBindings shape caches while ephemeral spool files of `config` still exist."""
+    """Populate per-instance FlowBindings media caches while ephemeral spool files of `config` still exist."""
     flow = getattr(config, "flow", None)
-    if flow is None or not isinstance(getattr(flow, "_spliced", None), dict):
+    if flow is None:
+        return
+    if hasattr(flow, "freeze_media"):
+        flow.freeze_media(config)
         return
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
     for comp in topology["components"]:
@@ -207,15 +208,13 @@ def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
-    grew = False
     for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
-            grew = True
-            if not isinstance(getattr(getattr(asked, "flow", None), "_spliced", None), dict):
-                return True
-    return grew
+            _warm_flow_bindings(asked, topology)
+            return True
+    return False
 
 
 def waits_for_a_request(input_config: Any, cache_path: Any) -> bool:

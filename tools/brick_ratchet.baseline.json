@@ -106,10 +106,6 @@
     68,
     4
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.set_moe_config": [
-    38,
-    5
-   ],
    "src/neurobrix/core/runtime/loader.py::NBXRuntimeLoader.load": [
     94,
     4
@@ -167,15 +163,15 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    203,
+    195,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
-    122,
+    114,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
-    168,
+    160,
     4
    ],
    "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
@@ -519,7 +515,7 @@
     4
    ],
    "src/neurobrix/triton/flow/speech.py::SpeechLeg.run": [
-    254,
+    252,
     4
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
@@ -527,15 +523,15 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
-    192,
+    183,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_staged_splice": [
-    119,
+    110,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
-    166,
+    157,
     5
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [
@@ -785,7 +781,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5110,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5634,
-   "src/neurobrix/triton/sequence.py": 1848
+   "src/neurobrix/triton/sequence.py": 1843
   },
   "mute": [],
   "private": [
@@ -803,7 +799,6 @@
    "src/neurobrix/triton/flow/next_token_diffusion.py <- neurobrix.core.flow.shared_steps._require_default",
    "src/neurobrix/triton/flow/speech_cfm.py <- neurobrix.triton.flow.speech._require",
    "src/neurobrix/triton/flow/tts_llm.py <- neurobrix.core.flow.shared_steps._is_tensor",
-   "src/neurobrix/triton/flow/vlm.py <- neurobrix.triton.flow.image_gen._require",
    "src/neurobrix/triton/prism/profiler.py <- neurobrix.triton.prism.runtime_widths._SDPA",
    "src/neurobrix/triton/prism/solver.py <- neurobrix.triton.prism.profiler._is_attention",
    "src/neurobrix/triton/strategies/expert_store.py <- neurobrix.core.device_utils._parse_device",

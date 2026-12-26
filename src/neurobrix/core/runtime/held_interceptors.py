@@ -28,11 +28,23 @@ def hold(graph_executor: Any, state: Held) -> None:
         graph_executor.register_triton_interceptors(triton)
 
 
+def follow_registrations(graph_executor: Any, key: str, *, op_uid=None, op_uid_drop=None, op=None, triton=None) -> None:
+    """Register follower callbacks on `graph_executor` under `key`."""
+    for attr, fn in (
+        ("_op_uid_followers", op_uid),
+        ("_op_uid_drop_followers", op_uid_drop),
+        ("_op_followers", op),
+        ("_triton_followers", triton),
+    ):
+        if fn is not None:
+            graph_executor.__dict__.setdefault(attr, {})[key] = fn
+
+
 def drop_uid_interceptors(graph_executor: Any, op_uids) -> int:
     """Remove per-op_uid interceptors (preserving OpLevelTilingEngine's `_op_uid_planned`) from
-    `_op_uid_interceptors` and `_pending_triton_uid_interceptors`, and invalidate any compiled or
+    `_op_uid_interceptors` and `_pending_triton_uid_interceptors`, invalidate any compiled or
     Triton sequence that held them so no `CompiledOp.func` closure or `SequenceGraph` retains the
-    released interceptor or its device pools."""
+    released interceptor or its device pools, and notify `_op_uid_drop_followers`."""
     planned = getattr(graph_executor, "_op_uid_planned", None) or ()
     targets = [u for u in op_uids if u not in planned]
     if not targets:
@@ -61,4 +73,8 @@ def drop_uid_interceptors(graph_executor: Any, op_uids) -> int:
             drop_triton = getattr(graph_executor, "_drop_triton_sequence", None)
             if callable(drop_triton):
                 drop_triton()
+    drop_followers = getattr(graph_executor, "_op_uid_drop_followers", None)
+    if drop_followers:
+        for follow in list(drop_followers.values()):
+            follow(targets)
     return dropped

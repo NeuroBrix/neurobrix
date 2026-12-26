@@ -310,11 +310,14 @@ def say_frames_delivered(pkg, executor, delivered: int) -> None:
     five, in silence). The engine delivers what the grid allows and NAMES the
     difference; it never rewrites the request.
     """
+    from collections.abc import Mapping
+    from neurobrix.core.config.container_contract import read_fact
+    asked = (executor.variable_resolver.resolved.get("global.num_frames")
+             if getattr(executor, "variable_resolver", None) is not None else None)
+    defaults = getattr(pkg, "defaults", None) if pkg is not None else None
+    if asked is None and isinstance(defaults, Mapping) and "num_frames" in defaults:
+        asked = read_fact(defaults, "num_frames", where="runtime/defaults.json", kind=int, nullable=True)
     try:
-        asked = (executor.variable_resolver.resolved.get("global.num_frames")
-                 if getattr(executor, "variable_resolver", None) is not None else None)
-        if asked is None:
-            asked = pkg.defaults.get("num_frames")
         asked = int(asked) if asked is not None else None
     except (TypeError, ValueError, AttributeError):
         asked = None

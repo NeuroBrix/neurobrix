@@ -26,6 +26,14 @@ FLOWS = ["pytorch/core/flow/vlm.py", "triton/flow/vlm.py", "pytorch/core/flow/au
 
 def _sites(path):
     tree = ast.parse((SRC / path).read_text())
+    declarers = {"set_moe_config"}
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(
+                isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "set_moe_config"
+                for n in ast.walk(fn)
+            ):
+                declarers.add(fn.name)
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -35,7 +43,7 @@ def _sites(path):
                 if node.func.attr == "_ensure_weights_loaded" and node.args and isinstance(node.args[0], ast.Name) \
                         and node.args[0].id == "lm_name":
                     loads.append(node.lineno)
-                elif node.func.attr == "set_moe_config":
+                elif node.func.attr in declarers:
                     declares.append(node.lineno)
         if loads and declares:
             yield fn.name, min(loads), min(declares)

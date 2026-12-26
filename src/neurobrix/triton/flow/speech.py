@@ -143,10 +143,8 @@ class SpeechLeg(FlowLeg):
         if needs_move(thinker_hidden, self._dev):
             thinker_hidden = transfer_tensor(thinker_hidden, self._dev)
 
-        lm_cfg = self.ctx.pkg.defaults.get("lm_config", {})
-        mm_ids = {int(lm_cfg.get(k)) for k in
-                  ("audio_token_id", "image_token_id", "video_token_id")
-                  if lm_cfg.get(k) is not None}
+        from neurobrix.core.flow.speech import mm_token_ids
+        mm_ids = mm_token_ids(self.ctx.pkg.defaults)
         im_start = int(_require(sp, "im_start_token_id", "chatml"))
         system_tok = int(_require(sp, "system_token_id", "chatml"))
         user_tok = int(_require(sp, "user_token_id", "chatml"))

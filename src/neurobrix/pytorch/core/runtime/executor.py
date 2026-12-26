@@ -95,15 +95,26 @@ def _cache_devices(cache) -> set:
     return out
 
 
+def _drop_pytorch_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
+    uids = list(extra_uids)
+    for mapping in (
+        ex_dict.get("_op_uid_interceptors"),
+        getattr(ex_dict.get("_compiled_seq"), "_op_uid_interceptors", None),
+    ):
+        for u, fn in (mapping or {}).items():
+            if getattr(fn, "__self__", None) is owner and u not in uids:
+                uids.append(u)
+    if uids:
+        drop_fn = getattr(ex, "drop_op_uid_interceptors", None)
+        if drop_fn is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: executor {type(ex).__name__} holds op_uid interceptor(s) "
+                f"{uids[:4]} for {type(owner).__name__} but lacks drop_op_uid_interceptors")
+        drop_fn(uids)
+
+
 def _drop_wrapper_interceptors(ex, ex_dict: dict, wrapper) -> None:
-    uids = [u for u, fn in (ex_dict.get("_op_uid_interceptors") or {}).items()
-            if getattr(fn, "__self__", None) is wrapper]
-    cseq = ex_dict.get("_compiled_seq")
-    for u, fn in (getattr(cseq, "_op_uid_interceptors", None) or {}).items():
-        if getattr(fn, "__self__", None) is wrapper and u not in uids:
-            uids.append(u)
-    if uids and hasattr(ex, "drop_op_uid_interceptors"):
-        ex.drop_op_uid_interceptors(uids)
+    _drop_pytorch_uid_owner(ex, ex_dict, wrapper)
     op_itc = ex_dict.get("_op_interceptors")
     if not isinstance(op_itc, dict):
         return
@@ -127,12 +138,8 @@ def _release_executor_recurrent_states(ex, ex_dict: dict, devices: set) -> bool:
         dropped = True
         if hasattr(rec, "reset"):
             rec.reset()
-        uids = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
-        for u, fn in (ex_dict.get("_op_uid_interceptors") or {}).items():
-            if getattr(fn, "__self__", None) is rec and u not in uids:
-                uids.append(u)
-        if uids and hasattr(ex, "drop_op_uid_interceptors"):
-            ex.drop_op_uid_interceptors(uids)
+        extra = list(rec.get_interceptors().keys()) if hasattr(rec, "get_interceptors") else []
+        _drop_pytorch_uid_owner(ex, ex_dict, rec, extra)
         dev = getattr(ex, "device", None)
         if dev is not None:
             devices.add(str(dev))

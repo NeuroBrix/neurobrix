@@ -1346,7 +1346,12 @@ def _apply_cold_yarn(executor, pkg, seq_len: Optional[int], args, inputs: Option
         executor.set_yarn_plan(plan)
     if inputs is not None and active_window is not None:
         inputs["global.active_window"] = active_window
-        if seq_len and inputs.get("global.max_tokens") is None and pkg.defaults.get("max_tokens") is not None:
+        from neurobrix.core.config.container_contract import read_fact
+        has_default_max_tokens = (
+            "max_tokens" in pkg.defaults
+            and read_fact(pkg.defaults, "max_tokens", where="runtime/defaults.json", kind=int, nullable=True) is not None
+        )
+        if seq_len and inputs.get("global.max_tokens") is None and has_default_max_tokens:
             clamped = clamp_turn_max_tokens(pkg.defaults, int(seq_len), getattr(args, "max_tokens", None), active_window)
             if clamped is not None:
                 inputs["global.max_tokens"] = clamped

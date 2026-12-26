@@ -19,6 +19,7 @@ green.
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
 import sys
@@ -51,6 +52,7 @@ def _needs_the_atomic_exchange(folder: Path) -> None:
     b.mkdir()
     libc = ctypes.CDLL(None, use_errno=True)
     try:
+        ctypes.set_errno(0)
         if sys.platform == "darwin":
             rc = libc.renamex_np(os.fsencode(a), os.fsencode(b), ctypes.c_uint(2))              # RENAME_SWAP
         elif sys.platform == "linux" and os.uname().machine == "x86_64":
@@ -58,13 +60,15 @@ def _needs_the_atomic_exchange(folder: Path) -> None:
                               ctypes.c_int(-100), os.fsencode(b), ctypes.c_uint(2))             # RENAME_EXCHANGE
         else:
             pytest.skip(f"no atomic exchange of two names on {sys.platform}")
-        refusal = "" if rc == 0 else os.strerror(ctypes.get_errno())
+        err = 0 if rc == 0 else ctypes.get_errno()
     finally:
         a.rmdir()
         b.rmdir()
-    if refusal:
-        pytest.skip(f"the filesystem of {folder} has no RENAME_EXCHANGE ({refusal}); the portable "
+    if err in (errno.ENOSYS, errno.EINVAL, errno.ENOTTY, errno.ENOTSUP, errno.EOPNOTSUPP):
+        pytest.skip(f"the filesystem of {folder} has no RENAME_EXCHANGE ({os.strerror(err)}); the portable "
                     "two-rename swap is in use and its window is open")
+    if err:
+        raise OSError(err, os.strerror(err), str(a), None, str(b))
 
 
 def _model(root: Path, name: str, marker: str) -> Path:
@@ -359,3 +363,34 @@ def test_twenty_five_reinstalls_and_the_model_is_never_absent(tmp_path):
         f"{len(absences)} observations of the model missing across 25 reinstalls: "
         f"{absences[:3]}")
     assert json.loads((target / "manifest.json").read_text())["version"] == "v25"
+
+
+@pytest.mark.parametrize("code", [errno.ENOSYS, errno.EINVAL, errno.ENOTTY, errno.ENOTSUP, errno.EOPNOTSUPP])
+def test_exchange_probe_skips_only_on_unsupported_errnos(tmp_path, monkeypatch, code):
+    """ORCH 30495: the probe skips only on the errnos that mean 'no RENAME_EXCHANGE' (same list as _exchange)."""
+    class _FakeLibc:
+        def syscall(self, *_a):
+            ctypes.set_errno(code)
+            return -1
+        def renamex_np(self, *_a):
+            ctypes.set_errno(code)
+            return -1
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_a, **_k: _FakeLibc())
+    with pytest.raises(pytest.skip.Exception):
+        _needs_the_atomic_exchange(tmp_path)
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.EIO])
+def test_exchange_probe_fails_on_unexpected_kernel_errors(tmp_path, monkeypatch, code):
+    """ORCH 30495: a real kernel error (EPERM, EIO) must fail the test rather than silently skipping it."""
+    class _FakeLibc:
+        def syscall(self, *_a):
+            ctypes.set_errno(code)
+            return -1
+        def renamex_np(self, *_a):
+            ctypes.set_errno(code)
+            return -1
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_a, **_k: _FakeLibc())
+    with pytest.raises(OSError) as exc:
+        _needs_the_atomic_exchange(tmp_path)
+    assert exc.value.errno == code

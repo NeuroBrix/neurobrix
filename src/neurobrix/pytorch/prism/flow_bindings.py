@@ -88,6 +88,29 @@ def bind_from_shapes(dag: Dict[str, Any], inputs: Dict[str, Any]) -> Dict[str, i
     return dict(res.bindings)
 
 
+def _image_gen_latent_inputs(flow, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, list]:
+    """Latent spatial dimensions for `flow.image_gen` denoiser/VAE components from the requested (or declared)
+    image height/width and `vae_scale_factor`."""
+    ig = (getattr(flow, "flow", None) or {}).get("image_gen")
+    if not isinstance(ig, dict):
+        return {}
+    comps = ig.get("components") or {}
+    if comp not in (comps.get("denoiser"), comps.get("vae")):
+        return {}
+    h = getattr(input_config, "height", None) or ig.get("height")
+    w = getattr(input_config, "width", None) or ig.get("width")
+    scale = (ig.get("vae") or {}).get("vae_scale_factor") or getattr(input_config, "vae_scale", None)
+    if not (h and w and scale):
+        return {}
+    lh, lw = int(h) // int(scale), int(w) // int(scale)
+    out: Dict[str, list] = {}
+    for tensor in (dag.get("tensors") or {}).values():
+        name, shape = tensor.get("input_name"), tensor.get("shape")
+        if name and isinstance(shape, (list, tuple)) and len(shape) == 4:
+            out[name] = [int(shape[0]), int(shape[1]), lh, lw]
+    return out
+
+
 class FlowBindings:
     """A request's flow, as far as symbol bindings go: built once per request from the container's
     topology (`run.request_input_config`), asked per component graph by `build_symbol_map`."""
@@ -108,6 +131,7 @@ class FlowBindings:
         self._visuals, self._sounds = None, {}
         self._spliced: Dict[str, Dict[str, Any]] = {}
         self._spoken: Dict[tuple, Dict[str, Any]] = {}
+        self._spoken_media: Dict[str, Any] = {}
         self._next_token: Dict[str, Dict[str, Any]] = {}
         self._born: Dict[str, Dict[str, int]] = {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
@@ -172,10 +196,9 @@ class FlowBindings:
         a 1 024-row prefill chunk, for logits no engine computes (2026-11-10). None for any other component, and for
         a scoring request (`InputConfig.scoring`, `--set global.score_mode=1`), whose head does run every position
         (`get_logits_all`): its rows are the request's."""
-        if getattr(input_config, "scoring", False) or not self._decodes():
+        if getattr(input_config, "scoring", False) or not self._is_head(comp):
             return None
-        generation = self.flow["generation"]
-        return 1 if comp in (generation.get("head_component"), decoder_names(self.flow)[1]) else None
+        return 1
 
     def head_runs_without_amp(self, comp: str) -> bool:
         """True when `comp` is the text head (`lm_facts.decoder_names`), which every compiled flow runs with AMP off
@@ -189,6 +212,13 @@ class FlowBindings:
     def _decodes(self) -> bool:
         """Whether the container's flow decodes tokens (`lm_facts.DECODING_FLOWS`)."""
         return self.flow.get("type") in DECODING_FLOWS
+
+    def _is_head(self, comp: str) -> bool:
+        """Whether `comp` is the flow's generation head (`lm_facts.decoder_names`)."""
+        if not self._decodes():
+            return False
+        generation = self.flow.get("generation") or {}
+        return comp in (generation.get("head_component"), decoder_names(self.flow)[1])
 
     def prompt_facts(self, enc: str):
         """The diffusion prompt facts of text encoder `enc` (its tokenizer's `modules/<tok>/tokenizer_config.json`,
@@ -464,9 +494,10 @@ class FlowBindings:
         out = self.lengths_made_before(comp, dag, input_config)
         out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
         out.update(bind_from_shapes(dag, self.vision_inputs(comp) or {}))
+        out.update(bind_from_shapes(dag, _image_gen_latent_inputs(self, comp, dag, input_config)))
         out.update(self.single_images(comp, dag, input_config))
         from neurobrix.core.runtime.prompt_rows import spliced_vectors
-        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
+        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes, use_media_cache
         if comp not in self._spliced:
             self._spliced[comp] = spliced_vectors(
                 self.topology, self.cache_path, comp, self.graph, self.request_visuals(), self.heard, self.voice)
@@ -475,8 +506,9 @@ class FlowBindings:
         prefill = self.prompt_prefill_length(decode_lm_component(self.topology), input_config)
         sp_key = (comp, decode_tokens, prefill)
         if sp_key not in self._spoken:
-            self._spoken[sp_key] = spoken_shapes(
-                self.topology, self.cache_path, comp, self.graph, self.asked, decode_tokens, prefill)
+            with use_media_cache(getattr(self, "_spoken_media", None)):
+                self._spoken[sp_key] = spoken_shapes(
+                    self.topology, self.cache_path, comp, self.graph, self.asked, decode_tokens, prefill)
         out.update(bind_from_shapes(dag, self._spoken[sp_key]))
         if comp not in self._next_token:
             self._next_token[comp] = next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)
@@ -552,9 +584,8 @@ class FlowBindings:
                 if info.get("name") == "batch":
                     out[sid] = pair
         own = self._own_rows(comp, table, input_config)
-        if not own and getattr(input_config, "seq_len", None) and (
-            self.flow.get("vlm") or self.flow.get("type") in ("vlm", "audio_llm", "tts_llm", "dual_ar", "next_token_diffusion")
-        ):
+        is_scoring_head = bool(getattr(input_config, "scoring", False)) and self._is_head(comp)
+        if not own and not is_scoring_head and getattr(input_config, "seq_len", None) and self._decodes():
             for sid, info in table.items():
                 if sid not in out and info.get("name") in ("seq_len", "sequence_length") and info.get("trace_value") is not None:
                     out[sid] = int(info["trace_value"])
@@ -590,6 +621,29 @@ class FlowBindings:
                 if info.get("name") == "batch":
                     out[sid] = n
         return out
+
+    def freeze_media(self, input_config=None) -> None:
+        """Read and cache all ephemeral media-file dimensions on this FlowBindings instance while spool files exist."""
+        if self.cache_path is None:
+            return
+        self.request_visuals()
+        from neurobrix.core.runtime.prompt_rows import spliced_vectors
+        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, use_media_cache
+        decode_tokens = getattr(input_config, "decode_tokens", None) if input_config is not None else None
+        prefill = self.prompt_prefill_length(decode_lm_component(self.topology), input_config)
+        for comp in (self.topology.get("components") or {}):
+            self.sound_inputs(comp)
+            if comp not in self._spliced:
+                self._spliced[comp] = spliced_vectors(
+                    self.topology, self.cache_path, comp, self.graph, self.request_visuals(), self.heard, self.voice)
+            sp_key = (comp, decode_tokens, prefill)
+            if sp_key not in self._spoken:
+                with use_media_cache(self._spoken_media):
+                    self._spoken[sp_key] = spoken_shapes(
+                        self.topology, self.cache_path, comp, self.graph, self.asked, decode_tokens, prefill)
+            if comp not in self._next_token:
+                self._next_token[comp] = next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)
+            self.born_lengths(self.graph(comp))
 
     def split_guidance(self, components) -> "FlowBindings":
         """These bindings with `components` running their guidance branches one pass each - the

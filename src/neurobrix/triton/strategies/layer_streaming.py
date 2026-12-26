@@ -318,6 +318,9 @@ class LayerStreamingStrategy(TritonStrategy):
         if base is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: no executor for '{component_name}'")
+        declared_moe = (getattr(self.context, "layer_moe", None) or {}).get(component_name)
+        if declared_moe is not None:
+            base.set_moe_config(bool(declared_moe))
         dag = self._graph_prism_cut(component_name, base)
 
         bounds = self._segments_for(component_name)
@@ -413,12 +416,27 @@ class LayerStreamingStrategy(TritonStrategy):
                         mine, groups=[g for g in groups if g[0] in ops],
                         planned=[u for u in planned if u in mine])
 
+        def drop(op_uids) -> None:
+            uid_set = set(op_uids)
+            for piece, ops in zip(pieces, held):
+                mine = [u for u in uid_set if u in ops]
+                if mine:
+                    drop_fn = getattr(piece, "drop_op_uid_interceptors", None)
+                    if drop_fn is None:
+                        raise RuntimeError(
+                            f"ZERO FALLBACK: layer_streaming: '{component_name}' piece "
+                            f"{type(piece).__name__} holds op_uid interceptor(s) {mine[:4]} "
+                            f"but lacks drop_op_uid_interceptors")
+                    drop_fn(mine)
+
         forward(dict(getattr(base, "_op_uid_interceptors", None) or {}),
                 list(getattr(base, "_op_uid_groups", None) or []),
                 set(getattr(base, "_op_uid_planned", None) or ()))
         LayerStreamingStrategy._follow(
-            base, component_name, op_uid=lambda interceptors, groups=(), planned=(): forward(
-                interceptors, groups, set(planned)))
+            base, component_name,
+            op_uid=lambda interceptors, groups=(), planned=(): forward(
+                interceptors, groups, set(planned)),
+            op_uid_drop=drop)
 
     @staticmethod
     def _follow(executor: Any, component_name: str, **followers: Callable) -> None:
@@ -656,7 +674,7 @@ class LayerStreamingStrategy(TritonStrategy):
                 # Released before the next piece loads - a held piece excepted. This is the residency the plan
                 # was budgeted against.
                 if i not in held:
-                    seg_exec.unload_weights()
+                    _evict_piece_weights(seg_exec)
                 else:
                     # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
                     # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
@@ -705,7 +723,9 @@ class LayerStreamingStrategy(TritonStrategy):
         finds it (`install_for_executor` is idempotent) and the held pieces load again at their first run."""
         for seg_exec in [*(self._segment_executors.get(component_name) or ()),
                          *(self._installed_pieces.get(component_name) or ())]:
-            if getattr(seg_exec, "_weights_loaded", False):
+            if (getattr(seg_exec, "_weights_loaded", False)
+                    or getattr(seg_exec, "_compiled_seq", None) is not None
+                    or getattr(seg_exec, "_triton_seq", None) is not None):
                 seg_exec.unload_weights()
         if not getattr(self.context, "keep_host_tier", False):
             self.release_host_tier(component_name)
@@ -999,3 +1019,13 @@ class LayerStreamingStrategy(TritonStrategy):
         if hasattr(input_ids, "shape") and len(input_ids.shape) == 2:
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
         return out
+
+
+def _evict_piece_weights(seg_exec: Any) -> None:
+    """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.triton.strategies.chunked_piece import ChunkedPiece
+    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece)):
+        seg_exec.unload_weights(keep_compiled=True)
+    else:
+        seg_exec.unload_weights()

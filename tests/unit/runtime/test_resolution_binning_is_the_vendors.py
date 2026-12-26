@@ -99,8 +99,9 @@ def test_a_tie_goes_to_the_first_bin_in_the_table_order():
 
 # --- restore, the ATen branch --------------------------------------------------------------------
 
-def _handler(binned_request, resolved):
+def _handler(binned_request, resolved, family: str = "image"):
     return SimpleNamespace(ctx=SimpleNamespace(binned_request=binned_request,
+                                               pkg=SimpleNamespace(manifest={"family": family}),
                                                variable_resolver=SimpleNamespace(resolved=resolved)))
 
 
@@ -178,39 +179,89 @@ def _binned_video(req):
 
 
 def test_the_fold_names_the_planes_of_an_image_and_of_a_video():
-    assert rb.restore_fold((2, 3, 704, 1408), (704, 1408)) == (2, 3, 704, 1408)
-    assert rb.restore_fold((1, 3, 81, 672, 1344), (672, 1344)) == (3, 81, 672, 1344)
-    assert rb.restore_fold((1, 81, 3, 672, 1344), (672, 1344)) == (81, 3, 672, 1344)
-    assert rb.restore_fold((3, 672, 1344), (672, 1344)) is None            # fewer than four axes
-    assert rb.restore_fold((1, 3, 81, 672, 1344), (704, 1280)) is None     # not at the bin
+    assert rb.restore_fold((2, 3, 704, 1408), (704, 1408)) == rb.RestoreFold(
+        None, (2, 3, 704, 1408), (2, 3), None)
+    assert rb.restore_fold((1, 3, 81, 672, 1344), (672, 1344), "CTHW") == rb.RestoreFold(
+        (0, 2, 1, 3, 4), (81, 3, 672, 1344), (1, 81, 3), (0, 2, 1, 3, 4))
+    assert rb.restore_fold((1, 81, 3, 672, 1344), (672, 1344), "TCHW") == rb.RestoreFold(
+        None, (81, 3, 672, 1344), (1, 81, 3), None)
+    # 3-frame video: channel axis comes from the declared layout, never guessed from extent 3.
+    assert rb.restore_fold((1, 3, 3, 672, 1344), (672, 1344), "CTHW") == rb.RestoreFold(
+        (0, 2, 1, 3, 4), (3, 3, 672, 1344), (1, 3, 3), (0, 2, 1, 3, 4))
+    assert rb.restore_fold((1, 3, 3, 672, 1344), (672, 1344), "TCHW") == rb.RestoreFold(
+        None, (3, 3, 672, 1344), (1, 3, 3), None)
+    assert rb.restore_fold((3, 672, 1344), (672, 1344), "CTHW") is None            # fewer than four axes
+    assert rb.restore_fold((1, 3, 81, 672, 1344), (704, 1280), "CTHW") is None     # not at the bin
+    for bad in (None, "CHW", "HWC"):
+        with pytest.raises(RuntimeError, match="output_processing.layout"):
+            rb.restore_fold((1, 3, 81, 672, 1344), (672, 1344), bad)
+    with pytest.raises(RuntimeError, match="cannot fold 6-D"):
+        rb.restore_fold((1, 2, 3, 5, 672, 1344), (672, 1344), "CTHW")
 
 
+@pytest.mark.parametrize("threads", [1, 8])
 @pytest.mark.parametrize("req", VIDEO_REQUESTS)
-def test_the_aten_restore_of_a_video_is_the_vendors_frame_for_frame(req):
-    """A 5-D decoder output [N, C, T, H, W] at the bin: the vendor's VideoProcessor restore, bit for bit.
-    On the 4-D-only form this is refused as 'no 4-D output'."""
+def test_the_aten_restore_of_a_video_is_the_vendors_frame_for_frame(req, threads):
+    """A 5-D decoder output [N, C, T, H, W] at the bin: the vendor's VideoProcessor restore, bit for bit
+    at 1 thread and at 8 threads. On the old [N*C, T, H, W] fold this diverges at 1 thread by ~2e-7..9e-7."""
     from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-    br = _binned_video(req)
-    g = torch.Generator().manual_seed(req[0] * 131 + req[1])
-    video = torch.randn(1, 3, 5, *br.binned, generator=g)
-    resolved = {"vae.output_0": video, "vae.last_output": video}
-    IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved), ["vae"])
-    want = _vendor_video_resize_and_crop_tensor(video, req[1], req[0])
-    got = resolved["vae.output_0"]
-    assert tuple(got.shape) == tuple(want.shape) == (1, 3, 5, req[0], req[1]), (req, tuple(got.shape))
-    assert torch.equal(got, want), (req, (got - want).abs().max().item())
-    assert resolved["vae.last_output"] is got
+    prev_threads = torch.get_num_threads()
+    torch.set_num_threads(threads)
+    try:
+        br = _binned_video(req)
+        g = torch.Generator().manual_seed(req[0] * 131 + req[1])
+        video = torch.randn(1, 3, 5, *br.binned, generator=g)
+        resolved = {"vae.output_0": video, "vae.last_output": video}
+        IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved, family="video"), ["vae"])
+        want = _vendor_video_resize_and_crop_tensor(video, req[1], req[0])
+        got = resolved["vae.output_0"]
+        assert tuple(got.shape) == tuple(want.shape) == (1, 3, 5, req[0], req[1]), (req, tuple(got.shape))
+        assert torch.equal(got, want), (req, threads, (got - want).abs().max().item())
+        assert resolved["vae.last_output"] is got
+    finally:
+        torch.set_num_threads(prev_threads)
 
 
-def test_the_aten_restore_of_a_video_in_another_axis_order_restores_every_frame():
-    """[N, T, C, H, W]: the fold does not care which leading axis is which."""
+@pytest.mark.parametrize("threads", [1, 8])
+def test_the_aten_restore_of_a_three_frame_video_follows_declared_layout(threads, monkeypatch):
+    """A 3-frame video [1, 3, 3, H, W] has extent 3 on both C and T: CTHW must still permute to match
+    the vendor bit-for-bit, and TCHW folds without permutation."""
     from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-    br = _binned_video((256, 640))
-    video = torch.randn(1, 5, 3, *br.binned, generator=torch.Generator().manual_seed(7))
-    resolved = {"vae.output_0": video}
-    IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved), ["vae"])
-    want = _vendor_video_resize_and_crop_tensor(video.permute(0, 2, 1, 3, 4), 640, 256).permute(0, 2, 1, 3, 4)
-    assert torch.equal(resolved["vae.output_0"], want)
+    prev_threads = torch.get_num_threads()
+    torch.set_num_threads(threads)
+    try:
+        br = _binned_video((256, 640))
+        video = torch.randn(1, 3, 3, *br.binned, generator=torch.Generator().manual_seed(303))
+        resolved_cthw = {"vae.output_0": video}
+        IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved_cthw, family="video"), ["vae"])
+        want_cthw = _vendor_video_resize_and_crop_tensor(video, 640, 256)
+        assert torch.equal(resolved_cthw["vae.output_0"], want_cthw)
+
+        monkeypatch.setattr(rb, "get_output_processing", lambda _f: {"layout": "TCHW"})
+        resolved_tchw = {"vae.output_0": video}
+        IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved_tchw, family="video"), ["vae"])
+        want_tchw = _vendor_video_resize_and_crop_tensor(video.permute(0, 2, 1, 3, 4), 640, 256).permute(0, 2, 1, 3, 4)
+        assert torch.equal(resolved_tchw["vae.output_0"], want_tchw)
+    finally:
+        torch.set_num_threads(prev_threads)
+
+
+@pytest.mark.parametrize("threads", [1, 8])
+def test_the_aten_restore_of_a_video_in_another_axis_order_restores_every_frame(threads, monkeypatch):
+    """[N, T, C, H, W] (declared layout TCHW): folds without permutation and matches the vendor bit for bit."""
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
+    monkeypatch.setattr(rb, "get_output_processing", lambda _f: {"layout": "TCHW"})
+    prev_threads = torch.get_num_threads()
+    torch.set_num_threads(threads)
+    try:
+        br = _binned_video((256, 640))
+        video = torch.randn(1, 5, 3, *br.binned, generator=torch.Generator().manual_seed(7))
+        resolved = {"vae.output_0": video}
+        IterativeProcessHandler._restore_requested_resolution(_handler(br, resolved, family="video"), ["vae"])
+        want = _vendor_video_resize_and_crop_tensor(video.permute(0, 2, 1, 3, 4), 640, 256).permute(0, 2, 1, 3, 4)
+        assert torch.equal(resolved["vae.output_0"], want)
+    finally:
+        torch.set_num_threads(prev_threads)
 
 
 # --- restore, the Triton branch -----------------------------------------------------------------
@@ -259,7 +310,7 @@ def test_the_triton_restore_of_a_video_is_the_vendors(req):
     rng = np.random.default_rng(req[0] * 131 + req[1])
     host = rng.standard_normal((1, 3, 5, *br.binned)).astype(np.float32)
     resolved = {"vae.output_0": Tensor.from_numpy(host)}
-    TritonIterativeProcessHandler._restore_requested_resolution(_handler(br, resolved), ["vae"])
+    TritonIterativeProcessHandler._restore_requested_resolution(_handler(br, resolved, family="video"), ["vae"])
     got = np.asarray(resolved["vae.output_0"].numpy(), dtype=np.float64)
     want = _vendor_video_resize_and_crop_tensor(torch.from_numpy(host), req[1], req[0]).double().numpy()
     exact = _vendor_video_resize_and_crop_tensor(torch.from_numpy(host).double(), req[1], req[0]).numpy()
@@ -268,6 +319,33 @@ def test_the_triton_restore_of_a_video_is_the_vendors(req):
     vendor_err = float(np.abs(want - exact).max())
     ours_err = float(np.abs(got - exact).max())
     assert ours_err <= 1.25 * vendor_err + slack, (req, ours_err, vendor_err)
+
+
+@pytest.mark.skipif(not _gpu(), reason="needs a device")
+@pytest.mark.parametrize("layout,shape", [("CTHW", (1, 3, 3)), ("TCHW", (1, 5, 3))])
+def test_the_triton_restore_of_three_frame_and_tchw_videos_follows_declared_layout(layout, shape, monkeypatch):
+    from nbxtensor import Tensor
+    from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
+    if layout != "CTHW":
+        monkeypatch.setattr(rb, "get_output_processing", lambda _f: {"layout": layout})
+    br = _binned_video((256, 640))
+    rng = np.random.default_rng(303 if layout == "CTHW" else 7)
+    host = rng.standard_normal((*shape, *br.binned)).astype(np.float32)
+    resolved = {"vae.output_0": Tensor.from_numpy(host)}
+    TritonIterativeProcessHandler._restore_requested_resolution(_handler(br, resolved, family="video"), ["vae"])
+    got = np.asarray(resolved["vae.output_0"].numpy(), dtype=np.float64)
+    src_t = torch.from_numpy(host)
+    if layout == "CTHW":
+        want = _vendor_video_resize_and_crop_tensor(src_t, 640, 256).double().numpy()
+        exact = _vendor_video_resize_and_crop_tensor(src_t.double(), 640, 256).numpy()
+    else:
+        want = _vendor_video_resize_and_crop_tensor(src_t.permute(0, 2, 1, 3, 4), 640, 256).permute(0, 2, 1, 3, 4).double().numpy()
+        exact = _vendor_video_resize_and_crop_tensor(src_t.double().permute(0, 2, 1, 3, 4), 640, 256).permute(0, 2, 1, 3, 4).numpy()
+    assert got.shape == want.shape == (*shape, 256, 640), (layout, got.shape, want.shape)
+    slack = 4 * float(np.spacing(np.float32(np.abs(host).max())))
+    vendor_err = float(np.abs(want - exact).max())
+    ours_err = float(np.abs(got - exact).max())
+    assert ours_err <= 1.25 * vendor_err + slack, (layout, ours_err, vendor_err)
 
 
 # --- the contract -------------------------------------------------------------------------------

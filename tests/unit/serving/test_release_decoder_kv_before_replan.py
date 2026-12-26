@@ -66,6 +66,7 @@ def _bare_graph_executor(device="cpu"):
     ex._op_uid_groups = []
     ex._op_uid_planned = set()
     ex._op_uid_followers = {}
+    ex._op_uid_drop_followers = {}
     ex._op_followers = {}
     ex._pending_triton_uid_interceptors = {}
     ex._pending_triton_interceptors = {}
@@ -493,6 +494,7 @@ def _live_decoder_executor():
         _op_uid_groups=[],
         _op_uid_planned=set(),
         _op_uid_followers={},
+        _op_uid_drop_followers={},
         _op_followers={},
         _pending_triton_uid_interceptors={},
         _pending_triton_interceptors={},
@@ -790,3 +792,319 @@ def test_triton_taken_guard_and_release_for_a_new_plan_preserve_live_caches(monk
     assert not ex2.__dict__[KV_MEMO]
     assert "_recurrent_state" not in ex2.__dict__
     assert rec1.reset_calls == 1 and rec2.reset_calls == 1
+
+
+# =============================================================================
+# 4. drop_op_uid_interceptors propagation to _op_uid_drop_followers & strategies
+# =============================================================================
+
+
+def test_drop_op_uid_interceptors_propagates_to_followers_and_preserves_planned():
+    base = _bare_graph_executor()
+    piece = _bare_graph_executor()
+    piece_dropped_triton = []
+    piece._drop_triton_sequence = lambda: (piece_dropped_triton.append(True), setattr(piece, "_triton_seq", None))
+    piece_cseq = _DummyCompiledSeq()
+    piece_tseq = _DummyTritonSeq()
+    piece._compiled_seq = piece_cseq
+    piece._triton_seq = piece_tseq
+
+    base.follow_interceptor_registrations(
+        "layer_streaming:dec",
+        op_uid=lambda interceptors, groups=(), planned=(): piece.register_op_uid_interceptors(
+            interceptors, groups=groups, planned=planned,
+        ),
+        op_uid_drop=lambda op_uids: piece.drop_op_uid_interceptors(op_uids),
+    )
+
+    base.register_op_uid_interceptors({"conv::1": lambda: "tile"}, planned=("conv::1",))
+    base.register_op_uid_interceptors({"sdpa::1": lambda: "kv", "arange::1": lambda: "pos"})
+    piece._pending_triton_uid_interceptors["sdpa::1"] = piece._op_uid_interceptors["sdpa::1"]
+    piece._pending_triton_uid_interceptors["conv::1"] = piece._op_uid_interceptors["conv::1"]
+    piece._interceptors_dirty = False
+
+    n = base.drop_op_uid_interceptors(["sdpa::1", "arange::1", "conv::1"])
+    assert n == 2
+    assert set(piece._op_uid_interceptors.keys()) == {"conv::1"}
+    assert set(piece._pending_triton_uid_interceptors.keys()) == {"conv::1"}
+    assert piece._op_uid_planned == {"conv::1"}
+    assert piece._compiled_seq is None
+    assert piece_cseq.dropped_weights == [True]
+    assert piece._interceptors_dirty is True
+    assert piece._triton_seq is None
+    assert piece_dropped_triton == [True]
+
+    # Follower-only op_uid is still notified even if base no longer holds it
+    seen_drops = []
+    base.follow_interceptor_registrations("layer_streaming:dec", op_uid_drop=lambda uids: seen_drops.append(list(uids)))
+    assert base.drop_op_uid_interceptors(["sdpa::99", "conv::1"]) == 0
+    assert seen_drops == [["sdpa::99"]]
+
+
+def test_layer_streaming_triton_forwards_drop_op_uid_interceptors_to_pieces_and_chunked_piece():
+    from neurobrix.triton.strategies.chunked_piece import ChunkedPiece
+    from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+
+    base = _bare_graph_executor("cuda:0")
+    p0 = _bare_graph_executor("cuda:0")
+    p0._dag = {"execution_order": ["conv::plan", "sdpa::0"]}
+    p1 = _bare_graph_executor("cuda:0")
+    p1._dag = {"execution_order": ["sdpa::1"]}
+
+    holder = _bare_graph_executor("cuda:0")
+    holder._dag = {"execution_order": ["in::0", "out::0"]}
+    cp = object.__new__(ChunkedPiece)
+    cp._axis = SimpleNamespace(order=["in::0", "out::0"])
+    cp._first = 0
+    cp._last = 0
+    cp._chunk = {"first_op": "in::0", "last_op": "in::0"}
+    cp._sym = "T"
+    cp._holder = holder
+
+    LayerStreamingStrategy._forward_op_level_tiling("dec", base, [p0, p1, cp])
+    base.register_op_uid_interceptors({"conv::plan": lambda: "tile"}, planned=("conv::plan",))
+    base.register_op_uid_interceptors({"sdpa::0": lambda: "kv0", "sdpa::1": lambda: "kv1", "out::0": lambda: "kv2"})
+    assert set(p0._op_uid_interceptors.keys()) == {"conv::plan", "sdpa::0"}
+    assert set(p1._op_uid_interceptors.keys()) == {"sdpa::1"}
+    assert set(holder._op_uid_interceptors.keys()) == {"out::0"}
+
+    base.drop_op_uid_interceptors(["conv::plan", "sdpa::0", "sdpa::1", "in::0", "out::0"])
+    assert set(p0._op_uid_interceptors.keys()) == {"conv::plan"}
+    assert not p1._op_uid_interceptors
+    assert not holder._op_uid_interceptors
+
+
+def test_layer_streaming_pytorch_forwards_drop_op_uid_interceptors_to_pieces_and_chunked_piece():
+    pytest.importorskip("torch")
+    from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    base = _bare_graph_executor("cpu")
+    p0 = _bare_graph_executor("cpu")
+    p0._dag = {"execution_order": ["conv::plan", "sdpa::0"]}
+    p1 = _bare_graph_executor("cpu")
+    p1._dag = {"execution_order": ["sdpa::1"]}
+
+    holder = _bare_graph_executor("cpu")
+    holder._dag = {"execution_order": ["in::0", "out::0"]}
+    cp = object.__new__(ChunkedPiece)
+    cp._axis = SimpleNamespace(order=["in::0", "out::0"])
+    cp._first = 0
+    cp._last = 0
+    cp._chunk = {"first_op": "in::0", "last_op": "in::0"}
+    cp._sym = "T"
+    cp._holder = holder
+
+    LayerStreamingStrategy._forward_op_level_tiling("dec", base, [p0, p1, cp])
+    base.register_op_uid_interceptors({"conv::plan": lambda: "tile"}, planned=("conv::plan",))
+    base.register_op_uid_interceptors({"sdpa::0": lambda: "kv0", "sdpa::1": lambda: "kv1", "out::0": lambda: "kv2"})
+    assert set(p0._op_uid_interceptors.keys()) == {"conv::plan", "sdpa::0"}
+    assert set(p1._op_uid_interceptors.keys()) == {"sdpa::1"}
+    assert set(holder._op_uid_interceptors.keys()) == {"out::0"}
+
+    base.drop_op_uid_interceptors(["conv::plan", "sdpa::0", "sdpa::1", "in::0", "out::0"])
+    assert set(p0._op_uid_interceptors.keys()) == {"conv::plan"}
+    assert not p1._op_uid_interceptors
+    assert not holder._op_uid_interceptors
+
+
+# =============================================================================
+# 5. Four KV_TAKEN mutant killers from QA #3998 (real openers, memo, served bind)
+# =============================================================================
+
+
+@pytest.mark.usefixtures("branch_side")
+def test_triton_real_open_decoder_cache_marks_and_releases_kv_taken(monkeypatch):
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.triton.core.runtime import executor as tr_ex_mod
+    from neurobrix.triton.flow.decoder_cache import open_decoder_cache
+    from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one
+
+    monkeypatch.delenv("NBX_KV_RECOMPUTE", raising=False)
+    monkeypatch.setattr(tr_ex_mod, "_release_device_memory", lambda *a, **k: None)
+
+    ex = _live_decoder_executor()
+    ctx = one._ctx(ex)
+    ctx.mode = "triton"
+
+    itc = open_decoder_cache(ctx, "dec", 64)
+    assert itc is not None and ex.__dict__[KV_TAKEN] is itc
+
+    rt = object.__new__(tr_ex_mod.RuntimeExecutor)
+    rt.executors = {"dec": ex}
+    rt.mode = "triton"
+    rt._get_primary_device = lambda: "cpu"
+    rt._disarm_user_lora = lambda: None
+
+    n = len(ex._op_uid_interceptors)
+    assert n > 0
+    rt.release_kept_kv_caches()
+    assert ex._decoder_kv_interceptor is itc and len(ex._op_uid_interceptors) == n
+
+    # Concurrent request still active (alone=False): KV_TAKEN stays set
+    rt._end_of_request(SimpleNamespace(alone=lambda: False))
+    assert ex.__dict__[KV_TAKEN] is itc
+
+    # Last request ends (alone=True): KV_TAKEN cleared, cache & op_uids released, next open rebuilds cleanly
+    rt._end_of_request(SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex.__dict__
+    rt.release_kept_kv_caches()
+    assert "_decoder_kv_interceptor" not in ex.__dict__ and not ex._op_uid_interceptors
+    itc2 = open_decoder_cache(ctx, "dec", 64)
+    assert itc2 is not None and itc2 is not itc and len(ex._op_uid_interceptors) == n
+
+
+@pytest.mark.usefixtures("branch_side")
+def test_triton_stateless_autoregressive_marks_kv_taken_and_spares_live_memo(monkeypatch):
+    from nbxtensor import device as nbx_device, memory as nbx_memory
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.triton import replay as triton_replay
+    from neurobrix.triton.core.runtime import executor as tr_ex_mod
+    from neurobrix.triton.core.runtime.executor import KV_MEMO, RuntimeExecutor
+    from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
+
+    monkeypatch.setattr(tr_ex_mod, "_release_device_memory", lambda *a, **k: None)
+    monkeypatch.setattr(triton_replay, "drop_plans_by_contribution", lambda pred: None)
+    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: 64 * _MB)
+    monkeypatch.setattr(
+        nbx_device.device_files(),
+        "in_force",
+        lambda: {"_vendor": "nvidia", "_profile": "volta"},
+    )
+
+    ex = _bare_graph_executor("cpu")
+    kv_plan = SimpleNamespace(
+        num_layers=2,
+        num_kv_heads=2,
+        k_head_dim=8,
+        v_head_dim=8,
+        max_cache_len=64,
+        dtype="float16",
+        initial_cache_len=16,
+        max_context=64,
+        memory_bytes=64 * _MB,
+    )
+    handler = object.__new__(TritonAutoregressiveHandler)
+    handler.ctx = SimpleNamespace(
+        scope=SimpleNamespace(alone=lambda: True),
+        kv_tier=None,
+        plan=SimpleNamespace(kv_cache_plan=kv_plan),
+        pkg=SimpleNamespace(defaults={}, topology={}),
+        variable_resolver=SimpleNamespace(resolved={}),
+        executors={"lm": ex},
+    )
+
+    kv_cache = handler._get_or_create_kv_cache(ex, {}, "none", None, decode_budget=16)
+    assert kv_cache is not None
+    assert kv_cache.holder is None
+    assert ex.__dict__.get(KV_TAKEN) is kv_cache
+    assert kv_cache in ex.__dict__[KV_MEMO].values()
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.mode = "triton"
+    rt.executors = {"lm": ex}
+    rt._get_primary_device = lambda: "cpu"
+    rt._disarm_user_lora = lambda: None
+
+    # Live stateless request: KV_TAKEN protects KV_MEMO entry from release_kept_kv_caches
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    assert kv_cache in ex.__dict__[KV_MEMO].values()
+
+    # After request ends, KV_TAKEN is cleared and release_kept_kv_caches frees the memo entry
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex.__dict__
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 64 * _MB
+    assert not ex.__dict__[KV_MEMO]
+
+
+def test_pytorch_stateless_kv_memo_taken_guard_protects_live_cache(monkeypatch):
+    pytest.importorskip("torch")
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.module.cache import factory as cache_factory
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import KV_MEMO, RuntimeExecutor
+
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    c, pool_bytes = _make_torch_cache(holder=None)
+    wrapper = _TorchWrapperStub(c)
+    wrapper.reset_for_new_sequence = lambda: None
+
+    ex = _bare_graph_executor("cpu")
+    handler = object.__new__(AutoregressiveHandler)
+    handler.ctx = SimpleNamespace(scope=SimpleNamespace(alone=lambda: True), kv_tier=None)
+
+    monkeypatch.setattr(cache_factory.StateCacheFactory, "config", staticmethod(lambda *a, **kw: SimpleNamespace()))
+    monkeypatch.setattr(cache_factory.StateCacheFactory, "create", staticmethod(lambda *a, **kw: wrapper))
+    monkeypatch.setattr("dataclasses.astuple", lambda x: ("k",))
+
+    got = handler._acquire_kv_wrapper(ex, None, None, {}, "cpu", None, None)
+    assert got is wrapper
+    assert ex.__dict__[KV_MEMO][("k",)] is wrapper
+    assert ex.__dict__.get(KV_TAKEN) is wrapper
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.executors = {"lm": ex}
+    rt._disarm_user_lora = lambda: None
+
+    # Live stateless request: KV_MEMO wrapper is protected by `wrapper is taken`
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    assert c.k_pools
+
+    # After request ends, KV_TAKEN is cleared and KV_MEMO wrapper is released
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex.__dict__
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == pool_bytes
+    assert not c.k_pools
+
+
+def test_pytorch_bind_served_wrapper_sets_kv_taken_until_end_of_request(monkeypatch):
+    pytest.importorskip("torch")
+    from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+    from neurobrix.pytorch.core.module.cache import factory as cache_factory
+    from neurobrix.pytorch.core.runtime import executor as pt_ex_mod
+    from neurobrix.pytorch.core.runtime.executor import KV_MEMO, RuntimeExecutor
+
+    monkeypatch.setattr(pt_ex_mod, "_release_device_memory", lambda d: None)
+
+    c, pool_bytes = _make_torch_cache(holder=None)
+    promoted = _TorchWrapperStub(c)
+    promoted.reset_for_new_sequence = lambda: None
+
+    ex = _bare_graph_executor("cpu")
+    ex.__dict__[KV_MEMO] = {("k",): promoted}
+
+    handler = object.__new__(AutoregressiveHandler)
+    handler.ctx = SimpleNamespace(
+        scope=SimpleNamespace(alone=lambda: True),
+        kv_tier=None,
+        plan=SimpleNamespace(kv_cache_plan=None),
+    )
+
+    monkeypatch.setattr(cache_factory.StateCacheFactory, "config", staticmethod(lambda *a, **kw: SimpleNamespace()))
+    monkeypatch.setattr("dataclasses.astuple", lambda x: ("k",))
+
+    # Promote from KV_MEMO into _kv_served_wrapper via real _bind_served_wrapper (holder still None)
+    got = handler._acquire_kv_wrapper(ex, object(), None, {}, "cpu", None, None)
+    assert got is promoted
+    assert ex.__dict__["_kv_served_wrapper"] is promoted
+    assert promoted.cache.holder is None
+    assert ex.__dict__.get(KV_TAKEN) is promoted
+
+    rt = object.__new__(RuntimeExecutor)
+    rt.executors = {"lm": ex}
+    rt._disarm_user_lora = lambda: None
+
+    # Before kv_session.bind sets holder, _bind_served_wrapper's KV_TAKEN protects _kv_served_wrapper
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0
+    assert ex.__dict__["_kv_served_wrapper"] is promoted
+    assert c.k_pools
+
+    # After request ends, KV_TAKEN is cleared and unheld _kv_served_wrapper is released
+    RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
+    assert KV_TAKEN not in ex.__dict__
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == pool_bytes
+    assert "_kv_served_wrapper" not in ex.__dict__
+    assert not c.k_pools

@@ -187,6 +187,48 @@ def _fused_op(uid: str, b_q: Dict[str, Any], b_k: Dict[str, Any], cos_tid: str, 
     }
 
 
+def _has_bhsd_layout(
+    q_tid: str,
+    k_tid: str,
+    cos_tid: str,
+    sin_tid: str,
+    tensors: Dict[str, Any],
+) -> bool:
+    """Verify Q/K are 4D [B, H, S, D] and cos/sin broadcast over heads as [1|B, S, D] or [1|B, 1, S, D].
+
+    Rejects [B, S, H, D] layouts (cos/sin [1, S, 1, D]) and graphs where S=1 concretely while carrying a
+    symbolic dimension on axis 1 of cos/sin rather than axis 2.
+    """
+    q_meta = tensors.get(q_tid) or {}
+    k_meta = tensors.get(k_tid) or {}
+    cos_meta = tensors.get(cos_tid) or {}
+    sin_meta = tensors.get(sin_tid) or {}
+    q_shape = q_meta.get("shape") or []
+    k_shape = k_meta.get("shape") or []
+    cos_shape = cos_meta.get("shape") or []
+    sin_shape = sin_meta.get("shape") or []
+    if len(q_shape) != _RANK or len(k_shape) != _RANK:
+        return False
+    if not cos_shape or cos_shape != sin_shape:
+        return False
+    if q_shape[0] != k_shape[0] or q_shape[2] != k_shape[2] or q_shape[3] != k_shape[3]:
+        return False
+    if cos_shape[-1] != q_shape[3]:
+        return False
+    if len(cos_shape) == 3:
+        return cos_shape[0] in (1, q_shape[0]) and cos_shape[1] == q_shape[2]
+    if len(cos_shape) == 4:
+        if not (cos_shape[0] in (1, q_shape[0]) and cos_shape[1] == 1 and cos_shape[2] == q_shape[2]):
+            return False
+        cos_sym = (cos_meta.get("symbolic_shape") or {}).get("dims")
+        q_sym = (q_meta.get("symbolic_shape") or {}).get("dims")
+        if isinstance(cos_sym, list) and len(cos_sym) == _RANK and isinstance(q_sym, list) and len(q_sym) == _RANK:
+            if cos_sym[1] != 1 or not (q_sym[2] == 1 or cos_sym[2] == q_sym[2]):
+                return False
+        return True
+    return False
+
+
 def fuse_rope_ops(tensors: Dict[str, Any], ops: Dict[str, Any], order: List[str],
                   blocked: AbstractSet[str] = frozenset()) -> int:
     """Fuse every Q/K rotate_half pair into one `custom::rope_fused` op, in place in `ops` and `order`; `blocked`
@@ -226,6 +268,8 @@ def fuse_rope_ops(tensors: Dict[str, Any], ops: Dict[str, Any], order: List[str]
         # Q is the side with more heads (GQA): the fused op reads Q first.
         if isinstance(q_shape[1], int) and isinstance(k_shape[1], int) and q_shape[1] < k_shape[1]:
             b_q, b_k = b_k, b_q
+        if not _has_bhsd_layout(b_q["x_tid"], b_k["x_tid"], cos_tid, sin_tid, tensors):
+            continue                    # [B, S, H, D] or mismatched cos/sin keeps its chain
 
         # The one fused op replaces BOTH chains, so it runs after all four inputs are produced and before
         # any consumer of either output. Q and K are not always rotated adjacently (a joint-attention cat can

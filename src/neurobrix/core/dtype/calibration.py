@@ -642,6 +642,14 @@ def active_census(component_name: Optional[str], container: Optional[str] = None
     return census
 
 
+def current_census(component_name: Optional[str], container: Optional[str] = None) -> Optional[RangeCensus]:
+    """Return the currently registered `RangeCensus` for `(container, component_name)` without installing one,
+    or None when none is registered."""
+    if _ACTIVE is None or not component_name:
+        return None
+    return _ACTIVE.get(_key(component_name, container))
+
+
 def census_exists(component_name: Optional[str], container: Optional[str] = None) -> bool:
     """Whether `active_census` would return a census for this component of `container` (default: the container whose
     work runs, `container_scope`), read without installing one: a calibration measures every component, an enrolled
