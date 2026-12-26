@@ -25,6 +25,8 @@ there; the test asserts the walk meets all of them, never a number it chose.
 """
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from neurobrix.kernels import census
@@ -41,7 +43,6 @@ PROFILE = None
 def _profile():
     global PROFILE
     if PROFILE is None:
-        import yaml
         from pathlib import Path
         root = Path(__file__).resolve().parents[3]
         PROFILE = vendor_file((root / "src/neurobrix/config/vendors/nvidia/volta.yml"))
@@ -61,10 +62,12 @@ def shadow(monkeypatch):
     monkeypatch.setitem(census._ACTIVE, "census", False)
 
 
-def _bind(monkeypatch, profile):
-    """The profile whose ladders the walk reads: the test's own, never the one of the machine it runs on."""
-    from nbxtensor._impl.ops import _configs
-    monkeypatch.setattr(_configs, "active_vendor_profile", lambda *a, **k: profile)
+@pytest.fixture
+def bind():
+    """Bind the profile whose ladders the walk reads: the test's own, never the one of the machine it runs on."""
+    from nbxtensor import tuning
+    with contextlib.ExitStack() as bound:
+        yield lambda profile: bound.enter_context(tuning.bind_hardware_file(profile))
 
 
 def _split_classes_of(n: int):
@@ -86,8 +89,8 @@ def _walked(classes_of, hi):
     return ran
 
 
-def test_the_walk_meets_the_classes_that_alternate(shadow, monkeypatch):
-    _bind(monkeypatch, _profile())
+def test_the_walk_meets_the_classes_that_alternate(shadow, bind, monkeypatch):
+    bind(_profile())
     assert triton_census.split_sizes() == (16,)
     last = 1716                                   # the speech tokens of a real chatterbox run
     ran = _walked(_split_classes_of, last)
@@ -99,19 +102,19 @@ def test_the_walk_meets_the_classes_that_alternate(shadow, monkeypatch):
     assert blind < truth, "the case shows nothing: the bisection alone meets every class here"
 
 
-def test_a_profile_whose_steps_are_one_class_splits_nothing(monkeypatch):
-    _bind(monkeypatch, {"autotune": {"buckets": {"default": [[None, 16]]}}})
+def test_a_profile_whose_steps_are_one_class_splits_nothing(bind):
+    bind({"autotune": {"buckets": {"default": [[None, 16]]}}})
     assert triton_census.split_sizes() == ()
 
 
 @pytest.mark.parametrize("dim", ["M", "N", "K", "batch", "gemm_rows", "softmax_rows", "layer_norm_rows",
                                  "rms_norm_rows", "reduce_rows", "batched_columns", "batched_depth", "splits",
                                  "conv_out_width"])
-def test_a_step_split_on_any_one_ladder_is_read(monkeypatch, dim):
+def test_a_step_split_on_any_one_ladder_is_read(bind, dim):
     """Red if `split_sizes` leaves out a ladder: its alternating classes would go unasked."""
     whole = [[None, 16]]
-    _bind(monkeypatch, {"autotune": {"buckets": {"default": whole, "M": whole, "N": whole, "K": whole,
-                                                 dim: [[64, 1], {"up_to": None, "per_octave": 8, "apart": 32}]}}})
+    bind({"autotune": {"buckets": {"default": whole, "M": whole, "N": whole, "K": whole,
+                                   dim: [[64, 1], {"up_to": None, "per_octave": 8, "apart": 32}]}}})
     assert triton_census.split_sizes() == (32,)
 
 
@@ -130,8 +133,8 @@ def test_the_extent_that_stands_for_another_has_its_keys(lo, hi, split):
     assert all(keys_at(m) == keys_at(n) for n, m in stands.items())
 
 
-def test_the_walk_meets_every_class_of_the_extent(shadow, monkeypatch):
-    _bind(monkeypatch, {"autotune": {"buckets": {"default": [[None, 16]]}}})      # `M` and `W` split no step
+def test_the_walk_meets_every_class_of_the_extent(shadow, bind):
+    bind({"autotune": {"buckets": {"default": [[None, 16]]}}})      # `M` and `W` split no step
     ran = []
 
     def run(n):
