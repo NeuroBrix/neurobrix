@@ -657,22 +657,19 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
     def _translate_image_gen_turn(self, vlm, defaults, request, counts, lm_name, token_rows, dtype, logits_of, eos_ids, hidden_size, _zero_stub, turn):
         from neurobrix.core.flow.image_gen import prompt_translation_spec, translate_messages_text
-        from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         resolved = self.ctx.variable_resolver.resolved
         spec = prompt_translation_spec(defaults)
         def _translate_one(tr_prompt: str) -> str:
             tr_turn = placed_prompt(self.ctx, vlm, [{"role": "user", "content": tr_prompt}], (), [])
             tr_held, tr_next = on_three_planes(tr_turn.segments())
             tr_cur, tr_gen = token_rows([list(tr_turn.ids)], dtype=dtype), []
-            tr_steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, spec["limit"]))
             for _ in range(spec["limit"]):
                 ng = len(tr_gen)
                 pos_np = (np.concatenate([tr_held, np.broadcast_to(np.arange(tr_next, tr_next + ng, dtype=np.int64)[None, None, :], (3, 1, ng))], axis=2)
                           if ng else tr_held)
-                fe = tr_steps.feed(tr_cur, token_rows([[tr_gen[-1]]], dtype=dtype) if ng else tr_cur)
-                fp = Tensor.from_numpy(np.ascontiguousarray(pos_np[..., -1:] if tr_steps.one_token else pos_np))
-                zmask = Tensor.from_numpy(np.zeros((1, int(fe.shape[1]), hidden_size), dtype=bool))
-                for k, v in (("inputs_embeds", fe), ("position_ids", fp), ("image_pos_masks", zmask),
+                fp = Tensor.from_numpy(np.ascontiguousarray(pos_np))
+                zmask = Tensor.from_numpy(np.zeros((1, int(tr_cur.shape[1]), hidden_size), dtype=bool))
+                for k, v in (("inputs_embeds", tr_cur), ("position_ids", fp), ("image_pos_masks", zmask),
                              ("audio_pos_masks", zmask), ("image_embeds", _zero_stub), ("audio_embeds", _zero_stub)):
                     resolved[k] = resolved[f"global.{k}"] = v
                 self._execute_component(lm_name, "forward", None)
@@ -681,10 +678,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 if tok in eos_ids:
                     break
                 tr_gen.append(tok)
-                if not tr_steps.active:
-                    tr_cur = nbxtensor.cat([tr_cur, token_rows([[tok]], dtype=dtype)], dim=1)
-                tr_steps.advance()
-            tr_steps.close()
+                tr_cur = nbxtensor.cat([tr_cur, token_rows([[tok]], dtype=dtype)], dim=1)
             return self.ctx.modules["tokenizer"].decode(tr_gen, skip_special_tokens=True)
         new_msgs = translate_messages_text(request.messages, spec, _translate_one)
         return placed_prompt(self.ctx, vlm, new_msgs, request.visuals, counts) if new_msgs != request.messages else turn
@@ -730,7 +724,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _gen_hidden = _lm_out.narrow(1, _last_pos0, _last_s * _last_s).contiguous().to(dtype)
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)
-            release_flow_memory()
+            release_flow_memory(self.ctx.primary_device)
         _leg.run({"gen_hidden": _gen_hidden})
         return self._resolved_with_the_prefilled_ids(_gen_ids)
 
