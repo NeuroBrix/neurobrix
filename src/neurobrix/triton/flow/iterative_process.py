@@ -1090,13 +1090,16 @@ class TritonIterativeProcessHandler(IterativeSteps):
         br = self.ctx.binned_request
         if br is None or not br.contract.restores or not post_loop:
             return
-        from neurobrix.core.runtime.resolution.resolution_binning import restore_fold, restore_plan
+        from neurobrix.core.runtime.resolution.resolution_binning import (
+            output_layout_for_manifest, restore_fold, restore_plan,
+        )
         comp = post_loop[-1]
         resolved = self.ctx.variable_resolver.resolved
+        output_layout = output_layout_for_manifest(self.ctx.pkg.manifest)
         restored: Dict[int, Any] = {}
         for key in [k for k in resolved if k.startswith(f"{comp}.")]:
             v = resolved[key]
-            fold = restore_fold(tuple(v.shape), br.binned) if isinstance(v, Tensor) else None
+            fold = restore_fold(tuple(v.shape), br.binned, output_layout) if isinstance(v, Tensor) else None
             if fold is None:
                 continue
             if id(v) not in restored:
@@ -1105,15 +1108,21 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 if plan is not None:
                     # R33: the house bilinear kernel (same source mapping as torch's align_corners=False,
                     # clamped at 0 and at the last row/column) and Tensor views, no torch.
-                    out = nbxtensor.nn.functional.interpolate(
-                        v.contiguous().reshape(*fold),
+                    folded = (v.permute(*fold.to_planes) if fold.to_planes is not None else v).contiguous().reshape(*fold.folded)
+                    resized = nbxtensor.nn.functional.interpolate(
+                        folded,
                         size=(plan.resized_h, plan.resized_w),
                         mode="bilinear",
                         align_corners=plan.align_corners,
                     )
-                    out = out.narrow(2, plan.top, plan.bottom - plan.top).narrow(
+                    del folded
+                    cropped = resized.narrow(2, plan.top, plan.bottom - plan.top).narrow(
                         3, plan.left, plan.right - plan.left).contiguous()
-                    out = out.reshape(*(tuple(v.shape[:-2]) + tuple(out.shape[-2:])))
+                    del resized
+                    out = cropped.reshape(*(fold.unfold_prefix + tuple(cropped.shape[-2:])))
+                    del cropped
+                    if fold.from_planes is not None:
+                        out = out.permute(*fold.from_planes).contiguous()
                 restored[id(v)] = out
             resolved[key] = restored[id(v)]
         if not restored:
