@@ -538,7 +538,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             return
         patched = 0
         for op in self._ops:
-            if op.op_type in interceptors:
+            if op.op_type in interceptors and op.op_uid not in self._op_uid_interceptors:
                 op.func = self._given(op.op_uid, interceptors[op.op_type])
                 patched += 1
 
@@ -809,6 +809,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 if new_input_tids != input_tids:
                     op_data["input_tensor_ids"] = new_input_tids
 
+        self.detach_rewire = {**getattr(self, "detach_rewire", {}), **rewire}
+
         # Rewire output_tensor_ids of the DAG itself
         if self.dag.get("output_tensor_ids"):
             self.dag["output_tensor_ids"] = [rewire.get(t, t) for t in self.dag["output_tensor_ids"]]
@@ -824,8 +826,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
         # Remove detach ops from execution_order
         new_order = [uid for uid in execution_order if uid not in detach_uids]
-        execution_order.clear()
-        execution_order.extend(new_order)
+        execution_order[:] = new_order
 
     def _apply_cse_plan(
         self,
@@ -3540,10 +3541,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
     def gather_outputs(self, output_ids: Optional[List[str]] = None) -> Dict[str, torch.Tensor]:
         """Gather output tensors from the arena."""
         assert self._arena is not None, "compile() must be called before gather_outputs()"
-        ids_to_gather = output_ids or self._output_tensor_ids
         outputs = {}
-        for tensor_id in ids_to_gather:
-            slot = self._tensor_id_to_slot.get(tensor_id)
+        for tensor_id in (output_ids or self._output_tensor_ids):
+            slot = self._tensor_id_to_slot.get(getattr(self, "detach_rewire", {}).get(tensor_id, tensor_id))
             if slot is not None and self._arena[slot] is not None:
                 outputs[tensor_id] = self._arena[slot]
         return outputs
@@ -3565,18 +3565,19 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         Returns:
             True if the tensor was found and protected
         """
-        slot = self._tensor_id_to_slot.get(tensor_id)
+        target_id = getattr(self, "detach_rewire", {}).get(tensor_id, tensor_id)
+        slot = self._tensor_id_to_slot.get(target_id)
         if slot is None:
             return False
 
-        self._persistent_tensor_ids.add(tensor_id)
+        self._persistent_tensor_ids.add(target_id)
 
         # Remove this slot from any op's kill_slots
         self._remove_slot_from_kill_slots(slot)
 
         # Protect storage chain: trace back through view-like ops to protect
         # source tensors that share the same underlying storage.
-        self._protect_storage_chain(tensor_id)
+        self._protect_storage_chain(target_id)
 
         return True
 

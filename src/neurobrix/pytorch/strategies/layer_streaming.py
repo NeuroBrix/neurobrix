@@ -1177,10 +1177,19 @@ class LayerStreamingStrategy(ExecutionStrategy):
                         "interceptor registration. Its compiled decode would silently run "
                         "with no KV cache, which reads as a model defect and is not one.")
                 fn(interceptors)
+        def drop_op_types_on_segments(op_types, *, owner=None):
+            for seg_exec in segments:
+                fn = getattr(seg_exec, "drop_op_interceptors", None)
+                if fn is None:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: layer_streaming: '{component_name}' segment "
+                        f"{type(seg_exec).__name__} lacks drop_op_interceptors")
+                fn(op_types, owner=owner)
         before = dict(getattr(executor, "_op_interceptors", None) or {})
         if before:
             register_op_types_on_segments(before)
-        LayerStreamingStrategy._follow(executor, component_name, op=register_op_types_on_segments)
+        LayerStreamingStrategy._follow(executor, component_name, op=register_op_types_on_segments,
+                                       op_drop=drop_op_types_on_segments)
 
         _log.debug(f"   [layer_streaming] '{component_name}': {len(segments)} "
                    f"segments, one resident at a time")

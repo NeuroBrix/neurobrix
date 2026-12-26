@@ -1310,13 +1310,15 @@ def _ensure_triton_compiled(self, device_idx: int):
     # `gather_outputs([hidden_tid])` returns nothing. Native's
     # CompiledSequence uses a separate _persistent_tensor_ids set +
     # protect_tensor() hook; triton gets there via the dag outputs path.
+    known_rewire = getattr(self, "_triton_detach_rewire", None) or {}
     declared_existing = list(self._dag.get("output_tensor_ids") or [])
     n_declared = len(declared_existing)
     extras = []
     dag_for_triton = self._dag
     if self._persistent_tensor_ids:
         dag_for_triton = dict(self._dag)
-        extras = [t for t in self._persistent_tensor_ids if t not in declared_existing]
+        resolved_persistent = [known_rewire.get(t, t) for t in self._persistent_tensor_ids]
+        extras = [t for t in dict.fromkeys(resolved_persistent) if t not in declared_existing]
         if extras:
             dag_for_triton["output_tensor_ids"] = declared_existing + extras
 

@@ -424,3 +424,126 @@ def test_compiled_sequence_transfers_output_name_across_detach():
 
     assert dag["output_tensor_ids"] == ["last_src", "early_out"]
     assert dag["tensors"]["last_src"]["output_name"] == "output"
+
+
+def test_run_triton_compiled_without_declared_output_tensor_ids_filters_persistent_extras(
+    _triton_cpu_env,
+):
+    """QA #4025-3: on a graph with NO declared output_tensor_ids, a protected extra tid must stay
+    out of _run_triton()'s returned outputs while remaining readable via tensors_of_last_run."""
+    from nbxtensor import Tensor
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    dag = _reversed_order_dag(with_detach=False)
+    dag.pop("output_tensor_ids", None)
+
+    ex = GraphExecutor(
+        family="tts",
+        vendor="nvidia",
+        arch="volta",
+        device="cpu",
+        dtype="float32",
+        mode="triton",
+    )
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._weights = {}
+    ex._component_name = "toy_no_declared_outputs"
+    ex.protect_tensor_id("mid_tid")
+    ex.register_triton_interceptors({"aten::add": _host_add, "aten::mul": _host_mul})
+
+    x_np = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
+    l_np = np.array([249.0], dtype=np.float32)
+    out = ex._run_triton({
+        "x": Tensor.from_numpy(x_np, device="cpu"),
+        "l": Tensor.from_numpy(l_np, device="cpu"),
+    })
+    assert "mid_tid" not in out
+    persisted = ex.tensors_of_last_run(["mid_tid"])
+    assert list(persisted.keys()) == ["mid_tid"]
+    np.testing.assert_allclose(persisted["mid_tid"].numpy(), x_np * 2.0)
+
+
+def test_run_triton_compiled_protect_detach_output_after_first_compile_visible_next_run(
+    _triton_cpu_env, monkeypatch,
+):
+    """QA #4025-2: protecting a detach output AFTER the 1st Triton compile must apply known
+    _triton_detach_rewire before building extras so the very next run exposes it."""
+    from nbxtensor import Tensor
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.triton.core.runtime import graph_executor_triton as g
+    monkeypatch.setattr(g._nbx_memory, "release_store", lambda *a, **k: None)
+
+    dag = _reversed_order_dag(with_detach=True)
+    dag["output_tensor_ids"] = ["early_out"]
+    dag["tensors"]["last_detach_out"].pop("is_output")
+
+    ex = GraphExecutor(
+        family="tts",
+        vendor="nvidia",
+        arch="volta",
+        device="cpu",
+        dtype="float32",
+        mode="triton",
+    )
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._weights = {}
+    ex._component_name = "toy_late_protect"
+    ex.register_triton_interceptors({"aten::add": _host_add, "aten::mul": _host_mul})
+
+    x_np = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
+    l_np = np.array([249.0], dtype=np.float32)
+
+    def _inputs():
+        return {
+            "x": Tensor.from_numpy(x_np, device="cpu"),
+            "l": Tensor.from_numpy(l_np, device="cpu"),
+        }
+
+    first = ex._run_triton(_inputs())
+    assert list(first.keys()) == ["output_1"]
+    assert ex._triton_detach_rewire.get("last_detach_out") == "last_src"
+
+    # Protect AFTER the 1st compile: the very next run must expose it!
+    ex.protect_tensor_id("last_detach_out")
+    second = ex._run_triton(_inputs())
+    assert list(second.keys()) == ["output_1"]
+    persisted = ex.tensors_of_last_run(["last_detach_out"])
+    assert list(persisted.keys()) == ["last_detach_out"]
+    np.testing.assert_allclose(persisted["last_detach_out"].numpy(), x_np * 2.0 + 3.0)
+
+
+def test_run_pytorch_compiled_persistent_detach_output_readable_across_recompilation():
+    """QA #4025-1: CompiledSequence._eliminate_detach_ops records detach_rewire so a protected
+    detach output is readable via tensors_of_last_run on 1st run, after late protect, and across
+    recompilations."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+
+    dag = _reversed_order_dag(with_detach=True)
+    dag["output_tensor_ids"] = ["early_out"]
+    dag["tensors"]["last_detach_out"].pop("is_output")
+
+    ex = GraphExecutor(
+        family="tts",
+        vendor="nvidia",
+        arch="volta",
+        device="cpu",
+        dtype="float32",
+        mode="compiled",
+    )
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._weights = {}
+    ex._component_name = "toy_pt_detach"
+    ex.protect_tensor_id("last_detach_out")
+
+    x = torch.tensor([[1.0, 2.0, 3.0, 4.0]], dtype=torch.float32)
+    l = torch.tensor([249.0], dtype=torch.float32)
+
+    for _pass in range(2):
+        out = ex.run({"x": x, "l": l})
+        assert list(out.keys()) == ["output_1"]
+        persisted = ex.tensors_of_last_run(["last_detach_out"])
+        assert list(persisted.keys()) == ["last_detach_out"]
+        torch.testing.assert_close(persisted["last_detach_out"], x * 2.0 + 3.0)
+        ex._compiled_seq = None
+        ex._interceptors_dirty = True

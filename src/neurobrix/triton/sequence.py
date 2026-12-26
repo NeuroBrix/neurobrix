@@ -319,7 +319,7 @@ class TritonSequence(SequenceSteps):
         # 64-token TinyLlama request because the layout never reached it.
         if self._compiled:
             for op in self._ops:
-                if op.op_type == op_type:
+                if op.op_type == op_type and op.op_uid not in self._op_uid_interceptors:
                     op.func = self._given(op.op_uid, interceptor)
 
     def register_op_uid_interceptor(self, op_uid: str, interceptor: Callable):

@@ -102,6 +102,22 @@ def _refresh_compiled_wrapper(wrapper, kv, kv_tier, window: int, ceiling: int, c
         _bind_compiled_spill(wrapper, kv_tier, kv, window, spill_binding)
 
 
+def _handoff_ar_cache(ctx, executor) -> None:
+    ex_dict = getattr(executor, "__dict__", {})
+    if ex_dict.get("_kv_served_wrapper") is not None or ex_dict.get("_kv_cache_memo") or ex_dict.get("_recurrent_state") is not None:
+        from neurobrix import branch_door
+        branch_door.names("core.runtime.executor", "", "release_autoregressive_kv_on_executor", mode="compiled")[0](
+            executor, kv_tier=getattr(ctx, "kv_tier", None))
+
+
+def _ensure_compiled_uid_hooks(executor, wrapper, plan: dict, dag: dict) -> None:
+    if hasattr(wrapper, "get_interceptors"):
+        expected = _interceptor_of_each_op(wrapper, plan, dag)
+        existing = getattr(executor, "_op_uid_interceptors", None) or {}
+        if any(existing.get(u) != fn for u, fn in expected.items()):
+            executor.register_op_uid_interceptors(expected)
+
+
 def _reset_recurrent_state(executor, dag: dict) -> None:
     """Attach (once per executor) and reset the hybrid recurrent state on `executor`, if the graph carries one."""
     rec = getattr(executor, "_decoder_recurrent_state", None)
@@ -140,6 +156,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
                      f"(D-STT-KV-WHISPER-LARGE)")
         return None
     claim_for_uid_hooks(ctx)                 # on every open: the hooks of an earlier decode stay registered on the executor
+    _handoff_ar_cache(ctx, executor)
     from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_cache_reach
     kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
@@ -158,8 +175,10 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
         executor.register_op_uid_interceptors(_interceptor_of_each_op(wrapper, plan, dag))
         executor._decoder_kv_wrapper = wrapper
         _log.debug(f"   [{dec_name}] KV cache: {plan['num_layers']} self-attention layers cached, max={ceiling}")
-    elif kv_plan is not None:
-        _refresh_compiled_wrapper(wrapper, kv, kv_tier, window, ceiling, ceiling_is_window, spill_binding)
+    else:
+        if kv_plan is not None:
+            _refresh_compiled_wrapper(wrapper, kv, kv_tier, window, ceiling, ceiling_is_window, spill_binding)
+        _ensure_compiled_uid_hooks(executor, wrapper, plan, dag)
     _reset_recurrent_state(executor, dag)
     wrapper.reset_for_new_sequence()
     wrapper.image_spans = tuple(image_spans)

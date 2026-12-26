@@ -1237,8 +1237,15 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
         KV_MEMO never stays co-resident beside _kv_served_wrapper on the same device."""
         from dataclasses import astuple
         from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
-        from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
+        from neurobrix.pytorch.core.runtime.executor import (
+            KV_MEMO, KV_TAKEN, release_decoder_kv_on_executor,
+        )
         alone = self.ctx.scope is None or self.ctx.scope.alone()
+        if alone and (
+            executor.__dict__.get("_decoder_kv_wrapper") is not None
+            or executor.__dict__.get("_decoder_recurrent_state") is not None
+        ):
+            release_decoder_kv_on_executor(executor)
         served = executor.__dict__.get("_kv_served_wrapper")
         if kv_wrapper is None and served is not None and (kv_session is not None or alone):
             prev = served.cache.holder
