@@ -417,64 +417,59 @@ def test_streaming_mel_extractor_1st_unit_5s_threshold_30s_slide_and_apm_reset()
 
 
 def test_streaming_mel_matches_creator_on_cpu():
-    """Direct CPU parity against creator `StreamingMelProcessorExact` + `MiniCPMAAudioProcessor`."""
+    """Direct CPU parity against creator `StreamingMelProcessorExact` + `MiniCPMAAudioProcessor`
+    in a clean subprocess so xdist worker sys.modules state cannot pollute transformers/torchvision."""
     pytest.importorskip("torch")
     if not CREATOR_DIR.is_dir():
         pytest.skip("Creator MiniCPM-o-4_5 module cache not present on this host")
 
-    spec = importlib.util.spec_from_file_location("creator_proc_minicpmo", CREATOR_DIR / "processing_minicpmo.py")
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    script = f"""
+import importlib.util, json, sys
+import numpy as np
+from pathlib import Path
+sys.path.insert(0, {str(REPO_ROOT / "src")!r})
+from neurobrix.core.config.duplex_contract import read_duplex_contract
+from neurobrix.core.flow.duplex_session import StreamingMelExtractor
 
-    fe = mod.MiniCPMAAudioProcessor(
-        feature_size=80,
-        sampling_rate=16000,
-        hop_length=160,
-        n_fft=400,
-        chunk_length=30,
-        padding_value=0.0,
-    )
-    creator_stream = mod.StreamingMelProcessorExact(
-        feature_extractor=fe,
-        chunk_ms=1000,
-        first_chunk_ms=1035,
-        sample_rate=16000,
-        n_fft=400,
-        hop_length=160,
-        n_mels=80,
-        cnn_redundancy_ms=20,
-        enable_sliding_window=True,
-        slide_trigger_seconds=30.0,
-        slide_stride_seconds=10.0,
-    )
+spec = importlib.util.spec_from_file_location("creator_proc_minicpmo", Path({str(CREATOR_DIR)!r}) / "processing_minicpmo.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
 
-    contract = read_duplex_contract(_sample_topology())
-    ours = StreamingMelExtractor(contract)
+fe = mod.MiniCPMAAudioProcessor(
+    feature_size=80, sampling_rate=16000, hop_length=160, n_fft=400, chunk_length=30, padding_value=0.0
+)
+creator_stream = mod.StreamingMelProcessorExact(
+    feature_extractor=fe, chunk_ms=1000, first_chunk_ms=1035, sample_rate=16000,
+    n_fft=400, hop_length=160, n_mels=80, cnn_redundancy_ms=20,
+    enable_sliding_window=True, slide_trigger_seconds=30.0, slide_stride_seconds=10.0,
+)
+topo = json.loads({json.dumps(_sample_topology())!r})
+ours = StreamingMelExtractor(read_duplex_contract(topo))
 
-    rng = np.random.default_rng(123)
-    carry = np.zeros(0, dtype=np.float32)
-    padded = np.zeros(0, dtype=np.float32)
-    for idx in range(31):
-        wav = rng.normal(0.0, 0.05, size=16000).astype(np.float32)
-        if idx == 0:
-            padded = np.concatenate([np.zeros(560, dtype=np.float32), wav])
-            c_mel, c_info = creator_stream.process(padded[:16480], is_last_chunk=False)
-            carry = padded[16480:]
-            o_plan = ours.push_duplex_audio(wav)
-        else:
-            take = 16000 - len(carry)
-            c_wav = np.concatenate([carry, wav[:take]])
-            carry = wav[take:]
-            c_mel, c_info = creator_stream.process(c_wav, is_last_chunk=False)
-            o_plan = ours.push_duplex_audio(wav)
-
-        assert o_plan is not None
-        assert o_plan.mel.shape == tuple(c_mel.shape), f"Shape mismatch at chunk {idx}"
-        max_diff = float(np.max(np.abs(o_plan.mel - c_mel.cpu().numpy())))
-        assert max_diff < 1e-4, f"Mel mismatch at chunk {idx}: max_diff={max_diff}"
-        assert o_plan.info["base_T"] == c_info["base_T"]
-        assert o_plan.info["left_samples_dropped"] == c_info["left_samples_dropped"]
+rng = np.random.default_rng(123)
+carry = np.zeros(0, dtype=np.float32)
+for idx in range(31):
+    wav = rng.normal(0.0, 0.05, size=16000).astype(np.float32)
+    if idx == 0:
+        padded = np.concatenate([np.zeros(560, dtype=np.float32), wav])
+        c_mel, c_info = creator_stream.process(padded[:16480], is_last_chunk=False)
+        carry = padded[16480:]
+        o_plan = ours.push_duplex_audio(wav)
+    else:
+        take = 16000 - len(carry)
+        c_wav = np.concatenate([carry, wav[:take]])
+        carry = wav[take:]
+        c_mel, c_info = creator_stream.process(c_wav, is_last_chunk=False)
+        o_plan = ours.push_duplex_audio(wav)
+    assert o_plan is not None
+    assert o_plan.mel.shape == tuple(c_mel.shape), f"Shape mismatch at chunk {{idx}}"
+    max_diff = float(np.max(np.abs(o_plan.mel - c_mel.cpu().numpy())))
+    assert max_diff < 1e-4, f"Mel mismatch at chunk {{idx}}: max_diff={{max_diff}}"
+    assert o_plan.info["base_T"] == c_info["base_T"]
+    assert o_plan.info["left_samples_dropped"] == c_info["left_samples_dropped"]
+"""
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Creator mel parity subprocess failed:\n{proc.stderr}" 
 
 
 # ---------------------------------------------------------------------------
