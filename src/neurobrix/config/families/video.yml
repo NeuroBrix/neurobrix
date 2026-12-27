@@ -35,6 +35,7 @@ inputs:
     - flag: "--image-cfg"
     - flag: "--mask-image"
     - flag: "--reference-image"
+    - flag: "--num-images"
     - flag: "--control-scale"
     - flag: "--scheduler"
     - flag: "--flow-shift"
