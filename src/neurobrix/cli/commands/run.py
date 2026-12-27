@@ -252,6 +252,29 @@ def _cli_documents_and_controls(args) -> tuple:
     return docs, ctrls
 
 
+_MULTI_OUTPUT_FAMILIES = frozenset({"image", "video"})
+
+
+def _renders_multiple_outputs(family: str) -> bool:
+    """Whether `family` honours `-n` / `--num-images` by slicing n outputs from one shared seed."""
+    return family in _MULTI_OUTPUT_FAMILIES
+
+
+def _shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
+    """Shared seed for `-n > 1`: request seed first, else container `defaults['seed']`, else a clock seed."""
+    if explicit_seed is not None:
+        return int(explicit_seed)
+    if isinstance(defaults, dict) and defaults.get("seed") is not None:
+        return int(defaults["seed"])
+    return int(time.time() * 1e6) & 0x7FFFFFFF
+
+
+def _prepare_cold_multi_seed(args, family: str, pkg, inputs: dict) -> None:
+    """Fix one shared seed in `inputs` before the first cold `_execute` when `-n > 1`, so slice 0 runs once."""
+    if _renders_multiple_outputs(family) and int(getattr(args, "num_images", None) or 1) > 1:
+        inputs["global.seed"] = _shared_multi_seed(inputs.get("global.seed"), getattr(pkg, "defaults", None))
+
+
 def _numbered_output_paths(output_path: str, n: int) -> list:
     """Return `[output_path]` for n <= 1, else `[<stem>_0<ext>, ..., <stem>_{n-1}<ext>]` (C27)."""
     if n <= 1:
@@ -260,12 +283,12 @@ def _numbered_output_paths(output_path: str, n: int) -> list:
     return [str(p.with_name(f"{p.stem}_{i}{p.suffix}")) for i in range(n)]
 
 
-def _run_warm_images(client, args, kwargs: dict, output_path: Optional[str], family: str) -> dict:
+def _run_warm_images(client, args, kwargs: dict, output_path: Optional[str], family: str, *, defaults: Optional[dict] = None) -> dict:
     """Execute warm generate once, or n times with one shared seed and batch_image_index=0..n-1 when -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
-    if family != "image" or n <= 1 or not output_path:
+    if not _renders_multiple_outputs(family) or n <= 1 or not output_path:
         return client.generate(prompt=args.prompt or "", **kwargs)
-    eff_seed = kwargs.get("seed") if kwargs.get("seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
+    eff_seed = _shared_multi_seed(kwargs.get("seed"), defaults)
     last = {}
     for i, out_i in enumerate(_numbered_output_paths(output_path, n)):
         res = client.generate(
@@ -279,16 +302,24 @@ def _run_warm_images(client, args, kwargs: dict, output_path: Optional[str], fam
 
 
 def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path: str, inputs: dict) -> Optional[str]:
-    """Save 1 output, whose path is returned, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
+    """Save 1 output, whose path is returned, or run & save slices 0..n-1 from one shared seed when -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
-    if family != "image" or n <= 1:
+    if not _renders_multiple_outputs(family) or n <= 1:
         saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
         print(f"SAVED: {saved}")
         return saved
-    eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
+    defaults = getattr(pkg, "defaults", None)
+    eff_seed = _shared_multi_seed(inputs.get("global.seed"), defaults)
+    slice0_ready = (
+        inputs.get("global.batch_image_index", 0) == 0
+        and (
+            inputs.get("global.seed") == eff_seed
+            or (inputs.get("global.seed") is None and isinstance(defaults, dict) and defaults.get("seed") == eff_seed)
+        )
+    )
     paths = _numbered_output_paths(output_path, n)
     for i, out_i in enumerate(paths):
-        if i == 0 and inputs.get("global.batch_image_index", 0) == 0 and inputs.get("global.seed") == eff_seed:
+        if i == 0 and slice0_ready:
             cur_out = outputs
         else:
             cur_out = _execute(executor, {**inputs, "global.seed": eff_seed, "global.num_images": n, "global.batch_image_index": i}, args)
@@ -547,7 +578,7 @@ def _try_warm_path(args) -> bool:
         kwargs["output_path"] = str(Path(output_path).resolve())
 
     try:
-        result = _run_warm_images(client, args, kwargs, locals().get("output_path"), family)
+        result = _run_warm_images(client, args, kwargs, locals().get("output_path"), family, defaults=status.get("defaults"))
         client.close()
     except RuntimeError as e:
         # the daemon serving this very model answered: that is the run's answer, never followed by a cold attempt
@@ -1961,6 +1992,7 @@ def cmd_run(args):
         _drain_device()
         t_exec_start = time.time()
         run_timings.begin_request()
+        _prepare_cold_multi_seed(args, family, pkg, inputs)
         outputs = _execute(executor, inputs, args)
         _drain_device()
         run_timings.end_request()

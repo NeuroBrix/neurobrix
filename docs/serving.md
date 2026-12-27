@@ -497,6 +497,11 @@ from its sound and its words, when only the sound is given.
 `/v1/videos/generations` takes the image a video starts on as `input_image` and the image it ends on as `last_image`,
 together or alone, for a model its creator trained to take them (Open-Sora 2.0); `image_guidance_scale` says how strongly
 they pull the video and is the model's own value when left out.
+It also accepts `n` (integer >= 1) to generate several videos from one shared seed (request `seed`, else the container's
+declared `seed`, else a clock seed), returning `n` entries in `data` (`b64_json`, `mime_type: "video/mp4"`). Combining
+`n > 1` with `response_format: "mp4"` is refused with 400 (`param: "response_format"`) because a binary response carries
+one video. For a model whose creator increments the seed per video (`seed`, `seed + 1`, ...), the same videos are
+obtained with separate requests carrying those explicit seeds.
 
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),
