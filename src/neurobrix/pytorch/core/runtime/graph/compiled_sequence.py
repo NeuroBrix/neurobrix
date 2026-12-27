@@ -28,8 +28,8 @@ import os
 import torch
 
 from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
-from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
-from neurobrix.core.runtime.symbols import ShapeResolutionError, binding_lengths, refuse_a_lost_length
+from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness, empty_window as _empty_window
+from neurobrix.core.runtime.symbols import ShapeResolutionError, refuse_a_lost_length
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 from neurobrix.pytorch.core.runtime.graph.invariant_tensors import address, keep, same_bits, shares_storage
@@ -572,9 +572,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 op.func = self._given(op.op_uid, interceptors[op.op_uid])
 
     def _given(self, op_uid: str, func):
-        """The function `op_uid` runs, whichever serves it: the attention layout the graph records and the lengths the
-        op makes travel with it (`core/runtime/symbols.binding_lengths`)."""
-        return binding_lengths(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._shape_resolver)
+        """The function `op_uid` runs, whichever serves it: the attention layout the graph records, the empty output of a
+        convolution with no window and the lengths the op makes travel with it (`core/runtime/empty_window`)."""
+        return _empty_window.answering(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._shape_resolver)
 
     def _bind_sdpa_layout(self, op_uid: str, func):
         """Attach the graph's recorded K/V layout to an attention callable.
@@ -1428,7 +1428,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         return CompiledOp(
             op_uid=op_uid,
             op_type=op_type,
-            func=binding_lengths(self.dag, op_uid, func, lambda: self._shape_resolver),
+            func=_empty_window.answering(self.dag, op_uid, func, lambda: self._shape_resolver),
             # closure resolvers (KEY INNOVATION)
             args_resolver=self._make_args_resolver(compiled_args),
             kwargs_resolver=self._make_kwargs_resolver(compiled_kwargs),

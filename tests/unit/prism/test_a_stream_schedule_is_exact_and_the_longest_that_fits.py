@@ -13,6 +13,7 @@ What each test would do if the code were wrong:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 
 import pytest
@@ -54,6 +55,51 @@ def test_the_longest_exact_chunk_that_fits_is_chosen():
     assert sched is not None and not ts.broken(d, sched), sched
     assert sum(sched) == 81 and max(sched[1:]) == 12, sched
     assert ts.choose(d, 81, lambda s: False) is None
+
+
+def _causal_encoder():
+    """Wan's encoder as its container writes it: the kernels' bounds beside the windows, the second downsample read after
+    the first one's `(s1 - 3) // 2 + 2` frames."""
+    half = {"type": "add", "left": {"type": "floordiv", "left": {"type": "add", "left": S, "right": -3}, "right": 2},
+            "right": 2}
+    quarter = {"type": "add", "left": {"type": "floordiv", "left": {"type": "add", "left": half, "right": -3},
+                                       "right": 2}, "right": 2}
+    d = _decl()
+    d["conditions"] = [
+        {"graph": "first", "kind": "ge", "bound": 3, "op": "conv::0", "extent": {"type": "add", "left": S, "right": 2}},
+        {"graph": "first", "kind": "ge", "bound": 3, "op": "conv::12", "extent": S},
+        {"graph": "first", "kind": "window", "k": 3, "s": 2, "op": "conv::12", "extent": S},
+        {"graph": "first", "kind": "ge", "bound": 3, "op": "conv::20", "extent": half},
+        {"graph": "first", "kind": "window", "k": 3, "s": 2, "op": "conv::20", "extent": half},
+        {"graph": "first", "kind": "ge", "bound": 1, "op": "output", "extent": quarter}] + d["conditions"][2:]
+    return d
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_one_image_runs_alone_in_the_first_chunk_of_its_clip_s_plan(branch):
+    """A reference image beside a 33-frame clip: no exact cut holds one frame (a chunk after it would straddle a window),
+    and none follows it. The clip's own choice does not move."""
+    ts = importlib.import_module(f"neurobrix.{branch}.prism.temporal_stream")
+    d = _causal_encoder()
+    assert ts.choose(d, 33, lambda _s: True) == [5, 28]
+    assert ts.choose(d, 1, lambda _s: True) is None and ts.broken(d, [1])
+    assert ts.own_schedule(d, [5, 28], 1, "vae_encoder") == [1]
+    assert ts.own_schedule(d, [5, 28], 9, "vae_encoder") == [5, 4]
+    with pytest.raises(RuntimeError, match="'vae_encoder' is given 6 frames and no exact cut"):
+        ts.own_schedule(d, [5, 28], 6, "vae_encoder")            # longer than the first chunk its plan priced
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("bound, kind", [(5, "ge"), (2, "multiple")])
+def test_one_image_a_first_chunk_condition_refuses_is_refused(branch, bound, kind):
+    """A kernel no stride explains, a strided one more than a stride short, or a multiple: not an image's to run alone."""
+    ts = importlib.import_module(f"neurobrix.{branch}.prism.temporal_stream")
+    ask = {"ge": {"bound": bound}, "multiple": {"s": bound}}[kind]
+    for op in ("conv::30", "conv::12") if kind == "ge" else ("conv::30",):
+        d = _causal_encoder()
+        d["conditions"].append({"graph": "first", "kind": kind, "op": op, "extent": S, **ask})
+        with pytest.raises(RuntimeError, match="is given 1 frames and no exact cut"):
+            ts.own_schedule(d, [5, 28], 1, "vae_encoder")
 
 
 def test_the_vendors_chunks_put_the_remainder_first():

@@ -137,6 +137,20 @@ def refuse_broken(decl: Dict[str, Any], lengths: List[int], comp: str) -> None:
         raise RuntimeError(f"ZERO FALLBACK: '{comp}' cannot stream chunks of {lengths} frames: {'; '.join(reasons)}")
 
 
+def runs_alone(decl: Dict[str, Any], frames: int) -> bool:
+    """Whether an input of `frames` runs whole in the first chunk's graph, no chunk after it. A strided window's
+    alignment serves the chunk that follows and is not asked; a strided convolution with exactly zero windows adds no
+    frame (`core/runtime/empty_window`): one image gives the causal encoder its first frame alone."""
+    first = [c for c in decl["conditions"] if c["graph"] == "first"]
+    stride = {c["op"]: c["s"] for c in first if c["kind"] == "window"}
+
+    def holds(c: Dict[str, Any]) -> bool:
+        if c["kind"] == "ge" and c["op"] in stride:
+            return (_value(c["extent"], decl["symbol"], frames) - c["bound"]) // stride[c["op"]] + 1 >= 0
+        return c["kind"] == "window" or condition_holds(c, decl["symbol"], frames)
+    return all(holds(c) for c in first)
+
+
 def own_schedule(decl: Dict[str, Any], planned: List[int], frames: int, comp: str) -> List[int]:
     """The chunks an input of `frames` runs in: the `planned` ones, made for the longest input of the run; an input
     shorter than it (a reference image, one frame, beside its clip) in the chunks its own length cuts into, none
@@ -146,6 +160,8 @@ def own_schedule(decl: Dict[str, Any], planned: List[int], frames: int, comp: st
         return planned              # `run_stream` refuses an input longer than its plan
     first, later = planned[0], max(planned[1:], default=0)
     own = choose(decl, frames, lambda lengths: lengths[0] <= first and max(lengths[1:], default=0) <= later)
+    if own is None and frames <= first and runs_alone(decl, frames):
+        return [frames]
     if own is None:
         raise RuntimeError(f"ZERO FALLBACK: '{comp}' is given {frames} frames and no exact cut of them holds in a "
                            f"first chunk of {first} and later ones of {later}, the longest its plan priced")
