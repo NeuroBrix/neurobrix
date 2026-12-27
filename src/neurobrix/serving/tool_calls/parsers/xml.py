@@ -19,6 +19,7 @@ whitespace (indentation, trailing newlines inside code) is preserved.
 import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
 _INNER = ("<function=", "</function>", "<parameter=", "</parameter>")     # the envelope writes these same markers
 _BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
@@ -37,8 +38,7 @@ def _trim_value(raw: str) -> str:
 
 class XmlToolCallParser(ToolCallParser):
     format_name = "xml"
-    start_marker = "<tool_call>"
-    end_marker = "</tool_call>"
+    start_marker, end_marker = DECLARED_TOOL_MARKERS["xml"]
     call_separator = "\n"
     inner_markers = _INNER
 

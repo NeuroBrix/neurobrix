@@ -1527,7 +1527,8 @@ class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
                                  for without_prompt in ((False, True) if use_cfg else (False,))],
                                 dtype=torch.long, device=device)
         return TextProcessor(tokenizer=tokenizer, defaults=_defs, topology=self.ctx.pkg.topology,
-                             variable_resolver=self.ctx.variable_resolver).tokenize(prompt, device)
+                             variable_resolver=self.ctx.variable_resolver,
+                             family=(getattr(self.ctx.pkg, "manifest", None) or {}).get("family")).tokenize(prompt, device)
 
     def _unload_non_lm_weights(self, gen_info: Dict) -> None:
         """Unload component weights after generation."""

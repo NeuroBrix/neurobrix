@@ -281,14 +281,15 @@ def template_uses_tools(template_text: str | None) -> bool:
         return False
 
 
-_DECLARED_TOOL_MARKERS: dict[str, tuple[str, str]] = {
+#: Canonical (start_marker, end_marker) per tool-call dialect; read by serving/tool_calls/parsers and place_tools_for_template.
+DECLARED_TOOL_MARKERS: dict[str, tuple[str, str | None]] = {
     "json": ("<tool_call>", "</tool_call>"),
     "xml": ("<tool_call>", "</tool_call>"),
     "glm": ("<tool_call>", "</tool_call>"),
-    "json_list": ("<tool_call>", "</tool_call>"),
-    "braces": ("<|call|>", "<|/call|>"),
-    "mistral_args": ("[TOOL_CALLS]", ""),
-    "mistral_list": ("[TOOL_CALLS]", ""),
+    "json_list": ("<|tool_call|>", None),
+    "braces": ("<|tool_call>", "<tool_call|>"),
+    "mistral_args": ("[TOOL_CALLS]", None),
+    "mistral_list": ("[TOOL_CALLS]", None),
 }
 
 
@@ -320,14 +321,14 @@ def place_tools_for_template(
     if family:
         from neurobrix.core.config import get_family_config
         declared = (get_family_config(family).get("tools") or {}).get("declared_format")
-    if declared and declared.get("dialect") in _DECLARED_TOOL_MARKERS and isinstance(declared.get("system"), str):
+    if declared and declared.get("dialect") in DECLARED_TOOL_MARKERS and isinstance(declared.get("system"), str):
         import json as _json
         import re as _re
-        open_m, close_m = _DECLARED_TOOL_MARKERS[declared["dialect"]]
+        open_m, close_m = DECLARED_TOOL_MARKERS[declared["dialect"]]
         reply = declared.get("reply") or {}
         vals = {
             "open": open_m,
-            "close": close_m,
+            "close": close_m or "",
             "tools": "\n".join(_json.dumps(t, ensure_ascii=False) for t in tools),
             "reply": reply.get("name", ""),
             "reply_argument": reply.get("argument", ""),

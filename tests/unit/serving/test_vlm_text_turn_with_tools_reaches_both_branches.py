@@ -372,3 +372,140 @@ def test_4139_amendement_c_identity_without_tools_or_container_kwargs(monkeypatc
         from neurobrix.pytorch.core.module.text.processor import TextProcessor as PytorchTP
 
         assert PytorchTP(tok, defaults, {}, _FakeResolver(resolved)).tokenize(prompt, "cpu").reshape(-1).tolist() == expected
+
+
+def _make_pytorch_handler(tokenizer, resolved: Dict[str, Any], defaults: Dict[str, Any], family: str = "vlm"):
+    from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
+
+    h = object.__new__(AutoregressiveHandler)
+    h.ctx = SimpleNamespace(
+        variable_resolver=_FakeResolver(resolved),
+        pkg=SimpleNamespace(
+            defaults=defaults,
+            topology={"flow": {"type": "vlm", "vlm": {"vision": "v", "image_variable": "global.input_image"},
+                               "generation": {"type": "autoregressive", "lm_component": "language_model", "head_component": None}},
+                      "components": {"language_model": {}}, "connections": []},
+            manifest={"family": family},
+            cache_path=".",
+        ),
+        modules={"tokenizer": tokenizer},
+    )
+    return h
+
+
+def test_4139_qa_real_both_tokenize_and_placed_prompt_on_non_tools_template_and_system_merge(monkeypatch):
+    """QA #4139 Points 1, 3, 4: on a template that does NOT read `tools` with family='llm' (both with
+    an existing system turn and without), real PyTorch AutoregressiveHandler._tokenize, real Triton
+    TritonAutoregressiveHandler._tokenize, and placed_prompt._through_its_chat_template produce the EXACT
+    same token IDs (merging tools into the existing system turn). With no declared family format, ALL 3 refuse."""
+    import neurobrix.triton.flow.autoregressive as _ta_mod
+    monkeypatch.setattr(_ta_mod, "_nbx_device", SimpleNamespace(select=lambda _i: None))
+    monkeypatch.setattr(_ta_mod.Tensor, "from_numpy", staticmethod(lambda arr: arr))
+
+    tok = _ByteTokenizer(_NO_TOOLS_TEMPLATE)
+    defaults = {"chat_mode": True}
+
+    for sys_text in (None, "You are strict."):
+        resolved = {
+            "global.prompt": "Create fibonacci.py",
+            "global.system": sys_text,
+            "global.tools": _SAMPLE_TOOLS,
+            "global.chat_mode": True,
+        }
+        ctx = SimpleNamespace(
+            variable_resolver=_FakeResolver(resolved),
+            pkg=SimpleNamespace(defaults=defaults, manifest={"family": "llm"}),
+        )
+        placed_text = _through_its_chat_template(ctx, tok, request_turns("Create fibonacci.py", sys_text))
+        assert "write_file" in placed_text
+        if sys_text:
+            assert "You are strict.\n\n" in placed_text
+        placed_ids = tok.encode(placed_text, add_special_tokens=False)
+
+        tr_h = _make_triton_handler(tok, resolved, defaults, family="llm")
+        tr_ids = tr_h._tokenize({"type": "autoregressive"}, 0).reshape(-1).tolist()
+        assert tr_ids == placed_ids
+
+        if _HAS_TORCH:
+            pt_h = _make_pytorch_handler(tok, resolved, defaults, family="llm")
+            pt_ids = pt_h._tokenize({"type": "autoregressive"}, "cpu").reshape(-1).tolist()
+            assert pt_ids == placed_ids
+
+    # Without a family tool format, ALL 3 refuse (ZERO FALLBACK)
+    resolved_no_fam = {
+        "global.prompt": "Create fibonacci.py",
+        "global.tools": _SAMPLE_TOOLS,
+        "global.chat_mode": True,
+    }
+    ctx_no_fam = SimpleNamespace(
+        variable_resolver=_FakeResolver(resolved_no_fam),
+        pkg=SimpleNamespace(defaults=defaults, manifest={"family": "image"}),
+    )
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*tools"):
+        _through_its_chat_template(ctx_no_fam, tok, request_turns("Create fibonacci.py", None))
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*tools"):
+        _make_triton_handler(tok, resolved_no_fam, defaults, family="image")._tokenize({"type": "autoregressive"}, 0)
+    if _HAS_TORCH:
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK.*tools"):
+            _make_pytorch_handler(tok, resolved_no_fam, defaults, family="image")._tokenize({"type": "autoregressive"}, "cpu")
+
+
+def test_4139_qa_single_source_declared_tool_markers_and_check_generate_context(monkeypatch):
+    """QA #4139 Points 2 & 4: DECLARED_TOOL_MARKERS in core matches all 7 serving parsers (including braces and
+    json_list), and InferenceEngine._check_generate_context seq_len matches both real _tokenize lengths."""
+    from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
+    from neurobrix.serving.tool_calls.parsers import _DIALECTS
+
+    assert set(DECLARED_TOOL_MARKERS) == set(_DIALECTS)
+    for name, cls in _DIALECTS.items():
+        assert DECLARED_TOOL_MARKERS[name] == (cls.start_marker, cls.end_marker), name
+    assert DECLARED_TOOL_MARKERS["braces"] == ("<|tool_call>", "<tool_call|>")
+    assert DECLARED_TOOL_MARKERS["json_list"] == ("<|tool_call|>", None)
+
+    # Real _check_generate_context path on a VLM container
+    from neurobrix.serving import request_plan
+    from neurobrix.serving.engine import InferenceEngine
+    import neurobrix.triton.flow.autoregressive as _ta_mod
+
+    monkeypatch.setattr(_ta_mod, "_nbx_device", SimpleNamespace(select=lambda _i: None))
+    monkeypatch.setattr(_ta_mod.Tensor, "from_numpy", staticmethod(lambda arr: arr))
+
+    tok = _ByteTokenizer(_TOOLS_TEMPLATE, chat_template_kwargs={"mode": "creator_default"})
+    defaults = {"chat_mode": True, "max_tokens": 16, "lm_config": {"max_position_embeddings": 4096}}
+    vlm_topo = {
+        "flow": {"type": "vlm", "vlm": {"vision": "v", "image_variable": "global.input_image"},
+                 "generation": {"type": "autoregressive", "lm_component": "language_model", "head_component": None}},
+        "components": {"language_model": {}},
+        "connections": [],
+    }
+    inputs = {
+        "global.prompt": "Create fibonacci.py",
+        "global.system": "Use tools.",
+        "global.tools": _SAMPLE_TOOLS,
+        "global.chat_mode": True,
+        "global.max_tokens": 16,
+    }
+    ctx = SimpleNamespace(
+        variable_resolver=_FakeResolver(inputs),
+        pkg=SimpleNamespace(defaults=defaults, manifest={"family": "vlm"}),
+    )
+    placed_len = len(tok.encode(_through_its_chat_template(ctx, tok, request_turns("Create fibonacci.py", "Use tools.")), add_special_tokens=False))
+
+    eng = object.__new__(InferenceEngine)
+    eng._pkg = SimpleNamespace(cache_path=".", topology=vlm_topo, defaults=defaults, manifest={"model_name": "m", "family": "vlm"})
+    eng._container = SimpleNamespace(_cache_path=".")
+    eng._executor = SimpleNamespace(modules={"tokenizer": tok})
+    eng.max_context = 4096
+    eng._plan = None
+    monkeypatch.setattr(request_plan, "flow_of", lambda *a, **kw: SimpleNamespace(prompt_rows=lambda _in: placed_len))
+    monkeypatch.setattr("neurobrix.core.runtime.prompt_length.refuse_past_window", lambda *a, **kw: None)
+    asked: Dict[str, Any] = {}
+    eng._check_generate_context("Create fibonacci.py", asked, inputs)
+    checked_seq_len = asked[request_plan.READ][1]
+    assert checked_seq_len == placed_len
+
+    tr_ids = _make_triton_handler(tok, inputs, defaults, family="vlm")._tokenize({"type": "autoregressive"}, 0).reshape(-1).tolist()
+    assert len(tr_ids) == checked_seq_len
+    if _HAS_TORCH:
+        pt_ids = _make_pytorch_handler(tok, inputs, defaults, family="vlm")._tokenize({"type": "autoregressive"}, "cpu").reshape(-1).tolist()
+        assert len(pt_ids) == checked_seq_len and pt_ids == tr_ids

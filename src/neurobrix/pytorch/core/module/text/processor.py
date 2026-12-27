@@ -46,11 +46,13 @@ class TextProcessor:
         topology: Dict[str, Any],
         variable_resolver: Any,
         tokenizer_name: str = "tokenizer",
+        family: Optional[str] = None,
     ):
         self._tokenizer = tokenizer
         self._defaults = defaults
         self._resolver = variable_resolver
         self._tokenizer_name = tokenizer_name
+        self._family = family
 
     def _place(self, ids, device: str):
         """int64 [1, L] from a list/array of ids, a torch tensor on ``device``."""
@@ -96,7 +98,7 @@ class TextProcessor:
             controls=self._resolver.get("global.controls", default=None),
             chat_template_kwargs=self._resolver.get("global.chat_template_kwargs", default=None),
             tools=self._resolver.get("global.tools", default=None),
-            family=self._resolver.get("global.family", default=None) or (self._defaults or {}).get("family"),
+            family=getattr(self, "_family", None),
             log_notes=True,
         )
         return self._place(token_ids, device)
