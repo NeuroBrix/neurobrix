@@ -89,6 +89,7 @@ def align_slow_op(
     *,
     needs_move_fn: Callable[[Any, int], bool] = _default_needs_move,
     transfer_fn: Callable[[Any, int], Any] = _default_transfer_tensor,
+    transfer_kwargs_fn: Optional[Callable[[Dict[str, Any], int], Dict[str, Any]]] = None,
 ) -> Tuple[Optional[int], Any, Dict[str, Any]]:
     """Resolve `target` for a slow-path multi-device op and move mismatched operands."""
     target = op_device_idx
@@ -99,7 +100,8 @@ def align_slow_op(
     if target is not None:
         args = transfer_args(args, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn)
         if kwargs:
-            kwargs = transfer_kwargs(kwargs, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn)
+            kwargs = (transfer_kwargs_fn(kwargs, target) if transfer_kwargs_fn is not None
+                      else transfer_kwargs(kwargs, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn))
             if "device" in kwargs:
                 kwargs["device"] = f"cuda:{target}"
     return target, args, kwargs

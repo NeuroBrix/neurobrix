@@ -735,7 +735,7 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._run_multi_device": [
-    123,
+    122,
     4
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._run_single_device": [
@@ -765,7 +765,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5047,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5566,
-   "src/neurobrix/triton/sequence.py": 1810
+   "src/neurobrix/triton/sequence.py": 1802
   },
   "mute": [],
   "private": [

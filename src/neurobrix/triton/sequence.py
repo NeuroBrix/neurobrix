@@ -33,9 +33,7 @@ from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 from neurobrix.triton.multi_device_align import (
     align_slow_op as _align_slow_op,
-    find_device_arg as _find_device_arg,
     slot_input_needs_transfer as _slot_input_needs_transfer,
-    transfer_args as _transfer_args_impl,
     transfer_kwargs as _transfer_kwargs_impl,
 )
 from nbxtensor.device import invalidate_device_cache
@@ -2900,9 +2898,8 @@ class TritonSequence(SequenceSteps):
             else:
                 # SLOW PATH: transfer inputs to target device
                 target, args, kwargs = _align_slow_op(
-                    op.device_idx, args, kwargs,
-                    needs_move_fn=needs_move, transfer_fn=transfer_tensor,
-                )
+                    op.device_idx, args, kwargs, needs_move_fn=needs_move,
+                    transfer_fn=transfer_tensor, transfer_kwargs_fn=self._transfer_kwargs)
                 if target is not None and target != _current_dev:
                     _nbx_device.select(target)
                     _nbx_device.select_for_launch(target)
@@ -2973,13 +2970,6 @@ class TritonSequence(SequenceSteps):
             _log.debug(f"[NBX_DEFERRED_DRAIN] multi-dev totals: "
                        f"{_drain_stats[0]} drains "
                        f"({_drain_stats[1]} cliff/count, {_drain_stats[2]} pressure)")
-
-    @staticmethod
-    def _find_cuda_arg(args) -> 'Optional[int]':
-        return _find_device_arg(args)
-
-    def _transfer_args(self, args, target_dev: int):
-        return _transfer_args_impl(args, target_dev, needs_move_fn=needs_move, transfer_fn=transfer_tensor)
 
     def _transfer_kwargs(self, kwargs, target_dev: int):
         return _transfer_kwargs_impl(kwargs, target_dev, needs_move_fn=needs_move, transfer_fn=transfer_tensor)
