@@ -55,7 +55,7 @@ def test_every_stop_id_is_drawable_and_stops_on_the_triton_twin():
     logits = np.full(20, -5.0)
     logits[4] = 10.0          # the SECOND stop id, outside the semantic range: every listed id is drawable
     sampling = {"repetition_penalty": 1.0, "repetition_window": 4}
-    tok = E._draw_slow_token(logits, 10, 14, (3, 4), 0.0, 1.0, sampling, [], np.random.default_rng(0))
+    tok = E._draw_slow_token(logits, 0.0, 1.0, sampling, None, np.random.default_rng(0))
     assert tok == 4
 
 
@@ -76,5 +76,5 @@ def test_every_stop_id_is_drawable_on_the_pytorch_twin():
     logits = torch.full((1, 20), -5.0)
     logits[0, 4] = 10.0       # the SECOND stop id, outside the semantic range: every listed id is drawable
     sampling = {"repetition_penalty": 1.0, "repetition_window": 4}
-    tok = E._draw_slow_token(logits, 10, 14, (3, 4), 0.0, 1.0, sampling, [], np.random.default_rng(0))
+    tok = E._draw_slow_token(logits, 0.0, 1.0, sampling, None, np.random.default_rng(0))
     assert tok == 4
