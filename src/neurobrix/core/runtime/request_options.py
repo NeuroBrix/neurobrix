@@ -104,7 +104,8 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "max_slices": "--max-slices", "sampled_frames": "--sampled-frames",
          "min_sampled_frames": "--min-sampled-frames", "max_sampled_frames": "--max-sampled-frames",
          "stack_frames": "--stack-frames", "video_sound": "--video-sound",
-         "frame_sampling": "--frame-sampling"}
+         "frame_sampling": "--frame-sampling",
+         "duplex": "--duplex", "duplex_window": "--duplex-window"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
@@ -616,7 +617,29 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "pre_pad": lambda m, g: m.family == "upscaler",
     "patches_size": lambda m, g: m.family == "upscaler",
     "padding": lambda m, g: m.family == "upscaler",
-    "pad_size": lambda m, g: m.family == "upscaler"}
+    "pad_size": lambda m, g: m.family == "upscaler",
+    "duplex": lambda m, g: _has_duplex(m),
+    "duplex_window": lambda m, g: _has_duplex(m)}
+
+
+def _has_duplex(m: Model) -> bool:
+    from neurobrix.core.config.duplex_contract import has_duplex_contract
+    return has_duplex_contract(m.topology)
+
+
+def _check_duplex_request(model: Model, given: Mapping[str, Any]) -> None:
+    if given.get("duplex") and not _has_duplex(model):
+        raise RefusedInput(
+            "--duplex",
+            f"{model.name}: --duplex requires topology.json flow.duplex, which this container does not declare.",
+        )
+    if given.get("duplex_window") is not None and _has_duplex(model):
+        from neurobrix.core.config.duplex_contract import WINDOW_MODES
+        if given["duplex_window"] not in WINDOW_MODES:
+            raise RefusedInput(
+                "--duplex-window",
+                f"{model.name}: unknown --duplex-window {given['duplex_window']!r}; expected one of {WINDOW_MODES}.",
+            )
 
 
 def _has_masked_start(m: Model) -> bool:
@@ -645,6 +668,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     names = {SERVED.get(name, name): name for name in request}
     given = {option: request[name] for option, name in names.items() if request[name] not in (None, "", [], ())}
+    _check_duplex_request(model, given)
     inputs = get_family_config(model.family).get("inputs") or {}
     declared = {FLAG_OPTIONS[f] for f in declared_flags([inputs.get("required"), inputs.get("optional")])}
     asked = [option for option in given if option in FLAGS]
