@@ -8,21 +8,19 @@ ZERO SEMANTIC: Executes flow defined in topology.json mechanically.
 ZERO HARDCODE: All bindings come from topology.json connections.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING
-if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the library's
-    import nbxtensor
 import copy
 import dataclasses
 import gc
 import json
 from pathlib import Path
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Sequence
 from neurobrix.core.runtime.connections import index_connections
 from neurobrix.core.runtime.lm_facts import (
     answers_in_words, defaults_of_the_request, lm_component, reads_rows_at_every_layer,
 )
 from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
@@ -41,6 +39,8 @@ from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor, is_tor
 from neurobrix import branch_door as _branch_door      # Prism's names are asked at the call: the branch is chosen later
 from neurobrix.core.runtime.phase_trace import load_span
 from neurobrix.core.runtime.executor import DESCENT_NEEDS_CONSENT, logger  # this file's pure names: one object, shared state
+if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the library's
+    import nbxtensor
 
 
 def _release_device_memory(mode: str, device, component_released: bool = False) -> None:
@@ -1250,8 +1250,9 @@ class RuntimeExecutor:
                 on_card_mb = (float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
                               + float(getattr(alloc, "expert_cache_mb", 0.0) or 0.0))
             return max(0.0, float(demand_mb) - on_card_mb - overhead_mb), True
-        weight_mb = float(getattr(mem, "weight_mb", 0.0) or 0.0)
-        return max(0.0, float(demand_mb) - weight_mb - overhead_mb), False
+        piece = failed_piece(getattr(self, "strategy", None), comp_name)    # in pieces: only these weights were on the card
+        weight_mb = piece["weight_bytes"] / (1024 * 1024) if piece else float(getattr(mem, "weight_mb", 0.0) or 0.0)
+        return max(0.0, float(demand_mb) - weight_mb - overhead_mb), piece is not None
 
     def _release_for_a_new_plan(self) -> bool:
         """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
@@ -1338,16 +1339,20 @@ class RuntimeExecutor:
         extra = self.__dict__.pop("_last_oom_extra", None)
         tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
+        finer = False
         if demand_mb is not None:
-            from neurobrix.core.memory.observed_demand import record_runtime_observed
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
+            stretch, finer = failed_stretch(getattr(self, "strategy", None), self.plan, comp_name, in_cfg_split,
+                                            obs_act_mb, self._oom_observed)
             record_runtime_observed(
                 self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
-                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
+                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb, **stretch)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
+                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split, **stretch)
         _triton_replay.retire_component_size_cache(comp_name)
-        again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
+        # reached only with the user's consent (`_execute_component`); a stretch that failed for the first time in this run
+        # is a new measure, asked at the same strategy: Prism cuts it finer, and a stretch fails once per slice at most
+        again = comp_name in self._replanned
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
@@ -1360,7 +1365,7 @@ class RuntimeExecutor:
         loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
         was_warm = self._release_for_a_new_plan()
         try:
-            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again)
+            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again and not finer)
         except RuntimeError:
             self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
             raise

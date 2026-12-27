@@ -118,6 +118,7 @@ def attach_disk_stream_to_plan(
     plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks] for name, part in parts.items() if part.chunks}
     plan.layer_stream_swapped = sorted(name for name, part in parts.items() if part.swapped)
     plan.layer_stream_resident = {name: list(part.resident) for name, part in parts.items() if part.resident}
+    plan.layer_stream_sizes = {name: dict(part.sizes) for name, part in parts.items()}
     plan.disk_stream_tensors = copy.deepcopy(disk_stream_tensors or {})
     if plan.disk_stream_tensors:
         names = ", ".join(f"{c}:{k}" for c, ks in sorted(plan.disk_stream_tensors.items()) for k in sorted(ks))

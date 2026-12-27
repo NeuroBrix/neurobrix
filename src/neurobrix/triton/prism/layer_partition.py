@@ -36,6 +36,7 @@ reported with its arithmetic rather than approximated.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -100,6 +101,8 @@ class Partition:
     #: The pieces held loaded BETWEEN the component's runs (`LayerPartitioner.hybrid`), by index: loaded at its first
     #: run, released with the component. Every other piece streams through the window. Empty: every piece streams.
     resident: List[int] = field(default_factory=list)
+    #: The request's symbol values the cut was priced at: what a measure of one of its pieces is a measure OF.
+    sizes: Dict[str, int] = field(default_factory=dict)
 
     @property
     def fits(self) -> bool:
@@ -220,7 +223,7 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False):
+                 cached_keys: bool = False, seen: Iterable[Dict[str, Any]] = ()):
         self._dag = graph
         if intercepted_op_types is None:
             if cached_keys:
@@ -298,11 +301,58 @@ class LayerPartitioner:
         # them at its slice. Sana_1600M_4Kpx native, M4 Pro, 2026-11-06: conv::62's fp32 input cast asked 4.00 GiB the
         # sliced stretch had not priced (12.9 GB priced, ~19 GiB held), and the run died there.
         casts = (getattr(self._widths, "casts", None) if self._resolver is not None else None) or {}
-        self._casts: Dict[str, Dict[str, int]] = {
-            uid: {t: _numel(self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map)) * int(w) for t, w in pairs}
-            for uid, pairs in casts.items()}
-        for uid, cast in self._casts.items():
-            self._op_extra[uid] = self._op_extra.get(uid, 0) + sum(cast.values())
+
+        def count(t: str) -> int:
+            return _numel(self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map))
+        self._casts: Dict[str, Dict[str, int]] = {uid: {t: count(t) * int(w) for t, w in pairs} for uid, pairs in casts.items()}
+        # and the wide result an op brings back: a priced graph's op holds the worse of the two moments (`held_beside`)
+        raised = (getattr(self._widths, "raised", None) if self._resolver is not None else None) or {}
+        for uid in {*casts, *raised}:
+            self._op_extra[uid] = self._op_extra.get(uid, 0) + self._widths.held_beside(uid, count)
+        #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
+        self._refuted: List[Tuple[int, int, int]] = []
+        self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
+        self._refuted = self._refuted_prices(seen)
+
+    def _walk_scale(self) -> float:
+        """What a cut multiplies its walked activations by before they meet the budget: the allocator's hold where the
+        values between pieces stay on the device (`_greedy_on`), nothing where they are parked (`_greedy_swapped`)."""
+        return 1.0 if self._swap else self._activation_factor
+
+    def _refuted_prices(self, seen: Iterable[Dict[str, Any]]) -> List[Tuple[int, int, int]]:
+        """What each stretch that ran out of device memory at this request (`observed_demand.stretches_of`) held over
+        the price this partitioner gives that same stretch, in its same slice: the part of the run the price does not
+        see, held whatever the slice, so the next cut takes a finer one. Nothing once the price covers the measure; a
+        measure made at other sizes, or on ops this graph no longer has, says nothing here. A measure is in the
+        allocator's bytes, and so is a price where the values between pieces wait on the host (`_greedy_swapped`); the
+        cut that keeps them on the device scales its walk after (`_greedy_on`, `_activation_factor`)."""
+        from neurobrix.triton.prism.chunked_region import plan_region, region_carriers
+        index = {uid: i for i, uid in enumerate(self.order)}
+        refuted, whole = [], []
+        scale = self._walk_scale()
+        for one in seen:
+            first, last = index.get(one["first_op"]), index.get(one["last_op"])
+            if first is None or last is None or last < first or one["sizes"] != self._sizes:
+                continue
+            held = int(float(one["activation_mb"]) * _MB / scale)
+            if one.get("slice") is None:
+                priced = self._parked_piece_bytes(first, last) if self._swap else max(self.op_peak_curve()[first:last + 1])
+                whole.append((first, last, held - priced))
+                continue
+            ax = self._axis(one["symbol"], int(one["unit"]))
+            plan, _why = plan_region(ax, first, last, protected=self.protected, carriers=region_carriers(
+                self._dag, self.order[first:last + 1], self._op_symbols()))
+            over = 0 if plan is None else held - self._region_peak(ax, plan, int(one["slice"]), bool(one.get("host_reads")))
+            if over > 0:
+                refuted.append((first, last, over))
+        # a piece run whole is priced on its ops: its excess goes there, the worst one where two overlap
+        beside = {i: max(o for f, l, o in whole if f <= i <= l) for f, l, _o in whole for i in range(f, l + 1)}
+        for i, over in beside.items():
+            if over > 0:
+                self._op_extra[self.order[i]] = self._op_extra.get(self.order[i], 0) + over
+        if beside:
+            self._curve_memo = self._op_peak_memo = self._beside_memo = self._parked_curve_memo = None
+        return refuted
 
     def _activation_bytes(self, tid: str, t: Dict[str, Any]) -> int:
         if self._resolver is None:
@@ -691,8 +741,6 @@ class LayerPartitioner:
         (`LayerStreamingStrategy._run_pieces`, the same rule). A piece grows while that sum fits;
         one op that cannot fit alone is refused by name. SwapAdvisor's swap plan, decided before the
         run from the dataflow graph (Huang et al., ASPLOS 2020), at the granularity of a piece."""
-        outputs = set(self._dag.get("output_tensor_ids") or [])
-        prod, last, size, root = self._value_intervals()
         n = len(self.order)
         segments: List[Segment] = []
         peak_resident = peak_live = total = 0
@@ -716,46 +764,23 @@ class LayerPartitioner:
                 peak_live = max(peak_live, region.peak_bytes)
                 s = region.last + 1
                 continue
-            names: Set[str] = set()
-            wbytes = 0
-            inputs: Set[str] = set()
-            in_bytes = 0
-            active: Dict[str, int] = {}
-            act_bytes = 0
-            run_peak = 0
-            e = -1
-            for i in range(s, n):
+            e = s - 1
+            for i, piece in enumerate(self._parked_walk(s), s):
                 if i in starts and i > s:
                     break                      # a stretch starts: the plain piece ends before it
-                op = self.ops.get(self.order[i]) or {}
-                op_names = names | self._op_weight_names(self.order[i])
-                op_w = wbytes + sum(self._bytes_for(m) for m in op_names - names)
-                reads = dict.fromkeys(root.get(t, t) for t in (*(op.get("input_tensor_ids") or []),
-                                                               *self._lengths.get(self.order[i], ())))
-                new_in = [t for t in reads if t in size and prod.get(t, -1) < s and t not in inputs]
-                op_in = in_bytes + sum(size[t] for t in new_in)
-                outs = [t for t in op.get("output_tensor_ids") or [] if t in size and t not in active]
-                in_op = act_bytes + sum(size[t] for t in outs)
-                extra = self._held_beside(self.order[i])      # what the op holds beside them while it runs
-                need = op_w + op_in + max(run_peak, in_op + extra)
+                op_w, op_in, held = piece[1:4]
+                need = op_w + op_in + held
                 arena_over = max_arena_bytes is not None and op_w > max_arena_bytes
                 if need > budget_bytes or arena_over:
                     if i == s:
                         return _refused_swapped(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
                                                 f"between pieces parked (weights {op_w / _MB:.1f}, the inputs it reads "
-                                                f"{op_in / _MB:.1f}, its live set {(in_op + extra) / _MB:.1f}), over the "
+                                                f"{op_in / _MB:.1f}, its live set {held / _MB:.1f}), over the "
                                                 f"{budget_bytes / _MB:.1f} MB budget"
                                                 + (f" (its weights over the device's largest allocation, "
                                                    f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else ""))
                     break
-                names, wbytes, in_bytes, run_peak = op_names, op_w, op_in, max(run_peak, in_op + extra)
-                inputs.update(new_in)
-                for t in outs:
-                    active[t] = size[t]
-                act_bytes = in_op
-                for t in [t for t in active if last.get(t, -1) <= i and t not in outputs]:
-                    act_bytes -= active.pop(t)
-                e = i
+                e, (names, wbytes, in_bytes, run_peak, act_bytes) = i, piece
             segments.append(Segment(index=len(segments), first_op=self.order[s], last_op=self.order[e],
                                     op_count=e - s + 1, weight_names=names, weight_bytes=wbytes,
                                     live_bytes_at_exit=act_bytes))
@@ -764,7 +789,40 @@ class LayerPartitioner:
             peak_live = max(peak_live, in_bytes + run_peak)
             s = e + 1
         return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
-                         peak_live_bytes=peak_live, swapped=True)
+                         peak_live_bytes=peak_live, swapped=True, sizes=self._sizes)
+
+    def _parked_walk(self, s: int):
+        """The piece that starts at op `s`, one op longer each time, when the values between pieces wait on the host:
+        (its weights' names, their bytes, the bytes of the inputs it reads from before `s`, the most its own tensors
+        hold while its ops run, what is live of them once its last op ran)."""
+        outputs = set(self._dag.get("output_tensor_ids") or [])
+        prod, last, size, root = self._value_intervals()
+        names: Set[str] = set()
+        inputs: Set[str] = set()
+        active: Dict[str, int] = {}
+        wbytes = in_bytes = act_bytes = run_peak = 0
+        for i in range(s, len(self.order)):
+            op = self.ops.get(self.order[i]) or {}
+            new = self._op_weight_names(self.order[i]) - names
+            names = names | new
+            wbytes += sum(self._bytes_for(m) for m in new)
+            reads = dict.fromkeys(root.get(t, t) for t in (*(op.get("input_tensor_ids") or []),
+                                                           *self._lengths.get(self.order[i], ())))
+            new_in = [t for t in reads if t in size and prod.get(t, -1) < s and t not in inputs]
+            inputs.update(new_in)
+            in_bytes += sum(size[t] for t in new_in)
+            outs = {t: size[t] for t in op.get("output_tensor_ids") or [] if t in size and t not in active}
+            active.update(outs)
+            act_bytes += sum(outs.values())
+            run_peak = max(run_peak, act_bytes + self._held_beside(self.order[i]))   # what it holds beside them
+            for t in [t for t in active if last.get(t, -1) <= i and t not in outputs]:
+                act_bytes -= active.pop(t)
+            yield names, wbytes, in_bytes, run_peak, act_bytes
+
+    def _parked_piece_bytes(self, first: int, last: int) -> int:
+        """The activations of the piece `first`..`last` as `_greedy_swapped` prices them."""
+        _names, _weights, in_bytes, run_peak, _live = next(itertools.islice(self._parked_walk(first), last - first, None))
+        return in_bytes + run_peak
 
     def _greedy_on(self, curve: List[int], budget_bytes: int, max_arena_bytes: Optional[int] = None,
                    regions: Sequence["_Region"] = (), reserve: Optional[int] = None,
@@ -906,7 +964,7 @@ class LayerPartitioner:
 
         return Partition(segments=segments, total_weight_bytes=total,
                          peak_resident_bytes=peak_resident,
-                         peak_live_bytes=peak_live)
+                         peak_live_bytes=peak_live, sizes=self._sizes)
 
     # -- stretches run in slices of a token axis --------------------------
 
@@ -1061,7 +1119,8 @@ class LayerPartitioner:
                     if t in plan.layouts and t not in plan.outputs:
                         fed += self._bytes_at(t, sliced)
             worst = max(worst, self._pass_peak(cp, plan.symbol, c, cp.chunked, plan.unit) + fed)
-        return before + outs + acc + worst
+        over = max((o for first, last, o in self._refuted if first <= plan.last and plan.first <= last), default=0)
+        return before + outs + acc + worst + over
 
     def _chunk_regions(self, budget_bytes: int, max_arena_bytes: Optional[int]
                        ) -> Tuple[Optional[List["_Region"]], str]:
@@ -1082,7 +1141,7 @@ class LayerPartitioner:
                                   f"of weights, over the device's largest allocation "
                                   f"({max_arena_bytes / _MB:.1f} MB)")
             eff, _ = self._effective_curve(regions)
-            target = budget_bytes - self._weights_floor(regions)
+            target = int((budget_bytes - self._weights_floor(regions)) / self._walk_scale())
             h = max(range(len(eff)), key=lambda i: eff[i]) if eff else 0
             if not eff or eff[h] <= target:
                 if not regions:

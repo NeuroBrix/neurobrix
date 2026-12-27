@@ -448,8 +448,8 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
             def _stream(*a, **kw):
                 s._layer_stream_window_bytes = int(4_000 * MB)
                 s._layer_stream_partitions = {
-                    "aux": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=6_000 * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=6_000 * MB),
-                    "lm": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=WEIGHT_MB * MB, weight_names=["w"])], chunks=[], swapped=False, resident=[], total_weight_bytes=WEIGHT_MB * MB),
+                    "aux": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=6_000 * MB, weight_names=["w"])], chunks=[], sizes={}, swapped=False, resident=[], total_weight_bytes=6_000 * MB),
+                    "lm": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="0", last_op="1", op_count=2, weight_bytes=WEIGHT_MB * MB, weight_names=["w"])], chunks=[], sizes={}, swapped=False, resident=[], total_weight_bytes=WEIGHT_MB * MB),
                 }
                 s._layer_stream_graphs = {}
                 s._layer_stream_cut_graphs = {"aux": {"tensors": {}, "execution_order": ["0", "1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("0", "1",)}}, "lm": {"tensors": {}, "execution_order": ["0", "1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("0", "1",)}}}

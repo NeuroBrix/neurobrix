@@ -180,7 +180,7 @@ def _strategy(depth):
                           topology={}, layer_prefetch={"lm": depth} if depth > 1 else {})
     s = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
     s.context = ctx
-    s._produced, s._last_read, s._host_tiers = {}, {}, {}
+    s._produced, s._last_read, s._host_tiers, s.failed_pieces = {}, {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     return s
 

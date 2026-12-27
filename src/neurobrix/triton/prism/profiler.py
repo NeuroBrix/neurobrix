@@ -14,7 +14,7 @@ Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 
 import math
 import os
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 from dataclasses import dataclass
 
 import nbxtensor.dtype.itemsize as _itemsize
@@ -965,8 +965,9 @@ class ActivationProfiler:
             return _shape_numel(self._resolve_shape(self.tensors[tid], symbol_map))
         io = sum(count(t) * widths[t] if widths is not None
                  else self._compute_size(self._resolve_shape(self.tensors[t], symbol_map), self.tensors[t]) for t in acts)
-        casts = sum(count(t) * w for t, w in (getattr(widths, "casts", None) or {}).get(op_uid, ()))
-        return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + casts)
+        from neurobrix.triton.prism.runtime_widths import ExecutedWidths
+        beside = widths.held_beside(op_uid, count) if isinstance(widths, ExecutedWidths) else 0
+        return int(io + self.fused_moe_transient_bytes(op, symbol_map, widths) + beside)
 
     def _held_beside(self, op_uid: str, op: Dict[str, Any], symbol_map: Dict[str, int], widths, dtype_bytes: int,
                      tiled_convs, zero_alloc: bool) -> int:
@@ -1445,11 +1446,9 @@ class ActivationProfiler:
             # a band-streamed 2-D conv's largest band, the fused MoE op's intermediates (`_held_beside`)
             in_op += self._held_beside(op_uid, op, symbol_map, widths, dtype_bytes, tiled_convs, op_is_zero_alloc)
             # the operand copies the engine's precision wrapper makes while the op runs (`ExecutedWidths.casts`)
-            for cast_tid, cast_width in (op_casts.get(op_uid, ()) if not op_is_zero_alloc else ()):
-                n_cast = 1
-                for dim in _shape_of(cast_tid):
-                    n_cast *= dim
-                in_op += n_cast * cast_width
+            # and the wide result it brings back
+            if isinstance(widths, ExecutedWidths) and not op_is_zero_alloc:
+                in_op += widths.held_beside(op_uid, lambda t: math.prod(_shape_of(t)))
             if attention_scratch is not None and _is_attention(op.get("op_type")):
                 in_op += self._attention_scratch_of(op_uid, op, symbol_map, attention_scratch, cached_keys, input_config.prefill_key_dtype)
             if events is not None and in_op > current_bytes:

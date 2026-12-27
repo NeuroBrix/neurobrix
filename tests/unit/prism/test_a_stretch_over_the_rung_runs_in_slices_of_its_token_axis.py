@@ -40,72 +40,9 @@ from neurobrix.pytorch.prism.chunked_region import TokenAxis, plan_region
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from tests._no_device import triton_device
+from tests.unit.prism._cut_graphs import B, T_BUILD, D, COMPONENT, _ref, _t, token_axis_graph as _graph
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # the engine reads its vendor file on a chosen side
-
-B, T_BUILD, D = 2, 6, 8        # D over 4: a product of 4 rows or fewer is stored in 32 bits whatever the contract
-COMPONENT = "transformer"
-S0 = {"type": "symbol", "id": "s0", "trace": B}
-S1 = {"type": "symbol", "id": "s1", "trace": T_BUILD}
-X = "input::hidden_states"
-
-
-def _t(tid, shape, sym, **kw):
-    d = {"tensor_id": tid, "shape": shape, "dtype": "float32", "device": "cpu",
-         "is_parameter": False, "is_input": False, "weight_name": None, "input_name": None,
-         "output_name": None, "symbolic_shape": {"dims": sym, "concrete": shape}}
-    d.update(kw)
-    return d
-
-
-def _ref(tid):
-    return {"type": "tensor", "tensor_id": tid}
-
-
-def _s(v):
-    return {"type": "scalar", "value": v}
-
-
-def _op(uid, typ, args):
-    ins = [a["tensor_id"] for a in args if isinstance(a, dict) and a.get("type") == "tensor"]
-    kw = {"alpha": 1} if typ == "aten::add" else {}
-    return {"op_uid": uid, "op_type": typ, "input_tensor_ids": ins,
-            "output_tensor_ids": [uid + "::out_0"], "attributes": {"args": args, "kwargs": kw}}
-
-
-def _graph():
-    """h = x*wp (the piece before) | q = h*wq; kv = q^T @ h (over the tokens); y = q @ kv;
-    z = y + h; out = z*wo - a linear-attention block fed by a seam."""
-    bsd, bds, bdd = [B, T_BUILD, D], [B, D, T_BUILD], [B, D, D]
-    sbsd, sbds, sbdd = [S0, S1, D], [S0, D, S1], [S0, D, D]
-    tensors = {X: _t(X, bsd, sbsd, is_input=True, input_name="hidden_states")}
-    for w in ("wp", "wq", "wo"):
-        tensors["param::" + w] = _t("param::" + w, [D], [D], is_parameter=True, weight_name=w)
-    ops = {}
-
-    def add(uid, typ, args, shape, sym, **kw):
-        ops[uid] = _op(uid, typ, args)
-        tensors[uid + "::out_0"] = _t(uid + "::out_0", shape, sym, **kw)
-        return uid + "::out_0"
-
-    h = add("aten.mul::0", "aten::mul", [_ref(X), _ref("param::wp")], bsd, sbsd)
-    q = add("aten.mul::1", "aten::mul", [_ref(h), _ref("param::wq")], bsd, sbsd)
-    qt = add("aten.transpose::0", "aten::transpose", [_ref(q), _s(1), _s(2)], bds, sbds)
-    kv = add("aten.bmm::0", "aten::bmm", [_ref(qt), _ref(h)], bdd, sbdd)
-    y = add("aten.bmm::1", "aten::bmm", [_ref(q), _ref(kv)], bsd, sbsd)
-    z = add("aten.add::0", "aten::add", [_ref(y), _ref(h)], bsd, sbsd)
-    add("aten.mul::2", "aten::mul", [_ref(z), _ref("param::wo")], bsd, sbsd, output_name="sample")
-    return {
-        "component_name": COMPONENT, "format": "tensor_dag", "version": "0.1",
-        "torch_dtype": "float32", "tensors": tensors, "ops": ops,
-        "execution_order": list(ops), "input_tensor_ids": [X],
-        "output_tensor_ids": ["aten.mul::2::out_0"],
-        "symbolic_context": {"symbols": {
-            "s0": {"name": "batch", "trace_value": B, "source": f"{X}::dim_0"},
-            "s1": {"name": "seq_len", "trace_value": T_BUILD, "source": f"{X}::dim_1"}},
-            "expressions": {}},
-    }
-
 
 torch.manual_seed(0)
 WEIGHTS = {w: torch.randn(D) for w in ("wp", "wq", "wo")}
