@@ -38,5 +38,15 @@ def test_a_narrowed_consumer_still_qualifies():
 
 
 def test_an_islanded_op_counts_as_fp32():
+    # Islanded linear: bias is bound in fp32, narrow constant weight stays narrow for in-kernel widening.
     names = fp32_constant_names(_dag(), fp32_op_uids={"aten.linear::0"})
-    assert {"fc.weight", "fc.bias"} <= names
+    assert "fc.bias" in names
+    assert "fc.weight" not in names
+    # Islanded non-product op (convolution): weight and bias are both bound in fp32.
+    dag = _dag()
+    dag["ops"]["aten.convolution::0"] = {
+        "op_type": "aten::convolution",
+        "input_tensor_ids": ["x", "param::conv.weight", "param::conv.bias"],
+    }
+    conv_names = fp32_constant_names(dag, fp32_op_uids={"aten.convolution::0"})
+    assert {"conv.weight", "conv.bias"} <= conv_names

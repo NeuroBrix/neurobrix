@@ -741,6 +741,8 @@ class TritonDtypeEngine:
             keep_idx = fp32_island_narrow_weight_index(
                 op_name, op_record, self._dag, producers=self._dag_producers
             )
+            if keep_idx is None:
+                return self._wrap_fp32(f)
             bare = op_name.split("::")[-1].split(".")[0]
             return self._wrap_fp32(
                 f, keep_narrow_weight_index=keep_idx, require_weight_2d=(bare == "matmul")
