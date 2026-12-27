@@ -299,11 +299,19 @@ def test_pytorch_release_for_a_new_plan_clears_stream_runtime_and_decoder_kv(mon
 
 def _triton_cache(uid, mb_per_layer, cards, holder=None):
     n = len(cards)
-    return SimpleNamespace(
+    total = 2 * n * mb_per_layer * _MB
+    c = SimpleNamespace(
         uid=uid, holder=holder, layer_device=list(cards),
         k_pools=[("k", mb_per_layer)] * n, v_pools=[("v", mb_per_layer)] * n,
         k_scales=[None] * n, v_scales=[None] * n, k_zps=[None] * n, v_zps=[None] * n,
     )
+    def _release():
+        if not c.k_pools and not c.v_pools:
+            return 0
+        c.k_pools, c.v_pools = [], []
+        return total
+    c.release = _release
+    return c
 
 
 class _TritonInterceptorStub:
@@ -1014,7 +1022,7 @@ def test_triton_stateless_autoregressive_marks_kv_taken_and_spares_live_memo(mon
     # After request ends, KV_TAKEN is cleared and release_kept_kv_caches frees the memo entry
     RuntimeExecutor._end_of_request(rt, SimpleNamespace(alone=lambda: True))
     assert KV_TAKEN not in ex.__dict__
-    assert RuntimeExecutor.release_kept_kv_caches(rt) == 64 * _MB
+    assert RuntimeExecutor.release_kept_kv_caches(rt) == 0  # unprefilled real PagedKVCache has no allocated pools
     assert not ex.__dict__[KV_MEMO]
 
 

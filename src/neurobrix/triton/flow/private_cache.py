@@ -79,13 +79,14 @@ def keep_until_end(scope, executor: Any, cache: Any) -> None:
     """The private `cache` is counted among the executor's live ones, and when its request ends its replay plans are
     dropped (nothing else would: each interleaved request would leave its plans, graphs and slabs behind) and it leaves
     the count."""
-    from neurobrix.triton import replay as _replay
-    uid = cache.uid
     executor.__dict__.setdefault(_LIVE, []).append(cache)
 
     def end():
+        from neurobrix.triton.core.runtime.executor import release_triton_kv_on_executor
         try:
-            _replay.drop_plans_by_contribution(retire_predicate(uid))
+            release_triton_kv_on_executor(executor, cache=cache)
         finally:
-            executor.__dict__[_LIVE].remove(cache)
+            live = executor.__dict__.get(_LIVE)
+            if live is not None and cache in live:
+                live.remove(cache)
     scope.ends.append(end)

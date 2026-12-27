@@ -168,8 +168,13 @@ def release_triton_weights(self) -> None:
 
 def drop_triton_sequence(self) -> None:
     from neurobrix.triton.replay import retire_sequence_plans
-    _nbx_memory.release_store(self._triton_seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
-    retire_sequence_plans(self._triton_seq)
+    seq = self._triton_seq
+    _nbx_memory.release_store(seq.slot_store)  # the Triton branch's device (R34: never a PyTorch run's)
+    retire_sequence_plans(seq)
+    for attr in ("_ops", "_op_uid_interceptors", "_op_interceptors"):
+        col = getattr(seq, attr, None)
+        if col is not None:
+            col.clear()
     self._triton_seq = None
     self._triton_declared_output_ids = None
 
