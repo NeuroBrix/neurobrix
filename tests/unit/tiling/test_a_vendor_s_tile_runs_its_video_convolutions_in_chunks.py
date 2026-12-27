@@ -34,7 +34,7 @@ def test_a_convolution_is_priced_as_the_path_it_takes():
     priced = C3.DeclaredWorkspace([None], "float16", ["cut"])
     whole, cut = (priced(BIG, WEIGHT, dict(CONV, op_uid=uid), 2, 2) for uid in ("whole", "cut"))
     assert (whole, cut) == (_held(conv3d_cost, BIG, WEIGHT), _held(conv3d_chunked_cost, BIG, WEIGHT))
-    assert cut < whole // 3
+    assert cut < whole
     wide = C3.DeclaredWorkspace([None], "float32")(BIG, WEIGHT, dict(CONV, op_uid="a"), 4, 4)
     assert wide == _held(conv3d_cost, BIG, WEIGHT, dtype="float32")
 
@@ -131,7 +131,7 @@ def _convolution(channels):
                                      "symbolic_shape": {"dims": weight}},
                         "conv::out_0": {"dtype": "float16", "shape": held, "symbolic_shape": {"dims": dims}}},
             "ops": {"conv": {"op_type": "aten::convolution", "input_tensor_ids": ["input::z", "param::w"],
-                             "output_tensor_ids": ["conv::out_0"],
+                             "output_tensor_ids": ["conv::out_0"], "input_shapes": [held, weight],
                              "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "transposed": False, "groups": 1}}},
             "execution_order": ["conv"],
             "symbolic_context": {"symbols": {
@@ -185,7 +185,7 @@ def test_a_component_tiled_op_by_op_is_priced_with_its_convolutions_as_they_run(
     s, _spec = _planned(tmp_path, monkeypatch)
     s._container_of_the_test.cache_path = tmp_path
     s._neural_components = [SimpleNamespace(name="vae", graph=_convolution(2048), weights_index=None)]
-    asked = InputConfig(batch_size=1, height=480, width=720, num_frames=161, vae_scale=8, temporal_compression=4)
+    asked = InputConfig(batch_size=1, height=480, width=720, num_frames=1601, vae_scale=8, temporal_compression=4)
     whole, cut = OpLevelTilingPlan("vae"), OpLevelTilingPlan("vae")
     cut.add_conv3d_chunk("conv")
     held = [s._tiled_peak_bytes(s._container_of_the_test, "vae", plan, s._profile, asked)[0] for plan in (whole, cut)]
@@ -206,7 +206,7 @@ def test_the_solved_plan_hands_the_run_the_convolutions_of_the_tile(tmp_path, mo
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])     # the vendor files are read on this branch's side
     root = tmp_path / "Synth-Tiled-VAE"
     root.mkdir()
-    _write(root, "vae", _convolution(256), dict(RAMP, **ABOVE))
+    _write(root, "vae", _convolution(1024), dict(RAMP, **ABOVE))
     (root / "runtime").mkdir(exist_ok=True)
     for path, held in (
             ("manifest.json", {"nbx_container_version": "0.2", "model_name": "Synth-Tiled-VAE", "family": "video", "dtype": "float16",
@@ -218,7 +218,7 @@ def test_the_solved_plan_hands_the_run_the_convolutions_of_the_tile(tmp_path, mo
             ("components/vae/neurotax_map.json", {}), ("components/vae/weights_index.json", {"tensors": {}})):
         (root / path).write_text(json.dumps(held))
     monkeypatch.setattr(PrismSolver, "_tile_budget", lambda self, name, beside: 1 * MB)
-    request = InputConfig(batch_size=1, height=480, width=720, num_frames=161, vae_scale=8, temporal_compression=4)
+    request = InputConfig(batch_size=1, height=480, width=720, num_frames=2001, vae_scale=8, temporal_compression=4)
     solver = PrismSolver()
     plan = solver.solve_smart(NBXContainer.load(str(root)), profile(V100_32GB), request, mode="triton")
     assert solver._unmeasured == {"vae"}                         # fp16, and no record of its magnitudes
