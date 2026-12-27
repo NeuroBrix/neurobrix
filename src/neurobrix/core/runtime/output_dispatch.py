@@ -150,16 +150,28 @@ def validate_required_inputs(family: str, args, waived: tuple = ()) -> None:
             )
 
 
-def resolve_mode(family: str, args) -> Optional[str]:
+_MESSAGE_SENSE_DESTS = (("image", "input_image"), ("video", "input_video"), ("audio", "audio"))
+
+
+def _message_media_dests(messages) -> set:
+    """Option destinations (`input_image`, `input_video`, `audio`) for media carried inside `messages`."""
+    if not messages:
+        return set()
+    from neurobrix.core.flow import conversation
+    turns = conversation.stated(messages)
+    return {dest for sense, dest in _MESSAGE_SENSE_DESTS if conversation.media_of(turns, sense)}
+
+
+def resolve_mode(family: str, args, *, required: bool = True) -> Optional[str]:
     """
     Resolve runtime mode for the family.
 
     Cascade:
       1. Explicit --mode (if provided)
-      2. Auto-deduce from optional flags via inputs.optional[].triggers_mode
+      2. Auto-deduce from optional flags via inputs.optional[].triggers_mode (including media inside `messages`)
       3. modes.default
 
-    For multimodal_strict families, --mode MUST be explicit (raises if missing).
+    For multimodal_strict families, raises when `required` is True and returns None when `required` is False.
     """
     cfg = get_family_config(family)
     modes_cfg = cfg.get("modes", {})
@@ -176,7 +188,8 @@ def resolve_mode(family: str, args) -> Optional[str]:
             )
         return explicit
 
-    # Auto-deduce from optional flags
+    # Auto-deduce from optional flags (direct attributes or media carried inside `messages`)
+    msg_dests = _message_media_dests(getattr(args, "messages", None))
     optional = cfg.get("inputs", {}).get("optional", [])
     for entry in optional:
         if not isinstance(entry, dict):
@@ -185,10 +198,15 @@ def resolve_mode(family: str, args) -> Optional[str]:
         if not trig:
             continue
         flag = entry.get("flag")
-        if flag and getattr(args, _flag_to_dest(flag), None):
+        if not flag:
+            continue
+        dest = _flag_to_dest(flag)
+        if getattr(args, dest, None) or dest in msg_dests:
             return trig
 
     if strict and not default:
+        if not required:
+            return None
         raise RuntimeError(
             f"ZERO FALLBACK: --mode is required for family '{family}'. "
             f"Choices: {supported}."
@@ -393,12 +411,33 @@ def extract_token_count(outputs: Dict[str, Any]) -> int:
     return int(tokens.shape[-1])
 
 
+#: Set by a flow that decodes its generated token IDs into `global.transcription` (`vlm`), never by a true
+#: transcription (`encoder_decoder`, `rnnt`, multi-segment STT) or a scoring JSON record.
+TEXT_FROM_TOKENS = "global.text_from_tokens"
+
+
+def _prompt_token_count(outputs: Dict[str, Any]) -> Optional[int]:
+    """Number of prefilled prompt tokens when the flow recorded `global.input_ids`, else None."""
+    inp = outputs.get("global.input_ids")
+    if inp is None:
+        return None
+    shape = getattr(inp, "shape", None)
+    if shape is not None and len(shape) >= 1:
+        return int(shape[-1])
+    if isinstance(inp, (list, tuple)):
+        return len(inp[0]) if inp and isinstance(inp[0], (list, tuple)) else len(inp)
+    return None
+
+
 def text_answer(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
     """The text a run answers, how many tokens it holds, and their ids where the text is what those tokens decode to."""
     answer = {"text": extract_text(outputs, executor) or "", "tokens": extract_token_count(outputs)}
-    ids = None if outputs.get("global.transcription") else _get_tokens(outputs)
+    ids = _get_tokens(outputs) if (not outputs.get("global.transcription") or outputs.get(TEXT_FROM_TOKENS)) else None
     if ids is not None:
         answer["token_ids"] = [int(t) for t in (ids if isinstance(ids, list) else ids.flatten().tolist())]
+        prompt_tokens = _prompt_token_count(outputs)
+        if prompt_tokens is not None:
+            answer["prompt_tokens"] = prompt_tokens
     return answer
 
 

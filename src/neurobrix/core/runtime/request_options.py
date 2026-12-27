@@ -110,7 +110,7 @@ SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_p
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "image_cfg": ("image",), "reference_guidance": ("image",), "translate_prompt": ("image",), "negative_prompt": ("image",), "lora_path": ("image",), "lora_scale": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
-                "system": ("text", "chat", "audio"),
+                "turns": ("text",), "system": ("text", "chat", "audio"),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages", *(name for name in DETAIL if name != "fps"))}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
@@ -634,9 +634,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     several = bool((get_family_config(model.family).get("modes") or {}).get("multimodal_strict"))
     if kept.get("messages"):
         kept["messages"] = conversation.stated(kept["messages"])
-    # what a conversation shows or plays says its mode as the option of one image, video or sound does
-    shown = {o: held for sense, o in SENSES.items() if (held := conversation.media_of(kept.get("messages") or (), sense))}
-    mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**{**shown, **kept}))
+    mode = resolve_mode(model.family, SimpleNamespace(**kept), required=mode_required)
     if several and mode is not None:
         heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
         edited = ("input_image", "messages", "image_min_pixels", "image_max_pixels") if (
@@ -679,6 +677,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         one = len(unread) == 1
         said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
                     f"{f' in mode {mode}' if mode else ''}: ignored")
+        if "turns" in unread and mode == "audio" and _converses(model, given):
+            said.append("use --messages with --mode audio for a spoken conversation")
     return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None, {names.get(o, o): v for o, v in runs_as.items()})
 
 
@@ -695,22 +695,24 @@ def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optio
     What the model neither sees nor hears is refused."""
     from neurobrix.core.flow import conversation
     if kept.get("messages"):
-        turns = _with_the_sounds_of_its_videos(m, kept["messages"], kept)
+        turns = with_the_sounds_of_its_videos(m, kept["messages"], kept)
         for sense, reads in (("image", _takes_an_image), ("video", _answers_about_a_video), ("audio", _hears)):
             if conversation.media_of(turns, sense) and not reads(m, {}):
                 raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
         return turns
+    if kept.get("turns"):
+        return None
     media = [{"type": sense, "path": str(path)} for sense, o in SENSES.items() if (given := kept.get(o))
              for path in (given if isinstance(given, (list, tuple)) else [given])]
     alone = len(media) == 1 and not kept.get("video_sound") and (kept.get("prompt") or not m.vlm)
     if not _converses(m, kept) or not media or alone:
         return None
     from neurobrix.core.flow.placed_prompt import a_users_turn
-    return _with_the_sounds_of_its_videos(m, a_users_turn(
+    return with_the_sounds_of_its_videos(m, a_users_turn(
         m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode}, media), kept)
 
 
-def _with_the_sounds_of_its_videos(m: Model, turns: list, kept: Mapping[str, Any]) -> list:
+def with_the_sounds_of_its_videos(m: Model, turns: list, kept: Mapping[str, Any]) -> list:
     """`turns`, each video carrying the stretches of its own sound the model hears (`heard`) when the request asks it."""
     from neurobrix.core.module.vision.heard_video import stretches_heard
     asked, facts = kept.get("video_sound"), heard_video_facts(m.vlm) if kept.get("video_sound") else None
@@ -805,3 +807,5 @@ def shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
     if isinstance(defaults, dict) and defaults.get("seed") is not None:
         return int(defaults["seed"])
     return int(time.time() * 1e6) & 0x7FFFFFFF
+
+_with_the_sounds_of_its_videos = with_the_sounds_of_its_videos

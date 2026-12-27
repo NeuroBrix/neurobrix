@@ -605,6 +605,8 @@ def load_turns(args):
         return None
     if getattr(args, "prompt", None):
         raise SystemExit("ERROR: --turns plays its own messages; --prompt beside it would be ignored. Give one.")
+    if getattr(args, "messages", None):
+        raise SystemExit("ERROR: --turns plays its own messages; --messages beside it would be ignored. Give one.")
     try:
         with open(path, encoding="utf-8") as f:
             turns = json.load(f)
@@ -642,27 +644,7 @@ def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
     return ctk
 
 
-def _switch_yarn_for_turn(executor, defaults: dict, prompt_len: int, args, kv_session) -> Optional[int]:
-    from neurobrix.core.runtime.long_context import parse_long_context, resolve_yarn_turn
-    if parse_long_context(defaults) is None:
-        return None
-    y_plan, active_window = resolve_yarn_turn(
-        defaults, prompt_len, getattr(args, "max_tokens", None),
-        rope_factor=getattr(args, "rope_factor", None), max_context=getattr(args, "max_context", None))
-    setter = getattr(executor, "set_yarn_plan", None)
-    if setter is not None and setter(y_plan):
-        kv_session.forget()
-        print(f"\n[NeuroBrix] long context switched (YaRN factor={getattr(y_plan, 'factor', None)}); re-prefilling conversation")
-    return active_window
-
-
-def _turn_max_tokens(args, defaults: dict, ceiling: int) -> int:
-    from neurobrix.core.runtime_values import resolve as _resolve_runtime
-    raw = getattr(args, "max_tokens", None)
-    if raw is None and "max_tokens" in (defaults or {}) and defaults["max_tokens"] is None:
-        return int(ceiling)
-    return int(_resolve_runtime("max_tokens", container=defaults, extra=[("the request", raw)],
-                                why="It bounds each turn's generation."))
+from neurobrix.cli.commands.vlm_turns import switch_yarn_for_turn as _switch_yarn_for_turn, turn_max_tokens as _turn_max_tokens, turn_replanner as _turn_replanner
 
 
 def _make_turn_generator(args, executor, defaults: dict, base: dict, drain):
@@ -689,12 +671,16 @@ def _make_turn_generator(args, executor, defaults: dict, base: dict, drain):
     return generate
 
 
-def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
+def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cache_path=None, replan_turn=None) -> int:
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
     daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
     prefills only its new tokens, every answer is printed with what its turn matched and prefilled."""
     if getattr(args, "profile_kernels", None) is not None:
         refuse_profile_kernels_for_pytorch(executor.mode, args)
+    from neurobrix.cli.commands.vlm_turns import play_vlm_turns, turns_use_messages
+    if turns_use_messages(args, pkg, inputs):
+        return play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, cache_path=cache_path,
+                              replan_turn=replan_turn, turn_max_tokens_fn=_turn_max_tokens, empty_answer_fn=_empty_answer)
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
     from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
@@ -1113,10 +1099,12 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+    from neurobrix.cli.commands.vlm_turns import turns_preview_messages
+    _fb_messages = getattr(args, "messages", None) or turns_preview_messages(args, _topology, cached_defaults, _mode)
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
-                          image_path=getattr(args, "input_image", None),
-                          video_path=getattr(args, "input_video", None), detail=asked_detail(args),
-                          sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
+                          image_path=None if _fb_messages else getattr(args, "input_image", None),
+                          video_path=None if _fb_messages else getattr(args, "input_video", None), detail=asked_detail(args),
+                          sound_path=None if _fb_messages else getattr(args, "audio", None), messages=_fb_messages,
                           voice=_voice)
              if _topo_path.exists() else None)
 
@@ -1442,6 +1430,8 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
     if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
         log.info(f"--input is not read by {model.name}: ignored")
     settled = settle(model, vars(args))
+    if settled.mode is not None:
+        args.mode = settled.mode
     for name, value in {**dict.fromkeys(settled.unread), **settled.runs_as}.items():
         setattr(args, name, value)
     if settled.said:
@@ -1468,7 +1458,7 @@ def _settle_before_any_work(args) -> Optional[list]:
     plays_turns = "--turns" in declared_flags((get_family_config(manifest.get("family")).get("inputs") or {}).get("required"))
     turns = load_turns(args) if plays_turns else None
     settle_request(args, installed_model(ensure_extracted(path), manifest), required=not getattr(args, "explain_plan", False))
-    return turns
+    return turns if getattr(args, "turns", None) else None
 
 
 def plan_container(
@@ -1817,7 +1807,7 @@ def cmd_run(args):
         inputs["global.num_frames"] = int(num_frames)
     if getattr(args, 'fps', None) is not None:
         inputs["global.fps"] = args.fps
-    if any(getattr(args, name, None) for name in ("input_image", "last_image", "video")):
+    if turns is None and any(getattr(args, name, None) for name in ("input_image", "last_image", "video")):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
@@ -1838,7 +1828,7 @@ def cmd_run(args):
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
-    _attach_input_video(args, pkg, inputs, cache_path, mode=mode)
+    if turns is None: _attach_input_video(args, pkg, inputs, cache_path, mode=mode)
     _attach_run_conditioning_inputs(args, inputs)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
@@ -1947,11 +1937,10 @@ def cmd_run(args):
         else:
             _branch_door.module("cli", "commands.run", mode=execution_mode).drain_current()
 
-    if turns is not None:
-        return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device)
-
     _sampled_peak = compiled_sampler(execution_mode)      # MPS keeps no peak counter: its driver is read through the run
     arm_replan(executor, execution_mode, container, hw_profile, input_config, cache_path, _sampled_peak, _growth, **_replan_consent(args, hw_profile))
+    if turns is not None:
+        return play_turns(args, turns, executor, pkg, execution_plan, inputs, _drain_device, cache_path=cache_path, replan_turn=_turn_replanner(args, container, manifest, family, cache_path, hw_profile, execution_mode, request_input_config, _solve))
     try:
         _drain_device()
         t_exec_start = time.time()
