@@ -73,7 +73,8 @@ def test_postprocess_keep_tokens_vs_transcription_and_cli_file(branch, tmp_path)
 
     # 1) VLM reply (keep_tokens=True): keeps token_ids, tokens, prompt_tokens; CLI save_text unchanged
     ctx_vlm = _make_ctx(tok, ids, prompt_len=19)
-    postprocess(ctx_vlm, keep_tokens=True)
+    ctx_vlm.variable_resolver.resolved[TEXT_FROM_TOKENS] = True
+    postprocess(ctx_vlm)
     resolved = ctx_vlm.variable_resolver.resolved
     assert resolved[TEXT_FROM_TOKENS] is True
     assert resolved["output_tokens"] == ids
@@ -125,7 +126,8 @@ def _run_served_vlm_reply(branch: str, family: str, pieces: list[str], ids: list
     postprocess, extract_result = _branch_postprocess(branch)
     tok = _PieceTokenizer(pieces, chat_template=chat_template, reply_markers=reply_markers)
     ctx = _make_ctx(tok, ids, prompt_len=prompt_len)
-    postprocess(ctx, keep_tokens=True)
+    ctx.variable_resolver.resolved[TEXT_FROM_TOKENS] = True
+    postprocess(ctx)
     outputs = ctx.variable_resolver.resolved
 
     defaults = {"max_tokens": max_tokens, "prompt_template": None, "lm_config": {"image_token_id": 99}}

@@ -154,12 +154,11 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     ctx.variable_resolver.resolved["attention_mask"] = attention_mask
 
 
-def postprocess_text_output(ctx: FlowContext, *, keep_tokens: bool = False) -> None:
+def postprocess_text_output(ctx: FlowContext) -> None:
     """Decode generated token IDs to text.
 
-    `keep_tokens`: True when the decoded text is a language-model reply (the `vlm` flow) whose raw token IDs must
-    travel with it for reasoning/tool-call parsing, stop/bound checks and `usage`; False for true transcriptions
-    (transducer / encoder-decoder) that carry no reply token IDs.
+    When the caller marked `global.text_from_tokens` (the `vlm` flow), also publish `output_tokens` and
+    `global.output_tokens` so served replies keep their token IDs; true transcriptions leave it unset.
     """
     generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
     if generated_ids is None:
@@ -174,7 +173,7 @@ def postprocess_text_output(ctx: FlowContext, *, keep_tokens: bool = False) -> N
     resolved = ctx.variable_resolver.resolved
     resolved["global.transcription"] = text
     from neurobrix.core.runtime.output_dispatch import TEXT_FROM_TOKENS
-    if keep_tokens or resolved.get(TEXT_FROM_TOKENS):
+    if resolved.get(TEXT_FROM_TOKENS):
         ids = [int(t) for t in (generated_ids if isinstance(generated_ids, list) else generated_ids.flatten().tolist())]
         resolved["global.output_tokens"] = ids
         resolved["output_tokens"] = ids
