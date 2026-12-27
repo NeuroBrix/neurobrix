@@ -4,10 +4,12 @@
 (batch, height, width, time, seq_len). Four flow facts are per component, and a name cannot say them:
 
 * **CFG batch** - the CFG engine runs the flow's LOOP components on [uncond, cond] in one batch
-  (`CFGEngine._execute_batched_cfg`), and nothing else; a denoiser that takes a `guidance` input
-  embeds the scale and runs no batch-2 pass (`core.cfg_steps.guidance_embedding_component`). A loop
-  component the plan splits (`ExecutionPlan.cfg_split_components`) runs each branch on its own, at
-  one branch's batch (`InputConfig.guidance_passes`).
+  (`CFGEngine._execute_batched_cfg`), and nothing else. The request's `InputConfig.guidance_passes`
+  says it, whatever the denoiser's inputs: one that takes a `guidance` input may be guided by two
+  passes as well (its container's `guidance_mode`). Where the request states no pass, a denoiser with
+  that input embeds the scale and keeps its build's batch (`core.cfg_steps.guidance_embedding_component`).
+  A loop component the plan splits (`ExecutionPlan.cfg_split_components`) runs each branch on its own,
+  at one branch's batch.
 * **A diffusion encoder's length** - the prompt is tokenized to the encoder's declared length
   (`text.processor.diffusion_max_length`): Open-Sora's T5 runs at 512 tokens, built at 31.
 * **The denoiser's text axis** - a pre-loop encoder's hidden state is FINALIZED before the loop
@@ -616,10 +618,10 @@ class FlowBindings:
                     if length or src == f"input::{inp}::dim_1" or ("mask" in src and src.endswith("::dim_1")):
                         out[sid] = n
         from neurobrix.core.cfg_steps import guidance_embedding_component
-        if guidance_embedding_component(self.topology) is None and input_config.batch_size:
+        passes = getattr(input_config, "guidance_passes", None)
+        if (passes or guidance_embedding_component(self.topology) is None) and input_config.batch_size:
             n = int(input_config.batch_size)
             if comp in self.cfg_split_components:
-                passes = getattr(input_config, "guidance_passes", None)
                 if not passes:
                     raise ValueError(
                         f"ZERO FALLBACK: {comp} is planned to run its guidance branches one pass "

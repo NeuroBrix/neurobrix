@@ -452,9 +452,10 @@ def reference_guidance_spec(cache_path, component: str) -> dict:
 
 
 def guidance_embedding_component(topology: dict):
-    """The first loop component that takes a `guidance` input (a guidance-embedding model,
-    Flux-style): classifier-free guidance then runs NO batch-2 pass - the scale is embedded. None
-    when no loop component declares one. Both Prism twins and the guidance conditioning spec ask it."""
+    """The first loop component that takes a `guidance` input (a guidance-embedding model, Flux-style): the
+    scale is embedded. None when no loop component declares one. It says nothing of the passes a step makes,
+    which the container's `guidance_mode` states (`guidance_passes_of`). Both Prism twins and the guidance
+    conditioning spec ask it."""
     loop_components = topology.get("flow", {}).get("loop", {}).get("components", [])
     components_data = topology.get("components", {})
     for comp_name in loop_components:
