@@ -390,7 +390,11 @@ class LayerStreamingStrategy(TritonStrategy):
         on the base (forwarded like `register_triton_interceptors`). Refused by name: a group of
         interceptors that hand each other a proxy split across two pieces (the proxy would
         cross a seam no executor carries), and an op the plan tiles that no piece holds (its
-        band would silently run whole - the failure this exists to end)."""
+        band would silently run whole - the failure this exists to end).
+
+        An interceptor that reads the executor running its op (a residual chain's node: its weights, its graph)
+        says so by `bound_to(executor)`: each piece takes the one bound to itself. The base's own reads the whole
+        component, which holds no weight while its pieces stream."""
         held = [set((getattr(p, "_dag", None) or {}).get("execution_order") or []) for p in pieces]
 
         def forward(interceptors: Dict[str, Any], groups, planned) -> None:
@@ -410,7 +414,8 @@ class LayerStreamingStrategy(TritonStrategy):
                     f"{'...' if len(nowhere) > 4 else ''}, which no piece of the streamed graph "
                     f"holds - the band would never run")
             for piece, ops in zip(pieces, held):
-                mine = {u: f for u, f in interceptors.items() if u in ops}
+                mine = {u: f.bound_to(piece) if hasattr(f, "bound_to") else f
+                        for u, f in interceptors.items() if u in ops}
                 if mine:
                     piece.register_op_uid_interceptors(
                         mine, groups=[g for g in groups if g[0] in ops],

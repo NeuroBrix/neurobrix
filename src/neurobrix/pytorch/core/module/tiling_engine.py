@@ -811,6 +811,10 @@ class _ChainNode:
 
     `registry` (chain_id -> merge result) and `pending` (chain_id -> fork value) are the engine's, shared by every
     node: a fork's entry is drained by another node's call.
+
+    `executor` is the one that RUNS the op: the component's own, or the piece that holds the op when the component is
+    streamed (`bound_to`, asked by `LayerStreamingStrategy`). Its graph and its weights are read at each run and never
+    kept: a piece's weights leave with the piece.
     """
 
     self_manages_dtype = True
@@ -823,7 +827,10 @@ class _ChainNode:
         self.registry = registry
         self.pending = pending
         self.reuse_index = reuse_index
-        self._weights: Dict[str, Any] = {}      # chain_id -> resolved chain weights, read once
+
+    def bound_to(self, executor) -> "_ChainNode":
+        """This node for `executor`: same roles, same registry and pending map, the graph and weights it holds."""
+        return _ChainNode(self.uid, self.roles, executor, self.registry, self.pending, self.reuse_index)
 
     def __call__(self, *args, **kwargs):
         value = None
@@ -843,11 +850,7 @@ class _ChainNode:
         return value
 
     def _resolve(self, spec: Dict[str, Any]) -> Dict[str, Any]:
-        cid = spec["chain_id"]
-        if cid not in self._weights:
-            w_dict = getattr(self.executor, "_weights", None) or {}
-            self._weights[cid] = _chain.resolve_chain_weights(spec, getattr(self.executor, "_dag"), w_dict)
-        return self._weights[cid]
+        return _chain.resolve_chain_weights(spec, self.executor._dag, getattr(self.executor, "_weights", None) or {})
 
     def _intermediate(self, spec: Dict[str, Any]):
         """A chain intermediate: the chain run at its first one, a sentinel for the chain's result at every one
