@@ -1482,20 +1482,14 @@ class OpLevelTilingEngine:
             _inplace_reuse: Dict[str, int] = dict(
                 self.plan.inplace_adds or [])
 
-            _executor_ref, _registry, _pending = graph_executor, self._chain_registry, self._pending_chain
+            _registry, _pending = self._chain_registry, self._pending_chain
 
-            def make_unified_node_interceptor(_uid, _node_roles):
-                # Lazy weight cache per chain that starts here.
-                _wcache: Dict[str, Any] = {}
-
+            def make_unified_node_interceptor(_uid, _node_roles, _executor):
+                # `_executor` is the one that RUNS the op: the component's own, or the piece that holds the op when
+                # the component is streamed (`bound_to`, asked by `LayerStreamingStrategy`). Its graph, its weights
+                # and its DtypeEngine are read at each run and never kept: a piece's weights leave with the piece.
                 def _resolve(spec_cid):
-                    if spec_cid["chain_id"] in _wcache:
-                        return _wcache[spec_cid["chain_id"]]
-                    w_dict = getattr(_executor_ref, '_weights', None) or {}
-                    cw = resolve_chain_weights(
-                        spec_cid, _executor_ref._dag, w_dict)
-                    _wcache[spec_cid["chain_id"]] = cw
-                    return cw
+                    return resolve_chain_weights(spec_cid, _executor._dag, getattr(_executor, "_weights", None) or {})
 
                 # `_pending` is the engine-wide pending-chain map
                 # populated when a fork op executes; drained at first
@@ -1562,7 +1556,7 @@ class OpLevelTilingEngine:
                                         # Prism the band factor (`residual_chain_band_factor`).
                                         tile_factor=int(spec_int["tile_factor"]),
                                         halo=int(spec_int["halo"]),
-                                        contract_half=chain_store_half(graph_executor, spec_int["chain_uids"]),
+                                        contract_half=chain_store_half(_executor, spec_int["chain_uids"]),
                                     )
                                     _post = _nbx_memory.bytes_in_use(_nbx_device.current()) / 1024**2
                                     logger.debug(f"[S5_CHAIN_OK] {cid} "
@@ -1621,11 +1615,11 @@ class OpLevelTilingEngine:
                     return value
 
                 setattr(_node, "self_manages_dtype", True)
+                setattr(_node, "bound_to", lambda executor: make_unified_node_interceptor(_uid, _node_roles, executor))
                 return _node
 
             for uid, node_roles in roles.items():
-                interceptors[uid] = make_unified_node_interceptor(
-                    uid, node_roles)
+                interceptors[uid] = make_unified_node_interceptor(uid, node_roles, graph_executor)
 
             logger.debug(
                 f"[S5] residual chains wired: "
