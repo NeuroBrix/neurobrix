@@ -16,7 +16,7 @@ import json
 import os
 import weakref
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 import logging
 _log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ def _bind_compiled_spill(wrapper, kv_tier, kv, window: int, spill_binding: tuple
     if getattr(wrapper, "cache", None) is not None:
         _log.info(attach_spill(wrapper.cache, kv_tier, kv, window))
     wrapper.spill_scores_bytes = session_chunk_reserve(kv, itemsize)
+    wrapper.planned_chunk = kv.prefill_chunk
     wrapper.spill_binding = spill_binding
 
 
@@ -211,8 +212,52 @@ def session_dag(executor, graph_path: Path, lm_name: str) -> Dict[str, Any]:
         return json.load(f)
 
 
+def card_share(cache) -> int:
+    """The positions a cache bounded to its pages holds on the card (a host spill takes those past them,
+    core/state/kv_tier.attach_spill); 0 when nothing bounds it."""
+    if getattr(cache, "host_spill", None) is None:
+        return 0
+    return int(cache.card_pages or 0) * int(cache.page_tokens)
+
+
+def card_cut(cache, start: int, rows: int, planned: Optional[int] = None,
+             windows: Optional[Sequence[Optional[int]]] = None, spans: Sequence[Tuple[int, int]] = ()) -> int:
+    """The rows of the prefill chunk at `start`, `rows` asked: every whole page already written spills before a chunk, so
+    it writes at most the card's pages less the part of a page the card's positions already fill - cut there, the older
+    pages spilling as the chunks write. The one rule of the text sessions and of `DecodeSteps`, both branches.
+    `windows` (each read pattern's key window) with the `planned` chunk: a branch that holds its masks for the whole pass
+    also cuts a chunk over a spill to the reserve priced for them (`price.spilled_chunk_rows`).
+    `spans`: images the decoder reads both ways. A cut never falls inside one: the chunk ends before it, or holds it
+    whole; one the card's share cannot hold is refused by name."""
+    share = card_share(cache)
+    if not share:
+        return rows
+    page = int(cache.page_tokens)
+    if windows and planned and (cache.spilled or start + rows > share):
+        from neurobrix.core.state.price import spilled_chunk_rows
+        rows = min(rows, spilled_chunk_rows(planned, page, share, windows))
+    room = share - (start - cache.spilled) % page
+    rows = min(rows, room)
+    for first, past in spans:
+        if not first < start + rows < past:
+            continue
+        if first > start:
+            return first - start
+        if past - start > room:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the image at positions {first} to {past} ({past - first} rows) is read both ways in one "
+                f"pass, and the card's share of the KV cache holds {room} positions from {start} - give the cache more "
+                f"of the card, or a smaller image")
+        return past - start
+    return rows
+
+
 class DecodeSteps:
     """The step protocol of a cached decode loop, for one sequence of the cache (a branch).
+
+    A step runs the decoder once per pass of `passes(total)`: one pass, except for a question longer than the cache's
+    share of the card, read in successive chunks (`card_cut`) - `feed`, `spans_here` and `rows_here` then hand each pass
+    its own part of the question, and the last pass carries the step's logits.
 
     The first run sees the whole context (the prefill, through the cache's prefill mode); every later
     run sees the one new token - `feed(whole, last)` picks - placed at its absolute position by the
@@ -226,6 +271,13 @@ class DecodeSteps:
         self.branch = branch
         self.runs = 0
 
+    #: the question's positions (first, past_last) the pass under way runs, None when the run is not cut
+    chunk: Optional[Tuple[int, int]] = None
+    #: whether the chunk under way ends the question
+    _ends = True
+    #: whether the last run began at position 0: its rows replace those kept of an earlier run (`KeptRows.keep`)
+    from_start = True
+
     @property
     def cached(self) -> bool:
         return self.wrapper is not None
@@ -235,8 +287,71 @@ class DecodeSteps:
         """Whether the next run sees one token (a decode step) rather than the whole context."""
         return self.wrapper is not None and self.runs >= 1
 
-    def feed(self, whole, last):
-        return last if self.one_token else whole
+    def passes(self, total: int) -> Iterator[Tuple[int, int]]:
+        """The positions (first, past_last) of each run of this step, `total` being the context's length: the last one of
+        a decode step, the whole context otherwise - or the chunks of a question past the cache's share of the card."""
+        if self.one_token:
+            yield total - 1, total
+            return
+        if self.wrapper is not None and self.branch is not None:
+            self.wrapper.use_branch(self.branch)
+        cache = getattr(self.wrapper, "cache", None)
+        if not 0 < card_share(cache) < total:
+            yield 0, total
+            return
+        spans = self.wrapper.image_spans if any(mask.two_way_images for mask in self.wrapper.masks) else ()
+        planned = self.wrapper.planned_chunk
+        first = 0
+        try:
+            while first < total:
+                asked = min(int(planned or total), total - first)
+                past = first + card_cut(cache, first, asked, planned, self._mask_windows(), spans)
+                self.chunk, self._ends = (first, past), past == total
+                yield first, past
+                first = past
+        finally:
+            self.chunk, self._ends = None, True
+
+    def _mask_windows(self) -> Optional[List[Optional[int]]]:
+        """The key windows of the masks this branch holds for a whole pass over a spill; None: it holds none (the
+        compiled branch cuts its score rows itself, `spill_scores_bytes`)."""
+        return None
+
+    def feed(self, whole, last, axis: int = 1):
+        """What the run under way is handed: `last` on a decode step, else `whole` - its own part along `axis` (the
+        positions) when the question is cut."""
+        if self.one_token:
+            return last
+        if self.chunk is None:
+            return whole
+        part = slice(*self.chunk)
+        return whole[(slice(None),) * axis + (part,)] if axis else whole[part]
+
+    def spans_here(self, spans: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+        """The parts of the context's `spans` that fall in the run under way, counted from its first row."""
+        if self.one_token:
+            return []
+        if self.chunk is None:
+            return list(spans)
+        first, past = self.chunk
+        return [(max(lo, first) - first, min(hi, past) - first) for lo, hi in spans if lo < past and hi > first]
+
+    def rows_here(self, rows, spans: Sequence[Tuple[int, int]]):
+        """Those of `rows` (axis 0, one per position of `spans`, in the positions' order) the run under way reads, None
+        when it reads none: a decoded token holds no image and no sound, and a chunk only those of its own positions."""
+        if self.one_token:
+            return None
+        if self.chunk is None:
+            return rows
+        placed = sum(hi - lo for lo, hi in spans)
+        here = sum(hi - lo for lo, hi in self.spans_here(spans))
+        if not here:
+            return None
+        if int(rows.shape[0]) != placed:
+            raise RuntimeError(f"ZERO FALLBACK: {int(rows.shape[0])} source rows for {placed} positions of the question: "
+                               f"a chunk cannot tell which are its own")
+        before = sum(max(0, min(hi, self.chunk[0]) - lo) for lo, hi in spans)
+        return rows[before:before + here]
 
     def _executor(self):
         ref = getattr(self.wrapper, "decode_executor_ref", None)
@@ -250,7 +365,14 @@ class DecodeSteps:
         if ex is not None:
             ex.decode_step = False
 
+    def _recurrent_chunk(self, real: Optional[int]) -> None:
+        """Tell the decoder's recurrent state, when it has one, the real rows of the chunk about to run (None: it ran)."""
+        state = getattr(self._executor(), "_decoder_recurrent_state", None)
+        if state is not None:
+            state.begin_chunk(real=real)
+
     def before_run(self) -> None:
+        self.from_start = not self.one_token and (self.chunk is None or self.chunk[0] == 0)
         if self.wrapper is None:
             return
         if self.branch is not None:
@@ -262,15 +384,26 @@ class DecodeSteps:
             # openaudio's first cached token was rotated at position 0 on the Triton engine (4 % off the oracle at
             # its first step, 2026-10-19 02:46; the compiled step was bit-identical).
             self.wrapper.update_position_offset()
+        elif self.chunk is not None:
+            first, past = self.chunk
+            self.wrapper.begin_chunk(first, past - first, whole_pages=True)
+            self._recurrent_chunk(past - first)
         ex = self._executor()
         if ex is not None:
             ex.decode_step = 1 if self.one_token else False
 
     def after_run(self) -> None:
         self.disarm()
+        if self.chunk is not None:
+            self._recurrent_chunk(None)
+            if not self._ends:
+                return
         self.runs += 1
         if self.wrapper is not None and self.runs == 1:
-            self.wrapper.set_decode_mode(actual_seq_len=1)
+            self._enter_decode()
+
+    def _enter_decode(self) -> None:
+        self.wrapper.set_decode_mode(actual_seq_len=1)
 
     def __enter__(self) -> "DecodeSteps":
         self.before_run()
@@ -279,6 +412,8 @@ class DecodeSteps:
     def __exit__(self, exc_type, exc, tb) -> bool:
         if exc_type is not None:
             self.disarm()
+            if self.chunk is not None:
+                self._recurrent_chunk(None)
         else:
             self.after_run()
         return False
@@ -286,14 +421,14 @@ class DecodeSteps:
 
 class KeptRows:
     """The hidden rows of every position a decode has run, kept as each forward happens: a speech leg reads the whole
-    span, and a cached step covers one position. A run over the whole context covers every position, so its rows
-    REPLACE what was kept; a cached step's one row is APPENDED; `joined(cat)` hands them in position order."""
+    span, and a cached step covers one position. A run from position 0 begins the rows anew, so its own REPLACE what was
+    kept; a later chunk's rows and a cached step's one row are APPENDED; `joined(cat)` hands them in position order."""
 
     def __init__(self):
         self.rows: list = []
 
-    def keep(self, rows, whole: bool) -> None:
-        if whole:
+    def keep(self, rows, from_start: bool) -> None:
+        if from_start:
             self.rows = [rows]
         else:
             self.rows.append(rows)

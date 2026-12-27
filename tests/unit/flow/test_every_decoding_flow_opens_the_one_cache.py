@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import ast
 import inspect
+import textwrap
 import types
 
 import pytest
 
 from neurobrix.core.flow import decoder_kv as DK
+from neurobrix.core.flow.shared_steps import AudioLLMSteps
 from tests.unit.flow.test_decoder_kv_plan import _dag
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -111,8 +113,11 @@ def _check_every_decode_steps_uses_with(name: str, src: str) -> None:
 def test_every_decode_loop_opens_the_one_cache_and_walks_its_steps():
     pytest.importorskip("torch")
     for name, src in _loops():
-        for needle in ("open_decoder_cache(", "DecodeSteps(", ".feed("):
-            assert needle in src, f"{name} decodes without {needle}: it re-forwards its whole context"
+        if "self._run_decoder(" in src:                     # the run both branches' audio flows share
+            src += "\n\n" + textwrap.dedent(inspect.getsource(AudioLLMSteps._run_decoder))
+        for needle in ("open_decoder_cache(", "DecodeSteps(", ".passes(", ".feed("):
+            assert needle in src, f"{name} decodes without {needle}: it re-forwards its whole context, or a " \
+                                           f"question past the card's share in one run"
         _check_every_decode_steps_uses_with(name, src)
 
 
@@ -247,7 +252,7 @@ def _ctx(ex, mode="compiled"):
     from neurobrix.core.runtime.lm_facts import decoder_cache_facts
     f = decoder_cache_facts(ex._dag)
     plan = types.SimpleNamespace(num_layers=f["num_layers"], num_kv_heads=f["num_heads"], k_head_dim=f["head_dim"],
-                                 v_head_dim=f["head_dim"], max_cache_len=448, memory_bytes=1 << 30)
+                                 v_head_dim=f["head_dim"], max_cache_len=448, prefill_chunk=None, memory_bytes=1 << 30)
     ctx = types.SimpleNamespace(executors={"dec": ex}, scope=None, mode=mode,
                                 plan=types.SimpleNamespace(kv_cache_plan=plan,
                                                            components={"dec": types.SimpleNamespace(dtype="float16")}),
@@ -320,7 +325,7 @@ def test_a_plan_with_the_declared_key_value_heads_fits_a_graph_whose_keys_are_ex
         d["ops"][uid]["attributes"] = {"nbx_k_pre_transposed": True}
     facts = decoder_cache_facts(d)
     assert (facts["num_heads"], facts["kv_heads_at_op"], facts["head_dim"], facts["v_head_dim"]) == (20, 20, 64, 64)
-    plan = types.SimpleNamespace(num_layers=3, num_kv_heads=4, k_head_dim=64, v_head_dim=64, max_cache_len=448)
+    plan = types.SimpleNamespace(num_layers=3, num_kv_heads=4, k_head_dim=64, v_head_dim=64, max_cache_len=448, prefill_chunk=None)
     assert decoder_cache_from_plan(plan, facts, 64, "dec") is plan          # 4 divides 20: expanded keys
     plan.num_kv_heads = 20
     assert decoder_cache_from_plan(plan, facts, 64, "dec") is plan          # the op's own count

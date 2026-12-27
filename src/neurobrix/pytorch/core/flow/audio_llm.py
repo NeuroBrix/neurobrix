@@ -142,16 +142,12 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
         beam_contexts = [context_embeds] * beam_size
 
+        def _positions(first: int, past: int) -> torch.Tensor:
+            return torch.arange(first, past, dtype=torch.long, device=device).unsqueeze(0)
+
         def _run_one(b_idx: int, ctx_emb: torch.Tensor):
             st = beam_steps[b_idx]
-            s_len = ctx_emb.shape[1]
-            feed = st.feed(ctx_emb, ctx_emb[:, -1:])
-            pos = torch.arange(s_len - feed.shape[1], s_len, dtype=torch.long, device=device).unsqueeze(0)
-            resolved["global.inputs_embeds"] = resolved["inputs_embeds"] = feed
-            resolved["global.position_ids"] = resolved["position_ids"] = pos
-            with st:
-                self._execute_component(lm_name, "forward", None)
-            return logits_of(self._get_component_output(lm_name)[:, -1:, :])[0, -1].detach().float().cpu().numpy()
+            return logits_of(self._run_decoder(st, lm_name, ctx_emb, _positions)[:, -1:, :])[0, -1].detach().float().cpu().numpy()
 
         def _rearrange(src_indices):
             nonlocal beam_steps, beam_contexts
@@ -222,19 +218,10 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         generated_ids: list = []
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for step in range(max_tokens):
-            seq_len = context_embeds.shape[1]
-            # A cached step hands the LM the one new token at its absolute position seq_len - 1;
-            # the prefill (and the recompute oracle) the whole context (core/flow/decoder_cache).
-            feed_embeds = _steps.feed(context_embeds, context_embeds[:, -1:])
-            position_ids = torch.arange(seq_len - feed_embeds.shape[1], seq_len,
-                                        dtype=torch.long, device=device).unsqueeze(0)
-            self.ctx.variable_resolver.resolved["global.inputs_embeds"] = feed_embeds
-            self.ctx.variable_resolver.resolved["inputs_embeds"] = feed_embeds
-            self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
-            self.ctx.variable_resolver.resolved["position_ids"] = position_ids
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-            output = self._get_component_output(lm_name)
+            # A cached step hands the LM the one new token at its absolute position; the prefill (and the recompute
+            # oracle) the whole context, in chunks past the cache's share of the card (core/flow/decoder_cache).
+            output = self._run_decoder(_steps, lm_name, context_embeds, lambda first, past: torch.arange(
+                first, past, dtype=torch.long, device=device).unsqueeze(0))
             if output is None:
                 break
             logits = logits_of(output[:, -1:, :])

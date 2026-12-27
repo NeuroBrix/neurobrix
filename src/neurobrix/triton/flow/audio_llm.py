@@ -36,6 +36,11 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+def _positions(first: int, past: int) -> Tensor:
+    """The positions of a run of the decoder, [1, rows]."""
+    return Tensor.from_numpy(np.arange(first, past, dtype=np.int64).reshape(1, -1))
+
+
 class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     """Audio-conditioned LLM (R33): encode audio → project → LLM
     autoregressive decode with audio embeddings. Mirror of
@@ -66,14 +71,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         def _run_one(b_idx: int, ctx_emb: Tensor) -> np.ndarray:
             st = beam_steps[b_idx]
-            s_len = int(ctx_emb.shape[1])
-            feed = st.feed(ctx_emb, ctx_emb.narrow(1, s_len - 1, 1))
-            pos = Tensor.from_numpy(np.arange(s_len - int(feed.shape[1]), s_len, dtype=np.int64).reshape(1, -1))
-            res["global.inputs_embeds"] = res["inputs_embeds"] = feed
-            res["global.position_ids"] = res["position_ids"] = pos
-            with st:
-                self._execute_component(lm_name, "forward", None)
-            lg = logits_of(self._get_component_output(lm_name)[:, -1:, :])
+            lg = logits_of(self._run_decoder(st, lm_name, ctx_emb, _positions)[:, -1:, :])
             return np.asarray((lg.to(_NbxDType.float32) if lg.nbx_dtype != _NbxDType.float32 else lg).numpy(), dtype=np.float32).reshape(-1)
 
         def _rearrange(src_indices):
@@ -226,21 +224,9 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         generated_ids: List[int] = []
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for _step in range(max_tokens):
-            seq_len = int(context_embeds.shape[1])
-            # A cached step hands the LM the one new token at its absolute position seq_len - 1;
-            # the prefill (and the recompute oracle) the whole context (triton/flow/decoder_cache).
-            feed_embeds = _steps.feed(context_embeds, context_embeds.narrow(1, seq_len - 1, 1))
-            position_ids = Tensor.from_numpy(
-                np.arange(seq_len - int(feed_embeds.shape[1]), seq_len, dtype=np.int64).reshape(1, -1))
-
-            res = self.ctx.variable_resolver.resolved
-            res["global.inputs_embeds"] = res["inputs_embeds"] = feed_embeds
-            res["global.position_ids"] = res["position_ids"] = position_ids
-
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-
-            output = self._get_component_output(lm_name)
+            # A cached step hands the LM the one new token at its absolute position; the prefill (and the recompute
+            # oracle) the whole context, in chunks past the cache's share of the card (triton/flow/decoder_cache).
+            output = self._run_decoder(_steps, lm_name, context_embeds, _positions)
             if output is None:
                 break
 

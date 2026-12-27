@@ -199,12 +199,12 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             clen = len(grid_cols)
             inp = np.zeros((1, n_codebooks, clen), dtype=np.int64)
             for ci, col in enumerate(grid_cols):
-                for ri, val in enumerate(col):
-                    inp[0, ri, ci] = val
-            feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
-            pos = feed.shape[2] - 1
-            with _steps:
-                out = executor.run({"inp": Tensor.from_numpy(feed)})
+                inp[0, :len(col), ci] = col
+            for first, past in _steps.passes(clen):      # the grid in chunks past the cache's share of the card
+                feed = np.ascontiguousarray(_steps.feed(inp, inp[:, :, -1:], axis=2))
+                pos = past - first - 1
+                with _steps:
+                    out = executor.run({"inp": Tensor.from_numpy(feed)})
             logits, hidden = (out.get("logits"), out.get("hidden_states")) if isinstance(out, dict) else (None, None)
             if logits is None or hidden is None:
                 raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")

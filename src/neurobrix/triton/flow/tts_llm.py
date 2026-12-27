@@ -33,7 +33,7 @@ from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
+from neurobrix.core.flow.shared_steps import bind_inputs, _is_tensor   # dual_ar and tts_llm, the same
 from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 from neurobrix.core.flow.speech_ref_dsp import (   # the voice of the request's reference sound, both branches
@@ -262,20 +262,19 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         def _t3_logits(ctx_or_last_np, cur_seq_len, steps=_cond_steps):
             """One batch=1 backbone forward + speech_head -> [1,1,vocab]: the whole context at the
-            prefill, the one new speech token at its absolute position afterwards."""
-            feed_np = steps.feed(ctx_or_last_np, ctx_or_last_np[:, -1:])
-            position_ids_np = np.arange(cur_seq_len - feed_np.shape[1], cur_seq_len, dtype=np.int64)[np.newaxis, :]
-            context_nbx = Tensor.from_numpy(np.ascontiguousarray(feed_np).astype(np.float32))
-            position_ids_nbx = Tensor.from_numpy(position_ids_np)
-            self.ctx.variable_resolver.resolved["global.inputs_embeds"] = context_nbx
-            self.ctx.variable_resolver.resolved["inputs_embeds"] = context_nbx
-            self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids_nbx
-            self.ctx.variable_resolver.resolved["position_ids"] = position_ids_nbx
-            with steps:
-                self._execute_component(lm_name, "forward", None)
-            out = _get_component_output(self.ctx, lm_name)
-            if out is None:
-                return None
+            prefill (in chunks past the cache's share of the card), the one new speech token at its
+            absolute position afterwards."""
+            for first, past in steps.passes(cur_seq_len):
+                feed_np = steps.feed(ctx_or_last_np, ctx_or_last_np[:, -1:])
+                position_ids_np = np.arange(first, past, dtype=np.int64)[np.newaxis, :]
+                context_nbx = Tensor.from_numpy(np.ascontiguousarray(feed_np).astype(np.float32))
+                position_ids_nbx = Tensor.from_numpy(position_ids_np)
+                bind_inputs(self.ctx.variable_resolver.resolved, inputs_embeds=context_nbx, position_ids=position_ids_nbx)
+                with steps:
+                    self._execute_component(lm_name, "forward", None)
+                out = _get_component_output(self.ctx, lm_name)
+                if out is None:
+                    return None
             return _project_speech_logits_host(out, speech_head_np)
 
         generated_ids: list = []

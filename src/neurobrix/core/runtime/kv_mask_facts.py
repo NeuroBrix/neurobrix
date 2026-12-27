@@ -69,6 +69,8 @@ class DecoderMasks:
 
     masks: Tuple[LayerMask, ...] = ()
     image_spans: Tuple[Span, ...] = ()
+    #: the plan's prefill chunk, set with the host spill it was priced for (None: the plan cuts no prefill)
+    planned_chunk: Optional[int] = None
 
     def mask_of(self, layer_idx: int) -> Tuple[Optional[int], Tuple[Span, ...]]:
         """(window, two-way spans) of the attention `layer_idx` (causal over every key when none was declared)."""

@@ -52,7 +52,7 @@ from neurobrix.core.module.sampling_contract import NoRepeatedRun, sampler_confi
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
 from neurobrix.core.flow.base import requests_speech, tts_template
-from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
+from neurobrix.core.flow.shared_steps import VLMSteps, bind_inputs, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow.placed_prompt import LM_CONFIG, SIGHT, placed_prompt, read_request
 from neurobrix.core.flow.reference_turn import reference_turn
@@ -105,10 +105,27 @@ def _joined_tap(rows, cat):
     return rows.joined(cat)
 
 
-def _keep_forward_rows(rows, resolved, output, was_whole) -> None:
+def _keep_forward_rows(rows, resolved, output, from_start) -> None:
     """Keep this forward's hidden rows for the speech leg, when the request asks for speech."""
     if requests_speech(resolved.get("global.mode")):
-        rows.keep(output, was_whole)
+        rows.keep(output, from_start)
+
+
+def _source_rows(steps, rows, spans, stub):
+    """The vectors of an image or of a sound the run under way binds: all of `rows`, except on a chunk of a cut question
+    (`DecodeSteps`), which reads its own - `stub`, one row no position takes, when it holds none."""
+    if steps.chunk is None:
+        return rows
+    here = steps.rows_here(rows, spans)
+    return stub if here is None else here
+
+
+def _span_mask(steps, length: int, width: int, spans) -> Tensor:
+    """[1, length, width]: true on the rows of the run under way (`DecodeSteps`) the `spans` of the question take."""
+    mask = np.zeros((1, length, width), dtype=bool)
+    for lo, hi in steps.spans_here(spans):
+        mask[0, lo:hi, :] = True
+    return Tensor.from_numpy(mask)
 
 
 class _ContextEmbedsBuffer:
@@ -158,11 +175,12 @@ class _PerLayerRows:
     def append(self, tok_ids: List[int]) -> None:
         self._history.append(self._read(tok_ids))
 
-    def feed(self, one_token: bool) -> Tensor:
-        """The rows of this forward: the last entry's when it runs one token, else every row so far."""
-        if one_token:
+    def feed(self, steps) -> Tensor:
+        """The rows of the run under way (`DecodeSteps`): the last entry's when it runs one token, else every row so far,
+        or the chunk's own of them."""
+        if steps.one_token:
             return self._history[-1]
-        return nbxtensor.cat(self._history, dim=1) if len(self._history) > 1 else self._history[0]
+        return steps.feed(nbxtensor.cat(self._history, dim=1) if len(self._history) > 1 else self._history[0], None)
 
 
 class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
@@ -321,51 +339,49 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 pos_np = np.concatenate([base_positions_np, gen], axis=-1)
             else:
                 pos_np = base_positions_np
-            # A cached step hands the LM the one new token at its absolute position; the prefill
-            # (and the recompute oracle) the whole context - triton/flow/decoder_cache.DecodeSteps.
-            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            pos_np = _steps.feed(pos_np, pos_np[..., -1:])
-            position_ids = Tensor.from_numpy(
-                np.ascontiguousarray(pos_np))
+            # One pass, or the chunks of a question longer than the cache's share of the card (`DecodeSteps.passes`).
+            for _ in _steps.passes(_ctx_buf.seq_len):
+                # A cached step hands the LM the one new token at its absolute position; the prefill
+                # (and the recompute oracle) the whole context - triton/flow/decoder_cache.DecodeSteps.
+                feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+                feed_pos = _steps.feed(pos_np, pos_np[..., -1:], axis=pos_np.ndim - 1)
+                position_ids = Tensor.from_numpy(
+                    np.ascontiguousarray(feed_pos))
 
-            resolved["global.inputs_embeds"] = feed_embeds
-            resolved["inputs_embeds"] = feed_embeds
-            resolved["global.position_ids"] = position_ids
-            resolved["position_ids"] = position_ids
-            if has_deepstack:
-                # Expanded [B, S, H] masked_scatter form (the graph
-                # reduces it via [..., 0]); True exactly over the IMAGE
-                # span (all-False for audio), generated tokens extend
-                # with False - the per-step full re-forward matches
-                # vendor semantics. numpy build = allowed CPU glue.
-                _s = feed_embeds.shape[1]
-                # Mask RANK follows the graph's declared input (R30 mirror
-                # of the compiled flow): expanded [B,S,H] for the omni
-                # masked_scatter contract, flat [B,S] where the text model
-                # indexes with the mask directly.
-                _mask_rank = len(_lm_dag_tensors["input::visual_pos_masks"]["shape"])
-                _mask_np = (np.zeros((1, _s), dtype=bool) if _mask_rank == 2
-                            else np.zeros((1, _s, context_embeds.shape[2]),
-                                          dtype=bool))
-                if not _steps.one_token:
-                    for _lo, _hi in turn.spans("image", "video"):
+                bind_inputs(resolved, inputs_embeds=feed_embeds, position_ids=position_ids)
+                if has_deepstack:
+                    # Expanded [B, S, H] masked_scatter form (the graph
+                    # reduces it via [..., 0]); True exactly over the IMAGE
+                    # span (all-False for audio), generated tokens extend
+                    # with False - the per-step full re-forward matches
+                    # vendor semantics. numpy build = allowed CPU glue.
+                    _s = feed_embeds.shape[1]
+                    # Mask RANK follows the graph's declared input (R30 mirror
+                    # of the compiled flow): expanded [B,S,H] for the omni
+                    # masked_scatter contract, flat [B,S] where the text model
+                    # indexes with the mask directly.
+                    _mask_rank = len(_lm_dag_tensors["input::visual_pos_masks"]["shape"])
+                    _mask_np = (np.zeros((1, _s), dtype=bool) if _mask_rank == 2
+                                else np.zeros((1, _s, context_embeds.shape[2]),
+                                              dtype=bool))
+                    for _lo, _hi in _steps.spans_here(turn.spans("image", "video")):
                         _mask_np[0, _lo:_hi] = True
-                _mask = Tensor.from_numpy(_mask_np)
-                resolved["visual_pos_masks"] = _mask
-                resolved["global.visual_pos_masks"] = _mask
-                for _i, _t in enumerate(deepstack_embeds):
-                    if _steps.one_token:   # no visual row lands in a decoded token
-                        _t = Tensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype)
-                    resolved[f"deepstack_visual_embeds.{_i}"] = _t
-                    resolved[f"global.deepstack_visual_embeds.{_i}"] = _t
+                    _mask = Tensor.from_numpy(_mask_np)
+                    bind_inputs(resolved, visual_pos_masks=_mask)
+                    for _i, _t in enumerate(deepstack_embeds):
+                        _here = _steps.rows_here(_t, turn.spans("image", "video"))
+                        _t = (Tensor.from_numpy(np.zeros((0, _t.shape[-1]), dtype=np.float32)).to(_t.dtype)
+                              if _here is None else _here)   # no visual row lands in a decoded token
+                        bind_inputs(resolved, **{f"deepstack_visual_embeds.{_i}": _t})
 
-            _was_whole = not _steps.one_token
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-            output = self._get_component_output(lm_name)
+                with _steps:
+                    self._execute_component(lm_name, "forward", None)
+                output = self._get_component_output(lm_name)
+                if output is None:
+                    break
+                keep_hidden_tap(_tap_rows, resolved, lm_name, _steps.from_start)
             if output is None:
                 break
-            keep_hidden_tap(_tap_rows, resolved, lm_name, _was_whole)
 
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
@@ -581,38 +597,33 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
             S = _ctx_buf.seq_len
-            # A cached step hands the LM the one new token at its absolute position S - 1, no
-            # modal span in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            _s = int(feed_embeds.shape[1])
-            vis_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
-            aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
-            if not _steps.one_token:
-                for _lo, _hi in turn.spans("image", "video"):
-                    vis_mask_np[0, _lo:_hi, :] = True
-                for _lo, _hi in turn.spans("audio"):
-                    aud_mask_np[0, _lo:_hi, :] = True
-            position_ids = Tensor.from_numpy(
-                np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
-            for _key, _value in (
-                    ("inputs_embeds", feed_embeds),
-                    ("position_ids", position_ids),
-                    ("visual_pos_masks",
-                     Tensor.from_numpy(vis_mask_np)),
-                    ("audio_pos_masks",
-                     Tensor.from_numpy(aud_mask_np)),
-                    ("vision_hidden_states", vis_src),
-                    ("audio_hidden_states", aud_src)):
-                resolved[_key] = _value
-                resolved[f"global.{_key}"] = _value
+            # One pass, or the chunks of a question longer than the cache's share of the card (`DecodeSteps.passes`).
+            for _first, _past in _steps.passes(S):
+                # A cached step hands the LM the one new token at its absolute position S - 1, no
+                # modal span in it; the prefill (and the recompute oracle) the whole context.
+                feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+                _s = int(feed_embeds.shape[1])
+                vis_mask = _span_mask(_steps, _s, hidden_size, turn.spans("image", "video"))
+                aud_mask = _span_mask(_steps, _s, hidden_size, turn.spans("audio"))
+                position_ids = Tensor.from_numpy(
+                    np.arange(_first, _past, dtype=np.int64).reshape(1, -1))
+                bind_inputs(resolved, **{
+                    "inputs_embeds": feed_embeds,
+                    "position_ids": position_ids,
+                    "visual_pos_masks": vis_mask,
+                    "audio_pos_masks": aud_mask,
+                    "vision_hidden_states": _source_rows(_steps, vis_src, turn.spans("image", "video"), _zero_stub),
+                    "audio_hidden_states": _source_rows(_steps, aud_src, turn.spans("audio"), _zero_stub),
+                })
 
-            _was_whole = not _steps.one_token
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-            output = self._get_component_output(lm_name)
+                with _steps:
+                    self._execute_component(lm_name, "forward", None)
+                output = self._get_component_output(lm_name)
+                if output is None:
+                    break
+                _keep_forward_rows(_kept_rows, resolved, output, _steps.from_start)
             if output is None:
                 break
-            _keep_forward_rows(_kept_rows, resolved, output, _was_whole)
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
@@ -820,10 +831,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
+        from neurobrix.core.flow.decoder_cache import KeptRows
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
-        _runs, _first = NoRepeatedRun(defaults, ids, "vlm (triton)"), None
+        _runs, _question_rows = NoRepeatedRun(defaults, ids, "vlm (triton)"), KeptRows()
         for _step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -832,35 +844,34 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 pos_np = np.concatenate([base_positions_np, gen], axis=2)
             else:
                 pos_np = base_positions_np
-            # A cached step hands the LM the one new token at its absolute position, no modal span
-            # in it; the prefill (and the recompute oracle) the whole context.
-            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            pos_np = _steps.feed(pos_np, pos_np[..., -1:])
-            _s = int(feed_embeds.shape[1])
-            position_ids = Tensor.from_numpy(np.ascontiguousarray(pos_np))
-            img_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
-            aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
-            if not _steps.one_token:
-                for _lo, _hi in turn.spans("image", "video"):
-                    img_mask_np[0, _lo:_hi, :] = True
-                for _lo, _hi in turn.spans("audio"):
-                    aud_mask_np[0, _lo:_hi, :] = True
-            for _key, _value in (
-                    ("inputs_embeds", feed_embeds),
-                    ("position_ids", position_ids),
-                    ("image_pos_masks", Tensor.from_numpy(img_mask_np)),
-                    ("audio_pos_masks", Tensor.from_numpy(aud_mask_np)),
-                    ("image_embeds", img_src),
-                    ("audio_embeds", aud_src)):
-                resolved[_key] = _value
-                resolved[f"global.{_key}"] = _value
+            # One pass, or the chunks of a question longer than the cache's share of the card (`DecodeSteps.passes`).
+            for _ in _steps.passes(_ctx_buf.seq_len):
+                # A cached step hands the LM the one new token at its absolute position, no modal span
+                # in it; the prefill (and the recompute oracle) the whole context.
+                feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+                feed_pos = _steps.feed(pos_np, pos_np[..., -1:], axis=pos_np.ndim - 1)
+                _s = int(feed_embeds.shape[1])
+                position_ids = Tensor.from_numpy(np.ascontiguousarray(feed_pos))
+                img_mask = _span_mask(_steps, _s, hidden_size, turn.spans("image", "video"))
+                aud_mask = _span_mask(_steps, _s, hidden_size, turn.spans("audio"))
+                bind_inputs(resolved, **{
+                    "inputs_embeds": feed_embeds,
+                    "position_ids": position_ids,
+                    "image_pos_masks": img_mask,
+                    "audio_pos_masks": aud_mask,
+                    "image_embeds": _source_rows(_steps, img_src, turn.spans("image", "video"), _zero_stub),
+                    "audio_embeds": _source_rows(_steps, aud_src, turn.spans("audio"), _zero_stub),
+                })
 
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-            output = self._get_component_output(lm_name)
+                with _steps:
+                    self._execute_component(lm_name, "forward", None)
+                output = self._get_component_output(lm_name)
+                if output is None:
+                    break
+                if not generated_ids:
+                    _question_rows.keep(output, _steps.from_start)
             if output is None:
                 break
-            _first = _first if generated_ids else output
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids), constraint=self.ctx.constraint)
@@ -881,7 +892,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         resolved["global.generated_token_ids"] = generated_ids
 
         if talks:
-            self._say_the_answer(self._posed(turn, token_rows, img_embeds, aud_embeds, _first, dtype), _first.to(DType.float32), generated_ids)
+            asked = _question_rows.joined(nbxtensor.cat)
+            self._say_the_answer(self._posed(turn, token_rows, img_embeds, aud_embeds, asked, dtype), asked.to(DType.float32), generated_ids)
         else:
             self._let_the_decoder_go()
 
@@ -925,20 +937,19 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         return _PerLayerRows(_embed_ple, ple_pad)
 
-    def _bind_step(self, feed_embeds: Tensor, seq_len: int, ple: Optional[_PerLayerRows], one_token: bool) -> None:
-        """Hand the decoder one forward's inputs: its embeddings, their positions at the end of the `seq_len` rows of the
-        context, and the per-layer rows when it reads them."""
+    def _bind_step(self, feed_embeds: Tensor, first: int, ple: Optional[Tensor]) -> None:
+        """Hand the decoder one forward's inputs: its embeddings, their positions from `first` on, and the per-layer
+        rows `ple` when it reads them."""
         resolved = self.ctx.variable_resolver.resolved
         _s = int(feed_embeds.shape[1])
-        position_ids = Tensor.from_numpy(np.arange(seq_len - _s, seq_len, dtype=np.int64).reshape(1, -1))
+        position_ids = Tensor.from_numpy(np.arange(first, first + _s, dtype=np.int64).reshape(1, -1))
         resolved["inputs_embeds"] = feed_embeds
         resolved["global.inputs_embeds"] = feed_embeds
         resolved["position_ids"] = position_ids
         resolved["global.position_ids"] = position_ids
         if ple is not None:
-            feed_ple = ple.feed(one_token)
-            resolved["per_layer_inputs"] = feed_ple
-            resolved["global.per_layer_inputs"] = feed_ple
+            resolved["per_layer_inputs"] = ple
+            resolved["global.per_layer_inputs"] = ple
 
     def _execute_patch_pos_ple_vlm(
         self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
@@ -981,12 +992,16 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):
-            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            self._bind_step(feed_embeds, _ctx_buf.seq_len, ple, _steps.one_token)
+            # One pass, or the chunks of a question longer than the cache's share of the card (`DecodeSteps.passes`).
+            for _first, _ in _steps.passes(_ctx_buf.seq_len):
+                feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+                self._bind_step(feed_embeds, _first, None if ple is None else ple.feed(_steps))
 
-            with _steps:
-                self._execute_component(lm_name, "forward", None)
-            output = self._get_component_output(lm_name)
+                with _steps:
+                    self._execute_component(lm_name, "forward", None)
+                output = self._get_component_output(lm_name)
+                if output is None:
+                    break
             if output is None:
                 break
             logits = logits_of(output[:, -1:, :])

@@ -26,7 +26,7 @@ from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 from neurobrix.core.flow.spoken_tokens import SpeaksItsTokens
-from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
+from neurobrix.core.flow.decoder_cache import card_cut, card_share, session_dag   # one rule, both branches
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 from neurobrix.core.guidance_cascade import guidance_cascade   # one reader: both engines and Prism
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
@@ -240,14 +240,10 @@ class GraphLMSession:
         from neurobrix.core.state.price import tail_chunk_rows
         rows_planned = int(chunk) if chunk else total - start
         s, rows_run = start, 0
-        # a card bounded to its pages (a served session's host spill past them, core/state/kv_tier.attach_spill): every
-        # whole page already written spills before a chunk, so a chunk at s writes at most the card's pages less the
-        # part of a page the card's positions already fill - cut there, the older pages spilling as the chunks write
-        bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
         while s < total:
             # the tail pads to a page multiple, never to the plan's whole chunk (price.tail_chunk_rows)
             rows_here = tail_chunk_rows(cache.page_tokens, rows_planned, total - s) if chunk else rows_planned
-            rows = min(rows_here, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_here
+            rows = card_cut(cache, s, rows_here)
             (s, real, ids_, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             chunk_ids = torch.tensor([ids_], dtype=torch.long, device=device)
             position_ids = torch.tensor([pos], dtype=torch.long, device=device)
@@ -310,8 +306,7 @@ class GraphLMSession:
         served card's pages (its host spill beyond them, cut to them) take it; otherwise the one-pass prefill runs."""
         cache = getattr(self.kv_wrapper, "cache", None)
         chunk = self._resolve_prefill_chunk(cache, input_ids, start, chunk)
-        past_the_card = getattr(cache, "host_spill", None) is not None and \
-            0 < int(cache.card_pages or 0) * cache.page_tokens < int(input_ids.shape[1])
+        past_the_card = 0 < card_share(cache) < int(input_ids.shape[1])
         return chunk, bool(start or chunk or past_the_card)
 
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,

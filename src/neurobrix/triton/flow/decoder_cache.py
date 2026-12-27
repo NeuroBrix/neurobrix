@@ -60,6 +60,7 @@ def _make_triton_interceptor(ctx, executor, plan: dict, dec_name: str, kv, kv_pl
     interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"],
                                              masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
     interceptor.spill_binding = spill_binding
+    interceptor.planned_chunk = kv.prefill_chunk
     return interceptor
 
 
@@ -78,6 +79,7 @@ def _refresh_triton_interceptor(interceptor, kv, kv_tier, window: int, max_token
         interceptor.cache.host_spill = None
         _log.info(attach_spill(interceptor.cache, kv_tier, kv, window))
         interceptor.spill_binding = spill_binding
+        interceptor.planned_chunk = kv.prefill_chunk
 
 
 def _handoff_ar_cache(ctx, executor) -> None:
@@ -156,6 +158,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     return interceptor
 
 
+from neurobrix.core.runtime.kv_mask_facts import CAUSAL
 from neurobrix.core.flow.decoder_cache import claim_for_uid_hooks as _claim_for_uid_hooks, DecodeSteps as _SharedDecodeSteps   # the steps both branches share (torch-free)
 
 class DecodeSteps(_SharedDecodeSteps):
@@ -165,13 +168,10 @@ class DecodeSteps(_SharedDecodeSteps):
     sees the whole context (the recompute oracle)."""
 
     def __init__(self, interceptor: Optional[Any], branch: Optional[Any] = None):
-        self.wrapper = interceptor
-        self.branch = branch
-        self.runs = 0
+        super().__init__(interceptor, branch)
 
+    def _mask_windows(self):
+        return [mask.window for mask in set(self.wrapper.masks) or {CAUSAL}]      # one mask a read pattern
 
-    def after_run(self) -> None:
-        self.disarm()
-        self.runs += 1
-        if self.wrapper is not None and self.runs == 1:
-            self.wrapper.set_decode_mode()
+    def _enter_decode(self) -> None:
+        self.wrapper.set_decode_mode()
