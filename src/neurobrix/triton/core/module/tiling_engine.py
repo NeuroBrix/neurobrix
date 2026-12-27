@@ -1591,7 +1591,7 @@ class OpLevelTilingEngine:
                             t = _registry[cid]
                             return ChainSentinel(
                                 cid, tuple(spec_int["shape"]),
-                                t.dtype, t.device)
+                                t.nbx_dtype, t.device)
                         return None  # Active chain not yet computed
 
                     # Step 3: if no chain provided the value AND this

@@ -328,3 +328,120 @@ def test_a_streamed_chain_stores_at_the_width_the_whole_component_stores(branch,
     base, _ = _streamed(branch, dtype="float16")
     _run(_register_chain(base), _input())
     assert STORE_HALF == [half, half]
+
+
+def _graph_with_leading_op(dtype="float32"):
+    """Same residual block preceded by a leading mul op (`aten.mul::pre`) with its own weight,
+    so the graph can be cut into [pieces[0]=leading op, pieces[1]=entire residual chain]."""
+    g = _graph(dtype)
+    tensors, ops = g["tensors"], g["ops"]
+    pre_w = "param::pre_scale"
+    tensors[pre_w] = {"tensor_id": pre_w, "shape": [1, C, 1, 1], "dtype": dtype, "device": "cpu",
+                      "is_parameter": True, "is_input": False, "weight_name": "pre_scale",
+                      "input_name": None, "output_name": None,
+                      "symbolic_shape": {"dims": [1, C, 1, 1], "concrete": [1, C, 1, 1]}}
+    pre_out = "aten.mul::pre::out_0"
+    tensors[pre_out] = {"tensor_id": pre_out, "shape": [N, C, H, W], "dtype": dtype, "device": "cpu",
+                        "is_parameter": False, "is_input": False, "weight_name": None,
+                        "input_name": None, "output_name": None,
+                        "symbolic_shape": {"dims": [N, C, H, W], "concrete": [N, C, H, W]}}
+    pre_op = {
+        "op_uid": "aten.mul::pre",
+        "op_type": "aten::mul",
+        "input_tensor_ids": [X, pre_w],
+        "output_tensor_ids": [pre_out],
+        "attributes": {"args": [{"type": "tensor", "tensor_id": X}, {"type": "tensor", "tensor_id": pre_w}], "kwargs": {}},
+    }
+    # Rewire FORK to consume pre_out instead of X
+    ops[FORK]["input_tensor_ids"][0] = pre_out
+    ops[FORK]["attributes"]["args"][0] = {"type": "tensor", "tensor_id": pre_out}
+    g["ops"] = {"aten.mul::pre": pre_op, **ops}
+    g["execution_order"] = ["aten.mul::pre", *g["execution_order"]]
+    return g
+
+
+@both_branches
+def test_a_chain_in_the_second_piece_reads_piece1_weights(branch, monkeypatch):
+    """Anti-mutant (4074 QA a): when the residual chain lives in pieces[1] (with weights absent
+    from pieces[0]), binding to pieces[0] fails; binding to pieces[1] matches whole execution."""
+    monkeypatch.setitem(SHAPES, "pre_scale", [1, C, 1, 1])
+    x = _input()
+
+    # Whole reference
+    whole = _Executor(family="vae", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode=branch)
+    whole.load_graph_from_dict(_graph_with_leading_op("float32"))
+    whole._component_name = COMPONENT
+    whole.load_weights(None, COMPONENT)
+    want = _run(_register_chain(whole), x)
+
+    # Streamed: pieces[0] = [aten.mul::pre], pieces[1] = [FORK .. TAIL]
+    if branch == "triton":
+        from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch
+        from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+    else:
+        from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_branch
+        from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+    class Strategy(LayerStreamingStrategy):
+        def _nbx_path(self, component_name):
+            return "<no container: weights come from the test>"
+
+    base = _Executor(family="vae", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode=branch)
+    base.load_graph_from_dict(_graph_with_leading_op("float32"))
+    base._component_name = COMPONENT
+    cut = normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
+    order = cut["execution_order"]
+    ctx = SimpleNamespace(
+        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
+        layer_segments={COMPONENT: [[order[0], order[0]], [order[1], order[-1]]]},
+        layer_graphs={COMPONENT: graph_fingerprint(cut)}, layer_moe={})
+    strategy = Strategy(ctx, "layer_streaming")
+    assert strategy.install_for_executor(COMPONENT, base) is True
+    _register_chain(base)
+
+    pieces = strategy._installed_pieces[COMPONENT]
+    assert FORK not in (getattr(pieces[0], "_op_uid_interceptors", None) or {})
+    assert FORK in pieces[1]._op_uid_interceptors
+    assert torch.equal(_run(base, x), want)
+
+
+def test_pytorch_chain_node_bound_to_preserves_reuse_index_inplace_add():
+    """Anti-mutant (4074 QA b): _ChainNode.bound_to(piece) must preserve reuse_index so the fork's
+    broadcast add reuses the dying input tensor buffer in place (same data_ptr())."""
+    from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+
+    base, strategy = _streamed("compiled")
+    plan = OpLevelTilingPlan(COMPONENT)
+    plan.inplace_adds = [(FORK, 0)]
+    plan.add_residual_chain({"fork_uid": FORK, "merge_uid": MERGE, "chain_uids": CHAIN, "tile_factor": 4,
+                             "spatial_axis": 2, "halo": 2, "shape": [N, C, H, W]})
+    OpLevelTilingEngine(plan).register_into_graph_executor(base)
+
+    piece = strategy._installed_pieces[COMPONENT][0]
+    node = piece._op_uid_interceptors[FORK]
+    assert node.reuse_index == 0
+
+    a = _input().clone()
+    b = torch.ones(1, C, 1, 1) * 0.25
+    ptr_before = a.data_ptr()
+    out = node(a, b, 1)
+    assert out.data_ptr() == ptr_before
+
+
+@pytest.mark.parametrize("branch", ["triton"], indirect=True)
+def test_triton_piece_chain_resolves_weights_from_piece_dag_not_base_dag(branch):
+    """Anti-mutant (4074 QA c): Triton's _resolve inside make_unified_node_interceptor must read
+    _executor._dag (the piece's DAG), not graph_executor._dag (the base DAG)."""
+    x = _input()
+    want = _whole(branch, x)
+    base, strategy = _streamed(branch)
+    _register_chain(base)
+
+    # Corrupt chain op and parameter entries in base._dag while leaving the piece's own _dag intact.
+    for uid in CHAIN:
+        base._dag["ops"].pop(uid, None)
+    for tid in list(base._dag["tensors"]):
+        if tid.startswith("param::"):
+            del base._dag["tensors"][tid]
+
+    assert torch.equal(_run(base, x), want)

@@ -409,3 +409,45 @@ def test_triton_cfg_engine_preserves_bool_nbx_dtype_for_masks_and_hidden(
     batched_mask = captured["batched"]["global.encoder_attention_mask"]
     assert batched_mask.nbx_dtype == DType.bool_, f"{case_name}: got {batched_mask.nbx_dtype}"
     np.testing.assert_array_equal(batched_mask.numpy(), np.array(expected_rows, dtype=np.bool_))
+
+
+@pytest.mark.parametrize(
+    "np_dt, expected",
+    [
+        (np.bool_, DType.bool_),
+        (np.float16, DType.float16),
+        (np.float32, DType.float32),
+    ],
+)
+def test_triton_chain_sentinel_preserves_logical_nbx_dtype(monkeypatch, np_dt, expected):
+    """ChainSentinel returned by a Triton residual-chain intermediate must carry t.nbx_dtype
+    (DType.bool_ for booleans, never Triton storage dtype uint8)."""
+    from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+
+    plan = OpLevelTilingPlan("vae")
+    plan.inplace_adds = []
+    plan.inplace_unary = []
+    plan.add_residual_chain({
+        "fork_uid": "aten.add::0",
+        "merge_uid": "aten.add::2",
+        "chain_uids": ["aten.conv::0"],
+        "tile_factor": 2,
+        "spatial_axis": 2,
+        "halo": 1,
+        "shape": [1, 2, 4, 4],
+    })
+    eng = OpLevelTilingEngine(plan)
+    ex = SimpleNamespace(mode="triton", _dag={"ops": {}, "tensors": {}, "execution_order": []}, _weights={}, _op_uid_interceptors={})
+    ex.register_op_uid_interceptors = lambda m, **_kw: ex._op_uid_interceptors.update(m)
+    eng.register_into_graph_executor(ex)
+
+    t = _cpu_tensor(np.zeros((1, 2, 4, 4), dtype=np_dt), dtype=expected)
+    assert t.nbx_dtype == expected
+    cid = "vae::aten.add::0->aten.add::2"
+    eng._chain_registry[cid] = t
+
+    sentinel = ex._op_uid_interceptors["aten.conv::0"](t)
+    assert sentinel is not None
+    assert sentinel.chain_id == cid
+    assert sentinel.shape == (1, 2, 4, 4)
+    assert sentinel.dtype == expected
