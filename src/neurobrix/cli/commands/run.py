@@ -903,25 +903,6 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
-def _clip_num_frames_from_plan(args, cache_path, manifest, input_config):
-    nf = input_config.num_frames
-    refs = getattr(args, "reference_image", None)
-    if nf is None or not refs:
-        return nf
-    topo_p = Path(cache_path) / "topology.json"
-    if not topo_p.is_file():
-        return nf
-    import json as _j
-    from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
-    from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
-    from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
-    n_refs = len(parse_reference_image_paths(refs))
-    t_cr = vae_temporal_ratio(cache_path)
-    if n_refs > 0 and t_cr and vace_decl(cache_path, _j.loads(topo_p.read_text(encoding="utf-8")), manifest.get("model_name") or "the container") is not None:
-        return int(nf) - n_refs * int(t_cr)
-    return nf
-
-
 def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, width, num_frames):
     model = manifest.get("model_name") or "the container"
     if getattr(args, "video", None) and topology:
@@ -934,15 +915,6 @@ def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, wid
         elif video_start(cache_path, topology, model) is not None:
             from neurobrix.core.module.vision.video_frames import frame_count
             num_frames = int(frame_count(str(args.video)))
-    refs = getattr(args, "reference_image", None)
-    if refs and topology and num_frames is not None:
-        from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
-        from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
-        from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
-        n_refs = len(parse_reference_image_paths(refs))
-        t_cr = vae_temporal_ratio(cache_path)
-        if n_refs > 0 and t_cr and vace_decl(cache_path, topology, model) is not None:
-            num_frames = int(num_frames) + n_refs * int(t_cr)
     return height, width, num_frames
 
 
@@ -1117,6 +1089,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     num_frames = _require_container_values(args, manifest, family, cache_path, cached_defaults)
     height, width, num_frames = _vace_video_dims(args, cache_path, _topology, cached_defaults, manifest, height, width, num_frames)
     temporal_compression = vae_temporal_ratio(cache_path)
+    from neurobrix.core.module.vision.vace_inputs import reference_count
+    vace_num_refs = reference_count(getattr(args, "reference_image", None), cache_path, _topology, manifest.get("model_name") or "the container") or 0
 
     _single = 1 if (getattr(args, 'input_image', None)
                     or getattr(args, 'messages', None)
@@ -1165,7 +1139,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
         flow=_flow, speculative=getattr(args, "speculative", None), scoring=scoring_request(args),
         guidance_passes=guidance_passes, mode=_mode, inputs=_inputs_carried(args),
-        vae_scale=vae_scale, num_frames=num_frames, told_frames=told_frames, temporal_compression=temporal_compression,
+        vae_scale=vae_scale, num_frames=num_frames, vace_num_refs=vace_num_refs, told_frames=told_frames, temporal_compression=temporal_compression,
         resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
 
@@ -1788,7 +1762,7 @@ def cmd_run(args):
     hw_profile = planned["hw_profile"]
     cached_defaults = planned["cached_defaults"]
     input_config = planned["input_config"]
-    height, width, num_frames = input_config.height, input_config.width, _clip_num_frames_from_plan(args, cache_path, manifest, input_config)
+    height, width, num_frames = input_config.height, input_config.width, input_config.num_frames
     execution_plan = planned["execution_plan"]
 
     # Apply CPU optimizations from hardware profile

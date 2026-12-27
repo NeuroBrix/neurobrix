@@ -44,7 +44,7 @@ def _executor(monkeypatch, mode):
 def test_each_chunk_drops_its_run_then_returns_its_memory_to_the_device(monkeypatch, mode):
     run, calls = _executor(monkeypatch, mode)
     component = SimpleNamespace(device="mps:0")
-    out = run._run_temporal_stream("vae", component, {"z": "latents"}, {"schedule": [1, 1, 1]})
+    out = run._run_temporal_stream("vae", component, {"z": SimpleNamespace(shape=(1, 4, 3, 2, 2))}, {"schedule": [1, 1, 1]})
     assert out == "out"
     # the Triton branch's release is told the mode (its range's chunks), the PyTorch branch's has one engine
     released = ("device", mode, "mps:0") if mode == "triton" else ("device", "mps:0")

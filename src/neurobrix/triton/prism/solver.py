@@ -42,7 +42,7 @@ from neurobrix.triton.prism.per_card_kv import (
     compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, served_stage_reserve, plan_bounded_cards,
 )
-from neurobrix.triton.prism import owed_facts as OF
+from neurobrix.triton.prism import candidate_cuts as CC, owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP, time_estimate as TE
 from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
@@ -2897,7 +2897,7 @@ class PrismSolver:
         allocations = chosen_strategy = kv_cache_plan = chosen_devices = plan = None
 
         # a rank reached once every better candidate is turned down is measured and timed before it is ordered
-        for best in OF.each_rank_priced(ranked, _priced, self._time_estimates):
+        for best in CC.with_its_own(self.__dict__, OF.each_rank_priced(ranked, _priced, self._time_estimates)):
             score, strat_name, strat_allocs, strat_devices = best
             cand_kv_plan, cand_kv_left = None, None
 
@@ -5933,7 +5933,7 @@ class PrismSolver:
         Peak memory = max(single component), not sum(all components).
 
         Each component is placed using the recursive cascade:
-        _place_component() tries single_gpu → fgp → zero3 for the component.
+        _place_component() tries single_gpu → fgp → temporal stream → zero3 → tiles for the component.
         """
         if not devices:
             return None
@@ -7062,7 +7062,9 @@ class PrismSolver:
         Cascade order:
         1. single_gpu - component fits on largest GPU
         2. fgp - distribute blocks across GPUs
-        3. zero3 - shard everything to CPU, stream to GPU for compute
+        3. temporal stream - the whole component on the card, its clip in exact time chunks
+        4. zero3 - shard everything to CPU, stream to GPU for compute
+        5. spatial tiles, then cpu
 
         Returns (device_string, shard_map) or None if placement impossible.
         """
@@ -7115,6 +7117,25 @@ class PrismSolver:
                 shard_map = {s: largest.device_string for s in shard_sizes.get(comp_name, {})}
                 return (largest.device_string, shard_map)
 
+        # Strategy 3.4: a temporal stream - the component in exact time chunks carrying its causal states
+        # (derived by the container builder from its graph, `triton/prism/temporal_stream.py`). Above spatial tiling: every chunk
+        # is the clip's function exactly (or the vendor's own), and the card keeps the whole component.
+        # Before zero3: a stream holds the weights on the card, zero3 crosses the host link with them at every pass.
+        streams = self.__dict__.setdefault("_component_stream", {})
+        if comp_name not in streams and self._stream_declaration(container, comp_name):
+            def held_whole_at(activation: int) -> bool:
+                # a chunk is the component held whole at the chunk's activations: the whole rule decides
+                # (the rung's whole part, the Triton arena's factor, the device's largest allocation)
+                m = dataclasses.replace(mem, activation_bytes=int(activation),
+                                overhead_bytes=self._overhead_bytes(mem.weight_bytes, int(activation),
+                                                                    mem.activation_profiled))
+                return self._holds_whole(container, comp_name, m, largest)
+            stream = self._temporal_stream(container, comp_name, held_whole_at)
+            if stream is not None:
+                streams[comp_name] = stream
+                shard_map = {s: largest.device_string for s in shard_sizes.get(comp_name, {})}
+                return (largest.device_string, shard_map)
+
         # Strategy 3: zero3 - CPU offload of weights, GPU for compute only.
         # Works only when activations fit on the largest GPU (with the
         # same driver-overhead reserve as Strategy 1) - AND only where the
@@ -7153,25 +7174,6 @@ class PrismSolver:
         # function of (request, rung) and the spec names the rung it stood on.
         # The live reading itself: the rung inside rounds it ONCE (the law
         # forbids a second rounding of an already-quantised figure).
-        # Strategy 3.4: a temporal stream - the component in exact time chunks carrying its causal states
-        # (derived by the container builder from its graph, `triton/prism/temporal_stream.py`). Above spatial tiling: every chunk
-        # is the clip's function exactly (or the vendor's own), and the card keeps the whole component.
-        streams = self.__dict__.setdefault("_component_stream", {})
-        if comp_name not in streams and self._stream_declaration(container, comp_name):
-            import dataclasses as _dc
-
-            def held_whole_at(activation: int) -> bool:
-                # a chunk is the component held whole at the chunk's activations: the whole rule decides
-                # (the rung's whole part, the Triton arena's factor, the device's largest allocation)
-                m = _dc.replace(mem, activation_bytes=int(activation),
-                                overhead_bytes=self._overhead_bytes(mem.weight_bytes, int(activation),
-                                                                    mem.activation_profiled))
-                return self._holds_whole(container, comp_name, m, largest)
-            stream = self._temporal_stream(container, comp_name, held_whole_at)
-            if stream is not None:
-                streams[comp_name] = stream
-                shard_map = {s: largest.device_string for s in shard_sizes.get(comp_name, {})}
-                return (largest.device_string, shard_map)
         tiling = self._spatial_component_tiling(
             container, comp_name, mem, largest.tile_rung_mb or rung_down_mb(largest.free_mb), largest)
         if tiling is not None:
@@ -7341,7 +7343,7 @@ class PrismSolver:
     #: declined split leaves the plan exactly as the guidance batch made it.
     _RUNG_STATE = (
         "_strategies_tried", "_layer_streaming_declined", "_rejected", "_component_tiling", "_component_stream",
-        "_component_tails", "_stream_declined",
+        "_component_tails", "_stream_declined", "_tiling_exactness", "_cuts_of_candidate",
         "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
@@ -7532,9 +7534,11 @@ class PrismSolver:
         # What was actually tried, for the refusal to name - never a hand-kept list.
         self._strategies_tried = [name for name, _ in strategies]
         self._declined = {}
+        # The cuts are one candidate's: each rung starts from the vendor's declared ones (`_declared_streams`) and what it
+        # chooses is kept under its name, so a losing rung's chunks never reach the plan of the rung that wins.
         candidates = []
-        for strategy_name, strategy_fn in strategies:
-            result = strategy_fn(sorted_components, component_memory, devices, shard_sizes, profile, container)
+        for strategy_name, result in CC.evaluated(self.__dict__, strategies, sorted_components, component_memory, devices,
+                                                  shard_sizes, profile, container):
             if result is not None:
                 allocations, used_devices = result
                 score = self._score_strategy(strategy_name, allocations, profile)
@@ -8075,7 +8079,7 @@ class PrismSolver:
         maintainer's decision, 2026-09-29 11:33); the refusal says the arithmetic and that the
         compiled engine computes it on the host (`_fail_error`).
 
-        Kept per rung, never in `_component_tiling`, which rejected attempts leave behind. Before
+        Kept per rung, never in `_component_tiling`, the tiles of the components a card holds. Before
         this, the plan dropped every tiling of a cpu-placed component and said `cpu_streaming`
         "WILL run": Wan2.1-VACE at 720x1280 on a 16 GB card ran its encoder untiled on cuda:0 and
         died on a 57 GB convolution (2026-09-29)."""

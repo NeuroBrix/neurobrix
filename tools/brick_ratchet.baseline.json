@@ -363,7 +363,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._place_component": [
-    67,
+    66,
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -655,7 +655,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._place_component": [
-    79,
+    78,
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._scale_activations_to_request": [
@@ -762,9 +762,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2113,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5047,
+   "src/neurobrix/pytorch/prism/solver.py": 5046,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5566,
+   "src/neurobrix/triton/prism/solver.py": 5565,
    "src/neurobrix/triton/sequence.py": 1802
   },
   "mute": [],
@@ -839,6 +839,7 @@
    "src/neurobrix/triton/prism/attention_scratch.py": "src/neurobrix/pytorch/prism/attention_scratch.py",
    "src/neurobrix/triton/prism/autodetect.py": "src/neurobrix/pytorch/prism/autodetect.py",
    "src/neurobrix/triton/prism/block_parser.py": "src/neurobrix/pytorch/prism/block_parser.py",
+   "src/neurobrix/triton/prism/candidate_cuts.py": "src/neurobrix/pytorch/prism/candidate_cuts.py",
    "src/neurobrix/triton/prism/chunked_region.py": "src/neurobrix/pytorch/prism/chunked_region.py",
    "src/neurobrix/triton/prism/cpu_config.py": "src/neurobrix/pytorch/prism/cpu_config.py",
    "src/neurobrix/triton/prism/disk_stream_plan.py": "src/neurobrix/pytorch/prism/disk_stream_plan.py",

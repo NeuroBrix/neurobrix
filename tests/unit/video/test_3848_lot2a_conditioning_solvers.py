@@ -449,8 +449,9 @@ def test_3848_lot2a_cli_parser_and_warm_params():
     assert warm["stg_scale"] == 2.0 and warm["stg_layers"] == "4,8"
 
 
-def test_c1a_prism_vace_video_dims_adds_ref_frames(tmp_path):
+def test_c1a_the_references_of_a_vace_request_are_counted_beside_its_frames(tmp_path):
     from neurobrix.cli.commands.run import _vace_video_dims
+    from neurobrix.core.module.vision.vace_inputs import reference_count
 
     cdir = tmp_path / "vace_p"
     (cdir / "components" / "transformer").mkdir(parents=True)
@@ -464,7 +465,8 @@ def test_c1a_prism_vace_video_dims_adds_ref_frames(tmp_path):
     topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}}
     args = SimpleNamespace(video=None, mask_image=None, reference_image=["a.png", "b.png"])
     h, w, nf = _vace_video_dims(args, cdir, topo, {}, {"model_name": "vace"}, 480, 832, 9)
-    assert (h, w, nf) == (480, 832, 9 + 2 * 4)
+    assert (h, w, nf) == (480, 832, 9)
+    assert reference_count(args.reference_image, cdir, topo, "vace") == 2
 
 
 def test_c8_c29_cfg_engines_2d_timestep_apg_and_stg_triton_and_pytorch(tmp_path, monkeypatch):
@@ -809,7 +811,7 @@ def test_c8_frame_start_normal_step_restores_frame0_bit_exact_both_twins(tmp_pat
 # ---- Carbon Audit Point 2: VACE zero double-count + serving request_plan ----
 
 def test_c1a_vace_zero_double_count_cmd_run_and_serving_request_plan(tmp_path):
-    from neurobrix.cli.commands.run import _clip_num_frames_from_plan, _vace_video_dims
+    from neurobrix.cli.commands.run import _vace_video_dims
     from neurobrix.serving.request_plan import input_config_of
     from neurobrix.triton.prism.profiler import InputConfig
 
@@ -827,15 +829,25 @@ def test_c1a_vace_zero_double_count_cmd_run_and_serving_request_plan(tmp_path):
     }), encoding="utf-8")
     args = SimpleNamespace(video=None, mask_image=None, reference_image=["r1.png", "r2.png"])
     h, w, plan_nf = _vace_video_dims(args, cdir, topo, {}, {"model_name": "vace"}, 480, 832, 9)
-    assert (h, w, plan_nf) == (480, 832, 17)
-    clip_nf = _clip_num_frames_from_plan(args, cdir, {"model_name": "vace"}, SimpleNamespace(num_frames=plan_nf))
-    assert clip_nf == 9
-    assert (clip_nf - 1) // 4 + 1 + 2 - 2 == 3
+    assert (h, w, plan_nf) == (480, 832, 9)
 
     defaults = {"height": 480, "width": 832, "num_frames": 9, "guidance_scale": 5.0, "size_policy": "multiple", "size_multiple": 16}
     planned = InputConfig(batch_size=2, height=480, width=832, num_frames=9, guidance_passes=2)
     replanned = input_config_of({"reference_images": ["r1.png", "r2.png"]}, planned, defaults, topo, cdir, decode_session=False)
-    assert replanned is not None and replanned.num_frames == 17
+    assert replanned is not None and (replanned.num_frames, replanned.vace_num_refs) == (9, 2)
+    # the next request without a reference is not served under the plan that holds two
+    back = input_config_of({}, replanned, defaults, topo, cdir, decode_session=False)
+    assert back is not None and (back.num_frames, back.vace_num_refs) == (9, 0)
+
+    # the plan of a run says them too: the clip's own frames, and the references beside them
+    from neurobrix.cli.commands.run import request_input_config
+    (cdir / "runtime").mkdir()
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps(dict(
+        defaults, vae_scale_factor=8, temporal_compression_ratio=4, num_inference_steps=2, fps=16, dtype="float16", batch_size=1)))
+    for given, counted in ((["r1.png", "r2.png"], 2), (None, 0)):
+        asked = SimpleNamespace(prompt="a cat", video=None, mask_image=None, reference_image=given)
+        ic = request_input_config(asked, {"family": "video", "model_name": "vace"}, "video", cdir)
+        assert (ic.num_frames, ic.vace_num_refs) == (9, counted)
 
 
 # ---- Carbon Audit Point 1 / QA #13: REAL v0.2 mini-container E2E (UNPATCHED NBXContainer + PrismSolver + NBXRuntimeLoader + RuntimeExecutor) ----

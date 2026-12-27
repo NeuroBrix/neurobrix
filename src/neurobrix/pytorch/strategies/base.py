@@ -298,6 +298,13 @@ class ExecutionStrategy(ABC):
             cb()
         self.context._active_component = component_name
 
+    def install_piece(self, component_name: str, kind: str, executor: Any) -> None:
+        """Hook called when `component_name` runs through a piece (`kind`) of its own, an executor that borrows the
+        component's loaded weights. A strategy that leaves the weights where they were loaded has nothing to do."""
+
+    def uninstall_piece(self, component_name: str, kind: str) -> None:
+        """Hook called before the piece `kind` of `component_name` gives its weights back."""
+
     def weights_replaced(self, component_name: str) -> None:
         """Hook called when a component weight dict entry is replaced in place (e.g. User LoRA)."""
 
