@@ -5,8 +5,9 @@ Compatible with both `nbx_t214` (PyTorch + Triton) and `nbx_notorch` (zero Torch
 """
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from neurobrix.core.runtime.graph.moe_fusion import (
@@ -1092,6 +1093,8 @@ def test_triton_plain_router_softmax_after_topk_numerical_matches_vendor_oracle_
     )
     got = np.asarray(out.numpy(), dtype=np.float64)
     assert np.allclose(got, oracle, atol=2e-2, rtol=2e-2)
+
+
 def _make_plain_router_walk_graph(
     softmax_op: str,
     sm_dim: Any,
@@ -1274,3 +1277,127 @@ def test_detect_and_fuse_moe_refuses_plain_router_softmax_off_expert_axis(
     moe_uids_u = [u for u in dag_undeclared["execution_order"] if dag_undeclared["ops"][u]["op_type"] == "custom::moe_fused"]
     assert moe_uids_u == []
     assert unfused_routers(dag_undeclared) != []
+
+
+def _renorm_walk_graph(dim: Any, keepdim: Any, shape: Optional[List[int]], casts: Tuple[str, ...] = ()):
+    """``topk_w [-> cast] -> w / sum(w, dim, keepdim) [-> cast] -> view -> index(perm)``; ``casts`` names the
+    places ("before", "after") where an ``aten::_to_copy`` stands."""
+    ops: Dict[str, Any] = {}
+    tensors: Dict[str, Any] = {}
+    consumer_map: Dict[str, List[str]] = {}
+
+    def add(uid, op_type, ins, out, extra=(), out_shape=None):
+        args = [{"type": "tensor", "tensor_id": t} for t in ins] + list(extra)
+        ops[uid] = {
+            "op_uid": uid, "op_type": op_type, "input_tensor_ids": list(ins), "output_tensor_ids": [out],
+            "attributes": {"args": args, "kwargs": {}},
+        }
+        for t in ins:
+            consumer_map.setdefault(t, []).append(uid)
+        if out_shape is not None:
+            tensors[out] = {"tensor_id": out, "shape": list(out_shape), "dtype": "float32"}
+
+    if shape is not None:
+        tensors["topk_w"] = {"tensor_id": "topk_w", "shape": list(shape), "dtype": "float16"}
+    cur = "topk_w"
+    if "before" in casts:
+        add("router.cast_in", "aten::_to_copy", [cur], "w_f32", out_shape=shape)
+        cur = "w_f32"
+    dim_arg = {"type": "list", "value": dim} if isinstance(dim, list) else {"type": "scalar", "value": dim}
+    add("router.sum", "aten::sum", [cur], "w_sum", [dim_arg, {"type": "scalar", "value": keepdim}])
+    add("router.div", "aten::div", [cur, "w_sum"], "w_norm", out_shape=shape)
+    cur = "w_norm"
+    if "after" in casts:
+        add("router.cast_out", "aten::_to_copy", [cur], "w_out", out_shape=shape)
+        cur = "w_out"
+    add("gmm.w_view", "aten::view", [cur], "w_flat", [{"type": "list", "value": [-1]}])
+    add("gmm.w_perm", "aten::index", ["w_flat", "perm_tid"], "w_perm")
+    return ops, tensors, consumer_map
+
+
+_EXPERT_AXIS_SUMS = [
+    ([2, 4, 8], 2), ([2, 4, 8], [2]), ([2, 4, 8], -1), ([2, 4, 8], [-1]),
+    ([5, 2], 1), ([5, 2], [1]), ([5, 2], -1), ([5, 2], [-1]),
+    (None, 1), (None, [1]), (None, -1), (None, [-1]),
+]
+_OTHER_SUMS = [
+    ([2, 4, 8], 1, True), ([2, 4, 8], [1], True), ([2, 4, 8], 0, True), ([2, 4, 8], [0], True),
+    ([2, 4, 8], 3, True), ([2, 4, 8], -2, True), ([2, 4, 8], [1, 2], True), ([2, 4, 8], [2, 1], True),
+    ([2, 4, 8], [], True),
+    ([2, 4, 8], None, True), ([2, 4, 8], True, True), ([2, 4, 8], [True], True), ([2, 4, 8], 2.0, True),
+    ([2, 4, 8], 2, False), ([2, 4, 8], [-1], False),
+    ([5, 2], 0, True), ([5, 2], 2, True), ([5, 2], True, True), ([5, 2], [True], True), ([5, 2], 1.0, True),
+    ([5, 2], 1, False),
+    ([8], -1, True), ([8], [-1], True), ([8], 0, True), ([8], 1, True), ([], -1, True),
+    (None, 2, True), (None, 0, True), (None, [True], True),
+]
+
+
+@pytest.mark.parametrize("shape,dim", _EXPERT_AXIS_SUMS)
+def test_a_renormalisation_over_the_expert_axis_is_read_at_every_rank(shape, dim):
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, _walk_plain_router_weights
+
+    ops, tensors, cmap = _renorm_walk_graph(dim, True, shape)
+    routing: set = set()
+    res = _parse_renorm_pair(ops, cmap, "topk_w", cmap["topk_w"], routing, _DeclinedProbe, tensors)
+    assert res == ("w_norm", 0.0)
+    assert routing == {"router.sum", "router.div"}
+    assert _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe) == ("w_norm", True)
+
+
+@pytest.mark.parametrize("shape,dim,keepdim", _OTHER_SUMS)
+def test_a_sum_off_the_expert_axis_is_no_renormalisation(shape, dim, keepdim):
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, _walk_plain_router_weights
+
+    ops, tensors, cmap = _renorm_walk_graph(dim, keepdim, shape)
+    routing: set = set()
+    res = _parse_renorm_pair(ops, cmap, "topk_w", cmap["topk_w"], routing, _DeclinedProbe, tensors)
+    assert isinstance(res, _DeclinedProbe) and "not renormalised" in res.reason
+    assert routing == set()
+    walked = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    assert isinstance(walked, _DeclinedProbe) and "not renormalised" in walked.reason
+
+
+@pytest.mark.parametrize("casts", [("before",), ("after",), ("before", "after")])
+def test_the_router_weights_walk_through_a_cast(casts):
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+
+    ops, tensors, cmap = _renorm_walk_graph([-1], True, [2, 4, 8], casts)
+    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    assert res == ("w_out" if "after" in casts else "w_norm", True)
+
+
+@pytest.mark.parametrize("shape,dim,read", [([5, 2], [1], True), ([5, 2], [0], False), ([2, 4, 8], [1], False)])
+def test_the_choice_routing_renormalisation_reads_the_shape_of_its_weights(shape, dim, read):
+    """The gathered weights of a choice router go through the same rule, with the shape the graph declares."""
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_gather_and_post_weights
+
+    ops, tensors, cmap = _renorm_walk_graph(dim, True, shape)
+    ops["router.gather"] = {
+        "op_uid": "router.gather", "op_type": "aten::gather", "input_tensor_ids": ["scores", "idx"],
+        "output_tensor_ids": ["topk_w"],
+        "attributes": {"dim": 1, "args": [{"type": "tensor", "tensor_id": "scores"}, {"type": "scalar", "value": 1},
+                                          {"type": "tensor", "tensor_id": "idx"}], "kwargs": {}},
+    }
+    cmap["scores"] = ["router.gather"]
+    res = _parse_gather_and_post_weights(ops, tensors, cmap, "scores", "idx", set(), _DeclinedProbe)
+    if read:
+        assert res[:3] == ("w_norm", True, 0.0)
+    else:
+        assert isinstance(res, _DeclinedProbe) and "not renormalised" in res.reason
+
+
+def test_a_plain_router_summed_over_its_tokens_is_not_fused():
+    """End to end: the same graph fuses with rank-2 weights and is refused when they are [B, S, K]."""
+    dag = _make_gemma_plain_router_581_dag(act_op="aten::gelu", act_approximate="tanh", include_renorm=True)
+    sums = [o for o in dag["ops"].values() if o["op_type"] == "aten::sum" and o["input_tensor_ids"][0] == "topk_w"]
+    assert len(sums) == 1
+    sums[0]["attributes"]["args"][1] = {"type": "list", "value": [1]}
+    sums[0]["attributes"].pop("dim", None)
+    refused = copy.deepcopy(dag)
+    refused["tensors"]["topk_w"]["shape"] = [2, 3, 2]
+    detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    assert unfused_routers(dag) == []
+    with pytest.raises(RuntimeError, match="not renormalised"):
+        detect_and_fuse_moe(refused, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    assert unfused_routers(refused) != []

@@ -301,7 +301,9 @@ def _parse_per_group_reducer(ops, tensors, group_ops: Set[str], per_group_topk: 
     return 1
 
 
-def _parse_gather_and_post_weights(ops, consumer_map, scores_tid: str, indices_tid: str, routing_ops: Set[str], declined_cls):
+def _parse_gather_and_post_weights(
+    ops, tensors, consumer_map, scores_tid: str, indices_tid: str, routing_ops: Set[str], declined_cls
+):
     """Parse ``gather(scores, 1, indices) -> [renorm] -> [scale] -> [cast]`` and return ``(w_tid, renorm, norm_eps, scale)``."""
     gathers = [u for u in consumer_map.get(scores_tid, []) if ops.get(u, {}).get("op_type") == "aten::gather"]
     if len(gathers) != 1:
@@ -317,7 +319,7 @@ def _parse_gather_and_post_weights(ops, consumer_map, scores_tid: str, indices_t
     renorm, norm_eps = False, 0.0
     wcs = consumer_map.get(w_tid, [])
     if sorted(ops.get(u, {}).get("op_type", "") for u in wcs) == ["aten::div", "aten::sum"]:
-        res = _parse_renorm_pair(ops, consumer_map, w_tid, wcs, routing_ops, declined_cls)
+        res = _parse_renorm_pair(ops, consumer_map, w_tid, wcs, routing_ops, declined_cls, tensors)
         if isinstance(res, declined_cls):
             return res
         w_tid, norm_eps = res
@@ -340,15 +342,31 @@ def _parse_gather_and_post_weights(ops, consumer_map, scores_tid: str, indices_t
     return w_tid, renorm, norm_eps, scale
 
 
-def _parse_renorm_pair(ops, consumer_map, w_tid: str, wcs: List[str], routing_ops: Set[str], declined_cls):
-    """Parse ``w / (sum(w, dim=-1, keepdim=True) [+ eps])`` and return ``(new_w_tid, norm_eps)``."""
+def _is_expert_axis(dim: Any, w_sh: Optional[List[int]]) -> bool:
+    """Whether ``dim`` names the last axis (the experts) of router weights of shape ``w_sh``.
+
+    A weight tensor below rank 2 has no expert axis; one of unknown shape is read as ``[tokens, experts]``."""
+    if w_sh is not None and len(w_sh) < 2:
+        return False
+    last = len(w_sh) - 1 if w_sh is not None else 1
+    return isinstance(dim, int) and not isinstance(dim, bool) and dim in (-1, last)
+
+
+def _parse_renorm_pair(
+    ops, consumer_map, w_tid: str, wcs: List[str], routing_ops: Set[str], declined_cls, tensors=None
+):
+    """Parse ``w / (sum(w, dim=-1, keepdim=True) [+ eps])`` and return ``(new_w_tid, norm_eps)``.
+
+    The sum must run over the expert axis of ``w``, read from its shape in ``tensors``."""
     sum_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::sum")
     div_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::div")
     sattrs = ops[sum_uid].get("attributes", {})
     dims = optional_argument(sattrs, "dim", 1)
     keep = bool(optional_argument(sattrs, "keepdim", 2))
-    if dims not in ([-1], [1], -1, 1) or keep is not True:
-        return declined_cls(f"gathered weights summed over {dims} keepdim={keep}, not renormalised")
+    dim = dims[0] if isinstance(dims, list) and len(dims) == 1 else dims
+    w_sh = _tshape(tensors or {}, w_tid)
+    if not _is_expert_axis(dim, w_sh) or keep is not True:
+        return declined_cls(f"gathered weights summed over {dims} keepdim={keep} (shape={w_sh}), not renormalised")
     sum_out = ops[sum_uid]["output_tensor_ids"][0]
     sum_cs = consumer_map.get(sum_out, [])
     norm_eps = 0.0
@@ -405,7 +423,7 @@ def parse_choice_routing(ops, tensors, consumer_map, producer_map, topk_uid: str
         n_group, topk_group, group_topk_k, group_ops = gm
         routing_ops.update(group_ops)
 
-    gw = _parse_gather_and_post_weights(ops, consumer_map, scores_tid, indices_tid, routing_ops, declined_cls)
+    gw = _parse_gather_and_post_weights(ops, tensors, consumer_map, scores_tid, indices_tid, routing_ops, declined_cls)
     if isinstance(gw, declined_cls):
         return gw
     w_tid, renorm, norm_eps, scale = gw
@@ -825,12 +843,7 @@ def _check_plain_router_softmax_dim(op, op_uid: str, w_op_type: str, tensors, w_
     """Return a declined reason if a plain-router softmax is not over the expert axis, else None."""
     sm_dim = optional_argument(op.get("attributes") or {}, "dim", 1)
     w_sh = _tshape(tensors, w_cur)
-    if w_sh is not None and len(w_sh) < 2:
-        return declined_cls(
-            f"plain router {w_op_type} {op_uid} dim={sm_dim!r} is not over the expert axis (shape={w_sh})"
-        )
-    valid_dims = (-1, len(w_sh) - 1) if w_sh is not None else (-1, 1)
-    if not isinstance(sm_dim, int) or isinstance(sm_dim, bool) or sm_dim not in valid_dims:
+    if not _is_expert_axis(sm_dim, w_sh):
         return declined_cls(
             f"plain router {w_op_type} {op_uid} dim={sm_dim!r} is not over the expert axis (shape={w_sh})"
         )
@@ -845,7 +858,7 @@ def _walk_plain_router_weights(ops, tensors, consumer_map, topk_weights_tid: str
             return w_cur, renorm
         wcs = consumer_map.get(w_cur, [])
         if sorted(ops.get(u, {}).get("op_type", "") for u in wcs) == ["aten::div", "aten::sum"]:
-            res = _parse_renorm_pair(ops, consumer_map, w_cur, wcs, set(), declined_cls)
+            res = _parse_renorm_pair(ops, consumer_map, w_cur, wcs, set(), declined_cls, tensors)
             if isinstance(res, declined_cls):
                 return res
             w_cur, renorm = res[0], True
