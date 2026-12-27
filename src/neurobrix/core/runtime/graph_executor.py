@@ -259,16 +259,8 @@ class GraphExecutor(_GraphReloadMixin):
 
     _position_rule = _position_tables = None    # set at load, on a chip without float64 (`position_table`)
 
-    def __init__(
-        self,
-        family: str,
-        vendor: str,
-        arch: str,
-        device: str,
-        dtype: str = "float32",
-        mode: str = "compiled",
-        vendor_profile: Optional[str] = None,
-    ):
+    def __init__(self, family: str, vendor: str, arch: str, device: str, dtype: str = "float32",
+                 mode: str = "compiled", vendor_profile: Optional[str] = None, declared_moe: Optional[bool] = None):
         """
         Initialize GraphExecutor.
 
@@ -295,6 +287,8 @@ class GraphExecutor(_GraphReloadMixin):
         self.device = device
         self.dtype = dtype
         self.mode = mode
+        if declared_moe is not None:
+            self._moe_declared, self._moe_norm_topk_prob = True, bool(declared_moe)
         self._sequential_dispatcher = None  # For ATen op dispatch (sequential mode)
         # Prism's deferred-drain cliff for this component's device (`ComponentAllocation.
         # deferred_drain_cliff_bytes`), handed to the Triton sequence; None drains at the profile's.
@@ -530,6 +524,7 @@ class GraphExecutor(_GraphReloadMixin):
         routing, unrefused. The declared pass fuses it or refuses it by name.
         """
         self._moe_norm_topk_prob = norm_topk_prob
+        self._moe_declared = self._component_from is None or getattr(self, "_moe_declared", False)
 
         from .graph.moe_fusion import detect_and_fuse_moe, unfused_routers
         src = self._component_from
@@ -968,7 +963,7 @@ class GraphExecutor(_GraphReloadMixin):
         symbolic_context = self._dag.get("symbolic_context", {})
         self._shape_resolver = SymbolResolver(symbolic_context)
 
-        self._component_name = self._dag.get("component_name")
+        self._component_name = self._dag.get("component_name") or getattr(self, "_component_name", None)
 
         # The graph's dtype, for the ATen branch's DtypeEngine (parsed to a
         # torch dtype in that branch only - R33: the Triton branch reads the
@@ -1040,7 +1035,7 @@ class GraphExecutor(_GraphReloadMixin):
         # CRITICAL: This runs for ALL modes (compiled, native, triton).
         # Without fusion, MoE models use hardcoded build-time routing indices → garbage output.
         from .graph.moe_choice_routing import run_moe_and_gdr_fusion
-        self._dag = run_moe_and_gdr_fusion(self._dag, self.family, getattr(self, '_moe_norm_topk_prob', True), _branch_door.names('neurotax', '', 'moe_tokens')[0]())
+        self._dag = run_moe_and_gdr_fusion(self._dag, self.family, getattr(self, "_moe_norm_topk_prob", True), _branch_door.names("neurotax", "", "moe_tokens")[0](), declared=bool(getattr(self, "_moe_declared", False)) and self._component_from is None, component_name=self._component_name)
 
         # ORDER MATTERS HERE. fusion_horizontal runs FIRST because it
         # REWRITES the graph, emitting one `aten::cat` of constant

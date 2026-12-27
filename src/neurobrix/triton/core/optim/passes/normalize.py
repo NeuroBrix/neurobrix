@@ -156,17 +156,31 @@ def normalize_for_container(
     container: Any,
     component_name: str,
     compute_dtype: str = "float16",
+    declared_moe: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Normalize `graph` for `mode` using `plan_time_contract` fp32 islands when available."""
+    """Normalize `graph` for `mode` using declared MoE fusion and `plan_time_contract` fp32 islands when available."""
+    already_fused = any(
+        op.get("op_type") == "custom::moe_fused"
+        for op in (graph.get("ops") or {}).values()
+    )
+    if declared_moe is None and not already_fused:
+        from neurobrix.core.runtime.lm_facts import declared_component_moe_for_container
+        declared_moe = declared_component_moe_for_container(container, component_name)
+    work = graph
+    eff_family = family
+    if declared_moe is not None and not already_fused:
+        work = graph_copy(graph)
+        apply_load_fusions(work, family or "declared", bool(declared_moe))
+        eff_family = ""
     fp32_uids = None
     cache_path = getattr(container, "cache_path", None)
     if cache_path:
         from neurobrix.triton.prism.runtime_widths import plan_time_contract
 
-        fp32_uids = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
+        fp32_uids = plan_time_contract(cache_path, component_name, work, compute_dtype).fp32_op_uids
     from neurobrix.core.runtime.precision_contract import measured_by_this_run
     skip = skip_fusion_store_for_component(component_name) or (
-        bool(cache_path) and measured_by_this_run(cache_path, component_name, graph, compute_dtype))
+        bool(cache_path) and measured_by_this_run(cache_path, component_name, work, compute_dtype))
     return normalize_for_branch(
-        graph, mode, family, fp32_op_uids=fp32_uids,
+        work, mode, eff_family, fp32_op_uids=fp32_uids,
         skip_fusion_store=skip)
