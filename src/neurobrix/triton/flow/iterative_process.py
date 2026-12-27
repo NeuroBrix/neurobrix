@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory import release_flow_memory
+from nbxtensor.memory import parse_device_idx, release_flow_memory
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
@@ -465,7 +465,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             prev_img = vr.resolved.get("global.image")
             prev_out = vr.resolved.get(f"{comp_name}.output_0")
             try:
-                dev = getattr(self.ctx.primary_device, "index", 0)
+                dev = parse_device_idx(self.ctx.primary_device)
                 vr.set("global.image", Tensor.from_numpy(np.ascontiguousarray(ref_arr, dtype=np.float32), device=dev))
                 self._execute_component(comp_name)
                 out = vr.resolved.get(f"{comp_name}.output_0")
@@ -925,9 +925,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         return Tensor.from_numpy(arr, dtype=dt, device=like.device)
 
     def _numpy_to_branch_tensor(self, arr):
-        dev = getattr(self.ctx, "primary_device", None)
-        dev_arg = getattr(dev, "index", dev) if dev is not None else None
-        return Tensor.from_numpy(arr, device=dev_arg)
+        return Tensor.from_numpy(arr, device=parse_device_idx(self.ctx.primary_device))
 
     @staticmethod
     def _from_numpy_on_device(arr, like):

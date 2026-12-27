@@ -118,6 +118,9 @@ class InputConfig:
     # VAE convention); temporal_compression comes from the model's
     # defaults.json (`temporal_compression_ratio`), data-driven.
     num_frames: Optional[int] = None
+    # The reference images a VACE denoiser reads before its clip, one latent frame each (`vace_inputs.reference_count`):
+    # the denoiser alone runs them (`FlowBindings.overrides`), the VAE encodes and decodes `num_frames`.
+    vace_num_refs: int = 0
     # One chunk of a temporal stream (`triton/prism/temporal_stream.py`): the time extent, in the component's own input
     # frames, of the chunk a stream graph is priced at - its time symbol binds to it, whatever the request's frames.
     # None: the component runs its clip whole.

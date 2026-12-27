@@ -16,7 +16,7 @@ schedule that does not cover the input - each raises by name.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX
@@ -133,9 +133,42 @@ def handed_inputs(dag: Dict[str, Any]) -> frozenset:
     return frozenset(t for t in dag.get("input_tensor_ids", []) if str(t).startswith("input::"))
 
 
+def chunk_pieces(decl: Dict[str, Any], park: bool, build: Callable[[Dict[str, Any], frozenset], Any]) -> Dict[str, Any]:
+    """The executors of the two chunk graphs, each made by `build(graph, the inputs handed to it)`. A state is copied
+    where it is produced, so its source frees at its last consumer; `park` copies it to the host."""
+    pieces = {kind: build(decl["dags"][kind], handed_inputs(decl["dags"][kind])) for kind in ("first", "next")}
+    for piece in pieces.values():
+        piece.register_op_uid_interceptors(state_interceptors(decl, park))
+    return pieces
+
+
 def stream_input(decl: Dict[str, Any]) -> str:
     """The name the chunk graphs give the one input the stream cuts."""
     return decl["dags"]["first"]["tensors"][decl["input"]]["input_name"]
+
+
+def streamed_input(decl: Dict[str, Any], comp_name: str, comp_inputs: Dict[str, Any]) -> Tuple[str, Any]:
+    """(name, value) of the one input `comp_name` streams, given alone by the run; anything else is refused by name."""
+    input_name = stream_input(decl)
+    if input_name not in comp_inputs:
+        raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams its input {input_name!r} and the run gave "
+                           f"{sorted(comp_inputs)}")
+    if extra := sorted(set(comp_inputs) - {input_name}):
+        raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams one input, {input_name!r}; the run also "
+                           f"gives {extra}, which no chunk graph reads")
+    return input_name, comp_inputs[input_name]
+
+
+def pieces_runs(pieces: Dict[str, Any], input_name: str, on_its_device: Callable[[Dict[str, Any]], Dict[str, Any]]):
+    """What runs the first chunk and each later one, from the two pieces' executors. Only the chunk moves to the device
+    (`on_its_device`): a parked state waits on the host for the op that reads it. The chunk is replaced in the stream's
+    own dict, which hands it to the run."""
+    def runner(piece):
+        def run(inputs):
+            inputs.update(on_its_device({input_name: inputs[input_name]}))
+            return piece.run(inputs)
+        return run
+    return runner(pieces["first"]), runner(pieces["next"])
 
 
 class Stream:

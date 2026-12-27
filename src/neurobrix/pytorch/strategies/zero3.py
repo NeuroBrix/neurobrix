@@ -90,6 +90,9 @@ logger = logging.getLogger(__name__)
 # they disagreed before, and the disagreement was the bug.
 _ZERO3_GPU_PREFIXES = ("cuda", "hip", "xpu", "mps")
 
+# Between a component's name and its piece's, in the key a piece's ratchet is kept under.
+_PIECE_MARK = "::"
+
 
 def _refuse_the_other_branch(is_triton: bool, what: str) -> None:
     """Refuse by name a ratchet step asked for the Triton engine."""
@@ -282,6 +285,37 @@ class Zero3Strategy(ExecutionStrategy):
             return
         self._install(component_name, executor)
         self._prepare_expert_store(component_name, executor)
+
+    # A component cut in time runs through several executors (its clip graph and its chunk graphs), all on the
+    # component's one set of host weights: each has its own ratchet, under its own key, and they share the
+    # component's allocation. One of them holds blocks on the card at a time, since the plan grants one window and
+    # one resident budget to the component.
+
+    @staticmethod
+    def _component(key: str) -> str:
+        """The component whose allocation the executor kept under `key` spends."""
+        return key.split(_PIECE_MARK, 1)[0]
+
+    def _executants(self, name: str) -> List[str]:
+        """The keys kept for `name`: its pieces, then its own."""
+        kept = dict.fromkeys([*self._installed, *self._ratchet])
+        return [k for k in kept if k.startswith(name + _PIECE_MARK)] + [name]
+
+    def install_piece(self, component_name: str, kind: str, executor: Any) -> None:
+        """Run a piece of `component_name` (a graph of its own on the component's host weights, already pinned by
+        `install_for_executor`) under a ratchet of its own."""
+        key = component_name + _PIECE_MARK + kind
+        held = self._installed.get(key)
+        if held is executor:
+            return
+        if held is not None:
+            self._uninstall(key)
+        if self.exec_device.startswith(_ZERO3_GPU_PREFIXES):
+            self._install(key, executor)
+
+    def uninstall_piece(self, component_name: str, kind: str) -> None:
+        """The piece is done: its ratchet and its blocks on the card go, the component's own stay."""
+        self._uninstall(component_name + _PIECE_MARK + kind)
 
     def _prepare_expert_store(self, component_name: str, executor: Any) -> None:
         """An expert store's setup - the sequence the engine runs compiled, the store built, the blocks other cards
@@ -590,7 +624,7 @@ class Zero3Strategy(ExecutionStrategy):
         # The one non-CUDA form: a unified expert store (`expert_files`), whose dense part is
         # already on the device and whose store copies on the device's one queue - no stream.
         from .expert_store import holds_expert_files
-        unified_store = holds_expert_files(self.context.allocations, component_name)
+        unified_store = holds_expert_files(self.context.allocations, self._component(component_name))
         if not self.exec_device.startswith("cuda") and not unified_store:
             raise RuntimeError(
                 f"ZERO FALLBACK: zero3's torch path is CUDA machinery "
@@ -606,7 +640,7 @@ class Zero3Strategy(ExecutionStrategy):
 
         # `expert_store` (Prism, `_zero3_resident_budgets`): the dense part resident, the routed
         # experts served from an expert cache on the card (pytorch/strategies/expert_store.py).
-        alloc = self.context.allocations.get(component_name)
+        alloc = self.context.allocations.get(self._component(component_name))
         if isinstance(alloc, dict) and alloc.get('strategy') == "expert_store":
             from .expert_store import build_expert_store_state
             return build_expert_store_state(self, component_name, executor, seq, is_triton, blocks,
@@ -652,7 +686,7 @@ class Zero3Strategy(ExecutionStrategy):
     def _resident_budget_mb(self, component_name: str) -> float:
         """The MB of `component_name`'s weights the plan keeps resident on the card across
         passes (`ComponentAllocation.resident_weight_mb`, passed through the allocations)."""
-        alloc = self.context.allocations.get(component_name)
+        alloc = self.context.allocations.get(self._component(component_name))
         if isinstance(alloc, dict):
             return float(alloc.get('resident_weight_mb', 0.0))
         return 0.0
@@ -807,9 +841,12 @@ class Zero3Strategy(ExecutionStrategy):
                     f"[Zero3] {component_name}: compiled sequence replaced; "
                     f"rebuilding ratchet and re-priming new sequence"
                 )
-                self.weights_replaced(component_name)
+                self._drop_ratchet(component_name)
                 state = None
         if state is None:
+            for other in self._executants(self._component(component_name)):
+                if other != component_name:
+                    self._drop_ratchet(other)       # one window and one resident budget for the component
             state = self._build_ratchet_state(component_name, executor)
             if state is None:
                 return
@@ -863,16 +900,22 @@ class Zero3Strategy(ExecutionStrategy):
             pinned.discard(component_name)
 
     def _uninstall(self, component_name: str) -> None:
-        """Reverse of _install. Called on unload_weights / cleanup."""
-        executor = self._installed.pop(component_name, None)
-        if executor is not None:
-            executor._persistent_pre_op_callback = None
-            executor._post_run_hook = None
-            executor.__dict__.pop("strategy_uninstall", None)
+        """Reverse of _install, for the component and every piece of it. Called on unload_weights / cleanup."""
+        for key in self._executants(component_name):
+            executor = self._installed.pop(key, None)
+            if executor is not None:
+                executor._persistent_pre_op_callback = None
+                executor._post_run_hook = None
+                executor.__dict__.pop("strategy_uninstall", None)
         self.weights_replaced(component_name)
 
     def weights_replaced(self, component_name: str) -> None:
-        """Evict all cached GPU blocks and discard the ratchet state for `component_name`."""
+        """Evict all cached GPU blocks and discard the ratchet state for `component_name` and its pieces."""
+        for key in self._executants(component_name):
+            self._drop_ratchet(key)
+
+    def _drop_ratchet(self, component_name: str) -> None:
+        """Evict the GPU blocks of one executor's ratchet and discard its state."""
         state = self._ratchet.pop(component_name, None)
         if state is not None:
             is_triton = state['is_triton']

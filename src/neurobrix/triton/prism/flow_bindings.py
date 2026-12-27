@@ -574,6 +574,16 @@ class FlowBindings:
         rows = self.encoder_lengths().get(comp, head)
         return out if rows is None else dict.fromkeys(axes, rows)
 
+    def _reference_frames(self, comp: str, table: Dict[str, Any], input_config) -> Dict[str, int]:
+        """{time symbol: the clip's latent frames and one per reference image} of the denoiser that takes the VACE control:
+        its references are latent frames before the clip, cut off again before the VAE decodes it."""
+        from neurobrix.core.runtime.resolution.vace_spec import declaration
+        found = declaration(self.cache_path, self.topology, self.container_name or "the container")
+        if found is None or found[0] != comp:
+            return {}
+        frames = (input_config.num_frames - 1) // input_config.temporal_compression + 1 + input_config.vace_num_refs
+        return {sid: frames for sid, info in table.items() if info.get("name") == "time"}
+
     def overrides(self, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} this component's flow imposes on top of the name-driven map."""
         comp = dag.get("component_name")
@@ -604,6 +614,8 @@ class FlowBindings:
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         if comp not in loop:
             return out
+        if input_config.vace_num_refs:
+            out.update(self._reference_frames(comp, table, input_config))
         axes = self.text_axes(input_config)
         packed = self.packed_denoiser_inputs(comp, dag, input_config, axes)
         if packed is not None:

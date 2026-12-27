@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from .fusion_store import apply_sequence_fusion_passes, apply_sequence_rope_fusion, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
-from neurobrix.core.runtime import symexpr as _symexpr
+from neurobrix.core.runtime import symexpr as _symexpr, empty_window as _empty_window
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.fingerprint import hashed_span
 from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
@@ -38,7 +38,7 @@ from neurobrix.triton.multi_device_align import (
 )
 from nbxtensor.device import invalidate_device_cache
 from .deferred_drain import deferred_drain_context, resolve_drain_policy
-from .symbols import SymbolResolver, binding_lengths, impossible_extent_context, refuse_a_lost_length
+from .symbols import SymbolResolver, impossible_extent_context, refuse_a_lost_length
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
 from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
@@ -351,9 +351,9 @@ class TritonSequence(SequenceSteps):
                 op.func = self._given(op.op_uid, interceptors[op.op_uid])
 
     def _given(self, op_uid: str, func):
-        """The function `op_uid` runs, whichever serves it: the attention layout the graph records and the lengths the
-        op makes travel with it (`core/runtime/symbols.binding_lengths`)."""
-        return binding_lengths(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._symbol_resolver)
+        """The function `op_uid` runs, whichever serves it: the attention layout the graph records, the empty output of a
+        convolution with no window and the lengths the op makes travel with it (`core/runtime/empty_window`)."""
+        return _empty_window.answering(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._symbol_resolver)
 
     def _bind_sdpa_layout(self, op_uid: str, func):
         """Attach the graph's recorded K layout to an attention callable.
@@ -1128,7 +1128,7 @@ class TritonSequence(SequenceSteps):
 
         return CompiledOp(
             op_uid=op_uid, op_type=op_type,
-            func=binding_lengths(self.dag, op_uid, func, lambda: self._symbol_resolver),
+            func=_empty_window.answering(self.dag, op_uid, func, lambda: self._symbol_resolver),
             args_resolver=args_resolver,
             kwargs_resolver=kwargs_resolver,
             output_slots=tuple(output_slots),

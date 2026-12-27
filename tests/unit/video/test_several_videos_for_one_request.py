@@ -356,7 +356,6 @@ def test_cmd_run_cold_clock_seed_never_recomputes_slice0(monkeypatch, tmp_path):
     monkeypatch.setattr(engine_choice, "choose_engine", lambda args, log: "compiled")
     monkeypatch.setattr(engine_choice, "declare_for", lambda *a, **kw: None)
     monkeypatch.setattr(cli_run, "plan_container", lambda *a, **kw: planned)
-    monkeypatch.setattr(cli_run, "_clip_num_frames_from_plan", lambda *a, **kw: 9)
     monkeypatch.setattr(cli_run.slow_consent, "gate_run_plan", lambda *a, **kw: None)
     monkeypatch.setattr(loader_mod, "NBXRuntimeLoader", lambda: SimpleNamespace(load=lambda p: pkg))
     monkeypatch.setattr(cli_run, "_create_executor", lambda *a, **kw: SimpleNamespace(mode="compiled"))

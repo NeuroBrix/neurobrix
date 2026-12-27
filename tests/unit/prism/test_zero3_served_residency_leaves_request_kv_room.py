@@ -720,6 +720,7 @@ def test_real_solver_declines_crushed_whole_gpu_for_zero3_and_pads_stage_reserve
     s2._read_defaults = lambda c: {"max_tokens": None, "prompt_margin": 128}
     s2._kv_declared = lambda c: ("model.language_model", {"layers": 32, "kv_heads": 4, "k_dim": 256, "v_dim": 256, "window": 131072})
     s2._detect_model_category = lambda *a, **kw: "llm"
+    s2._cuts_of_candidate = {"single_gpu": {}, "zero3": {}}      # the evaluation replaced below cuts nothing
     s2._evaluate_all_strategies = lambda *a, **kw: [
         (500.0, "single_gpu", sg_alloc, [dev_state]),
         (300.0, "zero3", z3_alloc, [dev_state]),

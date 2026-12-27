@@ -101,14 +101,10 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
             fields["num_frames"] = int(frame_count(str(asked.video)))
         else:
             fields["num_frames"] = resolve("num_frames", asked, defaults, default=None)
-    if asked.reference_image and fields["num_frames"] is not None:
-        from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
-        from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
-        from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
-        n_refs = len(parse_reference_image_paths(asked.reference_image))
-        t_cr = vae_temporal_ratio(cache_path)
-        if n_refs > 0 and t_cr and vace_decl(cache_path, topology, str(cache_path)) is not None:
-            fields["num_frames"] = int(fields["num_frames"]) + n_refs * int(t_cr)
+    from neurobrix.core.module.vision.vace_inputs import reference_count
+    refs = reference_count(asked.reference_image, cache_path, topology, str(cache_path))
+    if refs is not None:                     # said even at none: the plan in force may hold the references of another request
+        fields["vace_num_refs"] = refs
     from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
     fields["told_frames"] = frames_told_of(asked, cache_path, topology, str(cache_path), fields["num_frames"])
     if all(getattr(planned, k) == v for k, v in fields.items()):

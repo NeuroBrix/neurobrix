@@ -175,6 +175,14 @@ def parse_reference_image_paths(raw: Any) -> List[str]:
                 out.append(tok)
     return out
 
+
+def reference_count(raw: Any, cache_path: Any, topology: Any, model: str) -> Optional[int]:
+    """The reference images a request gives a VACE denoiser, each one latent frame before its clip; None for a container
+    whose loop takes no VACE control."""
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
+    return None if declaration(cache_path, topology, model) is None else len(parse_reference_image_paths(raw))
+
+
 def _video_header_info(video_path: Any) -> Tuple[int, int, int, float]:
     """Return `(height, width, frame_count, fps)` after display-matrix rotation via ffmpeg."""
     try:

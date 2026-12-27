@@ -134,7 +134,8 @@ def test_the_vace_control_encoder_runs_the_pair(prism, tmp_path):
     profile = tmp_path / "components" / "transformer" / "profile.json"
     profile.parent.mkdir(parents=True)
     spec = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 2}
-    profile.write_text(json.dumps({"config": {"vace_control_conditioning": spec, "vace_layers": [0, 2]}}))
+    profile.write_text(json.dumps({"config": {"latent_packing": None, "vace_control_conditioning": spec,
+                                             "vace_layers": [0, 2]}}))
     _tokenizer(tmp_path)
     fb = prism.FlowBindings(topo, tmp_path, "m")
     enc = _graph("vae_encoder", {"s0": {"name": "batch", "source": "input::args::dim_0"},
@@ -144,3 +145,38 @@ def test_the_vace_control_encoder_runs_the_pair(prism, tmp_path):
     assert fb.vace_control_batch("vae") is None
     profile.write_text(json.dumps({"config": {}}))
     assert fb.overrides(enc, ic) == {}
+
+
+def _video_graph(name, shape_in, shape_out, sid="s1", axis_input="args"):
+    return dict(_graph(name, {sid: {"name": "time", "trace_value": 3, "source": f"input::{axis_input}::dim_2"}}),
+                tensors={"in": {"shape": shape_in}, "out": {"shape": shape_out}},
+                input_tensor_ids=["in"], output_tensor_ids=["out"])
+
+
+@pytest.mark.parametrize("references, denoised", [(0, 9), (1, 10), (2, 11)])
+def test_each_vace_component_is_planned_at_its_own_length(prism, tmp_path, references, denoised):
+    """A VACE request of 33 frames: its encoder reads the clip, its denoiser the clip's latent frames and one per
+    reference image, its VAE the clip's latent frames, the references cut off. The references were added to the clip's
+    frames as four images each: the encoder and the VAE were planned, and their chunks cut, at 37 and 10 (2026-12-27)."""
+    topo = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder", "vae_encoder"],
+                     "loop": {"components": ["transformer", "refiner"]}, "post_loop": ["vae"]},
+            "components": {n: {} for n in ("text_encoder", "vae_encoder", "transformer", "refiner", "vae")},
+            "connections": [{"from": "global.image", "to": "vae_encoder.args"}]}
+    profile = tmp_path / "components" / "transformer" / "profile.json"
+    profile.parent.mkdir(parents=True)
+    spec = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 2}
+    profile.write_text(json.dumps({"config": {"latent_packing": None, "vace_control_conditioning": spec,
+                                             "vace_layers": [0, 2]}}))
+    plain = tmp_path / "components" / "refiner" / "profile.json"      # a loop component that takes no control: no reference
+    plain.parent.mkdir(parents=True)
+    plain.write_text(json.dumps({"config": {"latent_packing": None}}))
+    _tokenizer(tmp_path)
+    ic = prism.InputConfig(batch_size=1, height=480, width=832, num_frames=33, temporal_compression=4,
+                           vace_num_refs=references, flow=prism.FlowBindings(topo, tmp_path, "m"))
+    graphs = {"vae_encoder": _video_graph("vae_encoder", [1, 3, 9, 64, 64], [1, 16, 3, 8, 8]),
+              "transformer": _video_graph("transformer", [1, 16, 3, 8, 8], [1, 16, 3, 8, 8], "s4", "hidden_states"),
+              "refiner": _video_graph("refiner", [1, 16, 3, 8, 8], [1, 16, 3, 8, 8], "s4", "hidden_states"),
+              "vae": _video_graph("vae", [1, 16, 3, 8, 8], [1, 3, 9, 64, 64])}
+    frames = {n: next(v for k, v in prism.ActivationProfiler(g).build_symbol_map(ic).items() if k in ("s1", "s4"))
+              for n, g in graphs.items()}
+    assert frames == {"vae_encoder": 33, "transformer": denoised, "refiner": 9, "vae": 9}

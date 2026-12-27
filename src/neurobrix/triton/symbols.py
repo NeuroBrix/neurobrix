@@ -3,7 +3,6 @@
 from neurobrix.core.runtime.symbols import (  # noqa: F401
     SymbolResolver,
     UnboundSymbolError,
-    binding_lengths,
     refuse_a_lost_length,
 )
 
