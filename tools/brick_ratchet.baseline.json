@@ -427,7 +427,7 @@
     3
    ],
    "src/neurobrix/pytorch/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    91,
+    90,
     2
    ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
@@ -751,7 +751,7 @@
     3
    ],
    "src/neurobrix/triton/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    85,
+    84,
     2
    ],
    "src/neurobrix/triton/weight_loader.py::load_component_weights": [
@@ -760,12 +760,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2113,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2112,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5046,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
    "src/neurobrix/triton/prism/solver.py": 5565,
-   "src/neurobrix/triton/sequence.py": 1802
+   "src/neurobrix/triton/sequence.py": 1801
   },
   "mute": [],
   "private": [

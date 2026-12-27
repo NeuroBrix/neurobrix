@@ -153,12 +153,40 @@ class AsyncLayerPrefetcher:
         return len(self._buffers)
 
     def next_keys(self, ordered_keys: Sequence[Hashable], current_key: Hashable) -> List[Hashable]:
-        """Return up to `prefetch_depth` keys following `current_key` in `ordered_keys`."""
+        """Return up to `prefetch_depth` distinct keys following `current_key` in `ordered_keys`."""
         if self._prefetch_depth <= 0:
             return []
         upcoming: List[Hashable] = []
+        found = False
         for candidate in ordered_keys:
-            if candidate > current_key:
+            if not found:
+                if candidate == current_key:
+                    found = True
+                continue
+            if candidate != current_key and candidate not in upcoming:
+                upcoming.append(candidate)
+                if len(upcoming) >= self._prefetch_depth:
+                    return upcoming
+        if found:
+            return upcoming
+        for candidate in ordered_keys:
+            if candidate > current_key and candidate not in upcoming:
+                upcoming.append(candidate)
+                if len(upcoming) >= self._prefetch_depth:
+                    break
+        return upcoming
+
+    def next_keys_after(
+        self, transitions: Sequence[Tuple[int, Hashable]], op_idx: int
+    ) -> List[Hashable]:
+        """Return up to `prefetch_depth` distinct keys whose transition `first_op > op_idx`."""
+        if self._prefetch_depth <= 0:
+            return []
+        upcoming: List[Hashable] = []
+        for first_op, candidate in transitions:
+            if first_op <= op_idx:
+                continue
+            if candidate not in upcoming:
                 upcoming.append(candidate)
                 if len(upcoming) >= self._prefetch_depth:
                     break
