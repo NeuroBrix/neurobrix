@@ -12,7 +12,8 @@ import nbxtensor
 import numpy as np
 
 from nbxtensor import DType, Tensor
-from neurobrix.core.flow.base import FlowLeg
+from nbxtensor.memory import release_flow_memory
+from neurobrix.core.flow.base import FlowLeg, image_gen_owned_components
 from neurobrix.core.flow.image_gen import guided_prediction, guided_reference_prediction, image_gen_facts
 from neurobrix.core.runtime.resolution.latent_statistics import decoded_latents, encoded_latents
 from neurobrix.triton import run_stream
@@ -106,14 +107,23 @@ class ImageGenLeg(FlowLeg):
             sc.report()
         return latents
 
+    def _release_components(self) -> None:
+        if not self.ctx.persistent_mode:
+            for comp in image_gen_owned_components(self.ctx.pkg.topology.get("flow") or {}):
+                self.engine.unload_component_weights(comp)
+            release_flow_memory(self.ctx.primary_device)
+
     def run(self, state: Dict[str, Any]) -> None:
         facts = image_gen_facts(self.ctx, self.resolved)
         t0 = time.perf_counter()
         gen_hidden: Tensor = state["gen_hidden"]
         self._dev = int(gen_hidden.device.index)
-        prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
-        latents = self._denoise_image_latents(facts, prompt_embeds, prompt_embeds * 0.0)
-        z = decoded_latents(latents.to("float32"), facts["latents"])
-        image = self._run(facts["vae"], sample=z)
-        self.resolved["global.output_image"] = image
-        _log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")
+        try:
+            prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
+            latents = self._denoise_image_latents(facts, prompt_embeds, prompt_embeds * 0.0)
+            z = decoded_latents(latents.to("float32"), facts["latents"])
+            image = self._run(facts["vae"], sample=z)
+            self.resolved["global.output_image"] = image
+            _log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")
+        finally:
+            self._release_components()

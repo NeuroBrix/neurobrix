@@ -13,7 +13,8 @@ scheduler's declared `noise_dtype`.
 import time
 from typing import Any, Dict
 import torch
-from neurobrix.core.flow.base import FlowLeg
+from neurobrix.core.flow.base import FlowLeg, image_gen_owned_components
+from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.pytorch import run_stream
 from neurobrix.core.flow.image_gen import (
     guided_prediction, guided_reference_prediction, image_gen_facts, log,
@@ -115,6 +116,12 @@ class ImageGenLeg(FlowLeg):
             sc.report()
         return latents
 
+    def _release_components(self) -> None:
+        if not self.ctx.persistent_mode:
+            for comp in image_gen_owned_components(self.ctx.pkg.topology.get("flow") or {}):
+                self.engine.unload_component_weights(comp)
+            release_flow_memory(self.ctx.primary_device)
+
     def run(self, state: Dict[str, Any]) -> None:
         t0 = time.perf_counter()
         facts = image_gen_facts(self.ctx, self.resolved)
@@ -123,10 +130,13 @@ class ImageGenLeg(FlowLeg):
         log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={facts['steps']} "
                   f"cfg={facts['guidance_scale']} ref={bool(facts.get('has_reference'))} seed={facts['seed']}")
         gen_hidden = state["gen_hidden"]  # [1, s^2, H]
-        prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
-        neg_embeds = prompt_embeds * 0  # vendor contract
-        latents = self._denoise_image_latents(facts, prompt_embeds, neg_embeds, device)
-        z = decoded_latents(latents.float(), facts["latents"])
-        image = self._run(facts["vae"], sample=z)
-        self.resolved["global.output_image"] = image
-        log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")
+        try:
+            prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
+            neg_embeds = prompt_embeds * 0  # vendor contract
+            latents = self._denoise_image_latents(facts, prompt_embeds, neg_embeds, device)
+            z = decoded_latents(latents.float(), facts["latents"])
+            image = self._run(facts["vae"], sample=z)
+            self.resolved["global.output_image"] = image
+            log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")
+        finally:
+            self._release_components()

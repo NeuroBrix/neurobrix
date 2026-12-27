@@ -446,8 +446,7 @@ def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
     # on a V100-16GB: its image denoiser (10 982 MB stored fp32) and connector (5 913 MB) were priced in every phase and
     # sent the plan from lazy to zero3, twice as slow (lot gate 2026-10-28).
     if str(mode) != "image":
-        gen = {c for c in ((flow.get("image_gen") or {}).get("components") or {}).values() if isinstance(c, str)}
-        out |= gen - _named_outside_image_gen(flow)
+        out |= set(image_gen_owned_components(flow))
     return out
 
 
@@ -469,6 +468,15 @@ def _named_outside_image_gen(flow: Dict[str, Any]) -> set:
         if k != "image_gen":
             walk(v)
     return names
+
+
+def image_gen_owned_components(flow: Dict[str, Any]) -> Tuple[str, ...]:
+    """Components owned by `flow.image_gen.components`, excluding every component named in another section of `flow`
+    (`_named_outside_image_gen`: the condition LM, head, modality towers, and speech leg). Order-preserving and
+    deduplicated; matches the image-gen phase Prism prices."""
+    outside = _named_outside_image_gen(flow)
+    comps = ((flow.get("image_gen") or {}).get("components") or {}).values()
+    return tuple(dict.fromkeys(c for c in comps if isinstance(c, str) and c and c not in outside))
 
 
 def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
