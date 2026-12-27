@@ -31,6 +31,13 @@ import numpy as np
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspection, memory as _nbx_memory
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
+from neurobrix.triton.multi_device_align import (
+    align_slow_op as _align_slow_op,
+    find_device_arg as _find_device_arg,
+    slot_input_needs_transfer as _slot_input_needs_transfer,
+    transfer_args as _transfer_args_impl,
+    transfer_kwargs as _transfer_kwargs_impl,
+)
 from nbxtensor.device import invalidate_device_cache
 from .deferred_drain import deferred_drain_context, resolve_drain_policy
 from .symbols import SymbolResolver, binding_lengths, impossible_extent_context, refuse_a_lost_length
@@ -1433,18 +1440,12 @@ class TritonSequence(SequenceSteps):
             else:
                 op.device_idx = current_activation_device
 
-            if op.all_input_slots:
-                for s in op.all_input_slots:
-                    if input_slot_lo <= s < input_slot_hi:
-                        op.needs_transfer = True
-                        break
-                    if current_activation_device is not None:
-                        src_dev = slot_device.get(s)
-                        if src_dev is not None and src_dev != current_activation_device:
-                            op.needs_transfer = True
-                            break
+            if op.all_input_slots and _slot_input_needs_transfer(
+                    op.all_input_slots, input_slot_lo, input_slot_hi, current_activation_device, slot_device):
+                op.needs_transfer = True
 
-            out_dev = op.device_idx or current_activation_device or self.device_idx
+            out_dev = (op.device_idx if op.device_idx is not None else
+                       (current_activation_device if current_activation_device is not None else self.device_idx))
             if out_dev is not None:
                 for s in op.output_slots:
                     slot_device[s] = out_dev
@@ -2898,11 +2899,10 @@ class TritonSequence(SequenceSteps):
                               if isinstance(a, Tensor)), None))) from e
             else:
                 # SLOW PATH: transfer inputs to target device
-                target = op.device_idx
-                if target is not None:
-                    args = self._transfer_args(args, target)
-                    if kwargs:
-                        kwargs = self._transfer_kwargs(kwargs, target)
+                target, args, kwargs = _align_slow_op(
+                    op.device_idx, args, kwargs,
+                    needs_move_fn=needs_move, transfer_fn=transfer_tensor,
+                )
                 if target is not None and target != _current_dev:
                     _nbx_device.select(target)
                     _nbx_device.select_for_launch(target)
@@ -2976,76 +2976,13 @@ class TritonSequence(SequenceSteps):
 
     @staticmethod
     def _find_cuda_arg(args) -> 'Optional[int]':
-        """Return the device_idx of the first CUDA Tensor in args (scanning
-        nested lists/tuples one level deep), or None if args contains no
-        CUDA tensor.
-
-        Used by _transfer_args to mimic native's slow-path rule: only
-        promote CPU args if there's already a CUDA arg in the list. For
-        metadata ops (aten::t, view, reshape, permute) on a CPU weight
-        with no CUDA activation, this returns None → no promotion → the
-        op runs as a pure-Python Tensor view on the CPU weight, which
-        is correctness-equivalent to the native `cpu_weight.t()` path
-        and crucially avoids allocating a 3-MB GPU temp per call (which
-        is then retained by the view's _base chain in the arena,
-        growing residency by ~1.28 GB per transformer block - the
-        mechanism documented in LEAK_PINPOINT_REPORT.md).
-        """
-        for a in args:
-            if isinstance(a, Tensor) and a.device.kind != 'cpu':
-                return a.device.index
-            if isinstance(a, (list, tuple)):
-                for item in a:
-                    if isinstance(item, Tensor) and item.device.kind != 'cpu':
-                        return item.device.index
-        return None
+        return _find_device_arg(args)
 
     def _transfer_args(self, args, target_dev: int):
-        """Transfer Tensor args to target CUDA device.
-
-        Handles both cross-GPU (D2D) and CPU-offload (H2D via zero3).
-
-        Zero3 metadata-op preservation: if ALL Tensor args are CPU
-        (no CUDA tensor in the list), returns args unchanged instead
-        of promoting. Matches native compiled_sequence behavior - the
-        slow path only promotes CPU→GPU when compute on GPU is actually
-        required, not for metadata ops that return views. Without this,
-        every aten::t / aten::view / aten::permute on a CPU-resident
-        zero3 weight produces a fresh GPU copy that the arena's view
-        retains via _base chain, leaking block-sized residency per
-        forward pass.
-        """
-        # If no CUDA arg is present, there is no target to promote TO.
-        # Run the op on the CPU args as-is (metadata ops produce CPU
-        # views, which is exactly what native does).
-        if self._find_cuda_arg(args) is None:
-            return args
-
-        new_args = []
-        for a in args:
-            if isinstance(a, Tensor) and needs_move(a, target_dev):
-                new_args.append(transfer_tensor(a, target_dev))
-            elif isinstance(a, (list, tuple)):
-                moved = [
-                    transfer_tensor(item, target_dev)
-                    if isinstance(item, Tensor) and needs_move(item, target_dev)
-                    else item
-                    for item in a
-                ]
-                new_args.append(type(a)(moved))
-            else:
-                new_args.append(a)
-        return new_args
+        return _transfer_args_impl(args, target_dev, needs_move_fn=needs_move, transfer_fn=transfer_tensor)
 
     def _transfer_kwargs(self, kwargs, target_dev: int):
-        """Transfer Tensor kwargs to target CUDA device (the library's transfer, imported for the module)."""
-        new_kw = {}
-        for k, v in kwargs.items():
-            if isinstance(v, Tensor) and needs_move(v, target_dev):
-                new_kw[k] = transfer_tensor(v, target_dev)
-            else:
-                new_kw[k] = v
-        return new_kw
+        return _transfer_kwargs_impl(kwargs, target_dev, needs_move_fn=needs_move, transfer_fn=transfer_tensor)
 
     def gather_outputs(self, output_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         """Read output tensors from arena."""

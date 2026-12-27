@@ -1,4 +1,4 @@
-active 7.0: 243a4c5371b65fb5df7710d45541dc4e91746622c438d98b06ebaddaa25b2bbd
+active 7.0: 8839233063d03dfdce1dcb2b2e095777141c225f0400455a59223fa601afc7f3
 active 8.0: 37cc93473bb64a3017445dbb9ea43744da376a5acedf35aae771a00f16d23fba
 active 9.0: 6ab89680f25fa7a63e7f312a2bd427b988134e0988463b3ff25ac0f5b554a949
 active apple-m4-pro: 4700e4e3425bda1f235b51216a5fa7d2534b889418a7a79b2453f91c1404dae7
@@ -90,4 +90,4 @@ vendor nvidia/blackwell: d9068902d47a7266c0707e1296c81bb0a10a608b2c443056c07edb7
 vendor nvidia/hopper: cb68c98963677fddc445b78596c9c5f4882adfb6cf9769efa73cad776ae6dda9
 vendor nvidia/turing: bd832b005cc0396b9b1b34686f5fb02c08d8f8101855d46d41f2f6299fe20c43
 # 2026-12-24: volta gains `compiled_runtime_growth_mb`, the compiled engine's growth measured on a V100
-vendor nvidia/volta: e6e5e0b4c1e0d88c9b8f69bf7ec52885c9268fd01205c2a3e2aabcc2bc8e27f5
+vendor nvidia/volta: 6c5b01c19f560091b7af06f1f34e4f00eac689c5c39ce7c7dcdf969d9c91d466
