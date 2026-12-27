@@ -14,26 +14,9 @@ under its real 20 KB (the piece assertion red); the skip counted as live in ever
 from __future__ import annotations
 
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
+from tests.unit.prism._cut_graphs import skip_chain_graph as _graph
 
 KB = 1024
-
-
-def _t(n, **kw):
-    return {"shape": [n], "dtype": "float32", **kw}
-
-
-def _op(uid, op_type, ins, outs):
-    return {"op_uid": uid, "op_type": op_type, "input_tensor_ids": list(ins), "output_tensor_ids": list(outs),
-            "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]}}
-
-
-def _graph():
-    T = {"input::x": _t(16, is_input=True), "a": _t(1024), "b": _t(2048), "c": _t(2048), "d": _t(1024), "z": _t(1024)}
-    O = [_op("neg::0", "aten::neg", ["input::x"], ["a"]), _op("neg::1", "aten::neg", ["a"], ["b"]),
-         _op("neg::2", "aten::neg", ["b"], ["c"]), _op("neg::3", "aten::neg", ["c"], ["d"]),
-         _op("mul::0", "aten::mul", ["d", "a"], ["z"])]
-    return {"tensors": T, "ops": {o["op_uid"]: o for o in O}, "execution_order": [o["op_uid"] for o in O],
-            "input_tensor_ids": ["input::x"], "output_tensor_ids": ["z"], "torch_dtype": "float32"}
 
 
 def test_whole_the_skip_makes_the_activations_alone_over_the_budget():

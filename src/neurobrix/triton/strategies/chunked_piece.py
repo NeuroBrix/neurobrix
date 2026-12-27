@@ -456,6 +456,7 @@ class ChunkedPiece:
                     _axis_slices.put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:
                     done[tid] = _axis_slices.own(part)
+            sub_feed = v = out = part = None      # a slice leaves the card before the next one is fed
         for tid in cp.targets:
             if tid in plan.contractions and cp.chunked:
                 done[tid] = _axis_slices.store(done[tid], self._sums[tid][1])

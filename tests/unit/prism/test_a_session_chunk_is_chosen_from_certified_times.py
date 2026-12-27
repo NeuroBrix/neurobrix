@@ -148,14 +148,14 @@ def test_a_certified_record_chooses_for_a_served_turn_as_for_a_run(monkeypatch, 
     assert "no certified kernel times" not in kv.prefill_chunk_reason
 
 
-def _chunk(cards, devices, *, serve, tiles={}, seq_len=None, mode="triton", times=lambda *a: None):
+def _chunk(cards, devices, *, serve, tiles={}, seq_len=None, mode="triton", times=lambda *a: None, sequences=1):
     """`_prefill_chunk` itself over stated cards: {index: (vendor, profile, class)}."""
     from types import SimpleNamespace as N
     from neurobrix.triton.prism import solver as S
     from neurobrix.core.state import price as P
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._mode, s._serve_requested, s._input_config = mode, serve, N(seq_len=seq_len)
-    s._kv_sequences = lambda container: 1
+    s._kv_sequences = lambda container: sequences
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(S, "_device_is_unified", lambda d, prof: False)
         mp.setattr(S.PC, "card_tables", lambda spec: cards[spec.index])
@@ -197,3 +197,17 @@ def test_a_cache_on_no_card_is_never_cut():
     for devices in ({"cpu"}, {"cuda:7"}):
         C, why = _chunk({0: V16}, devices, serve=True)
         assert C is None and why.startswith("one chunk per turn: "), why
+
+
+@pytest.mark.parametrize("mode", ["triton", "compiled"])
+def test_a_served_chunk_no_certified_time_chose_says_the_phrase_its_readers_look_for(mode):
+    """`served_prefill` raises the rows, and the flow cuts the turn's tail (`certified_chunk`), on this phrase alone."""
+    from neurobrix.triton.prism.served_prefill import UNTIMED
+    C, why = _chunk({0: V16}, {"cuda:0"}, serve=True, mode=mode)
+    assert C == 256 and UNTIMED in why, why
+
+
+@pytest.mark.parametrize("serve", [True, False])
+def test_a_cache_of_several_sequences_is_never_cut(serve):
+    C, why = _chunk({0: V16}, {"cuda:0"}, serve=serve, sequences=2)
+    assert C is None and why == "one chunk per request: chunked prefill serves one sequence (plan holds 2)", why

@@ -43,6 +43,7 @@ What it does NOT know, and the choice made each time (never a narrower width):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 from neurobrix.core.dtype.config import compiled_constant_dtype, compiled_weight_dtype
@@ -429,9 +430,24 @@ def _explicit_dtype(op: Dict[str, Any]) -> Optional[str]:
 class ExecutedWidths(dict):
     """{tensor_id: bytes per element at runtime}, and `casts`: {op uid: [(tensor id, bytes per element)]} - the
     copies an op's precision wrapper makes of its operands (`_Rules.operand_casts`), each of that tensor's numel at
-    that width, alive while the op runs and freed when it returns. The profiler adds them to the op's in-op figure."""
+    that width, alive while the op runs and freed when it returns. `raised`, in the same form: the results an op's
+    kernel stores wide before its wrapper brings them back to the output's dtype (`_TritonRules.raised_results`).
+    `held_beside` answers both."""
     casts: Dict[str, List[Tuple[str, int]]]
+    raised: Mapping[str, List[Tuple[str, int]]] = MappingProxyType({})
     dtypes: Dict[str, str]          # the same tensors' dtype names (`runtime_dtypes`)
+
+    def held_beside(self, uid: str, count: Callable[[str], int]) -> int:
+        """The bytes op `uid`'s precision wrapper holds beside the op's inputs and outputs at its worst moment;
+        `count(tid)`: a tensor's elements at the request. The operand copies live while the kernel writes, are freed,
+        then the output is cast from the wide result: the worst of the two moments, the output not yet made in the
+        first."""
+        copies = sum(count(t) * w for t, w in self.casts.get(uid, ()))
+        raised = self.raised.get(uid, ())
+        if not raised:
+            return copies
+        wide = sum(count(t) * w for t, w in raised)
+        return max(copies + wide - sum(count(t) * self[t] for t, _w in raised), wide)
 
 
 def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
@@ -443,13 +459,16 @@ def runtime_widths(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     """{tensor_id: bytes per element at runtime} for every tensor of `dag` - see
     `runtime_dtypes` - with the operand casts each op makes while it runs (`ExecutedWidths.casts`)."""
     casts: Dict[str, List[Tuple[str, str]]] = {}
+    raised: Dict[str, List[Tuple[str, str]]] = {}
     names = runtime_dtypes(
         dag, compute_dtype, engine, has_native_bf16=has_native_bf16,
         attention_operands=attention_operands, contract=contract,
-        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, seams=seams)
+        stores_fp64=stores_fp64, tiling=tiling, shape_of=shape_of, casts=casts, raised=raised,
+        seams=seams)
     w = ExecutedWidths((tid, _cached_itemsize(n)) for tid, n in names.items())
     w.dtypes = names
     w.casts = {uid: [(t, _cached_itemsize(d)) for t, d in cs] for uid, cs in casts.items()}
+    w.raised = {uid: [(t, _cached_itemsize(d)) for t, d in rs] for uid, rs in raised.items()}
     return w
 
 
@@ -457,7 +476,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                    has_native_bf16: bool, attention_operands: str, contract: PrecisionContract, stores_fp64: bool,
                    tiling: Optional[TilingView] = None, shape_of: Optional[Callable[[str], List[int]]] = None,
                    casts: Optional[Dict[str, List[Tuple[str, str]]]] = None,
-                   seams: Optional[Mapping[str, str]] = None,
+                   seams: Optional[Mapping[str, str]] = None, raised: Optional[Dict[str, List[Tuple[str, str]]]] = None,
                    operand_reads: Optional[Mapping[str, Mapping[str, str]]] = None,
                    handed: Optional[Dict[str, List[Tuple[str, str]]]] = None) -> Dict[str, str]:
     """{tensor_id: dtype name at runtime}; `operand_reads`: {op uid: {input tid: the dtype the op READS it at}} where
@@ -465,7 +484,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
     keys and values from the KV cache, in the cache's dtype (`core/flow/decoder_kv`), not from this step's projections.
     `casts`, when given, is filled with each op's operand casts
     ({uid: [(tensor id, dtype name)]}, `_Rules.operand_casts`); `handed`, when given, with those the engine makes
-    BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them.
+    BEFORE it calls the op's wrapper (`own` False): the operands as the wrapper receives them. `raised`, when given,
+    with the results an op stores wide before they are brought back (`_Rules.raised_results`).
     `seams`: {seam input tid: the dtype its producer runs at}, from the caller that priced the producing graph - a
     seam enters in that dtype; absent, its built one. `shape_of(tid)` answers a tensor's shape at the
     request (the matmul store rule reads M); absent, the built shape answers. `stores_fp64`:
@@ -549,7 +569,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
             if each is None:
                 each = [rule.op_dtype(uid, op, ins, seen)] * len(outs)
             out[tid] = each[i]
-        rule.record_casts(uid, op, ins, seen, casts, handed)
+        rule.record_casts(uid, op, ins, seen, casts, handed, raised, out)
     if engine in ATEN_ENGINES and not stores_fp64:
         out = {tid: rule.storage_dtype_name(name) for tid, name in out.items()}
     return out
@@ -610,13 +630,22 @@ class _Rules:
         it decides its launch and its store (`launch_keys.bmm_out`)."""
         raise NotImplementedError
 
-    def record_casts(self, uid, op, ins, w, casts, handed) -> None:
+    def record_casts(self, uid, op, ins, w, casts, handed, raised, out) -> None:
         """Writes this op's `operand_casts` in the tables the caller gave: every copy in `casts`, the ones made before
-        the wrapper is called in `handed`. An op that makes none has no entry."""
+        the wrapper is called in `handed`, the wide results it brings back to `out`'s dtypes in `raised`. An op that makes
+        none has no entry."""
+        wide = self.raised_results(uid, op, out) if raised is not None else None
+        if wide:
+            raised[uid] = wide
         for table, own in ((casts, True), (handed, False)):
             made = self.operand_casts(uid, op, ins, w, own=own) if table is not None else None
             if made:
                 table[uid] = made
+
+    def raised_results(self, uid, op, out) -> List[Tuple[str, str]]:
+        """The outputs this op's kernel stores in a wider dtype than `out` (the dtypes just answered) gives them, cast
+        back once it returns: [(tensor id, dtype stored first)]. None by default."""
+        return []
 
     def _copies(self, fl, target) -> List[Tuple[str, str]]:
         return [(t, target) for t, d in fl if d != target]
@@ -890,6 +919,24 @@ class _TritonRules(_Rules):
             r = _wider(r, self.remap_explicit(explicit))
         return r
 
+    def _runs_fp32_inside(self, op) -> bool:
+        """Whether `wrap_op` gives this op `_wrap_fp32_internal_compute_dtype_output`: its operands raised to fp32, its
+        fp32 result cast back when the op's output is a half. An op pinned fp32 stores fp32: nothing to bring back."""
+        if not self.half or is_built_fp64(op):
+            return False
+        name = op.get("op_type", "").split("::")[-1].split(".")[0]
+        return name in _tdt.AMP_FP32_OPS or (
+            name in _tdt.AMP_FP16_OPS and name in _tdt._FP16_NEED_FP32 and self.c == "float16"
+            and not is_built_fp32_island(op, self.graph_dtype))
+
+    def raised_results(self, uid, op, out) -> List[Tuple[str, str]]:
+        """The fp32 results the fp32-internal wrap casts back (`_wrap_fp32_internal_compute_dtype_output`). An op told a
+        half dtype stores it at once."""
+        explicit = _explicit_dtype(op)
+        if not self._runs_fp32_inside(op) or (explicit is not None and self.remap_explicit(explicit) in _HALF):
+            return []
+        return [(t, "float32") for t in op.get("output_tensor_ids") or [] if out[t] in _HALF]
+
     def operand_casts(self, uid, op, ins, w, own=True) -> List[Tuple[str, str]]:
         """`TritonDtypeEngine.wrap_op`'s wrapper (triton/dtype.py), in its order, and the copies it makes - `_wrap_fp32`
         and the fp32-internal wrap `.to(float32)` every half operand, `_wrap_lower_precision` `.to(C)`s every operand
@@ -911,7 +958,7 @@ class _TritonRules(_Rules):
             return [(t, "float32") for t, d in fl if d in _HALF]
         if self.half and not seq_rms and uid in self.contract.fp32_op_uids:
             return self._fp32_island_casts(op, name, fl, ins, own)
-        if self.half and not seq_rms and uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS:
+        if self._runs_fp32_inside(op):
             return self._copies(fl, "float32")
         if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
             return []
@@ -928,13 +975,9 @@ class _TritonRules(_Rules):
             return self._aligned(name, fl, ins) if own else []
         if not self.half:
             return []
-        if name in _tdt.AMP_FP32_OPS:
-            return self._copies(fl, "float32")
         if name in _tdt.AMP_FP16_OPS:
             if is_built_fp32_island(op, self.graph_dtype):
                 return self._fp32_island_casts(op, name, fl, ins, own)  # `_wrap_fp32`'s casts
-            if c == "float16" and name in _tdt._FP16_NEED_FP32:
-                return self._copies(fl, "float32")
             return self._copies(fl, c)
         if name in _tdt.AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])

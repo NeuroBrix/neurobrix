@@ -23,8 +23,10 @@ the Triton engine's.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 import os
+from neurobrix.core.memory.observed_demand import stretch_bounds
 from neurobrix.core.module.weights.user_lora import run_segment_with_user_lora
 
 from typing import Mapping, Any, Callable, Dict, List, Optional, Set
@@ -212,6 +214,8 @@ class LayerStreamingStrategy(TritonStrategy):
         self._read_by_the_flow: Optional[frozenset] = None      # `_flow_read`
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
+        #: component -> its last piece that failed (`observed_demand.stretch_bounds`), and the weights on the card at that moment
+        self.failed_pieces: Dict[str, Dict[str, Any]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
         self._disk_shard_maps = None
         self._host_tiers: Dict[str, Any] = {}   # component -> its pieces held in host RAM (`_host_tier`)
@@ -584,6 +588,30 @@ class LayerStreamingStrategy(TritonStrategy):
                                 self.context.component_executors.get(component_name),
                                 self._segment_executors[component_name], inputs)
 
+    @contextmanager
+    def _piece_run(self, component_name: str, base: Any, pieces: List[Any], seg_exec: Any, dag: Dict[str, Any],
+                   held: bool):
+        """One piece's run: what failed is said (`failed_pieces`), then the piece is released before the next one loads -
+        a held piece excepted. This is the residency the plan was budgeted against."""
+        try:
+            yield
+        except Exception:
+            # said while the piece still holds its weights: what is live at a refusal less these is what it ran
+            on_card = [p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False)]
+            self.failed_pieces[component_name] = {
+                **stretch_bounds(getattr(seg_exec, "_chunk", None), dag), "weight_bytes": _weights_bytes(base) + sum(
+                _weights_bytes(p) for p in on_card)}
+            raise
+        finally:
+            if not held:
+                _evict_piece_weights(seg_exec)
+            else:
+                # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
+                # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
+                # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
+                # Its outputs are `out` (taken into `values` by the caller), so the arena's references go now.
+                seg_exec.release_run_tensors()
+
     def _run_pieces(self, component_name: str, base: Any, pieces: List[Any],
                     inputs: Optional[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
         """Run the component's pieces in order, one resident at a time, and answer as the WHOLE
@@ -632,6 +660,7 @@ class LayerStreamingStrategy(TritonStrategy):
         last_read = self._last_read[component_name]
         final = {output_key(tensors.get(t), t) for t in declared} | set(declared)
 
+        self.failed_pieces.pop(component_name, None)      # a failure is said by the run it stopped alone
         capture: Dict[str, Any] = {}
         base._pieces_capture = capture        # rebuilt every run: a decode step reads its own
         values: Dict[str, Any] = dict(inputs or {})
@@ -670,22 +699,11 @@ class LayerStreamingStrategy(TritonStrategy):
                 # (the reload a token pays is measured once, at the machine's first launch: arena_probe.reloads)
                 self._load_piece(component_name, i, seg_exec, nbx_path)
             _reset_segment_peak(seg_exec)
-            try:
+            with self._piece_run(component_name, base, pieces, seg_exec, sub, i in held):
                 out = run_segment_with_user_lora(base, seg_exec, feed, *args, **kwargs)
                 capture.update(seg_exec.tensors_of_last_run(kept & produced))
                 _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                            f"{_segment_memory_line(seg_exec)}")
-            finally:
-                # Released before the next piece loads - a held piece excepted. This is the residency the plan
-                # was budgeted against.
-                if i not in held:
-                    _evict_piece_weights(seg_exec)
-                else:
-                    # A held piece keeps its weights and nothing of its run: its arena keeps its slots - inputs,
-                    # intermediates, outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held
-                    # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
-                    # Its outputs are `out` (taken into `values` below), so the arena's references go now.
-                    seg_exec.release_run_tensors()
             lost = sorted(t for t in protected & produced if t not in capture)
             if lost:
                 raise RuntimeError(

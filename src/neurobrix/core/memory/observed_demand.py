@@ -10,19 +10,77 @@ Two origins are kept strictly separate in memory and on disk (`observed_demand.j
 a split-branch measurement and never erases or overwrites it. Outside `cfg_split`, a batch demands at
 least what a single branch demands (`max(batch, split)`). Under `cfg_split`, only the split origin is
 read (or a batched `tried_mb / passes` when no split measurement exists and a single allocation alone
-still exceeds the card). Plain arithmetic and stdlib JSON: both branches' Prism price with it.
+still exceeds the card).
+
+A piece of a streamed component that ran out of device memory is recorded on its own under `stretches`: its first and
+last op, the slice it ran in (`symbol`, `unit`, `slice`; absent for a piece run whole), the request `sizes` it was
+priced at, its origin (`split`) and the activations it was seen to need. The partitioner prices the same stretch with it
+(`LayerPartitioner._refuted_prices`): a component's one figure cannot say which piece failed.
+
+Plain arithmetic and stdlib JSON: both branches' Prism price with it.
 """
 from __future__ import annotations
 
 from dataclasses import replace
 import json
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 MB = 1024 * 1024
 
 #: measuring method for persisted per-component OOM activation floors; v1 records without origin are ignored.
 OBSERVED_METHOD = "oom-component-activation-floor-v2"
+
+
+#: what names one measured stretch: two measures that differ in any of these are two stretches
+_STRETCH_KEYS = ("first_op", "last_op", "symbol", "unit", "slice", "host_reads", "sizes", "split")
+
+
+def merged_stretches(*lists: Any) -> List[Dict[str, Any]]:
+    """The measured stretches of every list, one record per stretch, at the largest activation it was seen to need."""
+    kept: Dict[str, Dict[str, Any]] = {}
+    for one in (s for stretches in lists for s in stretches or ()):
+        key = json.dumps([one.get(k) for k in _STRETCH_KEYS], sort_keys=True)
+        if key not in kept or float(one["activation_mb"]) > float(kept[key]["activation_mb"]):
+            kept[key] = dict(one)
+    return [kept[k] for k in sorted(kept)]
+
+
+def stretches_of(observed: Optional[Mapping[str, Any]], name: str, split: bool) -> List[Dict[str, Any]]:
+    """The measured stretches of `name` made under the same guidance state as the cut that asks (`split`)."""
+    entry = (observed or {}).get(name)
+    listed = entry.get("stretches") if isinstance(entry, Mapping) else None
+    return [s for s in listed or () if bool(s.get("split")) == bool(split)]
+
+
+def stretch_bounds(chunk: Optional[Mapping[str, Any]], dag: Mapping[str, Any]) -> Dict[str, Any]:
+    """The stretch of its component's graph a piece runs, named as Prism names it: the first and last op of its
+    `chunk` record and the slice it runs in, or of its own `dag` for a piece run whole."""
+    if not chunk:
+        order = dag.get("execution_order")
+        return {"first_op": order[0], "last_op": order[-1]} if order else {}
+    return {"first_op": chunk["first_op"], "last_op": chunk["last_op"], "symbol": chunk["symbol"],
+            "unit": int(chunk.get("unit", 1)), "slice": int(chunk["slice"]), "host_reads": bool(chunk.get("host_reads"))}
+
+
+def failed_piece(strategy: Any, name: str) -> Optional[Mapping[str, Any]]:
+    """The piece of a component streamed in pieces its last run failed in (`LayerStreamingStrategy.failed_pieces`)."""
+    return (getattr(strategy, "failed_pieces", None) or {}).get(name)
+
+
+def failed_stretch(strategy: Any, plan: Any, name: str, split: bool, activation_mb: float,
+                   observed: Mapping[str, Dict[str, Any]]) -> Tuple[Dict[str, Any], bool]:
+    """(`{"stretch": the measure}` of the piece `strategy` says failed, at the request sizes `plan` priced its cut at;
+    whether `observed`, the run's measures so far, did not hold that stretch yet). `({}, False)` for a component that
+    failed outside any piece, or in one whose graph names no order."""
+    piece = failed_piece(strategy, name)
+    sizes = (getattr(plan, "layer_stream_sizes", None) or {}).get(name)
+    known = stretches_of(observed, name, split)
+    if not (piece or {}).get("first_op") or sizes is None or activation_mb <= 0.0:
+        return {}, False
+    one = {**{k: v for k, v in piece.items() if k in _STRETCH_KEYS}, "sizes": dict(sizes), "split": bool(split),
+           "activation_mb": float(activation_mb)}
+    return {"stretch": one}, len(merged_stretches(known, [one])) > len(known)
 
 
 def path(model: str, engine: str) -> Path:
@@ -35,7 +93,8 @@ def path(model: str, engine: str) -> Path:
 def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict[str, Any]:
     """Persisted per-component floors for `(model, engine, architecture)`, or `{}` if none.
     Returns plain float MB when only a batched `activation_mb` is stored (preserving the legacy
-    contract), or a dict carrying `activation_mb` and/or `split_activation_mb` when split data exists."""
+    contract), or a dict carrying `activation_mb`, `split_activation_mb` and `stretches` when split data or a
+    measured stretch exists."""
     if not model or not engine or not architecture:
         return {}
     p = path(model, engine)
@@ -54,10 +113,13 @@ def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict
             continue
         batch_mb = float(entry.get("activation_mb", 0.0) or 0.0)
         split_mb = float(entry.get("split_activation_mb", 0.0) or 0.0)
-        if split_mb > 0.0:
-            rec: Dict[str, float] = {"split_activation_mb": split_mb}
+        stretches = merged_stretches(entry.get("stretches"))
+        if split_mb > 0.0 or stretches:
+            rec: Dict[str, Any] = {"split_activation_mb": split_mb} if split_mb > 0.0 else {}
             if batch_mb > 0.0:
                 rec["activation_mb"] = batch_mb
+            if stretches:
+                rec["stretches"] = stretches
             out[str(comp)] = rec
         elif batch_mb > 0.0:
             out[str(comp)] = batch_mb
@@ -65,9 +127,11 @@ def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict
 
 
 def record_persisted(model: Optional[str], engine: str, architecture: str,
-                     component: str, activation_mb: float, split: bool = False) -> Optional[float]:
+                     component: str, activation_mb: float, split: bool = False,
+                     stretch: Optional[Mapping[str, Any]] = None) -> Optional[float]:
     """Persist `max(prior, activation_mb)` for `(model, engine, architecture, component)` under its
     exact origin (`split=False` -> `activation_mb`, `split=True` -> `split_activation_mb`).
+    `stretch`: the piece that failed (`stretches`, the module's docstring), kept beside the floor.
     Under the Triton census shadow nothing is written."""
     if not model or not engine or not architecture or not component:
         return None
@@ -92,8 +156,12 @@ def record_persisted(model: Optional[str], engine: str, architecture: str,
     else:
         entry = {"method": OBSERVED_METHOD}
         prior_mb = None
-    if prior_mb is None or val > prior_mb:
-        entry[key] = val
+    listed = entry.get("stretches") or []
+    stretches = merged_stretches(listed, [stretch] if stretch else [])
+    if prior_mb is None or val > prior_mb or stretches != listed:
+        entry[key] = val = max(val, prior_mb or 0.0)
+        if stretches:
+            entry["stretches"] = stretches
         per_arch[component] = entry
         data["source"] = (
             "per-component activation floor observed at a device out-of-memory "
@@ -107,15 +175,17 @@ def record_persisted(model: Optional[str], engine: str, architecture: str,
     return prior_mb
 
 
-def _as_entry(val: Any) -> Dict[str, float]:
+def _as_entry(val: Any) -> Dict[str, Any]:
     """Normalise an observed value (float demand_mb or dict) into a clean dual-origin dict."""
     if isinstance(val, Mapping):
-        out: Dict[str, float] = {}
+        out: Dict[str, Any] = {}
         for k in ("activation_mb", "demand_mb", "tried_mb",
                   "split_activation_mb", "split_demand_mb", "split_tried_mb"):
             v = float(val.get(k, 0.0) or 0.0)
             if v > 0.0:
                 out[k] = v
+        if val.get("stretches"):
+            out["stretches"] = merged_stretches(val["stretches"])
         return out
     v = float(val or 0.0)
     return {"demand_mb": v} if v > 0.0 else {}
@@ -142,7 +212,7 @@ def merge_observed(persisted_act_mb: Optional[Mapping[str, Any]],
         ve = _as_entry(val)
         out = dict(pe)
         for k, v in ve.items():
-            out[k] = max(out.get(k, 0.0), v)
+            out[k] = merged_stretches(out.get(k), v) if k == "stretches" else max(out.get(k, 0.0), v)
         merged[comp] = out
     return merged
 
@@ -150,9 +220,11 @@ def merge_observed(persisted_act_mb: Optional[Mapping[str, Any]],
 def record_runtime_observed(observed: Dict[str, Any], comp_name: str, *,
                             obs_act_mb: float, demand_mb: float, is_streamed: bool,
                             in_cfg_split: bool, tried_mb: Optional[float] = None,
-                            cap_mb: Optional[float] = None) -> None:
+                            cap_mb: Optional[float] = None,
+                            stretch: Optional[Mapping[str, Any]] = None) -> None:
     """Update `observed[comp_name]` in place with an OOM measurement, keeping batched and
-    `cfg_split` origins strictly separate (max only within the same origin)."""
+    `cfg_split` origins strictly separate (max only within the same origin); `stretch`: the streamed piece that
+    failed, listed beside the component's figures."""
     prev = observed.get(comp_name)
     pe = _as_entry(prev)
     t_key = "split_tried_mb" if in_cfg_split else "tried_mb"
@@ -170,6 +242,8 @@ def record_runtime_observed(observed: Dict[str, Any], comp_name: str, *,
             entry[d_key] = max(demand_mb, pe.get(d_key, 0.0))
         if best_tried > 0.0:
             entry[t_key] = best_tried
+        if stretch:
+            entry["stretches"] = merged_stretches(pe.get("stretches"), [stretch])
         observed[comp_name] = entry
     else:
         observed[comp_name] = max(demand_mb, pe.get("demand_mb", 0.0))

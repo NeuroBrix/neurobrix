@@ -1018,7 +1018,9 @@ class TritonDtypeEngine:
                 else (a.contiguous() if hasattr(a, 'contiguous') and hasattr(a, 'is_contiguous') and not a.is_contiguous() else a)
                 for a in args
             )
-            return cast_back(func(*new_args, **kwargs))
+            result = func(*new_args, **kwargs)
+            del new_args               # the op has read its fp32 copies: only its fp32 result waits for the cast back
+            return cast_back(result)
         return cast_back_func
 
     def _wrap_lower_precision(self, func: Callable) -> Callable:

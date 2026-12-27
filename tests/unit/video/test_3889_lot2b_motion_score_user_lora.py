@@ -623,7 +623,7 @@ def test_c16_layer_streaming_run_pieces_applies_and_restores_lora_both_branches(
 
     for _name, ls_cls, mk_t, to_np, from_np in branches:
         strat = ls_cls.__new__(ls_cls)
-        strat._produced, strat._last_read, strat._host_tiers = {}, {}, {}
+        strat._produced, strat._last_read, strat._host_tiers, strat.failed_pieces = {}, {}, {}, {}
         strat.context = SimpleNamespace(
             layer_resident={"transformer": {0}},
             layer_swapped=frozenset(),
