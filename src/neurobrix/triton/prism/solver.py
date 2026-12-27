@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
+from neurobrix.core.memory.observed_demand import arena_activation_mb, declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, stretches_of, tiled_peak_at_observed
 from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads, triton_loads_unified, unified_load
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
@@ -581,6 +581,8 @@ class ExecutionPlan:
     # The streamed components whose values between pieces wait on the host (`Partition.swapped`):
     # the strategy parks every value the next piece does not read (`LayerStreamingStrategy._run_pieces`).
     layer_stream_swapped: List[str] = field(default_factory=list)
+    #: {component: the request's symbol values its pieces were priced at} (`Partition.sizes`)
+    layer_stream_sizes: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
@@ -8702,11 +8704,10 @@ class PrismSolver:
                                            # the allocator's hold over the walked activations, the device's measured
                                            # fact, as a component held whole is priced (`_live_activation_mb`)
                                            activation_factor=(self._triton_arena_factor(target)
-                                                              if str(getattr(self, "_mode", "compiled")).startswith("triton")
-                                                              else 1.0),
-                                           token_split=bool(getattr(self, "_token_split", False)),
-                                           swap_values=bool(getattr(self, "_swap_values", False)),
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)))
+                                                              if str(getattr(self, "_mode", "compiled")).startswith("triton") else 1.0),
+                                           token_split=bool(getattr(self, "_token_split", False)), swap_values=bool(getattr(self, "_swap_values", False)),
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)),
+                                           seen=stretches_of(getattr(self, "_oom_observed", None), comp_name, comp_name in (getattr(self, "_cfg_split", None) or ())))
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
                 # And a piece CHANGE holds the outgoing arena where the pool parks it beside the
@@ -9471,7 +9472,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "disk_stream_tensors"):
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "disk_stream_tensors"):
         if getattr(plan, _key, None):
             rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:

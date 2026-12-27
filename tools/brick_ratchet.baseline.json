@@ -606,10 +606,6 @@
     100,
     3
    ],
-   "src/neurobrix/triton/prism/layer_partition.py::LayerPartitioner._greedy_swapped": [
-    74,
-    4
-   ],
    "src/neurobrix/triton/prism/layer_partition.py::LayerPartitioner._new_region": [
     94,
     2
@@ -623,7 +619,7 @@
     3
    ],
    "src/neurobrix/triton/prism/profiler.py::ActivationProfiler.estimate_peak_memory": [
-    323,
+    320,
     5
    ],
    "src/neurobrix/triton/prism/runtime_widths.py::runtime_dtypes": [
@@ -687,11 +683,11 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against": [
-    237,
+    236,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_layer_streaming_against._cut": [
-    115,
+    114,
     5
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._try_op_level_tiling": [
@@ -755,7 +751,7 @@
     3
    ],
    "src/neurobrix/triton/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
-    82,
+    78,
     3
    ],
    "src/neurobrix/triton/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [

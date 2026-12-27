@@ -194,3 +194,145 @@ def test_an_fp32_operand_the_fp32_wrapper_makes_contiguous_is_priced_only_when_s
     # layout copy
     wrapped = op_type != "aten::atan2" and (op_type != "aten::mm" or pinned)
     assert layout.get("op::0", []) == [t for t, d in zip(ins, dtypes) if d == "float32" and wrapped]
+
+
+# the results a kernel stores fp32 and its wrapper brings back to the half dtype: (op_type, operand dtypes, narrow set)
+RAISED_CASES = [
+    ("aten::layer_norm", ["float16", "float16"], True),            # AMP_FP32, cast back under the record's narrow set
+    ("custom::rms_norm", ["float16", "float16"], True),
+    ("aten::softmax", ["float16"], True),
+    ("aten::layer_norm", ["float32", "float16"], True),            # an operand already fp32: its result is raised too
+    ("aten::add", ["float16", "float16"], False),                  # promote: computed and stored at once
+    ("aten::gelu", ["float16"], False),
+]
+
+
+def _raised(op_type, dtypes, narrow, engine="triton", pinned=False, explicit=None):
+    """(copies, wide results, the output's dtype) of one op of the Triton Prism, in the record's narrow set or its fp32
+    pins, `explicit` the dtype its call names."""
+    ins = [f"input::x{i}" for i in range(len(dtypes))]
+    T = {t: {"shape": [4, 4], "dtype": d, "is_input": True, "seam_alias_of": "test"} for t, d in zip(ins, dtypes)}
+    T["out"] = {"shape": [4, 4], "dtype": "float16"}
+    op = {"op_uid": "op::0", "op_type": op_type, "input_tensor_ids": ins, "output_tensor_ids": ["out"],
+          "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]}}
+    if explicit:
+        op["attributes"]["args"].append({"type": "dtype", "value": explicit})
+    dag = {"tensors": T, "ops": {"op::0": op}, "execution_order": ["op::0"], "input_tensor_ids": ins,
+           "output_tensor_ids": ["out"], "torch_dtype": "float16"}
+    one = frozenset({"op::0"})
+    contract = triton_widths.PrecisionContract(False, one if pinned else frozenset(), one if narrow else frozenset(), "test")
+    casts, raised = {}, {}
+    out = triton_widths.runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest",
+                                       contract=contract, stores_fp64=False, casts=casts, raised=raised)["out"]
+    return casts.get("op::0", []), raised.get("op::0", []), out
+
+
+@pytest.mark.parametrize("op_type,dtypes,narrow", RAISED_CASES, ids=[f"{c[0]}:{'/'.join(c[1])}" for c in RAISED_CASES])
+def test_the_wide_result_a_wrapper_brings_back_is_priced(op_type, dtypes, narrow):
+    """No device: the price of an op whose kernel stores fp32 for a half output (Sana 4K's decoder, rms_norm: 4160 MB of
+    fp32 result beside its fp32 copy, unpriced, out of memory on 16 GB)."""
+    casts, raised, out = _raised(op_type, dtypes, narrow)
+    assert out == "float16"
+    assert raised == ([("out", "float32")] if narrow else [])
+    if narrow:
+        assert casts == [(f"input::x{i}", "float32") for i, d in enumerate(dtypes) if d == "float16"]
+
+
+def test_a_result_kept_fp32_is_the_output_itself():
+    casts, raised, out = _raised("aten::layer_norm", ["float16", "float16"], False, pinned=True)
+    assert (raised, out) == ([], "float32")             # nothing brought back: the output is priced at its own width
+
+
+def test_an_op_told_a_half_dtype_stores_it_at_once():
+    assert _raised("aten::softmax", ["float16"], True, explicit="float16")[1:] == ([], "float16")
+    assert _raised("aten::softmax", ["float16"], True)[1:] == ([("out", "float32")], "float16")
+
+
+@pytest.mark.skipif(not triton_device(), reason="the Triton wrappers' results are Tensors on a device")
+@pytest.mark.parametrize("op_type,dtypes,narrow", RAISED_CASES, ids=[f"{c[0]}:{'/'.join(c[1])}" for c in RAISED_CASES])
+def test_the_triton_engine_s_wide_results_are_priced(op_type, dtypes, narrow):
+    import numpy as np
+    from nbxtensor import DType, Tensor
+    from neurobrix.triton.dtype import TritonDtypeEngine
+    eng = TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
+    eng.set_precision_contract(False, narrow_op_uids={"op::0"} if narrow else ())
+    stored = []
+
+    def spy(*a, **k):
+        stored.append(_dtype(a[0]))
+        return a[0]
+    args = [Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to(DType[d]) for d in dtypes]
+    # the graph states a norm's epsilon, and the engine refuses an rms_norm record that does not
+    record = {"attributes": {"kwargs": {"epsilon": 1e-5}}} if op_type.endswith("_norm") else {}
+    back = _dtype(eng.wrap_op(op_type.split("::")[-1], spy, "op::0", record)(*args))
+    _casts, raised, out = _raised(op_type, dtypes, narrow)
+    assert back == out
+    assert [d for _t, d in raised] == ([stored[0]] if stored[0] != back else [])
+
+
+@pytest.mark.parametrize("casts,raised,held", [
+    ([("x", 4)], [], 400),                              # the operand copy alone
+    ([("x", 4)], [("o", 4)], 600),                      # copy 400 + wide result 400, the output (200) not yet made
+    ([], [("o", 4)], 400),                              # the cast back: the wide result beside the made output
+    ([("s", 4)], [("o", 4)], 400),                      # a small copy: the cast back is the worse moment
+], ids=["copies", "kernel", "cast-back", "small-copy"])
+def test_what_a_wrapper_holds_is_its_worse_moment(casts, raised, held):
+    widths = triton_widths.ExecutedWidths({"x": 2, "o": 2, "s": 2})
+    widths.casts, widths.raised = {"op": casts}, {"op": raised}
+    assert widths.held_beside("op", {"x": 100, "o": 100, "s": 10}.__getitem__) == held
+    assert widths.held_beside("another", {}.__getitem__) == 0
+
+
+@pytest.mark.parametrize("rows", [64, 16])
+def test_a_wide_result_without_a_copy_is_on_the_op_s_figure(rows):
+    """The layer partition's curve and the walk of a component held whole, at the symbols they are asked."""
+    from neurobrix.triton.prism.layer_partition import LayerPartitioner
+    from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
+    from tests.unit.prism.test_a_piece_holds_the_operand_casts_of_its_ops import _graph
+    g = _graph()
+    plain, wide = (triton_widths.ExecutedWidths({"input::x": 4, "a": 4, "c": 4}) for _ in range(2))
+    plain.casts, wide.casts, plain.raised = {}, {}, {}
+    wide.raised = {"gelu::0": [("c", 4)]}
+    held = 8 * rows * 64 * 4
+    curve, more = (LayerPartitioner(g, {}, symbol_map={"s0": rows}, compute_dtype_bytes=2, widths=w).op_peak_curve()
+                   for w in (plain, wide))
+    assert [b - a for a, b in zip(curve, more)] == [0, held]
+    fixed = {**g, "tensors": {t: {**m, "shape": [1, 8, rows, 64]} for t, m in g["tensors"].items()}}
+    low, high = (ActivationProfiler(fixed).estimate_peak_memory(InputConfig(), dtype_bytes=2, safety=1.0, widths=w)
+                 for w in (plain, wide))
+    assert high.peak_bytes - low.peak_bytes == held
+
+
+def test_the_fp32_copies_are_freed_before_the_result_is_cast_back():
+    """The price above frees the copies between the two moments: so does the wrapper."""
+    import gc
+    import weakref
+    from nbxtensor import DType
+    from neurobrix.triton.dtype import TritonDtypeEngine
+    copies, alive = [], []
+
+    class _Fake:
+        def __init__(self, dtype):
+            self.nbx_dtype = dtype
+
+        def is_floating_point(self):
+            return True
+
+        def contiguous(self):
+            return self
+
+        def is_contiguous(self):
+            return True
+
+        def to(self, dtype):
+            if dtype == DType.float16:
+                gc.collect()
+                alive.extend(r() is not None for r in copies)
+                return _Fake(dtype)
+            made = _Fake(dtype)
+            copies.append(weakref.ref(made))
+            return made
+    eng = TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
+    eng.set_precision_contract(False, narrow_op_uids={"op::0"})
+    out = eng.wrap_op("layer_norm", lambda *a, **k: _Fake(DType.float32), "op::0", {})(_Fake(DType.float16))
+    assert out.nbx_dtype == DType.float16 and alive == [False]

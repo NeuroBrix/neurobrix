@@ -67,7 +67,7 @@ def _strategy(side, keep):
     s.context = SimpleNamespace(layer_resident={"lm": frozenset()}, layer_swapped=frozenset(), layer_segments={},
                                 layer_host_held={"lm": {"pieces": [0, 1], "bytes": 32, "pinned": [], "pinned_bytes": 0}},
                                 cpu_ram_mb=64 * 1024, component_executors={}, topology={}, keep_host_tier=keep)
-    s._produced, s._last_read, s._host_tiers = {}, {}, {}
+    s._produced, s._last_read, s._host_tiers, s.failed_pieces = {}, {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     reads = {}
     pieces = [Piece(i + 1, reads) for i in range(3)]          # 0 and 1 held in host RAM, 2 from the container

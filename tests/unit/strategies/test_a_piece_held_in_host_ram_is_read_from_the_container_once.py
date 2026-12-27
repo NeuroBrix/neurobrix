@@ -58,7 +58,7 @@ def _strategy(LS, card_held, host_held):
                           layer_host_held={"lm": host_held}, cpu_ram_mb=64 * 1024, component_executors={}, topology={})
     s = LS.__new__(LS)
     s.context = ctx
-    s._produced, s._last_read, s._host_tiers = {}, {}, {}
+    s._produced, s._last_read, s._host_tiers, s.failed_pieces = {}, {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     return s
 
