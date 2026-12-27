@@ -454,8 +454,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # ── Step 5: decode tokens to text ──
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
-        postprocess_text_output(self.ctx, keep_tokens=True)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(turn.ids)
 
     # ─── staged-splice contract (MiniCPM-o class) ────────────────────────
@@ -681,8 +680,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
-        postprocess_text_output(self.ctx, keep_tokens=True)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── M-RoPE masked-splice contract (bailingmm class) ─────────────────
@@ -959,8 +957,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         else:
             self._let_the_decoder_go()
 
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
-        postprocess_text_output(self.ctx, keep_tokens=True)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
@@ -1089,6 +1086,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(device)
 
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
-        postprocess_text_output(self.ctx, keep_tokens=True)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
+
+    def _postprocess_reply_text(self) -> None:
+        from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
+        self.ctx.variable_resolver.resolved["global.text_from_tokens"] = True
+        postprocess_text_output(self.ctx)

@@ -173,8 +173,8 @@ def postprocess_text_output(ctx: FlowContext, *, keep_tokens: bool = False) -> N
 
     resolved = ctx.variable_resolver.resolved
     resolved["global.transcription"] = text
-    if keep_tokens:
-        from neurobrix.core.runtime.output_dispatch import TEXT_FROM_TOKENS
+    from neurobrix.core.runtime.output_dispatch import TEXT_FROM_TOKENS
+    if keep_tokens or resolved.get(TEXT_FROM_TOKENS):
         ids = [int(t) for t in (generated_ids if isinstance(generated_ids, list) else generated_ids.flatten().tolist())]
         resolved["global.output_tokens"] = ids
         resolved["output_tokens"] = ids
