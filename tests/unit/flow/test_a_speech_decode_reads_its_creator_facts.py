@@ -27,7 +27,7 @@ VV = {"speech_start_id": 151652, "speech_end_id": 151653, "speech_diffusion_id":
       "tts_system_prompt": " System says.\n", "tts_text_header": " Text input:\n",
       "tts_speaker_line": " Speaker {speaker}:{text}\n", "tts_speech_header": " Speech output:\n", "max_tokens": None}
 S1 = {"temperature": 0.7, "top_p": 0.7, "repetition_penalty": 1.2, "repetition_window": 16,
-      "codebook_size": 4096, "residual_codebook_size": 1024}
+      "residual_codebook_size": 1024}
 
 
 # -- max_tokens null: the window the prompt leaves ---------------------------------------------------------------
@@ -82,6 +82,7 @@ def test_the_speech_ids_are_the_containers():
 def test_the_dual_ar_sampling_is_the_containers_and_the_requests():
     got = AU.dual_ar_sampling({}, S1)
     assert got == {**S1, "temperature": 0.7, "top_p": 0.7}
+    assert "codebook_size" not in got
     assert AU.dual_ar_sampling({"global.temperature": 0, "global.top_p": 0.5}, S1)["temperature"] == 0.0
     for key in S1:
         with pytest.raises(ContractRefusal, match=key):
@@ -467,3 +468,86 @@ def test_dual_ar_loop_prefill_is_unpenalized_and_never_enters_history(branch, mo
         [[], [4, 6, 1], [5, 7, 2]],     # i=3
         [[], [4, 6, 1, 3], [5, 7, 2, 4]],  # i=4
     ]
+
+
+# -- direct anti-mutant tests on _draw_slow_token and _run_fast_codebooks (both branches, #4088) -----------------
+
+def _dual_ar_entry(branch: str, monkeypatch):
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow import dual_ar as mod
+        from neurobrix.pytorch.core.flow import decode_topk
+        monkeypatch.setattr(decode_topk, "log_topk", lambda *a, **k: None)
+        return mod.DualAREngine, torch
+    from types import SimpleNamespace
+    from neurobrix.triton.flow import dual_ar as mod
+    from neurobrix.triton.flow import decode_topk
+    import numpy as np
+    monkeypatch.setattr(decode_topk, "log_topk", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "float32_host", np.asarray)
+    monkeypatch.setattr(mod, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
+    return mod.TritonDualAREngine, None
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_draw_slow_token_applies_repetition_penalty_directly(branch, monkeypatch):
+    """Mutant 1 (both branches): removing apply_repetition_penalty in _draw_slow_token draws token 2 instead of 3."""
+    import numpy as np
+    Flow, torch = _dual_ar_entry(branch, monkeypatch)
+    logits_np = np.array([1.0, 2.0, 10.0, 8.0, 0.0], dtype=np.float32)
+    sampling = {"repetition_penalty": 2.0, "repetition_window": 4, "residual_codebook_size": 8}
+    inp = torch.from_numpy(logits_np[None, :]) if torch is not None else logits_np
+    # Without seen_ids (prefill): highest logit (token 2) wins.
+    assert Flow._draw_slow_token(inp, 0.0, 1.0, sampling, None, np.random.RandomState(0)) == 2
+    # With seen_ids=[2]: 10.0 / 2.0 = 5.0 < 8.0, so token 3 MUST win.
+    assert Flow._draw_slow_token(inp, 0.0, 1.0, sampling, [2], np.random.RandomState(0)) == 3
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_run_fast_codebooks_applies_repetition_penalty_truncates_and_isolates_history(branch, monkeypatch):
+    """Mutants 2, 3, 4 (both branches) tested directly on _run_fast_codebooks:
+    - Mutant 2: removing repetition penalty on residual codebooks;
+    - Mutant 3: removing :sampling["residual_codebook_size"] truncation when fast_exec vocab > residual_codebook_size;
+    - Mutant 4: reading a shared history (e.g. residual_history[0] or [1]) instead of residual_history[read_pos]."""
+    import numpy as np
+    Flow, torch = _dual_ar_entry(branch, monkeypatch)
+    num_codebooks = 4
+    residual_size = 8
+    fast_vocab = 16  # strictly wider than residual_codebook_size (Mutant 3)
+    sampling = {"repetition_penalty": 2.0, "repetition_window": 4, "residual_codebook_size": residual_size}
+
+    # Build logits [1, num_codebooks, fast_vocab]:
+    # - Index 12 (>= residual_size) has huge logit 50.0 at every depth -> MUST be truncated out (Mutant 3).
+    # - Inside [0..7]:
+    #   depth 1: code 2 = 10.0, code 3 = 8.0, others 0.0 (history[1]=[2] penalizes 2 -> 5.0, so 3 wins)
+    #   depth 2: code 3 = 10.0, code 2 = 8.0, others 0.0 (history[2]=[3] penalizes 3 -> 5.0, so 2 wins)
+    #   depth 3: code 4 = 10.0, code 5 = 8.0, others 0.0 (history[3]=[4] penalizes 4 -> 5.0, so 5 wins)
+    logits = np.zeros((1, num_codebooks, fast_vocab), dtype=np.float32)
+    logits[:, :, 12] = 50.0
+    logits[0, 1, 2], logits[0, 1, 3] = 10.0, 8.0
+    logits[0, 2, 3], logits[0, 2, 2] = 10.0, 8.0
+    logits[0, 3, 4], logits[0, 3, 5] = 10.0, 8.0
+
+    class _Fast:
+        def run(self, _inputs):
+            return {"output": torch.from_numpy(logits.copy()) if torch is not None else logits.copy()}
+
+    def _call(history):
+        if torch is not None:
+            return Flow._run_fast_codebooks(
+                _Fast(), torch.zeros(1, 4), 107, 100, num_codebooks, 0.0, 1.0,
+                np.random.RandomState(0), 1, "cpu", sampling=sampling, residual_history=history,
+            )
+        return Flow._run_fast_codebooks(
+            _Fast(), np.zeros((1, 4), np.float32), 107, 100, num_codebooks, 0.0, 1.0,
+            np.random.RandomState(0), 1, sampling=sampling, residual_history=history,
+        )
+
+    # Prefill (residual_history=None): no penalty, but truncation still blocks index 12 -> [7, 2, 3, 4].
+    assert _call(None) == [7, 2, 3, 4]
+
+    # Post-prefill with distinct per-codebook histories: each depth penalizes its OWN top code -> [7, 3, 2, 5].
+    history = [[], [2], [3], [4]]
+    got = _call(history)
+    assert got == [7, 3, 2, 5], f"{branch}: expected [7, 3, 2, 5], got {got}"
+    assert history == [[], [2, 3], [3, 2], [4, 5]]
