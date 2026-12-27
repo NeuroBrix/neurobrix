@@ -445,10 +445,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # ── Step 5: decode tokens → text (BOUNDARY: tokenizer) ──
-        from neurobrix.triton.audio_frontend import (
-            postprocess_text_output_np as postprocess_text_output,
-        )
-        postprocess_text_output(self.ctx)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(turn.ids)
 
     # ─── staged-splice contract (MiniCPM-o class; R30 mirror) ─────────
@@ -658,10 +655,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from neurobrix.triton.audio_frontend import (
-            postprocess_text_output_np as postprocess_text_output,
-        )
-        postprocess_text_output(self.ctx)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── M-RoPE masked-splice contract (bailingmm class; R30 mirror) ──
@@ -897,10 +891,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         else:
             self._let_the_decoder_go()
 
-        from neurobrix.triton.audio_frontend import (
-            postprocess_text_output_np as postprocess_text_output,
-        )
-        postprocess_text_output(self.ctx)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── helpers (Tensor mirrors) ───────────────────────────────────
@@ -1022,6 +1013,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self._unload_component_weights(lm_name)
             release_flow_memory(self.ctx.primary_device)
 
-        from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
-        postprocess_text_output(self.ctx)
+        self._postprocess_reply_text()
         return self._resolved_with_the_prefilled_ids(ids)
+
+    def _postprocess_reply_text(self) -> None:
+        from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
+        self.ctx.variable_resolver.resolved["global.text_from_tokens"] = True
+        postprocess_text_output(self.ctx)

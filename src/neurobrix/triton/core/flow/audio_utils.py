@@ -67,7 +67,11 @@ def preprocess_text_input(ctx: FlowContext) -> None:
 
 
 def postprocess_text_output(ctx: FlowContext) -> None:
-    """Decode generated token IDs to text."""
+    """Decode generated token IDs to text.
+
+    When the caller marked `global.text_from_tokens` (the `vlm` flow), also publish `output_tokens` and
+    `global.output_tokens` so served replies keep their token IDs; true transcriptions leave it unset.
+    """
     generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
     if generated_ids is None:
         return
@@ -78,5 +82,12 @@ def postprocess_text_output(ctx: FlowContext) -> None:
     from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
     text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
 
-    ctx.variable_resolver.resolved["global.transcription"] = text
+    resolved = ctx.variable_resolver.resolved
+    resolved["global.transcription"] = text
+    from neurobrix.core.runtime.output_dispatch import TEXT_FROM_TOKENS
+    if resolved.get(TEXT_FROM_TOKENS):
+        ids = [int(t) for t in (generated_ids if isinstance(generated_ids, list) else generated_ids.flatten().tolist())]
+        resolved["global.output_tokens"] = ids
+        resolved["output_tokens"] = ids
+        resolved[TEXT_FROM_TOKENS] = True
     log.debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")

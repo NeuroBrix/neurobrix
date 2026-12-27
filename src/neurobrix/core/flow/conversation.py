@@ -173,3 +173,24 @@ def one_turn(order: Sequence[str], where: str, prompt: str, media: Sequence[Mapp
     text."""
     content = prompt_parts(order, where, prompt, media) if media else prompt
     return request_turns(content, system)
+
+
+def user_turn(text: str, media: Sequence[Mapping[str, Any]] = ()) -> Dict[str, Any]:
+    """One user turn: plain text when `media` is empty, else the media parts followed by the text."""
+    return {"role": "user", "content": [*media, {"type": "text", "text": text}] if media else text}
+
+
+def assistant_turn(result: Mapping[str, Any]) -> Dict[str, Any]:
+    """One assistant turn recorded from a reply dict: its `content` (else `text`) and `reasoning_content` if any."""
+    answer: Dict[str, Any] = {"role": "assistant", "content": result.get("content", result.get("text", ""))}
+    if result.get("reasoning_content"):
+        answer["reasoning_content"] = result["reasoning_content"]
+    return answer
+
+
+def play_kept_turn(turns: List[Dict[str, Any]], said: Dict[str, Any], answer_fn) -> Any:
+    """Play one turn of a kept conversation (`cli/commands/chat._KeptChat` and `cli/commands/run.play_turns`):
+    pass `[*turns, said]` to `answer_fn`; only on success append `said` and `assistant_turn(result)` to `turns`."""
+    result = answer_fn([*turns, said])
+    turns.extend([said, assistant_turn(result)])
+    return result

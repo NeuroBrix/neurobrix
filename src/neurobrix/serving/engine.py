@@ -708,7 +708,7 @@ class InferenceEngine:
         else:
             result.update(extract_result(outputs, self._family or "",
                                          self._executor,
-                                         mode=kwargs.get("mode")))
+                                         mode=inputs.get("global.mode") or kwargs.get("mode")))
         if result.get("token_ids"):
             result.update(self._reply_of(inputs, result["token_ids"]))
         if _upscale_orig_hw is not None:
