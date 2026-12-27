@@ -415,8 +415,14 @@ class TritonIterativeProcessHandler(IterativeSteps):
             if not isinstance(vae_lat, Tensor):
                 raise RuntimeError(f"ZERO FALLBACK: frame_start requires resolved {fs.condition_component}.output_0 when global.image is provided.")
             scale = latent_scale(self.ctx.pkg.cache_path, fs.condition_component)
-            from neurobrix.triton.flow.latent_conditioning import apply_vae_norm
-            clean_np = apply_vae_norm(vae_lat, scale).float().numpy()
+            from neurobrix.triton.flow.latent_conditioning import align_latent_layout, apply_vae_norm
+            expected_shape = (
+                (int(current_state.shape[0]), int(current_state.shape[1]), int(current_state.shape[3]), int(current_state.shape[4]))
+                if len(vae_lat.shape) == 4 and len(fs.latent_frames) == 1
+                else (int(current_state.shape[0]), int(current_state.shape[1]), len(fs.latent_frames), int(current_state.shape[3]), int(current_state.shape[4]))
+            )
+            aligned = align_latent_layout(vae_lat, expected_shape, scale.channels)
+            clean_np = apply_vae_norm(aligned, scale).float().numpy()
             st_np = (current_state * driver.init_noise_sigma).float().numpy().copy()
             clean_slices = {}
             for idx_i, f_pos in enumerate(fs.latent_frames):
@@ -443,9 +449,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return self._condition_masked_start_latents(vae_latent, current_state, driver, strength, scale, state_key)
         from neurobrix.core.runtime.resolution.axis_alignment import latent_axis_roles_from_variables
         dst_roles = latent_axis_roles_from_variables(getattr(self.ctx.pkg, "variables", None) or {})
-        src_roles = ["batch", "channels", "time", "height", "width"]
-        perm = tuple(src_roles.index(r) for r in dst_roles) if dst_roles is not None else None
-        current_state = condition_latents_from_vae_encoder(vae_latent, current_state, driver, first_step, scale, perm=perm)
+        src_roles = self._encoder_output_roles(vae_enc)
+        current_state = condition_latents_from_vae_encoder(
+            vae_latent, current_state, driver, first_step, scale, src_roles=src_roles, dst_roles=dst_roles,
+        )
         self.ctx.variable_resolver.set(state_key, current_state)
         return current_state, len(driver.timesteps)
 

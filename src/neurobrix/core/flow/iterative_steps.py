@@ -104,9 +104,74 @@ class IterativeSteps:
         if spec is None or self._told_by_images() is not None:
             return
         self._i2v_channel_dim = int(spec["channel_dim"])
-        self._i2v_condition = build_fn(self.ctx, spec, int(self.ctx.variable_resolver.get("global.num_frames")))
+        self._i2v_condition = build_fn(self.ctx, spec, self._num_frames_for_condition())
         if self._i2v_condition is not None:
             self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
+
+    def _num_frames_for_condition(self) -> int:
+        """Frame count of the request (`global.num_frames`), else the container's (`runtime/defaults.json`
+        `num_frames` via `read_fact`). Refused by name when absent from both."""
+        from neurobrix.core.config.container_contract import read_fact
+        asked = self.ctx.variable_resolver.get("global.num_frames", default=None)
+        if asked is not None:
+            return int(asked)
+        return read_fact(self.ctx.pkg.defaults or {}, "num_frames", where="runtime/defaults.json", kind=int)
+
+    def _encoder_output_roles(self, comp_name: str) -> Optional[List[str]]:
+        """5D axis roles of `comp_name`'s output tensor (or its `vendor_tiling.json` `tail_component`), read from
+        the component's `graph.json` symbolic output shape, or None when undeclared or ambiguous."""
+        import json
+        from pathlib import Path as _Path
+        cache = getattr(self.ctx.pkg, "cache_path", None)
+        if not cache:
+            return None
+        comp_dir = _Path(cache) / "components" / comp_name
+        final_comp = comp_name
+        vt_path = comp_dir / "vendor_tiling.json"
+        if vt_path.is_file():
+            try:
+                vt = json.loads(vt_path.read_text(encoding="utf-8"))
+                if isinstance(vt, dict) and isinstance(vt.get("tail_component"), str):
+                    final_comp = vt["tail_component"]
+            except Exception:
+                return None
+        gpath = _Path(cache) / "components" / final_comp / "graph.json"
+        if not gpath.is_file():
+            return None
+        try:
+            dag = json.loads(gpath.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        outs = dag.get("output_tensor_ids") or []
+        if not outs:
+            return None
+        dims = (((dag.get("tensors") or {}).get(outs[0]) or {}).get("symbolic_shape") or {}).get("dims") or []
+        if len(dims) != 5:
+            return None
+        symbols = ((dag.get("symbolic_context") or {}).get("symbols") or {})
+
+        def _sym_names(expr) -> set:
+            if isinstance(expr, dict):
+                if expr.get("type") == "symbol":
+                    name = (symbols.get(expr.get("id")) or {}).get("name")
+                    return {name} if name else set()
+                return _sym_names(expr.get("left")) | _sym_names(expr.get("right"))
+            return set()
+
+        roles: List[str] = []
+        concrete_slots = 0
+        for d in dims:
+            if isinstance(d, int):
+                roles.append("channels")
+                concrete_slots += 1
+            else:
+                names = _sym_names(d) & {"batch", "time", "height", "width"}
+                if len(names) != 1:
+                    return None
+                roles.append(next(iter(names)))
+        if concrete_slots != 1 or sorted(roles) != ["batch", "channels", "height", "time", "width"]:
+            return None
+        return roles
 
     def _skips_absent_optional_media(self, comp_name: str) -> bool:
         """True when a pre_loop component is wired in `topology.json` to an optional media input
