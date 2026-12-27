@@ -1461,6 +1461,7 @@ class InferenceEngine:
             "speculative": getattr(self, "_speculative", "none"),
             "quantize_weights": getattr(self, "_quantize_weights", "none"),
             "drop_original_weights": bool(getattr(self, "_drop_original_weights", False)),
+            "defaults": dict(self._pkg.defaults) if isinstance(getattr(self._pkg, "defaults", None), dict) else None,
             **daemon_identity(),
         }
 

@@ -232,3 +232,167 @@ def test_resolve_loop_state_video_slice0_matches_n1_and_slice1_differs():
     assert np.array_equal(v_0, v_single), "film 0 of -n 2 must be byte-identical to -n 1"
     assert not np.array_equal(v_0, v_1), "film 1 of -n 2 must differ from film 0"
     assert bs_single is None and bs_0 == (2, 0) and bs_1 == (2, 1)
+
+
+
+def test_warm_path_uses_real_served_engine_get_status_defaults_seed(monkeypatch, tmp_path):
+    """Real InferenceEngine.get_status() exposes defaults and _try_warm_path forwards defaults[seed] to generate."""
+    from neurobrix.serving.engine import InferenceEngine
+    import neurobrix.serving.client as serving_client
+
+    eng = object.__new__(InferenceEngine)
+    eng.model_name = "demo-video"
+    eng._one_name = "demo-video"
+    eng.hardware_id = "gpu"
+    eng._family = "video"
+    eng._is_loaded = True
+    eng.mode = "compiled"
+    eng.max_context = None
+    eng._warm_serving = True
+    eng._plan = None
+    eng._device = None
+    eng._session = None
+    eng._executor = None
+    eng._pkg = SimpleNamespace(defaults={"seed": 42})
+
+    real_status = eng.get_status()
+    assert real_status["defaults"] == {"seed": 42}
+
+    seen = []
+
+    class _FakeClient:
+        @staticmethod
+        def is_running():
+            return True
+
+        @staticmethod
+        def get_pid():
+            return 1234
+
+        def connect(self):
+            pass
+
+        def status(self):
+            return real_status
+
+        def generate(self, **kw):
+            seen.append(dict(kw))
+            return {"status": "ok", "output_path": kw.get("output_path")}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(serving_client, "DaemonClient", _FakeClient)
+    out_file = str(tmp_path / "warm_real.mp4")
+    args = SimpleNamespace(
+        model="demo-video", prompt="cats", num_images=2, seed=None, output=out_file,
+        ephemeral=False, turns=None, profile_kernels=None, explain_plan=False,
+        compiled=True, sequential=False, triton=False, triton_sequential=False,
+        hardware=None, set=None, steps=None, width=None, height=None, num_frames=None,
+        fps=None, cfg=None, negative_prompt=None, input_image=None, last_image=None,
+        video=None, video_at=None, video_frames=None, strength=None, mask=None,
+        lora=None, lora_scale=None, reference_image=None, scheduler=None, flow_shift=None,
+        guidance_type=None, apg_mode=None, stg_scale=None, stg_layers=None, step_spacing=None,
+        motion_score=None, max_tokens=None, temperature=None, top_p=None, top_k=None,
+        min_p=None, repetition_penalty=None, speaker=None, language=None, speed=None,
+        reference_audio=None, reference_text=None, no_voice=False, exaggeration=None,
+        tts_model=None, text_reading=None, split_pattern=None, tagger=None, phonemes=False,
+        phonemes_only=False, word_timestamps=False, stream=False, audio=None, input=None,
+        task=None, output_format=None, json=False, mode=None, image_guidance_scale=None,
+        control_scale=None, pag_scale=None, tile_size=None, tile_overlap=None, pre_pad=None,
+        patches_size=None, padding=None, pad_size=None, reference_guidance=None,
+        translate_prompt=None, duration=None,
+    )
+    assert cli_run._try_warm_path(args) is True
+    assert len(seen) == 2
+    assert [c["seed"] for c in seen] == [42, 42]
+    assert [c["num_images"] for c in seen] == [2, 2]
+    assert [c["batch_image_index"] for c in seen] == [0, 1]
+
+
+def test_cmd_run_cold_clock_seed_never_recomputes_slice0(monkeypatch, tmp_path):
+    """Real cmd_run with -n 2 and no seed (defaults[seed]=None) fixes one clock seed before slice 0 and runs _execute twice."""
+    import neurobrix.cli.engine_choice as engine_choice
+    import neurobrix.core.runtime.loader as loader_mod
+    import neurobrix.core.device_utils as device_utils
+
+    calls = []
+    saved = []
+
+    def fake_execute(executor, inputs, args):
+        calls.append({
+            "seed": inputs.get("global.seed"),
+            "num_images": inputs.get("global.num_images"),
+            "batch_image_index": inputs.get("global.batch_image_index", 0),
+        })
+        return {"slice": inputs.get("global.batch_image_index", 0), "seed": inputs.get("global.seed")}
+
+    def fake_save(outputs, out_path, fam, executor, pkg, mode=None, orig_hw=None):
+        saved.append((out_path, outputs))
+        return out_path
+
+    pkg = SimpleNamespace(
+        manifest={"model_name": "demo-video", "family": "video"},
+        topology={"flow": {"family": "video"}, "components": {}},
+        defaults={"seed": None},
+        cache_path=tmp_path,
+        graph=None,
+    )
+    planned = {
+        "container": SimpleNamespace(cache_path=tmp_path, manifest=pkg.manifest, topology=pkg.topology, defaults=pkg.defaults),
+        "manifest": pkg.manifest,
+        "family": "video",
+        "mode": "t2v",
+        "cache_path": tmp_path,
+        "hw_profile": SimpleNamespace(id="cpu", cpu=None, devices=[]),
+        "cached_defaults": {"seed": None},
+        "input_config": SimpleNamespace(height=240, width=416, num_frames=9, seq_len=None),
+        "execution_plan": SimpleNamespace(strategy="single_gpu", device_count=1, components={}, total_memory_mb=0),
+    }
+
+    monkeypatch.setattr(cli_run, "_settle_before_any_work", lambda args: None)
+    monkeypatch.setattr(cli_run, "_dispatch_served_or_guard_ephemeral", lambda args, turns: None)
+    monkeypatch.setattr(cli_run, "find_model", lambda m: tmp_path / "demo.nbx")
+    monkeypatch.setattr(engine_choice, "choose_engine", lambda args, log: "compiled")
+    monkeypatch.setattr(engine_choice, "declare_for", lambda *a, **kw: None)
+    monkeypatch.setattr(cli_run, "plan_container", lambda *a, **kw: planned)
+    monkeypatch.setattr(cli_run, "_clip_num_frames_from_plan", lambda *a, **kw: 9)
+    monkeypatch.setattr(cli_run.slow_consent, "gate_run_plan", lambda *a, **kw: None)
+    monkeypatch.setattr(loader_mod, "NBXRuntimeLoader", lambda: SimpleNamespace(load=lambda p: pkg))
+    monkeypatch.setattr(cli_run, "_create_executor", lambda *a, **kw: SimpleNamespace(mode="compiled"))
+    monkeypatch.setattr(cli_run, "_apply_cold_yarn", lambda ex, *a, **kw: ex)
+    monkeypatch.setattr(cli_run, "_execute", fake_execute)
+    monkeypatch.setattr(cli_run, "growth_baseline", lambda *a, **kw: None)
+    monkeypatch.setattr(cli_run, "compiled_sampler", lambda *a, **kw: None)
+    monkeypatch.setattr(cli_run, "arm_replan", lambda *a, **kw: None)
+    monkeypatch.setattr(cli_run, "_record_compiled_growth", lambda *a, **kw: None)
+    monkeypatch.setattr(cli_run, "_branch_door", SimpleNamespace(module=lambda *a, **kw: SimpleNamespace(RuntimeExecutor=object, save_output=fake_save, device_peak=lambda s: 0.0)))
+    monkeypatch.setattr(device_utils, "sync_plan", lambda plan: None)
+
+    out_file = str(tmp_path / "cold_real.mp4")
+    args = SimpleNamespace(
+        model="demo-video", prompt="cats", num_images=2, seed=None, output=out_file,
+        ephemeral=True, turns=None, profile_kernels=None, explain_plan=False,
+        compiled=True, sequential=False, triton=False, triton_sequential=False,
+        hardware=None, set=None, proof_card=None, json=False, accept_slow=False,
+        certified_only=False, steps=4, width=416, height=240, num_frames=9, fps=16,
+        cfg=None, negative_prompt=None, input_image=None, last_image=None,
+        video=None, video_at=None, video_frames=None, strength=None, mask=None,
+        lora=None, lora_scale=None, reference_image=None, scheduler=None, flow_shift=None,
+        guidance_type=None, apg_mode=None, stg_scale=None, stg_layers=None, step_spacing=None,
+        motion_score=None, max_tokens=None, temperature=None, top_p=None, top_k=None,
+        min_p=None, repetition_penalty=None, speaker=None, language=None, speed=None,
+        reference_audio=None, reference_text=None, no_voice=False, exaggeration=None,
+        tts_model=None, text_reading=None, split_pattern=None, tagger=None, phonemes=False,
+        phonemes_only=False, word_timestamps=False, stream=False, audio=None, input=None,
+        task=None, output_format=None, mode=None, image_guidance_scale=None,
+        control_scale=None, pag_scale=None, tile_size=None, tile_overlap=None, pre_pad=None,
+        patches_size=None, padding=None, pad_size=None, reference_guidance=None,
+        translate_prompt=None, duration=None,
+    )
+    cli_run.cmd_run(args)
+    assert len(calls) == 2, f"slice 0 must not be recomputed; got {calls}"
+    assert calls[0]["seed"] is not None
+    assert calls[0]["seed"] == calls[1]["seed"]
+    assert [c["batch_image_index"] for c in calls] == [0, 1]
+    assert [p for p, _ in saved] == [str(tmp_path / "cold_real_0.mp4"), str(tmp_path / "cold_real_1.mp4")]
