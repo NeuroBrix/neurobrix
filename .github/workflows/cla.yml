@@ -26,6 +26,16 @@ jobs:
       - name: The project owner is exempt
         if: env.AUTHOR_ID == '59550103'
         run: echo "Pull request opened by the project owner, no agreement is required."
+      # The rules of main require this status, which check.py sets for every other author. It stays on the head commit,
+      # so a comment has nothing to set again.
+      - name: Set the NeuroBrix CLA status
+        if: env.AUTHOR_ID == '59550103' && github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context="NeuroBrix CLA" \
+            -f description="The project owner needs no agreement."
       - name: Check the signatures
         if: env.AUTHOR_ID != '59550103'
         env:
