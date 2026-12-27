@@ -113,7 +113,7 @@ def test_the_loop_prices_the_grant_with_the_candidate_s_kv_cache(branch):
 def test_a_refused_grant_steps_the_loop_down(branch):
     mod = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     src = inspect.getsource(mod.PrismSolver._solve_at_rung)
-    loop = src[src.index("for best in OF.each_rank_priced("):]
+    loop = src[src.index("OF.each_rank_priced("):]
     loop = loop[:loop.index("allocations, chosen_strategy, chosen_devices")]
     after = loop[loop.index("settle_candidate_host_budget("):]
     # with the candidate's KV cache; declined, the candidate is turned down as the KV check turns one down, and the
