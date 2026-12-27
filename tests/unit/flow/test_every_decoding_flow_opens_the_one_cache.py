@@ -167,7 +167,7 @@ def test_the_protocol_prefills_once_then_hands_one_token_at_its_offset(engine):
     assert steps.cached and not steps.one_token
     assert steps.feed("whole", "last") == "whole"          # the prefill sees the context
     steps.before_run(); steps.after_run()
-    assert w.calls[-1][0] == "decode_mode"                 # decode mode right after the prefill
+    assert w.calls[-1] == ("decode_mode", {"core": 1, "triton": None}[engine])   # decode mode right after the prefill
     assert steps.one_token and steps.feed("whole", "last") == "last"
     steps.before_run()                                     # EVERY decode step, the first included: the offset moves first
     assert w.calls[-1] == ("offset",)
