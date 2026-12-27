@@ -165,7 +165,8 @@ def test_the_image_leg_denoises_as_its_container_declares(monkeypatch, tmp_path,
         return tensor(side, predicted.astype(np.float32))
 
     monkeypatch.setattr(ImageGenLeg, "_run", run)
-    leg = ImageGenLeg(SimpleNamespace(ctx=ctx))
+    ctx.persistent_mode, ctx.primary_device = False, None
+    leg = ImageGenLeg(SimpleNamespace(ctx=ctx, unload_component_weights=lambda comp: None))
     Stream(side).arm(7)
     leg.run(state)
 

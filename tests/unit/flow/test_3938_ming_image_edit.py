@@ -327,8 +327,10 @@ def test_image_gen_leg_reference_parity_both_branches(branch, image_cfg, expecte
         pkg=SimpleNamespace(topology=topology, defaults=defaults, cache_path=tmp_path, manifest={"model_name": "Ming"}),
         variable_resolver=SimpleNamespace(resolved=resolved),
         compute_dtype=lambda name: (torch.float32 if branch == "pytorch" else DType.float32),
+        persistent_mode=False,
+        primary_device=None,
     )
-    handler = SimpleNamespace(ctx=ctx)
+    handler = SimpleNamespace(ctx=ctx, unload_component_weights=lambda comp: None)
     leg = ImageGenLeg(handler)
 
     calls = []
