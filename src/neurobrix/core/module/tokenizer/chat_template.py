@@ -314,7 +314,7 @@ def place_tools_for_template(
     via the family's `tools.declared_format` (mirroring `Engine._rendered`), else refuse (ZERO FALLBACK)."""
     if not tools:
         return turns
-    if template_uses_tools(tpl_text):
+    if tpl_text is None or template_uses_tools(tpl_text):
         tpl_kwargs["tools"] = tools
         return turns
     declared = None
