@@ -425,6 +425,9 @@ def test_streaming_mel_matches_creator_on_cpu():
 
     script = f"""
 import importlib.util, json, sys
+import torch
+if hasattr(torch.backends, 'mps') and not hasattr(torch.backends.mps.is_available, '__wrapped__'):
+    torch.backends.mps.is_available.__wrapped__ = torch.backends.mps.is_available
 sys.modules['torchvision'] = None
 import numpy as np
 from pathlib import Path
