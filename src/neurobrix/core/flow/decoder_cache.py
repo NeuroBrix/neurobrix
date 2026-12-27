@@ -271,6 +271,8 @@ class DecodeSteps:
         self.branch = branch
         self.runs = 0
 
+    #: what this branch's cache is told of a decode step when it leaves the prefill (`set_decode_mode`)
+    decode_mode: Dict[str, int] = {"actual_seq_len": 1}
     #: the question's positions (first, past_last) the pass under way runs, None when the run is not cut
     chunk: Optional[Tuple[int, int]] = None
     #: whether the chunk under way ends the question
@@ -400,10 +402,7 @@ class DecodeSteps:
                 return
         self.runs += 1
         if self.wrapper is not None and self.runs == 1:
-            self._enter_decode()
-
-    def _enter_decode(self) -> None:
-        self.wrapper.set_decode_mode(actual_seq_len=1)
+            self.wrapper.set_decode_mode(**self.decode_mode)
 
     def __enter__(self) -> "DecodeSteps":
         self.before_run()

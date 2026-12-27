@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import weakref
-from typing import Any, Optional
+from typing import Optional
 
 import logging
 _log = logging.getLogger(__name__)
@@ -167,11 +167,7 @@ class DecodeSteps(_SharedDecodeSteps):
     new token afterwards, placed at its absolute position by the cache; without a cache every run
     sees the whole context (the recompute oracle)."""
 
-    def __init__(self, interceptor: Optional[Any], branch: Optional[Any] = None):
-        super().__init__(interceptor, branch)
+    decode_mode = {}                             # the Tensor cache pads no decode step: it takes no count of its rows
 
     def _mask_windows(self):
         return [mask.window for mask in set(self.wrapper.masks) or {CAUSAL}]      # one mask a read pattern
-
-    def _enter_decode(self) -> None:
-        self.wrapper.set_decode_mode()
