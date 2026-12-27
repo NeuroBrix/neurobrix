@@ -794,6 +794,7 @@ class _TritonRules(_Rules):
         self.tseq = self.engine == "triton_sequential"
         islands = self.contract.fp32_op_uids if self.half else ()
         narrow = self.contract.narrow_op_uids if self.half else ()
+        self._producers = _tdt.dag_producers(self.dag)
         self.fp32_constants = {
             n for n in _tdt.fp32_constant_names(self.dag, narrow, islands)}
 
@@ -908,8 +909,9 @@ class _TritonRules(_Rules):
         seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
         if self.half and is_built_fp64(op):
             return [(t, "float32") for t, d in fl if d in _HALF]
-        if self.half and not seq_rms and (uid in self.contract.fp32_op_uids or (
-                uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS)):
+        if self.half and not seq_rms and uid in self.contract.fp32_op_uids:
+            return self._fp32_island_casts(op, name, fl, ins, own)
+        if self.half and not seq_rms and uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS:
             return self._copies(fl, "float32")
         if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
             return []
@@ -917,7 +919,7 @@ class _TritonRules(_Rules):
                 and ((c == "bfloat16" and self.native_bf16)
                      or (c == "float16" and self.contract.safe))):
             if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32")
+                return self._fp32_island_casts(op, name, fl, ins, own)
             outer = self._copies(fl, c)                              # the one precision contract: operands at C
             if own and c == "float16" and not self.native_bf16 and name == "bmm":
                 return outer + self._aligned(name, [(t, c) for t, _d in fl], ins)
@@ -930,7 +932,7 @@ class _TritonRules(_Rules):
             return self._copies(fl, "float32")
         if name in _tdt.AMP_FP16_OPS:
             if is_built_fp32_island(op, self.graph_dtype):
-                return self._copies(fl, "float32")                      # `_wrap_fp32`'s casts
+                return self._fp32_island_casts(op, name, fl, ins, own)  # `_wrap_fp32`'s casts
             if c == "float16" and name in _tdt._FP16_NEED_FP32:
                 return self._copies(fl, "float32")
             return self._copies(fl, c)
@@ -940,6 +942,26 @@ class _TritonRules(_Rules):
         if self.guarded_mul(op, name, fl):
             return [(t, "float32") for t in ins[:2]]                    # `_wrap_mul_safe`: each argument its own copy
         return []
+
+    def _fp32_island_casts(self, op, name, fl, ins, own: bool) -> List[Tuple[str, str]]:
+        """Copies made for an fp32-island op: `_wrap_fp32` (skipping a narrow constant weight
+        by `fp32_island_narrow_weight_index`), plus the wrapper's own alignment when `own=True`."""
+        right_ndim = len(self.built_shape(ins[1])) if name == "matmul" and len(ins) >= 2 else None
+        keep_idx = _tdt.fp32_island_narrow_weight_index(
+            name, op, self.dag, producers=self._producers, right_ndim=right_ndim
+        )
+        if keep_idx is None:
+            return self._copies(fl, "float32")
+        weight_tid = ins[keep_idx]
+        outer = [
+            (t, "float32") for t, d in fl
+            if d != "float32" and not (t == weight_tid and d in _HALF)
+        ]
+        if not own:
+            return outer
+        outer_map = dict(outer)
+        handed_fl = [(t, outer_map.get(t, d)) for t, d in fl]
+        return outer + self._aligned(name, handed_fl, ins)
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
         """A self-managed wrapper's operands at launch, by the function it calls; a copy for each one moved."""
@@ -952,11 +974,21 @@ class _TritonRules(_Rules):
             pairs = zip(ins[:2], launched)
         elif name in ("mm", "mm_epilogue") and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
             pairs = zip(ins[:2], _lk.mm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
-        elif name == "bmm" and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
+        elif name in ("bmm", "bmm_epilogue") and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
             pairs = zip(ins[:2], _lk.bmm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
         elif name in ("addmm", "addmm_epilogue") and len(ins) >= 3 and all(at(t) is not None for t in ins[:3]):
             a, b, bias = _lk.addmm_dtypes(at(ins[1]), at(ins[2]), at(ins[0]), self.native_bf16)[:3]
             pairs = zip((ins[1], ins[2], ins[0]), (a, b, bias))
+        elif name in ("matmul", "linear") and len(ins) >= 2 and at(ins[0]) is not None and at(ins[1]) is not None:
+            a_ndim = len(self.built_shape(ins[0]))
+            b_ndim = 2 if name == "linear" else len(self.built_shape(ins[1]))
+            route = _lk.matmul_route(a_ndim, b_ndim)
+            if route == "mm":
+                pairs = zip(ins[:2], _lk.mm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
+            elif route in ("bmm", "batched", "general"):
+                pairs = zip(ins[:2], _lk.bmm_dtypes(at(ins[0]), at(ins[1]), self.native_bf16)[:2])
+            else:
+                return []
         else:
             return []
         return [(t, to.name) for t, to in pairs if to.name != d[t]]

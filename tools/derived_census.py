@@ -599,7 +599,9 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     from nbxtensor.ops import tiling_sizes as _TS
     conv_band_bytes = _TS.conv2d_band_bytes()
     out = []
+    from neurobrix.triton.dtype import dag_producers, fp32_island_narrow_weight_index
     half = cdtype in ("float16", "bfloat16")
+    producers = dag_producers(g) if pins else None
     graph_d = DType[str(g["torch_dtype"]).replace("torch.", "")] if g.get("torch_dtype") else None
     for uid in g["execution_order"]:
         if only is not None and uid not in only:
@@ -614,16 +616,21 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
         for stored, casts, contract_u in [(rt, dict(op_casts.get(uid, ())), contract)] + [
                 (w, c, islands if k else contract) for w, c, k in forms.get(uid, ())]:
             loaded = lambda tid, _w=stored: named(_w.get(tid) or rt[tid], tid)
-            # A contract island (half compute): `TritonDtypeEngine._wrap_fp32` casts every float
-            # operand to fp32 before the wrapper - weights included - whatever the op's class.
-            dt = (lambda tid, _d=loaded: DType.float32 if _d(tid).name in ("float16", "bfloat16") else _d(tid)) \
-                if (half and uid in contract_u.fp32_op_uids) else loaded
+            dt = loaded
+            if half and uid in pins and stored is rt:
+                # Sliced-pass pins are added after `runtime_dtypes` ran: apply the same
+                # `_wrap_fp32` rule (`fp32_island_narrow_weight_index`) without overwriting a
+                # narrow constant weight.
+                r_ndim = len(shape(ins[1])) if kind == "aten::matmul" and len(ins) >= 2 else None
+                keep_i = fp32_island_narrow_weight_index(kind, o, g, producers=producers, right_ndim=r_ndim)
+                keep_tid = ins[keep_i] if keep_i is not None else None
+                dt = (lambda tid, _d=loaded, _kt=keep_tid:
+                      _d(tid) if (tid == _kt and _d(tid).name in ("float16", "bfloat16"))
+                      else (DType.float32 if _d(tid).name in ("float16", "bfloat16") else _d(tid)))
             if casts:
-                # an op the dtype engine wraps (an AMP fp32 op: a norm, a softmax...): its half operands cast to fp32 before
-                # the wrapper (and the triton-sequential one leaves custom::rms_norm alone) - the operands as the KERNEL
-                # receives them, `runtime_widths`' own casts, the rule the engine runs; never the copy a wrapper makes itself
-                # (`bmm` widens its fp16 operand for the launch and stores by the one it was given). Read for the norms only, a softmax
-                # was keyed at its stored bf16 where the run hands it fp32 (canary-qwen-2.5b on Apple, 2026-10-23)
+                # `runtime_widths`' own `handed` casts (`own=False`, the rule `wrap_op` runs):
+                # includes fp32-island casts (keeping narrow constant weights of product ops narrow)
+                # and AMP fp32 casts, without a wrapper's internal alignment copies.
                 dt = (lambda tid, _c=casts, _d=dt: DType[_c[tid]] if tid in _c else _d(tid))
             try:
                 launches = _op_launches(kind, uid, o, ins, shape, dt, LK, contract_u, cdtype, has_native_bf16,
@@ -1120,10 +1127,16 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
         if kind in ("aten::mm",):
             (M, K), (Kb, N) = shape(ins[0]), shape(ins[1])
             K = _contraction(K, Kb, ins, o, uid, unhandled)
-            launches = LK.mm_launches(M, K, N, dt(ins[0]), dt(ins[1]), has_native_bf16, contract_half=contract.safe)
+            launches = LK.mm_launches(
+                M, K, N, dt(ins[0]), dt(ins[1]), has_native_bf16,
+                contract_half=contract.safe and uid not in contract.fp32_op_uids,
+            )
         elif kind == "aten::bmm":
             (_, M, K), (_, _, N) = shape(ins[0]), shape(ins[1])
-            launches = LK.bmm_launches(M, K, N, dt(ins[0]), dt(ins[1]), has_native_bf16, contract_half=contract.safe)
+            launches = LK.bmm_launches(
+                M, K, N, dt(ins[0]), dt(ins[1]), has_native_bf16,
+                contract_half=contract.safe and uid not in contract.fp32_op_uids,
+            )
         elif kind == "aten::mv":
             # mv(mat [N, K], vec [K]) -> `mv_wrapper`
             (N, K) = shape(ins[0])
@@ -1398,7 +1411,7 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
                 M *= d
             launches = LK.addmm_launches(M, K, b_s[-1], dt(ins[1]), dt(ins[2]), dt(ins[0]), has_native_bf16,
                                          bias_row=len(bias_s) == 1 or (len(bias_s) == 2 and bias_s[0] == 1),
-                                         contract_half=contract.safe)
+                                         contract_half=contract.safe and uid not in contract.fp32_op_uids)
         elif kind in ("aten::convolution", "aten::conv1d", "aten::conv2d", "aten::conv_transpose1d", "aten::conv_transpose2d"):
             at = o.get("attributes") or {}
             if kind.startswith("aten::conv_transpose"):
@@ -1499,10 +1512,13 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             b_s = [w_s[1], w_s[0]] if kind == "aten::linear" and len(w_s) == 2 else w_s
             C_ = {"float16": DType.float16, "bfloat16": DType.bfloat16}.get(cdtype)
             ad, bd = dt(ins[0]), dt(ins[1])
-            if C_ is not None and not (ad == bd == DType.float32 and uid in contract.fp32_op_uids):
+            if C_ is not None and uid not in contract.fp32_op_uids:
                 ad = C_ if ad.name in ("float16", "bfloat16", "float32") else ad
                 bd = C_ if bd.name in ("float16", "bfloat16", "float32") else bd
-            launches = LK.matmul_launches(a_s, b_s, ad, bd, has_native_bf16, contract_half=contract.safe)
+            launches = LK.matmul_launches(
+                a_s, b_s, ad, bd, has_native_bf16,
+                contract_half=contract.safe and uid not in contract.fp32_op_uids,
+            )
         elif kind == "aten::baddbmm":
             # baddbmm(input, batch1, batch2): an AMP_FP16 op - `_wrap_lower_precision` casts every
             # float operand (the bias included) to a half compute dtype; an fp32 island's operands
