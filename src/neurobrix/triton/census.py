@@ -105,7 +105,8 @@ def split_sizes() -> tuple:
     from nbxtensor.tuning import autotune_bucket
     AB = autotune_bucket()
     rows = (row for dim in ("M", "N", "K", "batch", AB.GEMM_ROWS, AB.SOFTMAX_ROWS, AB.LAYER_NORM_ROWS, AB.RMS_NORM_ROWS,
-                            AB.REDUCE_ROWS, AB.BATCHED_COLUMNS, AB.BATCHED_DEPTH, AB.SPLITS, AB.CONV_OUT_WIDTH)
+                            AB.REDUCE_ROWS, AB.BATCHED_COLUMNS, AB.BATCHED_DEPTH, AB.ONE_DEEP_COLUMNS, AB.ATTENTION_ROWS,
+                            AB.ATTENTION_KEYS, AB.SPLITS, AB.CONV_OUT_WIDTH, AB.CONV_PATCHES)
             for row in AB.ladder_for(dim))
     return tuple(sorted({step.apart for _bound, step in rows if isinstance(step, AB.PerOctave)} - {1}))
 

@@ -108,8 +108,9 @@ def test_a_profile_whose_steps_are_one_class_splits_nothing(bind):
 
 
 @pytest.mark.parametrize("dim", ["M", "N", "K", "batch", "gemm_rows", "softmax_rows", "layer_norm_rows",
-                                 "rms_norm_rows", "reduce_rows", "batched_columns", "batched_depth", "splits",
-                                 "conv_out_width"])
+                                 "rms_norm_rows", "reduce_rows", "batched_columns", "batched_depth",
+                                 "one_deep_columns", "attention_rows", "attention_keys", "splits", "conv_out_width",
+                                 "conv_patches"])
 def test_a_step_split_on_any_one_ladder_is_read(bind, dim):
     """Red if `split_sizes` leaves out a ladder: its alternating classes would go unasked."""
     whole = [[None, 16]]
