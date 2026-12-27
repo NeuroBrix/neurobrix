@@ -2931,8 +2931,9 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
       runs it (`_chunk_at`), its attention keyed at every whole-page Tk from C (an empty cache) to the reach.
       A served card bounded to fewer pages than the reach spills the older ones to host memory and cuts the chunk
       (`_spilled_rows`): the cut rows' graph, and their attention over every whole-page part, are keyed too.
-    - No chunk planned: every candidate's chunk at every whole-page Tk - the keys whose certification lets Prism
-      choose C (a turn running its own rows in one chunk crosses every length with every Tk: not derived, said below).
+    - No chunk planned: the same of every candidate, its spilled and cut chunks included - their certification lets
+      Prism choose C, and the session then runs it with no second derivation (a turn running its own rows in one chunk
+      crosses every length with every Tk: not derived, said below).
     - The record, for every candidate (`price.prefill_chunk_candidates`): the graph's keys at its rows (attention
       apart) and its attention at every Tk, each with its op count and the certified file dtype it is served from."""
     from neurobrix.core.config.loader import get_vendor_config
@@ -3003,16 +3004,20 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
     # in one chunk: those keys cross every turn length with every whole-page key length (measured 2026-11-08: +841
     # keys on TinyLlama, +1 169 on deepseek-moe-16b-chat; Qwen3-30B-A3B's ~442 pages x ~400 row classes on each of the
     # class's rungs did not finish in 50 minutes) - not derived, so such a turn under certified-only names its key.
-    for c in ([int(C)] if C else cands_rows):
+    planned = [int(C)] if C else cands_rows
+    for c in planned:
         keys |= graph_at(c)
         for launches in over_pages(c, c // page).values():
             keys |= set(launches)
-    if C:
+    if planned:
         from neurobrix.core.runtime.kv_mask_facts import CAUSAL, layer_masks
         lm_config = defaults.get("lm_config")
         masks = {CAUSAL} if lm_config is None else set(layer_masks(
             lm_config, len(lm_config.get("layer_types") or ()) or 1, "runtime/defaults.json 'lm_config'"))
-        reads = _spilled_rows(int(C), page, pages, [mask.window for mask in masks])
+        reads = {}
+        for c in planned:
+            for n, held in _spilled_rows(c, page, pages, [mask.window for mask in masks]).items():
+                reads[n] = max(held, reads.get(n, 0))
         parts = {}
 
         def part_at(n, j):
