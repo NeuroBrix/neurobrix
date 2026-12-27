@@ -18,8 +18,16 @@ jobs:
   cla:
     if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
     runs-on: ubuntu-latest
+    env:
+      # Hocine Benkelaya owns every NeuroBrix repository: his own pull requests, known by the numeric id of his GitHub
+      # account, need no agreement and read no store key.
+      AUTHOR_ID: ${{ github.event.pull_request.user.id || github.event.issue.user.id }}
     steps:
+      - name: The project owner is exempt
+        if: env.AUTHOR_ID == '59550103'
+        run: echo "Pull request opened by the project owner, no agreement is required."
       - name: Check the signatures
+        if: env.AUTHOR_ID != '59550103'
         env:
           PR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STORE_TOKEN: ${{ secrets.CLA_STORE_TOKEN }}
