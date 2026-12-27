@@ -258,6 +258,132 @@ def decoder_masks(pkg, dec_name: str, num_layers: int):
     return layer_masks(lm_config_of(pkg.defaults, dec_name), num_layers, "runtime/defaults.json 'lm_config'")
 
 
+def declared_moe_components(
+    topology: Optional[Mapping[str, Any]],
+    defaults: Optional[Mapping[str, Any]],
+) -> Dict[str, bool]:
+    """Return `{component_name: norm_topk_prob}` for every MoE component declared by the container contract:
+    (1) `configured_decoder(topology)` when `runtime/defaults.json` `lm_config` declares `num_experts > 1`, and
+    (2) `topology.json` `flow.speech.components.backbone` when `flow.speech.talker_moe` declares `num_experts > 1`.
+    A declared MoE missing `norm_topk_prob` (or with a non-bool value) raises `ContractRefusal`."""
+    declared: Dict[str, bool] = {}
+    lm_cfg = defaults.get("lm_config") if isinstance(defaults, Mapping) else None
+    if isinstance(lm_cfg, Mapping) and "num_experts" in lm_cfg:
+        n_experts = read_fact(lm_cfg, "num_experts", where="runtime/defaults.json lm_config", kind=int, nullable=True)
+        if n_experts is not None and n_experts > 1:
+            decoder = configured_decoder(topology)
+            if decoder is not None:
+                norm = read_fact(lm_cfg, "norm_topk_prob", where="runtime/defaults.json lm_config", kind=bool)
+                declared[decoder] = bool(norm)
+    flow = topology.get("flow") if isinstance(topology, Mapping) else None
+    speech = flow.get("speech") if isinstance(flow, Mapping) else None
+    talker_moe = speech.get("talker_moe") if isinstance(speech, Mapping) else None
+    if isinstance(talker_moe, Mapping) and "num_experts" in talker_moe:
+        n_talker = read_fact(talker_moe, "num_experts", where="topology.json flow.speech.talker_moe", kind=int, nullable=True)
+        if n_talker is not None and n_talker > 1:
+            speech_comps = read_fact(speech, "components", where="topology.json flow.speech", kind=dict)
+            backbone = read_fact(speech_comps, "backbone", where="topology.json flow.speech.components", kind=str)
+            norm = read_fact(talker_moe, "norm_topk_prob", where="topology.json flow.speech.talker_moe", kind=bool)
+            declared[backbone] = bool(norm)
+    return declared
+
+
+def declared_component_moe(
+    topology: Optional[Mapping[str, Any]],
+    defaults: Optional[Mapping[str, Any]],
+    component_name: Optional[str],
+) -> Optional[bool]:
+    """Return the declared `norm_topk_prob` for `component_name`, or None if it is not declared MoE."""
+    if not component_name:
+        return None
+    return declared_moe_components(topology, defaults).get(component_name)
+
+
+def declared_component_moe_at_cache(
+    cache_path: Optional[str],
+    component_name: Optional[str],
+) -> Optional[bool]:
+    """Read `declared_component_moe` from an extracted container cache (`topology.json` and `runtime/defaults.json`).
+    Returns None when `cache_path` / `component_name` is absent or `topology.json` does not exist."""
+    if not cache_path or not component_name:
+        return None
+    import json
+    from pathlib import Path
+    root = Path(cache_path)
+    topo_path = root / "topology.json"
+    if not topo_path.exists():
+        return None
+    topology = json.loads(topo_path.read_text(encoding="utf-8"))
+    defaults_path = root / "runtime" / "defaults.json"
+    defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
+    return declared_component_moe(topology, defaults, component_name)
+
+
+def declared_component_moe_for_container(
+    container: Any,
+    component_name: Optional[str],
+) -> Optional[bool]:
+    """Resolve `declared_component_moe` from an in-memory container/package (`topology` + `defaults`) or its `cache_path`."""
+    if container is None or not component_name:
+        return None
+    topo = getattr(container, "topology", None)
+    defaults = getattr(container, "defaults", None)
+    if isinstance(topo, Mapping):
+        return declared_component_moe(topo, defaults if isinstance(defaults, Mapping) else {}, component_name)
+    cache_path = getattr(container, "cache_path", None)
+    return declared_component_moe_at_cache(str(cache_path) if cache_path else None, component_name)
+
+
+def resolve_prism_moe_declaration(
+    graph: Mapping[str, Any],
+    flow_topology_fn,
+    lm_config_fn,
+    container: Any,
+) -> Optional[bool]:
+    """Prism's single rule for `_moe_declaration(graph, container)` (both branches):
+    returns declared `norm_topk_prob` when `graph` holds an unfused `aten::topk` router and is
+    either `flow.speech.components.backbone` under `flow.speech.talker_moe` or the container's
+    configured decoder under `lm_config`."""
+    ops = (graph.get("ops") or {}).values()
+    if any(op.get("op_type") == "custom::moe_fused" for op in ops):
+        return None
+    if not any(op.get("op_type") == "aten::topk" for op in ops):
+        return None
+
+    comp_name = graph.get("component_name")
+    try:
+        topo = flow_topology_fn(container)
+    except Exception:
+        topo = None
+
+    speech = ((topo or {}).get("flow") or {}).get("speech") if isinstance(topo, Mapping) else None
+    if isinstance(speech, Mapping):
+        talker_backbone = (speech.get("components") or {}).get("backbone")
+        if comp_name and talker_backbone and comp_name == talker_backbone:
+            talker_moe = speech.get("talker_moe")
+            if not isinstance(talker_moe, Mapping):
+                return None
+            tn = talker_moe.get("num_experts")
+            if tn is None or int(tn) <= 1:
+                return None
+            return bool(read_fact(talker_moe, "norm_topk_prob",
+                                  where="topology.json flow.speech.talker_moe", kind=bool))
+
+    if comp_name and isinstance(topo, Mapping):
+        try:
+            dec = configured_decoder(topo)
+        except Exception:
+            dec = None
+        if dec is not None and dec != comp_name:
+            return None
+
+    lm = lm_config_fn(container) or {}
+    n = lm.get("num_experts")
+    if n is None or int(n) <= 1:
+        return None
+    return bool(read_fact(lm, "norm_topk_prob", where="runtime/defaults.json lm_config", kind=bool))
+
+
 def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
     """The attentions of a decoder graph that read no KV cache - its cross-attentions over the encoder's states, by the
     flows' own reader (`core.flow.decoder_kv.attention_kinds`): Prism prices a served chunk's cached keys at every other

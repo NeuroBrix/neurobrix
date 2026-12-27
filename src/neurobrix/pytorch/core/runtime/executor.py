@@ -989,13 +989,10 @@ class RuntimeExecutor:
             "output_tensor_ids": list(dag.get("output_tensor_ids", [])),
             "tensors": {str(t): copy.deepcopy(dag["tensors"][str(t)])
                         for t in io_ids if str(t) in (dag.get("tensors") or {})}}
+        from neurobrix.core.runtime.lm_facts import declared_component_moe
         executor = ExecutorFactory.create(
-            component=comp_name,
-            allocation=allocation,
-            nbx_path=self._nbx_path_str,
-            dag=dag,
-            mode=self.mode
-        )
+            component=comp_name, allocation=allocation, nbx_path=self._nbx_path_str, dag=dag, mode=self.mode,
+            declared_moe=declared_component_moe(getattr(self.pkg, "topology", None), getattr(self.pkg, "defaults", None), comp_name))
         # Warm-serving contract: propagate persistent mode to the
         # GraphExecutor so its cleanup() keeps weights in VRAM between
         # requests. The serving engine sets _persistent_mode BEFORE

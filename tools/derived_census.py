@@ -923,20 +923,16 @@ def declared_moe(model: str) -> dict:
     """{component: its declared norm_topk_prob} of every MoE a flow declares (`set_moe_config`,
     more than one expert): the decoder of its LM (`lm_config`) and the backbone of its voice
     (`flow.speech.talker_moe`)."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.runtime.lm_facts import declared_moe_components
     root = CACHE / model
     dp = root / "runtime" / "defaults.json"
-    lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
+    defaults = json.loads(dp.read_text()) if dp.exists() else {}
     topo = json.loads((root / "topology.json").read_text())
-    flow = topo.get("flow") or {}
-    declared = {}
-    if (lmc.get("num_experts") or 0) > 1 and flow.get("type") in ("vlm", "autoregressive_generation"):
-        from neurobrix.core.runtime.lm_facts import lm_component
-        declared[lm_component(topo)] = lmc.get("norm_topk_prob")
-    speech = flow.get("speech") or {}
-    talker = speech.get("talker_moe") or {}
-    if (talker.get("num_experts") or 0) > 1:
-        declared[speech["components"]["backbone"]] = talker.get("norm_topk_prob")
-    return declared
+    try:
+        return declared_moe_components(topo, defaults)
+    except ContractRefusal as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 class AnnotationContradiction(ValueError):

@@ -3962,26 +3962,9 @@ class PrismSolver:
         return hit[1]
 
     def _moe_declaration(self, graph, container) -> Optional[bool]:
-        """The declaration the runtime fuses this graph's experts on, as the `norm_topk_prob` the
-        fused op carries, or None: the package declares `lm_config.num_experts > 1`, the graph
-        holds a router (`aten::topk`) and is not fused yet. One rule for the weight sizing
-        (`_graph_as_executed`) and the layer cut (`_try_layer_streaming`), so a plan sizes and
-        cuts the same graph. A declared MoE without `norm_topk_prob` is refused, as the flows
-        refuse it."""
-        lm = self._read_lm_config(container) or {}
-        n = lm.get("num_experts")
-        if n is None or int(n) <= 1:
-            return None
-        ops = (graph.get("ops") or {}).values()
-        if any(op.get("op_type") == "custom::moe_fused" for op in ops):
-            return None
-        if not any(op.get("op_type") == "aten::topk" for op in ops):
-            return None
-        if lm.get("norm_topk_prob") is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: norm_topk_prob missing from lm_config for a MoE model - the "
-                "flows refuse it at execute, and a plan cannot cut a fusion it cannot describe.")
-        return bool(lm["norm_topk_prob"])
+        """The declaration the runtime fuses this graph's experts on (`lm_facts.resolve_prism_moe_declaration`)."""
+        from neurobrix.core.runtime.lm_facts import resolve_prism_moe_declaration
+        return resolve_prism_moe_declaration(graph, self._flow_topology, self._read_lm_config, container)
 
     def _decoder_component(self, container) -> Optional[str]:
         """The component the container's flow runs as its KV-cached decoder (`topology.json` flow, contract 2.6),

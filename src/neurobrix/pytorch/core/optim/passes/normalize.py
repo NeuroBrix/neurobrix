@@ -76,14 +76,28 @@ def normalize_for_branch(graph: Dict[str, Any], mode: str, family: str = "",
 
 
 def normalize_for_container(graph: Dict[str, Any], mode: str, family: str, container: Any, component_name: str,
-                            compute_dtype: str) -> Dict[str, Any]:
-    """`normalize_for_branch` with what a plan knows of `component_name` from its container: the plan-time precision
-    contract's fp32 islands (`plan_time_contract`) and whether the run measures it (`measured_by_this_run`)."""
+                            compute_dtype: str, declared_moe: Optional[bool] = None) -> Dict[str, Any]:
+    """`normalize_for_branch` with what a plan knows of `component_name` from its container: declared MoE fusion,
+    the plan-time precision contract's fp32 islands (`plan_time_contract`), and whether the run measures it
+    (`measured_by_this_run`)."""
     from neurobrix.core.runtime.precision_contract import measured_by_this_run
+    already_fused = any(
+        op.get("op_type") == "custom::moe_fused"
+        for op in (graph.get("ops") or {}).values()
+    )
+    if declared_moe is None and not already_fused:
+        from neurobrix.core.runtime.lm_facts import declared_component_moe_for_container
+        declared_moe = declared_component_moe_for_container(container, component_name)
+    work = graph
+    eff_family = family
+    if declared_moe is not None and not already_fused:
+        work = graph_copy(graph)
+        apply_load_fusions(work, family or "declared", bool(declared_moe))
+        eff_family = ""
     cache_path = getattr(container, "cache_path", None)
     fp32: FrozenSet[str] = frozenset()
     if cache_path:
         from neurobrix.pytorch.prism.runtime_widths import plan_time_contract
-        fp32 = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
-    return normalize_for_branch(graph, mode, family, component_name=component_name, fp32_op_uids=fp32,
-                                measured=measured_by_this_run(cache_path, component_name, graph, compute_dtype))
+        fp32 = plan_time_contract(cache_path, component_name, work, compute_dtype).fp32_op_uids
+    return normalize_for_branch(work, mode, eff_family, component_name=component_name, fp32_op_uids=fp32,
+                                measured=measured_by_this_run(cache_path, component_name, work, compute_dtype))

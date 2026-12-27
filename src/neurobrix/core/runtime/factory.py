@@ -19,7 +19,7 @@ Each component is given the hooks it runs beside its graph (`core/components/bas
 
 import json
 from pathlib import Path
-from typing import Dict, Any, TYPE_CHECKING
+from typing import Dict, Any, Optional, TYPE_CHECKING
 
 from .graph_executor import GraphExecutor
 from neurobrix.nbx.cache import ensure_extracted
@@ -86,6 +86,7 @@ class ExecutorFactory:
         dag: Dict[str, Any],
         mode: str = "compiled",
         skip_weights: bool = True,  # LAZY LOADING: Skip weights during creation
+        declared_moe: Optional[bool] = None,
     ) -> GraphExecutor:
         """
         Create GraphExecutor for component based on Prism allocation.
@@ -151,6 +152,7 @@ class ExecutorFactory:
             dtype=dtype,
             mode=mode,
             skip_weights=skip_weights,
+            declared_moe=declared_moe,
         )
 
     @classmethod
@@ -325,6 +327,7 @@ class ExecutorFactory:
         dtype,
         mode: str = "compiled",
         skip_weights: bool = True,
+        declared_moe: Optional[bool] = None,
     ) -> GraphExecutor:
         """Create GraphExecutor for single-GPU execution.
 
@@ -367,10 +370,16 @@ class ExecutorFactory:
         executor._attention_scores_budget_bytes = getattr(allocation, "attention_scores_budget_bytes", None)
         # The runs of this component the plan keeps captured (compiled engine, the decoder).
         executor.captured_phases = getattr(allocation, "captured_phases", None)
+        executor._component_name = component
+        eff_moe = declared_moe
+        if eff_moe is None:
+            from neurobrix.core.runtime.lm_facts import declared_component_moe_at_cache
+            eff_moe = declared_component_moe_at_cache(cache_path, component)
+        if eff_moe is not None:
+            executor.declare_moe(bool(eff_moe))
 
         # Load DAG directly (NO reconstruction)
         executor.load_graph_from_dict(dag)
-        executor._component_name = component
 
         from neurobrix.core.components.base import ComponentHandler
         executor._component_handler = ComponentHandler(cache_path, component)
