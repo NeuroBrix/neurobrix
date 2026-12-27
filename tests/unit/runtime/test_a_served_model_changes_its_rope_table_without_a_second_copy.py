@@ -107,6 +107,9 @@ def test_the_triton_session_s_cache_goes_with_the_decoder_it_belonged_to(monkeyp
 
         def clone_empty(self):
             return _Cache()
+
+        def release(self):
+            return 0
     rt, cache, session = _runtime(mod, monkeypatch), _Cache(), KVSession(64, "test")
     lm = rt.executors["lm"]
     lm.__dict__[mod.KV_MEMO] = {("cfg",): cache}
