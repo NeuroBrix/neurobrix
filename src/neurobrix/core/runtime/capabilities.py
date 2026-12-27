@@ -51,6 +51,7 @@ _FLAG_TO_MODALITY = {
 
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.config.duplex_contract import has_duplex_contract
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
@@ -508,4 +509,5 @@ def describe_container_capabilities(
         "inputs": inputs,
         "controls": controls,
         "defaults": _sanitized_defaults(defs),
+        "duplex": has_duplex_contract(topo),
     }
