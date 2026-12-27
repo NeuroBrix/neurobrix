@@ -13,8 +13,10 @@ import json
 import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, read_blocks
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
-_OPEN, _CLOSE, _QUOTE = "<|tool_call>", "<tool_call|>", '<|"|>'
+_OPEN, _CLOSE = DECLARED_TOOL_MARKERS["braces"]
+_QUOTE = '<|"|>'
 _BLOCK_RE = re.compile(re.escape(_OPEN) + "(.*?)" + re.escape(_CLOSE), re.DOTALL)
 _HEAD_RE = re.compile(r"\s*call:([^\s{}<>]+)\s*(?=\{)")
 _KEY_RE = re.compile(r"([^\s:{}\[\],\"<>]+)\s*:")

@@ -14,6 +14,7 @@ never prose.
 import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, read_blocks
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
 _BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 _PAIR_RE = re.compile(r"\s*<arg_key>(.*?)</arg_key>\s*<arg_value>(.*?)</arg_value>", re.DOTALL)
@@ -39,8 +40,7 @@ def _call(body: str):
 
 class GlmToolCallParser(ToolCallParser):
     format_name = "glm"
-    start_marker = "<tool_call>"
-    end_marker = "</tool_call>"
+    start_marker, end_marker = DECLARED_TOOL_MARKERS["glm"]
     inner_markers = _INNER
 
     def parse(self, text: str) -> ParseResult:

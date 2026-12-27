@@ -19,8 +19,9 @@ import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
-_OPEN = "[TOOL_CALLS]"
+_OPEN, _END_MARKER = DECLARED_TOOL_MARKERS["mistral_args"]
 _ARGS = "[ARGS]"
 _NAME_RE = re.compile(r"[^\s\[\]{}]+")
 

@@ -18,8 +18,9 @@ one: either opening, the first that appears.
 import json
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
-_MARKER = "<|tool_call|>"
+_MARKER, _END_MARKER = DECLARED_TOOL_MARKERS["json_list"]
 _MARKERS = (_MARKER, "<tool_call>")
 
 

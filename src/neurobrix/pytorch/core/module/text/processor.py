@@ -46,11 +46,13 @@ class TextProcessor:
         topology: Dict[str, Any],
         variable_resolver: Any,
         tokenizer_name: str = "tokenizer",
+        family: Optional[str] = None,
     ):
         self._tokenizer = tokenizer
         self._defaults = defaults
         self._resolver = variable_resolver
         self._tokenizer_name = tokenizer_name
+        self._family = family
 
     def _place(self, ids, device: str):
         """int64 [1, L] from a list/array of ids, a torch tensor on ``device``."""
@@ -83,60 +85,23 @@ class TextProcessor:
         Returns:
             input_ids tensor [1, seq_len]
         """
-        # chat_mode: the CLI's, else the container's defaults
-        from neurobrix.core.runtime.prompt_length import declared_chat_mode
-        chat_mode = declared_chat_mode(self._defaults, self._resolver.get("global.chat_mode", default=None))
-
-        has_template = hasattr(self._tokenizer, 'has_chat_template') and self._tokenizer.has_chat_template()
-        enable_thinking = self._resolver.get("global.enable_thinking", default=None)
-        from neurobrix.core.module.tokenizer.chat_template import tokenizer_chat_template_text, validate_thinking_toggle
-        tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
-        thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
-        system = self._resolver.get("global.system", default=None)
-        from neurobrix.core.module.tokenizer.chat_template import refuse_an_unplaced_system, request_turns
-        if not (chat_mode and has_template):
-            refuse_an_unplaced_system(system, "its prompt goes through no chat template")
-        # Priority 1: HuggingFace chat_template
-        if (chat_mode
-            and has_template):
-            tpl_kwargs = dict(thinking_kwargs)
-            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, resolve_template_kwargs, tokenizer_chat_template_text
-            _extra_ctk = self._resolver.get("global.chat_template_kwargs", default=None)
-            if _extra_ctk:
-                _res_ctk, _ctk_notes = resolve_template_kwargs(_extra_ctk, tokenizer_chat_template_text(self._tokenizer), defaults=self._defaults)
-                tpl_kwargs.update(_res_ctk)
-                for _cn in _ctk_notes:
-                    import logging
-                    logging.getLogger(__name__).info(_cn)
-            for _note in apply_document_kwargs(
-                tpl_kwargs, self._resolver.get("global.documents", default=None),
-                self._resolver.get("global.controls", default=None), tokenizer_chat_template_text(self._tokenizer),
-            ):
-                import logging
-                logging.getLogger(__name__).info(_note)
-            token_ids = self._tokenizer.apply_chat_template(
-                request_turns(prompt, system),
-                tokenize=True,
-                add_generation_prompt=True,
-                **tpl_kwargs,
-            )
-            input_ids = self._place(token_ids, device)
-            return input_ids
-
-        # Priority 2: Basic tokenization, unbounded (never truncated to tokenizer model_max_length; the model's
-        # lm_config.max_position_embeddings window check refuses prompts that do not fit; diffusion uses tokenize_for_diffusion)
-        if hasattr(self._tokenizer, 'encode_with_mask'):
-            token_result = self._tokenizer.encode_with_mask(
-                prompt,
-                max_length=None,
-                padding=False,
-                add_special_tokens=True
-            )
-            input_ids = self._place(token_result["input_ids"], device)
-        else:
-            token_ids = self._tokenizer.encode(prompt, add_special_tokens=True)
-            input_ids = self._place(token_ids, device)
-        return input_ids
+        from neurobrix.core.runtime.prompt_length import declared_chat_mode, prompt_token_ids
+        token_ids = prompt_token_ids(
+            self._tokenizer,
+            prompt,
+            self._defaults,
+            is_image_ar=False,
+            chat_mode=declared_chat_mode(self._defaults, self._resolver.get("global.chat_mode", default=None)),
+            enable_thinking=self._resolver.get("global.enable_thinking", default=None),
+            system=self._resolver.get("global.system", default=None),
+            documents=self._resolver.get("global.documents", default=None),
+            controls=self._resolver.get("global.controls", default=None),
+            chat_template_kwargs=self._resolver.get("global.chat_template_kwargs", default=None),
+            tools=self._resolver.get("global.tools", default=None),
+            family=getattr(self, "_family", None),
+            log_notes=True,
+        )
+        return self._place(token_ids, device)
 
     def _prompt_facts(self) -> DiffusionPromptFacts:
         """The diffusion prompt facts of this brick's tokenizer, each refused by name when absent."""

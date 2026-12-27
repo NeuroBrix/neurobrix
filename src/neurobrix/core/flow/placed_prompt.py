@@ -469,9 +469,14 @@ def _through_its_chat_template(ctx, tokenizer, turns: Sequence[Mapping[str, Any]
     facts = facts_of(tokenizer, "vlm prompt")
     if "normalizes_tool_json" in facts.config and read_fact(facts.config, "normalizes_tool_json", where=facts.where, kind=bool):
         turns = [with_its_json_rewritten(turn) for turn in turns]
-    asked = {"tools": resolved["global.tools"]} if resolved.get("global.tools") else {}
+    from neurobrix.core.module.tokenizer.chat_template import place_tools_for_template, tokenizer_chat_template_text
     creator_s = read_fact(facts.config, "chat_template_kwargs", where=facts.where, kind=dict, nullable=True) or {}
-    kwargs = {"add_generation_prompt": True, **creator_s, **asked, **vlm_thinking_template_kwargs(ctx, tokenizer), **_asked_of_its_template(ctx, tokenizer)}
+    kwargs = {"add_generation_prompt": True, **creator_s, **vlm_thinking_template_kwargs(ctx, tokenizer), **_asked_of_its_template(ctx, tokenizer)}
+    turns = place_tools_for_template(
+        list(turns), kwargs, resolved.get("global.tools"),
+        tokenizer_chat_template_text(tokenizer),
+        family=(getattr(ctx.pkg, "manifest", None) or {}).get("family"),
+    )
     from jinja2.exceptions import TemplateError
     written = lambda turns: tokenizer.apply_chat_template(list(turns), **{**kwargs, "tokenize": False})   # noqa: E731
     try:

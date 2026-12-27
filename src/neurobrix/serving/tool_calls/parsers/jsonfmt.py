@@ -13,14 +13,14 @@ import json
 import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.core.module.tokenizer.chat_template import DECLARED_TOOL_MARKERS
 
 _BLOCK_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 
 
 class JsonToolCallParser(ToolCallParser):
     format_name = "json"
-    start_marker = "<tool_call>"
-    end_marker = "</tool_call>"
+    start_marker, end_marker = DECLARED_TOOL_MARKERS["json"]
     call_separator = "\n"
 
     def parse(self, text: str) -> ParseResult:
