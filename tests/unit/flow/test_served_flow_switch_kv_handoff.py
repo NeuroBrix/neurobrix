@@ -286,6 +286,7 @@ def test_owner_scoped_drop_and_kv_taken_and_hold_blocking_triton(monkeypatch):
             self.released = 0
         def release(self):
             self.released += 1
+            return 0
 
     class _FakeTritonItc:
         def __init__(self, cache):
@@ -418,6 +419,7 @@ def test_pytorch_served_flow_switch_kv_handoff_parity_and_recompile_count(monkey
             self.released = True
             self.k = None
             self.v = None
+            return 0
             return 4096
 
     class _ToyPtWrapper:
@@ -622,6 +624,7 @@ def test_triton_served_flow_switch_kv_handoff_parity_and_recompile_count(monkeyp
             self.released = True
             self.k = None
             self.v = None
+            return 0
 
     class _ToyTritonItc:
         def __init__(self, uid: int):
@@ -834,6 +837,7 @@ def test_real_pytorch_acquire_kv_wrapper_releases_decoder_kv_and_stale_memo(monk
             self.v_pools = {0: torch.zeros(2)}
         def release(self):
             self.released += 1
+            return 0
             self.k_pools.clear()
             self.v_pools.clear()
             return 2048
@@ -895,6 +899,7 @@ def test_real_triton_get_or_create_kv_cache_releases_decoder_kv(monkeypatch):
             self.released = 0
         def release(self):
             self.released += 1
+            return 0
 
     class _Itc:
         def __init__(self):
@@ -945,6 +950,7 @@ def test_pytorch_open_decoder_cache_releases_stateless_kv_memo_and_clears_holder
             return 4
         def release(self):
             self.released += 1
+            return 0
             return 2048
 
     class _Wrap:
@@ -1046,7 +1052,7 @@ def test_triton_release_clears_holder_when_no_kv_tier_or_spilled(monkeypatch):
 
     for spilled, kv_tier in ((False, None), (True, SimpleNamespace(park=lambda *a: None))):
         ex = GraphExecutor(family="vlm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="triton")
-        c = SimpleNamespace(uid=888, holder=SimpleNamespace(token_ids=[1, 2]), spilled=spilled, k_pools=[], v_pools=[], tier_length=lambda: 2)
+        c = SimpleNamespace(uid=888, holder=SimpleNamespace(token_ids=[1, 2]), spilled=spilled, k_pools=[], v_pools=[], tier_length=lambda: 2, release=lambda: 0)
         ex.__dict__[KV_MEMO] = {("k",): c}
         release_autoregressive_kv_on_executor(ex, kv_tier=kv_tier)
         assert c.holder is None

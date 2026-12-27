@@ -112,22 +112,21 @@ def _drop_triton_cache_interceptors(ex, ex_dict: dict, owner=None, cache=None) -
 
 def release_triton_kv_on_executor(ex, *, owner=None, cache=None, kv_tier=None) -> int:
     """Single Triton release path for a KV cache/interceptor on `ex`."""
-    from nbxtensor import memory as nbx_memory
     from neurobrix.core.runtime.held_interceptors import park_kv_holder, retire_kv_owner
     from neurobrix.triton import replay as _replay
     from neurobrix.triton.flow.private_cache import retire_predicate
     cache = cache if cache is not None else (getattr(owner, "cache", None) if owner is not None else None)
     park_kv_holder(kv_tier, cache, getattr(cache, "holder", None), owner)
     retire_kv_owner(ex, owner=owner, cache=cache)
-    released = 0
-    if cache is not None:
-        released = int(nbx_memory.weight_bytes(_kv_table([cache])))
-        if getattr(cache, "uid", None) is not None:
-            _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
-        if hasattr(cache, "release"):
-            cache.release()
+    if cache is not None and getattr(cache, "uid", None) is not None:
+        _replay.drop_plans_by_contribution(retire_predicate(cache.uid))
     _drop_triton_cache_interceptors(ex, ex.__dict__, owner=owner, cache=cache)
-    return released
+    if cache is None:
+        return 0
+    try:
+        return int(cache.release())
+    except AttributeError as exc:
+        raise TypeError(f"ZERO FALLBACK: Triton KV cache {type(cache).__name__} exposes no public release() method") from exc
 
 
 def _release_triton_recurrent_states(ex, ex_dict: dict, attrs=("_decoder_recurrent_state", "_recurrent_state")) -> bool:

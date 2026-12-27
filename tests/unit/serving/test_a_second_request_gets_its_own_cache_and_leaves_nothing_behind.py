@@ -81,7 +81,7 @@ def _patch_cache(monkeypatch):
     made = []
 
     def make(kv_params, plan, hardware=None):
-        cache = SimpleNamespace(holder=None, cleared=0, decode_budget=0, window_ceiling=0, uid=len(made) + 1,
+        cache = SimpleNamespace(holder=None, cleared=0, decode_budget=0, window_ceiling=0, uid=len(made) + 1, release=lambda: 0,
                                 held_bytes=lambda: 0, clear=lambda: None, tier_length=lambda: 0)
         made.append(cache)
         return cache
@@ -297,7 +297,8 @@ def test_a_live_private_cache_is_counted_for_the_next_request_and_leaves_the_cou
     second = shared.scope("second")
     ending = second.run(_units())
     next(ending)
-    cache = SimpleNamespace(uid=7)
+    released = []
+    cache = SimpleNamespace(uid=7, release=lambda: released.append(1) or 0)
     private_cache.keep_until_end(second, executor, cache)
     assert private_cache.live_caches(executor, {"k": "memo"}) == ["memo", cache]
     ending.close()
@@ -315,7 +316,7 @@ def test_the_replay_plans_of_a_private_cache_are_dropped_when_its_request_ends(m
     second = shared.scope("second")
     ending = second.run(_units())
     next(ending)
-    private_cache.keep_until_end(second, SimpleNamespace(), SimpleNamespace(uid=7))
+    private_cache.keep_until_end(second, SimpleNamespace(), SimpleNamespace(uid=7, release=lambda: 0))
     assert dropped == []                                       # not before the request ends
     ending.close()
     assert len(dropped) == 1

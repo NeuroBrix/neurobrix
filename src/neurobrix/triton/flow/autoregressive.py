@@ -737,11 +737,17 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
         kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
         if kv_session is not None:
-            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+            if self.ctx.kv_tier is not None:
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)
             return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
         if stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and kv_cache is not None and kv_cache.paged:
+            if kv_cache.spilled or not self.ctx.kv_tier.has_match(
+                prompt_ids, session.recurrent_state, page_tokens=kv_cache.page_tokens
+            ):
+                self.ctx.kv_tier.note_request(len(prompt_ids), 0, 0)
+                return 0
             if not self._place_private_cache_for_restore(kv_cache, session.executor):
+                self.ctx.kv_tier.note_request(len(prompt_ids), 0, 0)
                 return 0
             return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
         return 0
@@ -759,8 +765,8 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
     def _place_private_cache_for_restore(
         self, kv_cache, executor,
     ) -> bool:
-        """Allocate a fresh private paged KV cache's layer pools so `KVTier.restore_into` can restore a parked
-        prefix into a concurrent request before its first prefill. Returns False (skipping restore cleanly) when a
+        """Allocate a fresh private paged KV cache's layer pools only after `KVTier.has_match` confirmed a parked
+        prefix exists, so `KVTier.restore_into` can restore it into a concurrent request before its first prefill. Returns False (skipping restore cleanly) when a
         multi-device split has no complete primary layer map yet.
 
         `nbxtensor.memory.PagedKVCache` exposes no standalone public `allocate()` method, so each layer's pool is

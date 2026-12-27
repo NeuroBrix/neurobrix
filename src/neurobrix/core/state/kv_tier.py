@@ -227,6 +227,28 @@ class KVTier:
         self.note_request(len(prompt_ids), reused, min(restored, reused))
         return restored
 
+    def has_match(
+        self, prompt_ids: Sequence[int], recurrent_state=None, *, page_tokens: Optional[int] = None,
+    ) -> bool:
+        """Allocation-free check: True iff L2 (when initialized) or L3 holds at least one full matching prefix page
+        for `prompt_ids` under the active RoPE regime and `recurrent_state is None`."""
+        if not prompt_ids or recurrent_state is not None:
+            return False
+        tpp = self._page_tokens if self._page_tokens > 0 else int(page_tokens or 0)
+        if tpp <= 0 or (len(prompt_ids) - 1) // tpp < 1:
+            return False
+        regime = self._rope_regime
+        if self.host is not None:
+            idx = self._indexes.get(regime)
+            max_whole = (len(prompt_ids) - 1) // tpp
+            if idx is not None and idx.match(list(prompt_ids[:max_whole * tpp])):
+                return True
+        if self.l3_store is not None:
+            first_page = tuple(int(t) for t in prompt_ids[:tpp])
+            if self.l3_store.has(first_page, rope_regime=regime):
+                return True
+        return False
+
     def restore_into(self, cache, prompt_ids: Sequence[int], recurrent_state=None) -> int:
         """Before a stateless/batched request's prefill (no `kv_session`, e.g. `--max-concurrent > 1`): restore any
         parked prefix of `prompt_ids` from the host tier into `cache`, count the request (`note_request`), and return
