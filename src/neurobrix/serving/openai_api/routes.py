@@ -1387,7 +1387,7 @@ def videos_generations(door, handler, body) -> Any:
                 str(spool_data_url(item, spool, kind="image", param=f"reference_images_{idx}", default_ext=".png"))
                 for idx, item in enumerate(raw_refs)
             ]
-        return render_video_generations(door, handler, served, mode, params, fmt, n, _binary)
+        return render_video_generations(door, handler, served, mode, params, fmt, n, _binary, time.time)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)

@@ -145,7 +145,7 @@ def parse_video_multi_n(body: dict, fmt: str, number_fn) -> int:
     return n
 
 
-def render_video_generations(door, handler, served, mode, params: dict, fmt: str, n: int, binary_fn):
+def render_video_generations(door, handler, served, mode, params: dict, fmt: str, n: int, binary_fn, now_fn=None):
     """Render `n` videos from one shared seed (request > container defaults > clock) and return mp4 or b64_json list."""
     import base64
     import time
@@ -165,4 +165,4 @@ def render_video_generations(door, handler, served, mode, params: dict, fmt: str
             data.append({"b64_json": base64.b64encode(mp4).decode("ascii"), "mime_type": "video/mp4"})
     if fmt == "mp4":
         return mp4
-    return {"created": int(time.time()), "data": data}
+    return {"created": int((now_fn or time.time)()), "data": data}
