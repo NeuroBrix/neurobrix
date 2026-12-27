@@ -208,7 +208,7 @@ def _chat_template_prompt_ids(
         request_turns(prompt, system), tpl_kwargs, tools, tpl_text,
         family=family or (defaults or {}).get("family"),
     )
-    return tokenizer.apply_chat_template(turns, tokenize=True, add_generation_prompt=True, **tpl_kwargs)
+    return tokenizer.apply_chat_template(turns, add_generation_prompt=True, **tpl_kwargs)
 
 
 def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None,
@@ -236,20 +236,20 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     if not _use_chat_template:
         refuse_an_unplaced_system(system, "its prompt goes through no chat template")
         refuse_unplaced_tools(tools, "its prompt goes through no chat template")
-    thinking_kwargs = {}
-    if enable_thinking is not None:
-        if not _use_chat_template:
-            raise RuntimeError(
-                "ZERO FALLBACK: --thinking / --no-thinking requires an active chat_template "
-                "(not supported on raw/SFT or chat_mode=False tokenization)."
-            )
-        from neurobrix.core.module.tokenizer.chat_template import (
-            tokenizer_chat_template_text,
-            validate_thinking_toggle,
+    if enable_thinking is not None and not _use_chat_template:
+        raise RuntimeError(
+            "ZERO FALLBACK: --thinking / --no-thinking requires an active chat_template "
+            "(not supported on raw/SFT or chat_mode=False tokenization)."
         )
-        thinking_kwargs = validate_thinking_toggle(
-            enable_thinking, tokenizer_chat_template_text(tokenizer), defaults=defaults
-        )
+    from neurobrix.core.module.tokenizer.chat_template import (
+        tokenizer_chat_template_text,
+        validate_thinking_toggle,
+    )
+    thinking_kwargs = validate_thinking_toggle(
+        enable_thinking,
+        tokenizer_chat_template_text(tokenizer) if _use_chat_template else None,
+        defaults=defaults,
+    )
     if _use_chat_template:
         token_ids = _chat_template_prompt_ids(
             tokenizer, prompt, defaults, thinking_kwargs,
@@ -276,7 +276,7 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     else:
         raise RuntimeError("Tokenizer has no encode method.")
 
-    return _flatten_tokenizer_output(token_ids)
+    return token_ids if (token_ids is None or isinstance(token_ids, bool)) else _flatten_tokenizer_output(token_ids)
 
 
 def generation_type(root: Path) -> Optional[str]:
