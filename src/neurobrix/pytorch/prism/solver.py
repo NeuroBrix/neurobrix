@@ -1286,7 +1286,8 @@ class PrismSolver:
     def _zero3_ops(self) -> Dict[str, Any]:
         return {"is_unified": _device_is_unified, "live_act_mb": self._live_activation_mb,
                 "graph_constants_mb": self._graph_constants_mb, "loads_on_demand": self._loads_on_demand,
-                "phase_peak": self._phase_peak, "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
+                "phase_peak": self._phase_peak, "phase_peak_carried_mb": self._phase_peak_carried_mb,
+                "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
                 "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,
                 "parse_blocks": self._parse_blocks, "zero3_blocks": self._zero3_blocks,
                 "window_mb": lambda c, n, d, p: (0.0 if _device_is_unified(d.device_string, p) else self._zero3_window_mb(c, n, 0.0))}
@@ -1726,11 +1727,14 @@ class PrismSolver:
         """None on the PyTorch branch: the compiled engine has no Triton allocator pool or deferred drain queue."""
         return None
 
-    def _phase_peak_carried_mb(self, container, costs: Dict[str, int]) -> float:
+    def _phase_peak_carried_mb(self, container, costs: Dict[str, int], outliving: int = 0,
+                               owner: Optional[str] = None, holding: Optional[str] = None) -> float:
         """The dearest phase of the flow (`_flow_phases`, its towers first, the decode last), each with its components
         as placed (`costs`, bytes) AND the graph outputs of the components of the phases BEFORE it, which the flow keeps
         until a later phase consumes them (a VLM's tower outputs wait for the language model's splice: 296 MB live on
-        MiniCPM-o-4_5 when its language model loads, 2026-10-27). In MB. Without phases: the sum."""
+        MiniCPM-o-4_5 when its language model loads, 2026-10-27). In MB. Without phases: the sum.
+        `outliving`, `owner` and `holding` as `_phase_peak` reads them; the outputs of a phase `holding` does not run
+        in are carried into the ones it does."""
         # what the request never loads holds nothing at any moment (`_unloaded_by_request`), as `_phase_peak` reads it
         unloaded = self._unloaded_by_request(container)
         costs = {n: c for n, c in costs.items() if n not in unloaded}
@@ -1741,7 +1745,8 @@ class PrismSolver:
         loose = sum(c for n, c in costs.items() if n not in named)
         carried, best, seen = 0, 0, set()
         for ph in phases:
-            best = max(best, loose + sum(costs.get(n, 0) for n in ph) + carried)
+            if holding is None or holding not in named or holding in ph:
+                best = max(best, loose + sum(costs.get(n, 0) for n in ph) + (0 if owner in ph else int(outliving)) + carried)
             for n in ph - seen - unloaded:       # a component that never runs hands nothing on
                 carried += self._component_output_bytes(n)
             seen |= ph

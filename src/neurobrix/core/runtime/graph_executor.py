@@ -1024,8 +1024,13 @@ class GraphExecutor(_GraphReloadMixin):
 
         # DAG loaded silently - stats available via _dag
 
-        # Load constants embedded in graph (buffers like pos_embed)
-        self._load_constants_from_graph()
+        # The graph's constants are read here and placed with the weights (`load_weights`), given back with them
+        # (`unload_weights`): placed at the opening, every component's sat on the card from the first module to the
+        # last, those of the components the request never runs included. A graph replaced under weights already held
+        # (`reload_from_source_graph`) takes its own at once: no load follows.
+        self._read_graph_constants()
+        if self._weights_loaded:
+            self._load_constants_from_graph()
 
         # Fix SDPA double-scaling from PyTorch's decomposition + pattern reassembly
         self._normalize_sdpa_scaling()
@@ -1951,6 +1956,15 @@ class GraphExecutor(_GraphReloadMixin):
         ZERO HARDCODE: dtype from graph tensor metadata (SOURCE OF TRUTH).
         ZERO FALLBACK: Error if constant marked but no data (unless computable).
         """
+        self._read_graph_constants()
+        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece), each in
+        # its stored form through the branch's own reader and loaders (`stored_constants.place_constants`)
+        place_constants(self, self._weights, decoded_constants_of(self._dag),
+                        self._triton_side() if self.mode in ("triton", "triton_sequential") else self._torch_side())
+
+    def _read_graph_constants(self) -> None:
+        """What the graph's constant records say, no byte read: the specs of the buffers computed at the load, and
+        the refusal, by name, of a constant that carries no data."""
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})
 
@@ -1970,11 +1984,6 @@ class GraphExecutor(_GraphReloadMixin):
 
             if tdata.get("constant"):
                 refuse_unplaceable(tid, tdata)
-
-        # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece), each in
-        # its stored form through the branch's own reader and loaders (`stored_constants.place_constants`)
-        place_constants(self, self._weights, decoded_constants_of(self._dag),
-                        self._triton_side() if self.mode in ("triton", "triton_sequential") else self._torch_side())
 
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side().triton_stores_fp64(self)
