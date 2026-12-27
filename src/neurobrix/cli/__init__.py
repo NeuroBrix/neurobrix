@@ -338,7 +338,7 @@ def _add_picture_flags(p):
 
 def _add_image_gen_args(p):
     p.add_argument('-n', '--num-images', type=int, default=None, dest='num_images',
-                   help='Number of images to generate from one seed batch noise')
+                   help='Number of images or videos to generate from one seed batch noise')
     p.add_argument('--pag-scale', type=float, default=None, dest='pag_scale',
                    help='Perturbed-Attention Guidance scale (container-declared)')
     p.add_argument('--guidance-mode', default=None, dest='guidance_mode',

@@ -102,7 +102,7 @@ neurobrix run [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
 | `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images or videos to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
@@ -727,7 +727,7 @@ neurobrix calibrate [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
 | `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images or videos to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
@@ -975,7 +975,7 @@ neurobrix drift [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
 | `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images or videos to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |

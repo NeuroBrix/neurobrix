@@ -8,6 +8,7 @@ without, stay errors.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
@@ -568,8 +569,8 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
         "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha",
     )},
     "reference_image": lambda m, g: (m.family == "image" and _takes_a_mask(m, g)) or _folds_a_clip(m),
-    "num_images": lambda m, g: m.family == "image",
-    "batch_image_index": lambda m, g: m.family == "image",
+    "num_images": lambda m, g: renders_multiple_outputs(m.family),
+    "batch_image_index": lambda m, g: renders_multiple_outputs(m.family),
     "pag_scale": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
     "guidance_type": lambda m, g: isinstance(m.defaults.get("guidances"), Mapping),
     "apg_mode": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("adaptive_projected"), Mapping),
@@ -787,3 +788,20 @@ def _option_of() -> Dict[str, str]:
 
 #: The option a flag of the family files gives.
 FLAG_OPTIONS = _option_of()
+
+
+MULTI_OUTPUT_FAMILIES = frozenset({"image", "video"})
+
+
+def renders_multiple_outputs(family: str) -> bool:
+    """Whether `family` honours `-n` / `--num-images` by slicing n outputs from one shared seed."""
+    return family in MULTI_OUTPUT_FAMILIES
+
+
+def shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
+    """Shared seed for `-n > 1`: request seed first, else container `defaults['seed']`, else a clock seed."""
+    if explicit_seed is not None:
+        return int(explicit_seed)
+    if isinstance(defaults, dict) and defaults.get("seed") is not None:
+        return int(defaults["seed"])
+    return int(time.time() * 1e6) & 0x7FFFFFFF
