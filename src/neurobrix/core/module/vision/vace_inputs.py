@@ -18,6 +18,7 @@ from neurobrix.core.module.vision.image_dsp import vace_control_pair_np
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.video_frames import decode_frames, frame_count, read_frames
 from neurobrix.core.runtime.resolution.container_size import vae_scale_factor, vae_temporal_ratio
+from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES
 from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
 from neurobrix.core.runtime.resolution.vace_spec import source_clip_spec
 
@@ -298,6 +299,7 @@ def prepare_vace_inputs(
         clip, mask, out_h, out_w, out_frames, threshold = _load_vace_video_and_mask(
             cache_path, denoiser, spec, defaults or {}, model, video_path, mask_path)
         pair, out_mask = vace_control_pair_np(clip, 0, out_frames, out_h, out_w, mask=mask, threshold=threshold)
+        inputs.pop(GIVEN_PLACES, None)
         inputs.update({
             "global.image": pair,
             "global.vace_pixel_mask": out_mask,
@@ -333,9 +335,61 @@ def prepare_vace_inputs(
     return desc
 
 
+def _copy_vace_given_places(
+    first_clip: Optional[np.ndarray],
+    given_places: Any,
+    combined: np.ndarray,
+    last_clip: Optional[np.ndarray],
+) -> List[int]:
+    places = tuple(given_places)
+    if not places:
+        raise RuntimeError(f"ZERO FALLBACK: VACE control received empty {GIVEN_PLACES}")
+    if first_clip is None:
+        raise RuntimeError(
+            f"ZERO FALLBACK: VACE control declared image places {places!r} ({GIVEN_PLACES}) without global.image"
+        )
+    t, src_t = int(combined.shape[2]), int(first_clip.shape[2])
+    keep_indices: List[int] = []
+    seen_src: set[int] = set()
+    seen_dst: set[int] = set()
+    for place in places:
+        if isinstance(place, bool) or not isinstance(place, (int, np.integer)):
+            raise RuntimeError(
+                f"ZERO FALLBACK: VACE control cannot copy image place {place!r} ({GIVEN_PLACES}): "
+                f"expected an integer frame index"
+            )
+        idx = int(place)
+        if idx < -t or idx >= t or idx < -src_t or idx >= src_t:
+            raise RuntimeError(
+                f"ZERO FALLBACK: VACE control cannot copy image place {idx} ({GIVEN_PLACES}) "
+                f"from a {src_t}-frame clip into {t} frames"
+            )
+        src_pos, dst_pos = idx % src_t, idx % t
+        if src_pos in seen_src or dst_pos in seen_dst:
+            raise RuntimeError(
+                f"ZERO FALLBACK: VACE control image place {idx} ({GIVEN_PLACES}) collides with another place "
+                f"(source {src_t} frames, target {t} frames)"
+            )
+        seen_src.add(src_pos)
+        seen_dst.add(dst_pos)
+        combined[:, :, idx] = first_clip[:, :, idx]
+        keep_indices.append(idx)
+    if last_clip is not None:
+        if (t - 1) in seen_dst:
+            raise RuntimeError(
+                f"ZERO FALLBACK: VACE control received both {GIVEN_PLACES} {places!r} and global.last_image "
+                f"for frame -1"
+            )
+        combined[:, :, -1] = last_clip[:, :, 0]
+        keep_indices.append(-1)
+    return keep_indices
+
+
 def _prepare_vace_still_or_text(inputs: dict, *, height: Optional[int], width: Optional[int],
                                 num_frames: Optional[int]) -> str:
-    first_clip, last_clip = inputs.get("global.image"), inputs.pop("global.last_image", None)
+    first_clip = inputs.get("global.image")
+    last_clip = inputs.pop("global.last_image", None)
+    given_places = inputs.pop(GIVEN_PLACES, None)
     for label, arr in (("control", first_clip), ("last-image", last_clip)):
         if arr is not None and not isinstance(arr, np.ndarray):
             raise RuntimeError(f"ZERO FALLBACK: the VACE {label} clip must be a numpy array, got {type(arr)}")
@@ -345,18 +399,21 @@ def _prepare_vace_still_or_text(inputs: dict, *, height: Optional[int], width: O
             or (last_clip.shape[2] if last_clip is not None else 0))
     if h <= 0 or w <= 0 or t <= 0:
         raise RuntimeError(f"ZERO FALLBACK: VACE control needs resolved height, width and num_frames (got {h}, {w}, {t})")
-    if first_clip is None and last_clip is None:
+    if given_places is None and first_clip is None and last_clip is None:
         pair, out_mask = vace_control_pair_np(None, 0, t, h, w)
         desc = "all-generate"
     else:
         combined = np.zeros((1, 3, t, h, w), dtype=np.float32)
-        keep_indices: List[int] = []
-        if first_clip is not None:
-            combined[:, :, 0] = first_clip[:, :, 0]
-            keep_indices.append(0)
-        if last_clip is not None:
-            combined[:, :, -1] = last_clip[:, :, 0]
-            keep_indices.append(-1)
+        if given_places is not None:
+            keep_indices = _copy_vace_given_places(first_clip, given_places, combined, last_clip)
+        else:
+            keep_indices = []
+            if first_clip is not None:
+                combined[:, :, 0] = first_clip[:, :, 0]
+                keep_indices.append(0)
+            if last_clip is not None:
+                combined[:, :, -1] = last_clip[:, :, 0]
+                keep_indices.append(-1)
         pair, out_mask = vace_control_pair_np(combined, 0, t, h, w, keep_indices=keep_indices)
         desc = f"image frames kept {keep_indices}"
     inputs.update({"global.image": pair, "global.vace_pixel_mask": out_mask, "global.height": h, "global.width": w})

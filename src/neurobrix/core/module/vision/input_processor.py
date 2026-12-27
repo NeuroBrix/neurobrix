@@ -378,8 +378,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
             return inputs
         given = {place: _conditioning_image(topology, model_name, cache_path, path, place, height, width, pad_nf, fit)
                  for place, path in ((0, image_path), (-1, last_image_path)) if path}
-        if pad_nf > 1:                       # all the images in one clip, encoded once, each at its frame
-            clip = given[0]
+        if pad_nf > 1 and given:             # all the images in one clip, encoded once, each at its frame
+            clip = np.zeros_like(next(iter(given.values())))
             for place, image in given.items():
                 clip[:, :, place] = image[:, :, 0]
             inputs.update({PLACES[0]: clip, GIVEN_PLACES: tuple(given)})
