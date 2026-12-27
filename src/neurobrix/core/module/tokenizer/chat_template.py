@@ -195,6 +195,14 @@ def refuse_an_unplaced_system(system: str | None, why: str) -> None:
                            f"never read it. Remove the option.")
 
 
+def refuse_unplaced_tools(tools: list | None, why: str) -> None:
+    """Tools that would reach no place of the prompt are refused, never dropped in silence."""
+    if tools:
+        raise RuntimeError(
+            f"ZERO FALLBACK: this request declares tools and {why}: the model would never read them."
+        )
+
+
 def _template_of(cache_path) -> tuple:
     """(the container's tokenizer_config.json, its chat template or None, where it stands)."""
     from pathlib import Path as _Path
@@ -258,6 +266,80 @@ def template_uses_documents(template_text: str | None) -> bool:
         return "documents" in meta.find_undeclared_variables(env.parse(template_text))
     except _analysis_errors():
         return False
+
+
+@lru_cache(maxsize=64)
+def template_uses_tools(template_text: str | None) -> bool:
+    """True when `template_text` reads the `tools` variable (Jinja AST check)."""
+    if not template_text or not isinstance(template_text, str):
+        return False
+    try:
+        from jinja2 import meta
+        env = environment()
+        return "tools" in meta.find_undeclared_variables(env.parse(template_text))
+    except _analysis_errors():
+        return False
+
+
+_DECLARED_TOOL_MARKERS: dict[str, tuple[str, str]] = {
+    "json": ("<tool_call>", "</tool_call>"),
+    "xml": ("<tool_call>", "</tool_call>"),
+    "glm": ("<tool_call>", "</tool_call>"),
+    "json_list": ("<tool_call>", "</tool_call>"),
+    "braces": ("<|call|>", "<|/call|>"),
+    "mistral_args": ("[TOOL_CALLS]", ""),
+    "mistral_list": ("[TOOL_CALLS]", ""),
+}
+
+
+def container_chat_template_kwargs(tokenizer) -> dict:
+    """Default `chat_template_kwargs` declared in the container's tokenizer_config.json (empty dict when absent/null)."""
+    tok_facts = getattr(tokenizer, "_facts", None) or getattr(tokenizer, "facts", None)
+    if tok_facts is None or "chat_template_kwargs" not in tok_facts.config:
+        return {}
+    from neurobrix.core.config.container_contract import read_fact
+    val = read_fact(tok_facts.config, "chat_template_kwargs", where=tok_facts.where, kind=dict, nullable=True)
+    return dict(val) if val else {}
+
+
+def place_tools_for_template(
+    turns: list[dict],
+    tpl_kwargs: dict,
+    tools: list | None,
+    tpl_text: str | None,
+    family: str | None = None,
+) -> list[dict]:
+    """Route declared `tools` into `tpl_kwargs['tools']` when `tpl_text` reads `tools`, else into the system turn
+    via the family's `tools.declared_format` (mirroring `Engine._rendered`), else refuse (ZERO FALLBACK)."""
+    if not tools:
+        return turns
+    if template_uses_tools(tpl_text):
+        tpl_kwargs["tools"] = tools
+        return turns
+    declared = None
+    if family:
+        from neurobrix.core.config import get_family_config
+        declared = (get_family_config(family).get("tools") or {}).get("declared_format")
+    if declared and declared.get("dialect") in _DECLARED_TOOL_MARKERS and isinstance(declared.get("system"), str):
+        import json as _json
+        import re as _re
+        open_m, close_m = _DECLARED_TOOL_MARKERS[declared["dialect"]]
+        reply = declared.get("reply") or {}
+        vals = {
+            "open": open_m,
+            "close": close_m,
+            "tools": "\n".join(_json.dumps(t, ensure_ascii=False) for t in tools),
+            "reply": reply.get("name", ""),
+            "reply_argument": reply.get("argument", ""),
+        }
+        text = _re.sub(r"\{(\w+)\}", lambda m: vals.get(m.group(1), m.group(0)), declared["system"])
+        if turns and turns[0].get("role") == "system":
+            head, content = turns[0], turns[0].get("content")
+            merged = f"{content}\n\n{text}" if isinstance(content, str) else [*(content or []), {"type": "text", "text": text}]
+            return [{**head, "content": merged}, *turns[1:]]
+        return [{"role": "system", "content": text}, *turns]
+    refuse_unplaced_tools(tools, "its chat template does not read tools and its family declares no tool format")
+    return turns
 
 
 @lru_cache(maxsize=64)

@@ -176,14 +176,56 @@ def image_creation_ids(tokenizer, prompt: str, defaults: dict, system: str | Non
     return [ids[0], *[facts.require("pad_token_id")] * (len(ids) - 2), ids[-1]] if is_unconditional else ids
 
 
+def _chat_template_prompt_ids(
+    tokenizer, prompt: str, defaults: dict, thinking_kwargs: dict, *,
+    system: str | None, documents, controls, chat_template_kwargs,
+    tools, family: str | None, log_notes: bool,
+):
+    """Apply container defaults, request template kwargs, documents, and tools before calling `apply_chat_template`."""
+    import logging
+    from neurobrix.core.module.tokenizer.chat_template import (
+        apply_document_kwargs,
+        container_chat_template_kwargs,
+        place_tools_for_template,
+        request_turns,
+        resolve_template_kwargs,
+        tokenizer_chat_template_text,
+    )
+    tpl_kwargs: Dict[str, Any] = {**container_chat_template_kwargs(tokenizer), **thinking_kwargs}
+    tpl_text = tokenizer_chat_template_text(tokenizer)
+    notes: list[str] = []
+    if chat_template_kwargs:
+        resolved_ctk, ctk_notes = resolve_template_kwargs(chat_template_kwargs, tpl_text, defaults=defaults)
+        tpl_kwargs.update(resolved_ctk)
+        notes.extend(ctk_notes)
+    if documents is not None or controls is not None:
+        notes.extend(apply_document_kwargs(tpl_kwargs, documents, controls, tpl_text))
+    if log_notes:
+        pl_log = logging.getLogger(__name__)
+        for note in notes:
+            pl_log.info(note)
+    turns = place_tools_for_template(
+        request_turns(prompt, system), tpl_kwargs, tools, tpl_text,
+        family=family or (defaults or {}).get("family"),
+    )
+    return tokenizer.apply_chat_template(turns, tokenize=True, add_generation_prompt=True, **tpl_kwargs)
+
+
 def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None,
-                     system: str | None = None, documents=None, controls=None, chat_template_kwargs=None):
+                     system: str | None = None, documents=None, controls=None, chat_template_kwargs=None,
+                     tools=None, family: str | None = None, log_notes: bool = False):
     """The prompt's token ids by the autoregressive flow's rule (`_tokenize`): the creation turn of an
-    image-AR model (`image_creation_ids`), the HF chat template (the request's `system` text in a turn of its own) when
-    chat_mode is on, else a basic encode
-    WITH the tokenizer's specials and no padding (orpheus, openaudio). `_tokenize` calls it; so does
-    the derived census, whose prefill length is its length."""
+    image-AR model (`image_creation_ids`), the HF chat template (the request's `system` text in a turn of its own,
+    container `chat_template_kwargs` under the request's, and declared `tools`) when chat_mode is on, else a basic
+    encode WITH the tokenizer's specials and no padding (orpheus, openaudio). `_tokenize` and `TextProcessor.tokenize`
+    call it; so does the derived census, whose prefill length is its length."""
+    from neurobrix.core.module.tokenizer.chat_template import (
+        refuse_an_unplaced_system,
+        refuse_unplaced_tools,
+        request_turns,
+    )
     if is_image_ar:
+        refuse_unplaced_tools(tools, "its prompt goes through no chat template")
         return image_creation_ids(tokenizer, prompt, defaults, system)
     _use_chat_template = (
         chat_mode
@@ -191,9 +233,9 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
         and (not hasattr(tokenizer, "has_chat_template")
              or tokenizer.has_chat_template())
     )
-    from neurobrix.core.module.tokenizer.chat_template import refuse_an_unplaced_system, request_turns
     if not _use_chat_template:
         refuse_an_unplaced_system(system, "its prompt goes through no chat template")
+        refuse_unplaced_tools(tools, "its prompt goes through no chat template")
     thinking_kwargs = {}
     if enable_thinking is not None:
         if not _use_chat_template:
@@ -209,26 +251,21 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
             enable_thinking, tokenizer_chat_template_text(tokenizer), defaults=defaults
         )
     if _use_chat_template:
-        # Priority 2: HF chat_template - ONLY when chat_mode is enabled
-        # (TextProcessor parity). Preserves the Triton chat-LLM path
-        # (TinyLlama, Qwen3, DeepSeek-MoE all set chat_mode=True).
-        tpl_kwargs = dict(thinking_kwargs)
-        if chat_template_kwargs:
-            from neurobrix.core.module.tokenizer.chat_template import resolve_template_kwargs, tokenizer_chat_template_text
-            _resolved_ctk, _ = resolve_template_kwargs(
-                chat_template_kwargs, tokenizer_chat_template_text(tokenizer), defaults=defaults,
-            )
-            tpl_kwargs.update(_resolved_ctk)
-        if documents is not None or controls is not None:
-            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, tokenizer_chat_template_text
-            apply_document_kwargs(tpl_kwargs, documents, controls, tokenizer_chat_template_text(tokenizer))
-        token_ids = tokenizer.apply_chat_template(
-            request_turns(prompt, system), add_generation_prompt=True, **tpl_kwargs)
+        token_ids = _chat_template_prompt_ids(
+            tokenizer, prompt, defaults, thinking_kwargs,
+            system=system, documents=documents, controls=controls,
+            chat_template_kwargs=chat_template_kwargs, tools=tools,
+            family=family, log_notes=log_notes,
+        )
     elif hasattr(tokenizer, "encode_with_mask"):
         # Priority 3a: basic tokenization WITH special tokens (TextProcessor
         # parity for chat_mode=False models - orpheus, openaudio).
-        _r = tokenizer.encode_with_mask(
-            prompt, padding=False, add_special_tokens=True)
+        try:
+            _r = tokenizer.encode_with_mask(
+                prompt, max_length=None, padding=False, add_special_tokens=True)
+        except TypeError:
+            _r = tokenizer.encode_with_mask(
+                prompt, padding=False, add_special_tokens=True)
         token_ids = _r["input_ids"] if isinstance(_r, dict) else _r
     elif hasattr(tokenizer, "encode"):
         # Priority 3b: basic encode (with special tokens when supported).
@@ -263,17 +300,20 @@ def container_tokenizer(root: Path):
 
 def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None,
                   system: Optional[str] = None, chat_mode: Optional[bool] = None, tokenizer=None,
-                  documents=None, controls=None, chat_template_kwargs=None) -> int:
+                  documents=None, controls=None, chat_template_kwargs=None,
+                  tools=None) -> int:
     """The prefill length of `prompt`, and of the request's `system` text, for the container at `root`, by the autoregressive flow's own rule."""
     root = Path(root)
     if defaults is None:
         p = root / "runtime" / "defaults.json"
         defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    family = json.loads((root / "manifest.json").read_text(encoding="utf-8")).get("family") if (root / "manifest.json").is_file() else None
     tok = container_tokenizer(root) if tokenizer is None else tokenizer
     return len(prompt_token_ids(tok, prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
                                 declared_chat_mode(defaults, chat_mode), enable_thinking=enable_thinking, system=system,
-                                documents=documents, controls=controls, chat_template_kwargs=chat_template_kwargs))
+                                documents=documents, controls=controls, chat_template_kwargs=chat_template_kwargs,
+                                tools=tools, family=family))
 
 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None,
@@ -307,7 +347,9 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
             return None
         from neurobrix.core.flow.audio_utils import words_to_say
         seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice), defaults, enable_thinking, system,
-                                chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls, chat_template_kwargs=chat_template_kwargs)
+                                chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls,
+                                chat_template_kwargs=chat_template_kwargs,
+                                tools=(voice or {}).get("global.tools"))
     if check_window:
         from neurobrix.core.runtime.lm_facts import answers_in_words, defaults_of_the_request
         if gen == "autoregressive_image" and not answers_in_words(topology, (voice or {}).get("global.mode")):

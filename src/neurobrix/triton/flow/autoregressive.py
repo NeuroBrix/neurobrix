@@ -512,19 +512,17 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
 
         from neurobrix.core.flow.audio_utils import words_to_say
         prompt = words_to_say(prompt, defaults, self.ctx.variable_resolver.resolved)
-        enable_thinking = self.ctx.variable_resolver.resolved.get("global.enable_thinking")
-        _extra_ctk = self.ctx.variable_resolver.resolved.get("global.chat_template_kwargs")
-        if _extra_ctk:
-            from neurobrix.core.module.tokenizer.chat_template import resolve_template_kwargs, tokenizer_chat_template_text
-            _extra_ctk, _ctk_notes = resolve_template_kwargs(_extra_ctk, tokenizer_chat_template_text(tokenizer), defaults=defaults)
-            for _cn in _ctk_notes:
-                logging.getLogger(__name__).info(_cn)
+        resolved = self.ctx.variable_resolver.resolved
         token_ids = prompt_token_ids(
-            tokenizer, prompt, defaults, is_image_ar, chat_mode, enable_thinking=enable_thinking,
-            system=self.ctx.variable_resolver.resolved.get("global.system"),
-            documents=self.ctx.variable_resolver.resolved.get("global.documents"),
-            controls=self.ctx.variable_resolver.resolved.get("global.controls"),
-            chat_template_kwargs=_extra_ctk)
+            tokenizer, prompt, defaults, is_image_ar, chat_mode,
+            enable_thinking=resolved.get("global.enable_thinking"),
+            system=resolved.get("global.system"),
+            documents=resolved.get("global.documents"),
+            controls=resolved.get("global.controls"),
+            chat_template_kwargs=resolved.get("global.chat_template_kwargs"),
+            tools=resolved.get("global.tools"),
+            family=(getattr(self.ctx.pkg, "manifest", None) or {}).get("family"),
+            log_notes=True)
         token_ids = _flatten_tokenizer_output(token_ids)
         ids_np_cond = np.array([token_ids], dtype=np.int64)
 
