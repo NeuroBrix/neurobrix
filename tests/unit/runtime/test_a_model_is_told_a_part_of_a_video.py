@@ -461,3 +461,230 @@ def test_a_container_that_does_not_say_how_a_part_is_told_is_no_error_of_the_cli
         path.write_text(json.dumps({"config": stated}), encoding="utf-8")
         with pytest.raises(ContractRefusal, match=key):
             routes._check_the_part_of_the_video(door, {"video_path": True, "video_at": "end", "video_frames": 9, "num_frames": 9})
+
+
+def _vace_container(root, *, pad=True, height=16, width=32, num_frames=5):
+    fit = {"exif_transpose": False, "crop": "none", "resample": "bicubic"}
+    topology = {
+        "flow": {"type": "iterative_process", "pad_image_to_num_frames": pad, "loop": {"components": ["transformer"]}},
+        "components": {"vae_encoder": {"condition_image_fit": fit}, "vae": {}, "transformer": {}},
+        "connections": [],
+    }
+    t_cfg = {
+        "guidance_mode": "cfg",
+        "cfg_formula": "uncond_plus_scale_diff",
+        "patch_size": [1, 2, 2],
+        "vace_layers": [0],
+        "vace_control_conditioning": {
+            "condition_component": "vae_encoder",
+            "z_dim": 16,
+            "mask_channels": 64,
+            "items_per_pass": 1,
+        },
+    }
+    vae = {"temporal_compression_ratio": 4, "vae_scale_factor": 8}
+    defaults = {"size_policy": "fixed", "height": height, "width": width, "num_frames": num_frames}
+    manifest = {"family": "video", "model_name": "some-vace"}
+    for name, member in (
+        ("manifest.json", manifest),
+        ("topology.json", topology),
+        ("runtime/defaults.json", defaults),
+        ("components/transformer/profile.json", {"config": t_cfg}),
+        ("components/vae/profile.json", {"config": vae}),
+        ("components/vae_encoder/profile.json", {"config": vae}),
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(json.dumps(member), encoding="utf-8")
+    return root, topology, defaults, manifest
+
+
+def _rgb_picture(path, rgb, size=(32, 16)):
+    from PIL import Image
+    Image.new("RGB", size, rgb).save(path)
+    return str(path)
+
+
+def _vace_run_door(root, topology, defaults, *, image_path=None, last_image_path=None, num_frames=5):
+    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
+    inputs = {"global.num_frames": int(num_frames)}
+    if image_path or last_image_path:
+        inputs.update(prepare_image_inputs(
+            topology, "some-vace", image_path, root,
+            height=defaults["height"], width=defaults["width"],
+            size_asked=False, num_frames=int(num_frames), last_image_path=last_image_path,
+        ))
+    desc = prepare_vace_inputs(
+        root, topology, defaults, "some-vace", inputs,
+        height=defaults["height"], width=defaults["width"], num_frames=int(num_frames),
+    )
+    return inputs, desc
+
+
+def _vace_served_door(root, topology, defaults, manifest, *, image_path=None, last_image_path=None, num_frames=5):
+    from neurobrix.serving.engine import InferenceEngine
+    eng = object.__new__(InferenceEngine)
+    eng._container = SimpleNamespace(_cache_path=root, cache_path=root)
+    eng._pkg = SimpleNamespace(manifest=manifest, topology=topology, defaults=defaults, cache_path=root)
+    class _KW(dict):
+        def refuse_unread(self, *, also_read=()):
+            pass
+    kw = {"num_frames": int(num_frames)}
+    if image_path is not None:
+        kw["image_path"] = image_path
+    if last_image_path is not None:
+        kw["last_image_path"] = last_image_path
+    inputs, _ = eng._request_inputs("a wave", _KW(kw))
+    return inputs
+
+
+def test_padded_common_clip_with_last_image_alone_keeps_frame_0_zero(tmp_path):
+    root, topology = _container(tmp_path / "c", clip=None, pad=True, fit={**PICTURE, "crop": "none"})
+    last = _picture(tmp_path / "last.png", 255)
+    got = prepare_image_inputs(topology, "some-video", None, root, num_frames=5, last_image_path=last)
+    assert got[i2v_spec.GIVEN_PLACES] == (-1,)
+    clip = got["global.image"]
+    assert clip.shape == (1, 3, 5, 16, 24)
+    np.testing.assert_array_equal(clip[:, :, :-1], 0.0)
+    np.testing.assert_allclose(clip[:, :, -1], 1.0)
+
+
+@pytest.mark.parametrize("case, kept", [
+    ("first", [0]),
+    ("first_last", [0, -1]),
+    ("last", [-1]),
+    ("none", []),
+])
+def test_vace_keeps_requested_still_images_on_run_and_served_doors(tmp_path, case, kept):
+    root, topology, defaults, manifest = _vace_container(tmp_path / "vace", pad=True, height=16, width=32, num_frames=5)
+    first_rgb, last_rgb = (255, 0, 51), (0, 204, 255)
+    first_p = _rgb_picture(tmp_path / "first.png", first_rgb) if "first" in case else None
+    last_p = _rgb_picture(tmp_path / "last.png", last_rgb) if "last" in case else None
+
+    # CLI option settlement accepts every combination for VACE
+    model = installed_model(root, manifest)
+    asked = {"prompt": "a wave", "num_frames": 5}
+    if first_p:
+        asked["input_image"] = first_p
+    if last_p:
+        asked["last_image"] = last_p
+    assert settle(model, asked).unread == ()
+
+    run_inputs, desc = _vace_run_door(root, topology, defaults, image_path=first_p, last_image_path=last_p, num_frames=5)
+    srv_inputs = _vace_served_door(root, topology, defaults, manifest, image_path=first_p, last_image_path=last_p, num_frames=5)
+
+    assert desc == ("all-generate" if not kept else f"image frames kept {kept}")
+    for door_name, inp in (("run", run_inputs), ("served", srv_inputs)):
+        assert i2v_spec.GIVEN_PLACES not in inp, f"{door_name} leaked {i2v_spec.GIVEN_PLACES}"
+        assert "global.last_image" not in inp, f"{door_name} leaked global.last_image"
+        pair = inp["global.image"]
+        mask = inp["global.vace_pixel_mask"]
+        assert pair.shape == (2, 3, 5, 16, 32)
+        assert mask.shape == (1, 1, 5, 16, 32)
+        # Reactive half is always zero for still/text conditioning
+        np.testing.assert_array_equal(pair[1], 0.0)
+        kept_pos = {idx % 5 for idx in kept}
+        for frame_i in range(5):
+            if frame_i in kept_pos:
+                np.testing.assert_array_equal(mask[:, :, frame_i], 0.0)
+                rgb = first_rgb if frame_i == 0 else last_rgb
+                expected = np.array([c / 127.5 - 1.0 for c in rgb], dtype=np.float32)[:, None, None]
+                np.testing.assert_allclose(pair[0, :, frame_i], np.broadcast_to(expected, (3, 16, 32)), atol=1e-5)
+            else:
+                np.testing.assert_array_equal(mask[:, :, frame_i], 1.0)
+                np.testing.assert_array_equal(pair[0, :, frame_i], 0.0)
+
+    # Parity between run door and served door
+    np.testing.assert_array_equal(run_inputs["global.image"], srv_inputs["global.image"])
+    np.testing.assert_array_equal(run_inputs["global.vace_pixel_mask"], srv_inputs["global.vace_pixel_mask"])
+
+
+@pytest.mark.parametrize("case", ["first", "first_last", "last", "none"])
+def test_vace_matches_diffusers_preprocess_conditions(tmp_path, case):
+    torch = pytest.importorskip("torch")
+    diffusers = pytest.importorskip("diffusers")
+    from PIL import Image
+    from diffusers.video_processor import VideoProcessor
+
+    root, topology, defaults, manifest = _vace_container(tmp_path / "vace", pad=True, height=16, width=32, num_frames=5)
+    first_rgb, last_rgb = (255, 0, 51), (0, 204, 255)
+    first_p = _rgb_picture(tmp_path / "first.png", first_rgb) if "first" in case else None
+    last_p = _rgb_picture(tmp_path / "last.png", last_rgb) if "last" in case else None
+
+    run_inputs, _ = _vace_run_door(root, topology, defaults, image_path=first_p, last_image_path=last_p, num_frames=5)
+    srv_inputs = _vace_served_door(root, topology, defaults, manifest, image_path=first_p, last_image_path=last_p, num_frames=5)
+
+    # Creator reference: WanVACEPipeline.preprocess_conditions + inactive/reactive split
+    pipe = SimpleNamespace(
+        vae_scale_factor_spatial=8,
+        transformer=SimpleNamespace(config=SimpleNamespace(patch_size=[1, 2, 2])),
+        transformer_2=None,
+        video_processor=VideoProcessor(vae_scale_factor=8),
+    )
+    if case == "none":
+        ref_vid, ref_mask, _ = diffusers.WanVACEPipeline.preprocess_conditions(
+            pipe, video=None, mask=None, height=16, width=32, num_frames=5, dtype=torch.float32, device=torch.device("cpu")
+        )
+    else:
+        # Float [0, 1] frames: 0.5 maps to 0.0 in [-1, 1] (neutral grey)
+        neutral = np.full((16, 32, 3), 0.5, dtype=np.float32)
+        frames = [neutral.copy() for _ in range(5)]
+        masks = [Image.new("RGB", (32, 16), (255, 255, 255)) for _ in range(5)]
+        if first_p:
+            frames[0] = np.asarray(Image.open(first_p), dtype=np.float32) / 255.0
+            masks[0] = Image.new("RGB", (32, 16), (0, 0, 0))
+        if last_p:
+            frames[-1] = np.asarray(Image.open(last_p), dtype=np.float32) / 255.0
+            masks[-1] = Image.new("RGB", (32, 16), (0, 0, 0))
+        vid_np = np.stack(frames, axis=0)[None]  # [1, T, H, W, 3] in [0, 1]
+        ref_vid, ref_mask, _ = diffusers.WanVACEPipeline.preprocess_conditions(
+            pipe, video=vid_np, mask=masks, height=16, width=32, num_frames=5, dtype=torch.float32, device=torch.device("cpu")
+        )
+    ref_binary = torch.where(ref_mask > 0.5, 1.0, 0.0)
+    ref_pair = torch.cat([ref_vid * (1.0 - ref_binary), ref_vid * ref_binary], dim=0).numpy()
+    ref_mask_1ch = ref_mask[:, :1].numpy()
+
+    for inp in (run_inputs, srv_inputs):
+        np.testing.assert_allclose(inp["global.image"], ref_pair, atol=1e-5)
+        np.testing.assert_allclose(inp["global.vace_pixel_mask"], ref_mask_1ch, atol=1e-5)
+
+
+def test_vace_non_padded_last_image_and_refuses_uncopied_places(tmp_path):
+    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
+
+    # Non-padded VACE: last_image alone works via global.last_image
+    root, topology, defaults, _ = _vace_container(tmp_path / "npad", pad=False, height=16, width=32, num_frames=5)
+    last_p = _rgb_picture(tmp_path / "last.png", (0, 204, 255))
+    inp, desc = _vace_run_door(root, topology, defaults, image_path=None, last_image_path=last_p, num_frames=5)
+    assert desc == "image frames kept [-1]"
+    assert "global.last_image" not in inp and i2v_spec.GIVEN_PLACES not in inp
+    np.testing.assert_array_equal(inp["global.vace_pixel_mask"][:, :, :-1], 1.0)
+    np.testing.assert_array_equal(inp["global.vace_pixel_mask"][:, :, -1], 0.0)
+
+    # Refusals: every declared place must be copied, never silently lost
+    clip5 = np.zeros((1, 3, 5, 16, 32), dtype=np.float32)
+    with pytest.raises(RuntimeError, match="99"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {"global.image": clip5, i2v_spec.GIVEN_PLACES: (0, 99)},
+                            height=16, width=32, num_frames=5)
+    with pytest.raises(RuntimeError, match="global.image_places"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {i2v_spec.GIVEN_PLACES: (-1,)},
+                            height=16, width=32, num_frames=5)
+    with pytest.raises(RuntimeError, match="empty"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {"global.image": clip5, i2v_spec.GIVEN_PLACES: ()},
+                            height=16, width=32, num_frames=5)
+    with pytest.raises(RuntimeError, match="collides"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {"global.image": np.zeros((1, 3, 1, 16, 32), dtype=np.float32),
+                             i2v_spec.GIVEN_PLACES: (0, -1)},
+                            height=16, width=32, num_frames=5)
+    with pytest.raises(RuntimeError, match="integer"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {"global.image": clip5, i2v_spec.GIVEN_PLACES: ("last",)},
+                            height=16, width=32, num_frames=5)
+    with pytest.raises(RuntimeError, match="global.last_image"):
+        prepare_vace_inputs(root, topology, defaults, "some-vace",
+                            {"global.image": clip5, "global.last_image": clip5[:, :, :1],
+                             i2v_spec.GIVEN_PLACES: (0, -1)},
+                            height=16, width=32, num_frames=5)
