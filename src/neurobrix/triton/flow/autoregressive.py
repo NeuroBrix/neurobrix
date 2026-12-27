@@ -18,6 +18,7 @@ from nbxtensor.memory import parse_device_idx
 
 from neurobrix.core.runtime.steps import drain
 from neurobrix.triton.generator import TritonGenerator
+from neurobrix.triton.prism.served_prefill import UNTIMED      # the plan's phrase for a chunk no certified time chose
 from neurobrix.triton.session import TritonLMSession
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 
@@ -960,6 +961,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         from neurobrix.triton.recurrent_state import attach_triton_recurrent_state
         recurrent_state = attach_triton_recurrent_state(executor, dag, kv_session, kv_interceptor)
         phase_mark("flow.session.kv_ready", None, phase_mem_note)
+        chunk_reason = getattr(getattr(getattr(self.ctx, "plan", None), "kv_cache_plan", None), "prefill_chunk_reason", "")
         return TritonLMSession(
             executor=executor, kv_wrapper=kv_interceptor, hidden_dim=hidden_dim,
             graph_inputs=graph_inputs, uses_embeds=uses_embeds,
@@ -967,7 +969,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
             chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
-            token_rows=token_rows,
+            token_rows=token_rows, certified_chunk=UNTIMED not in chunk_reason,
         )
 
     def _create_strategy(self, gen_info: Dict,

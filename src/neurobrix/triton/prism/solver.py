@@ -412,7 +412,8 @@ class KVCachePlan:
     # this many rows, a multiple of the cache page, the last chunk completed with masked rows the next chunk or the
     # decode overwrites - so every chunk meets the same kernel keys and a turn served from a session's cache gives the
     # bytes of the same turns prefilled together. Chosen by Prism from the certified times of each candidate's census
-    # keys (triton/prism/prefill_chunk.py), never a constant; None: one chunk of the turn's own rows, the reason stated.
+    # keys (triton/prism/prefill_chunk.py), never a constant; with none certified, the rows a served plan prices its
+    # prefill at. None: one chunk of the turn's own rows, the reason stated.
     # Served requests (session or stateless) and `run --turns` sessions read it; a one-shot `run` prefills in one pass.
     prefill_chunk: Optional[int] = None
     # Why prefill_chunk is what it is (triton/prism/prefill_chunk.py): the candidates' certified costs, or why none was
@@ -4943,7 +4944,8 @@ class PrismSolver:
     def _prefill_chunk(self, container, kv: "KVCachePlan", defaults, profile, kv_devices) -> Tuple[Optional[int], str]:
         """A serving session's prefill chunk C and its reason (triton/prism/prefill_chunk.py): the candidates
         (`price.prefill_chunk_candidates`, whole pages of the session cache up to the prefill rows the plan prices a
-        session at), each priced from the certified times of its derived census keys on the decoder's card class."""
+        session at), each priced from the certified times of its derived census keys on the decoder's card class. The
+        certified times choose the fastest; without them a served turn is still cut, at the rows the plan prices."""
         from neurobrix.triton.prism.runtime_widths import TRITON_ENGINES
         from neurobrix.core.state import price as P
         from neurobrix.core.config.loader import get_vendor_config
@@ -4953,49 +4955,49 @@ class PrismSolver:
             return None, f"one chunk per request: chunked prefill serves one sequence (plan holds {seqs})"
         # the phrase `served_prefill` reads a chunk chosen without certified times by: its constant, never restated
         from neurobrix.triton.prism.served_prefill import UNTIMED
-        untimed = self._mode not in TRITON_ENGINES
-        if untimed and not getattr(self, "_serve_requested", False):
-            # a run prices its prefill at its own request's rows (`InputConfig.seq_len`): its one pass is priced
-            return None, (f"one chunk per turn: the {self._mode} engine keeps {UNTIMED} to price a "
-                          f"chunk from, and a run's prefill is priced at its own rows")
+        served = bool(getattr(self, "_serve_requested", False))
+        # why no certified time chooses among the candidates; it decides the choice, never whether a served turn is cut
+        why = None if self._mode in TRITON_ENGINES else f"the {self._mode} engine keeps {UNTIMED} to choose among them"
         if profile is None or not kv_devices or getattr(container, "cache_path", None) is None:
             return None, "one chunk per turn: the plan names no decoder card to price a chunk on"
         # On a unified card the host and the card are ONE memory pool: `_kv_devices` names the host beside it for the
         # memory accounting, and that entry is the same cache, priced by the card's kernels.
         cards, unified = set(), any(":" in str(d) and _device_is_unified(str(d), profile) for d in kv_devices)
-        for d in kv_devices:
-            if ":" not in str(d):
-                if untimed or unified:
-                    continue                # the host side of the cache prices no chunk; the cards' page does
-                return None, f"one chunk per turn: the decoder's cache lives on {d}, which certifies no kernel time"
-            idx = int(str(d).rsplit(":", 1)[1])
-            spec = next((x for x in profile.devices if int(x.index) == idx), None)
+        for d in sorted(map(str, kv_devices)):
+            if ":" not in d:
+                if not unified:             # the host side of the cache prices no chunk; the cards' page does
+                    why = why or f"the decoder's cache lives on {d}, which certifies no kernel time ({UNTIMED})"
+                continue
+            spec = next((x for x in profile.devices if int(x.index) == int(d.rsplit(":", 1)[1])), None)
             if spec is None:
                 return None, f"one chunk per turn: the profile states no device {d}"
             cards.add(PC.card_tables(spec))     # the chip's VENDOR PROFILE's tables, never its architecture field
-        if len(cards) != 1 or None in next(iter(cards)):
-            return None, f"one chunk per turn: the decoder's cards are of several classes {sorted(map(str, cards))}"
-        vendor, arch, cls = cards.pop()
-        PAGED_DECODE_TILE_CANDIDATES = _ts.PAGED_DECODE_TILE_CANDIDATES
-        page, _ = P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
-                                       get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                       PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)
+        if len(cards) > 1:
+            why = why or f"the decoder's cards are of several classes {sorted(map(str, cards))} ({UNTIMED} for them all)"
+        # a run (`not served`) prices its prefill at its own request's rows (`InputConfig.seq_len`): its one pass is priced
+        if not cards or any(None in c for c in cards) or (why and not served):
+            return None, f"one chunk per turn: {why or f'no vendor profile names the cards {sorted(map(str, cards))}'}"
+        # each card's page is the same tile doubled up to its granule, so the largest is whole pages of every card
+        page = max(P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
+                                        get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
+                                        _ts.PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)[0]
+                   for vendor, arch, _cls in cards)
         rows = P.session_prefill_rows(defaults)
-        if untimed:
-            # the rows this plan PRICES a served turn's prefill at: the request's when it states them (`served_prefill`
-            # raises them while the plan holds), else the container's prompt margin
-            rows = int(getattr(getattr(self, "_input_config", None), "seq_len", 0) or 0) or rows
-            # No certified time to price a chunk on this engine: a served turn runs in chunks of the rows the plan
-            # prices a session's prefill at (whole pages), never as one pass the plan did not price - on the compiled
-            # engine a 79 931-token turn of Qwen3-Coder-30B-A3B served on two V100-32GB asked its 5.95 GiB causal mask
-            # in one pass and ran out of memory (2026-11-10). Decided between the agents 07:51; a chunk sized by memory
-            # beyond the priced rows is the next step.
-            C = P.prefill_chunk_candidates(page, rows)[-1]
-            return C, (f"chunks of {C} rows: the rows the plan prices a served turn's prefill at (whole pages of "
-                       f"{page}); the {self._mode} engine keeps {UNTIMED} to choose among them")
-        record = PC.chunk_record(Path(str(container.cache_path)), vendor, arch, cls,
-                                 "triton" if self._mode == "triton" else "triton-sequential")
-        return PC.choose(record, P.prefill_chunk_candidates(page, rows), rows, PC.certified_times(vendor, arch, cls))
+        if why is None:
+            (card,), mode = cards, "triton" if self._mode == "triton" else "triton-sequential"
+            C, why = PC.choose(PC.chunk_record(Path(str(container.cache_path)), *card, mode),
+                               P.prefill_chunk_candidates(page, rows), rows, PC.certified_times(*card))
+            if C is not None or not served:
+                return C, why
+            why = f"{UNTIMED} to choose among them ({why.removeprefix('one chunk per turn: ')})"
+        # A served turn no certified time chooses a chunk for runs in chunks of the rows this plan PRICES its prefill
+        # at: the request's when it states them (`served_prefill` raises them while the plan holds), else the
+        # container's prompt margin - never in one pass the plan did not price. In one pass, a 79 931-token turn of
+        # Qwen3-Coder-30B-A3B asked its 5.95 GiB causal mask (--compiled, two V100-32GB, 2026-11-10) and a 28 032-token
+        # one of DeepSeek-Prover-V2-7B held 31 852 MB (--triton, one V100-32GB, 2026-12-27); both ran out of memory.
+        rows = int(getattr(getattr(self, "_input_config", None), "seq_len", 0) or 0) or rows
+        C = P.prefill_chunk_candidates(page, rows)[-1]
+        return C, f"chunks of {C} rows: the rows the plan prices a served turn's prefill at (whole pages of {page}); {why}"
 
     # =========================================================================
     # DEVICE PREPARATION

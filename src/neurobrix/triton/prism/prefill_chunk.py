@@ -14,8 +14,9 @@ the bytes of the same turns prefilled together. C is chosen here, never written:
 - its COST is the certified time of one turn of the priced prefill rows run in chunks of C from an empty cache,
   padding included: ceil(T / C) chunks of the graph's keys (each key's certified best time x its op count), plus the
   attention of chunk j at its key length (j + 1) x C;
-- the cheapest eligible candidate is C, the smaller on a tie. None - one chunk of the turn's own rows - when no
-  candidate is eligible, with the reason stated (the first candidate's first uncertified key).
+- the cheapest eligible candidate is C, the smaller on a tie. None when no candidate is eligible, with the reason
+  stated (the first candidate's first uncertified key): certified times choose the fastest chunk, they never decide
+  whether a turn is cut. `PrismSolver._prefill_chunk` then gives a served turn chunks of the rows the plan prices.
 
 Torch-free (both engines' planner)."""
 from __future__ import annotations

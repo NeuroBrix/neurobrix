@@ -12,7 +12,7 @@ import nbxtensor as nt
 from nbxtensor import Tensor, device as _nbx_device
 
 from neurobrix.core.runtime.kv_mask_facts import CAUSAL
-from neurobrix.core.state.price import spilled_chunk_rows
+from neurobrix.core.state.price import spilled_chunk_rows, tail_chunk_rows
 
 
 class TritonLMSession:
@@ -21,6 +21,7 @@ class TritonLMSession:
     Ported from GraphLMSession. Always uses KV cache (no O(n) fallback).
     All tensors are Tensor throughout.
     """
+    certified_chunk = True      # every chunk runs the plan's rows, unless the plan says no certified time chose them
 
     def __init__(self, executor, kv_wrapper, hidden_dim: int,
                  graph_inputs: List[str], uses_embeds: bool,
@@ -29,12 +30,15 @@ class TritonLMSession:
                  position_ids_rank: int = 2,
                  visual_stub_specs: Optional[Dict[str, list]] = None,
                  recurrent_state=None,
-                 chunked_prefill_tokens: int = 0, token_rows=None):
+                 chunked_prefill_tokens: int = 0, token_rows=None, certified_chunk: bool = True):
         self.executor = executor
         self.token_rows = token_rows        # the table that feeds a graph taking `inputs_embeds`, None for one of ids
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
         self.chunked_prefill_tokens = int(chunked_prefill_tokens or 0)
+        # the plan's chunk was chosen from certified times: every chunk, the last included, runs its rows, the ones
+        # whose keys are certified. Else the last chunk pads to a page multiple (price.tail_chunk_rows)
+        self.certified_chunk = bool(certified_chunk)
         self.hidden_dim = hidden_dim
         self.graph_inputs = graph_inputs
         self.uses_embeds = uses_embeds
@@ -254,8 +258,9 @@ class TritonLMSession:
                             embeds: Optional[Tensor] = None):
         """The prefill of positions [start, len(ids)) in chunks, as a generator that yields after each chunk (the rows
         run so far) and returns the last chunk's real rows (core/runtime/steps.drain runs it whole).
-        See docs/design/prism_kv.md §5bis: `chunk` rows each, the
-        last completed with copies of its last real row (its token and position) whose K/V the next chunk or the
+        See docs/design/prism_kv.md §5bis: `chunk` rows each, the last (of a chunk no certified time chose, cut to the
+        page multiple that holds what remains: `price.tail_chunk_rows`) completed with copies of its last real row (its
+        token and position) whose K/V the next chunk or the
         decode overwrites - or, with no chunk planned, one chunk of the request's own rows; on a card bounded to its
         pages (a served session's host spill) each chunk is cut to what the card holds. Every chunk attends
         over the cache's keys gathered as whole pages (the interceptor's `begin_chunk`), so the bytes do not depend on
@@ -289,8 +294,10 @@ class TritonLMSession:
         windows = [mask.window for mask in set(self.kv_wrapper.masks) or {CAUSAL}]      # one mask a read pattern
         while s < total:
             rows = rows_planned
+            if chunk and not self.certified_chunk:
+                rows = tail_chunk_rows(cache.page_tokens, rows_planned, total - s)
             if bound and chunk and (cache.spilled or s + rows > bound):
-                rows = spilled_chunk_rows(rows, cache.page_tokens, bound, windows)
+                rows = min(rows, spilled_chunk_rows(rows_planned, cache.page_tokens, bound, windows))
             if bound:
                 rows = min(rows, bound - (s - cache.spilled) % cache.page_tokens)
             (s, real, chunk_ids, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
