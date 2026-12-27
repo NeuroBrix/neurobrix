@@ -1065,10 +1065,26 @@ def test_c5_video_start_single_draw_btc_hw_shape_and_64_frames_both_twins(branch
     }
     topo = {"flow": {"pre_loop": ["text_encoder"], "loop": {"components": ["transformer"], "state_variable": "global.latents"}}, "components": {"vae_encoder": {}, "transformer": {}}}
 
-    # Case A: 49 frames -> vae_encoder [1, 16, 13, 2, 2], denoiser [1, 13, 16, 2, 2]
-    # Case B: 61-64 frames -> vae_encoder [1, 16, 16, 2, 2] (T == C == 16!), denoiser [1, 16, 16, 2, 2]
+    # Built CogVideoX-2b container: vae_encoder declares tail_component vae_encoder_tail whose graph.json outputs [B, F, C, H, W]
+    (cdir / "components" / "vae_encoder_tail").mkdir(parents=True, exist_ok=True)
+    (cdir / "components" / "vae_encoder" / "vendor_tiling.json").write_text(json.dumps({
+        "tail_component": "vae_encoder_tail",
+    }), encoding="utf-8")
+    (cdir / "components" / "vae_encoder_tail" / "graph.json").write_text(json.dumps({
+        "output_tensor_ids": ["out_0"],
+        "symbolic_context": {"symbols": {
+            "s0": {"name": "batch"}, "s1": {"name": "time"}, "s2": {"name": "height"}, "s3": {"name": "width"},
+        }},
+        "tensors": {"out_0": {"symbolic_shape": {"dims": [
+            {"type": "symbol", "id": "s0"}, {"type": "symbol", "id": "s1"}, 16,
+            {"type": "symbol", "id": "s2"}, {"type": "symbol", "id": "s3"},
+        ]}}},
+    }), encoding="utf-8")
+
+    # Case A: 49 frames -> vae_encoder_tail [1, 13, 16, 2, 2], denoiser [1, 13, 16, 2, 2]
+    # Case B: 61-64 frames -> vae_encoder_tail [1, 16, 16, 2, 2] (T == C == 16!), denoiser [1, 16, 16, 2, 2]
     for lat_t in (13, 16):
-        enc_arr = np.arange(1 * 16 * lat_t * 2 * 2, dtype=np.float32).reshape(1, 16, lat_t, 2, 2) / 1000.0
+        enc_arr = np.arange(1 * lat_t * 16 * 2 * 2, dtype=np.float32).reshape(1, lat_t, 16, 2, 2) / 1000.0
         noise_arr = np.full((1, lat_t, 16, 2, 2), -2.0, dtype=np.float32)
         held = {"global.mode": "v2v", "global.strength": 0.75, "vae_encoder.output_0": tensor(branch, enc_arr)}
         handler = object.__new__(Handler)
@@ -1090,12 +1106,11 @@ def test_c5_video_start_single_draw_btc_hw_shape_and_64_frames_both_twins(branch
         assert draw_calls == [], "video_start must not draw a second time after _resolve_loop_state"
         assert tuple(int(d) for d in state.shape) == (1, lat_t, 16, 2, 2)
         assert steps == 6
-        # Verify exact transpose (0, 2, 1, 3, 4) + noise addition (kills Mutant 1 and Blocker 3)
-        expected_clean = np.transpose(enc_arr, (0, 2, 1, 3, 4))
+        # Real encoder is ALREADY [B, F, C, H, W], matching denoiser [B, F, C, H, W]: NO transpose, exact identity + noise
         got = numbers(state)
-        assert not np.allclose(got, expected_clean), "noise must be added to clean latents"
+        assert not np.allclose(got, enc_arr), "noise must be added to clean latents"
         # At step 2 of 8 (strength=0.75, kept=6, first_step=2): sigma = 0.75 -> 0.25*clean + 0.75*noise
-        np.testing.assert_allclose(got, 0.25 * expected_clean + 0.75 * noise_arr, atol=1e-5)
+        np.testing.assert_allclose(got, 0.25 * enc_arr + 0.75 * noise_arr, atol=1e-5)
 
 
 def test_c8_takes_an_image_and_request_options_accept_input_image_with_frame_start(tmp_path):
@@ -1793,3 +1808,130 @@ def test_qa_e2e_toy_networks_all_modes_triton_cpu(tmp_path, monkeypatch, kind):
         nxt = h._step_with_masked_keep(driver, kept, HostTensor(lat_np), 0, 3)
         trimmed = nxt.numpy()[:, :, 2:]
         assert trimmed.shape == (1, C, 3, 2, 2)
+
+
+# ---- #4064 Part B: frame_start aligns [B,F,C,H,W] before apply_vae_norm & refuses bad shapes (both branches) ----
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_4064_frame_start_aligns_bfchw_before_vae_norm_and_refuses_bad_shapes(branch, tmp_path, monkeypatch):
+    """SANA-Video vae_encoder outputs [B, F, C, H, W] = [1, 1, C, H, W]; frame_start must align to
+    [B, C, len(latent_frames), H, W] BEFORE apply_vae_norm so per-channel (z - mean) / std is exact.
+    Also verifies already-[B,C,F,H,W] is unchanged and wrong shapes are refused by name."""
+    from tests.unit.flow.denoising_loop import FLOW, numbers, put_under_the_triton_flows, stepper, tensor
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler as Handler
+    else:
+        put_under_the_triton_flows(monkeypatch)
+        from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as Handler
+
+    cdir = tmp_path / f"sana_4064_{branch}"
+    (cdir / "components" / "transformer").mkdir(parents=True)
+    (cdir / "components" / "vae_encoder").mkdir(parents=True)
+    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
+        "config": {
+            "latent_packing": None,
+            "timestep_axes": ["batch", "time"],
+            "frame_start": {
+                "condition_component": "vae_encoder", "latent_frames": [0],
+                "timestep_of_given": 0, "noise_scale": 0.0, "scheduler": "flow_euler",
+            },
+        },
+    }), encoding="utf-8")
+    mean = [1.0, -2.0, 3.5, 0.5]
+    std = [2.0, 4.0, 0.5, 2.5]
+    (cdir / "components" / "vae_encoder" / "profile.json").write_text(json.dumps({
+        "config": {
+            "scaling_factor": 1.0, "shift_factor": None, "scaling_applied_by": "engine",
+            "latents_mean": mean, "latents_std": std, "latent_channels": 4,
+        },
+    }), encoding="utf-8")
+    topo = {
+        "flow": {"type": "iterative_process", "loop": {"components": ["transformer"], "state_variable": "global.latents"}},
+        "components": {"transformer": {}, "vae_encoder": {}},
+    }
+
+    # Distinct values per channel so a wrong-axis broadcast cannot accidentally match
+    z_bcfhw = np.stack([
+        np.full((1, 1, 2, 2), 5.0 + 3.0 * ch, dtype=np.float32) for ch in range(4)
+    ], axis=1)  # [1, 4, 1, 2, 2]
+    z_bfchw = np.transpose(z_bcfhw, (0, 2, 1, 3, 4)).copy()  # [1, 1, 4, 2, 2]
+    expected_f0 = (z_bcfhw - np.asarray(mean, np.float32).reshape(1, 4, 1, 1, 1)) / np.asarray(std, np.float32).reshape(1, 4, 1, 1, 1)
+    init_noise = np.full((1, 4, 3, 2, 2), -7.0, dtype=np.float32)
+
+    def _run(enc_arr):
+        held = {
+            "global.image": np.zeros((1, 3, 1, 8, 8), dtype=np.float32),
+            "vae_encoder.output_0": tensor(branch, enc_arr),
+        }
+        h = Handler.__new__(Handler)
+        h._masked_start_mode = None
+        h._masked_start_mask = None
+        h._frame_start_clean = None
+        h.ctx = SimpleNamespace(
+            pkg=SimpleNamespace(cache_path=cdir, topology=topo, manifest={"model_name": "sana"}, defaults={}),
+            variable_resolver=SimpleNamespace(resolved=held, set=held.__setitem__, get=lambda k, default=None: held.get(k, default)),
+            modules={},
+        )
+        driver = stepper(branch, {**FLOW, "shift": 1.0})
+        driver.set_timesteps(4)
+        st, _ = h._maybe_condition_vae_latents(tensor(branch, init_noise), "global.latents", driver, 4)
+        return numbers(st)
+
+    # 1. [B, F, C, H, W] -> aligned before apply_vae_norm -> frame 0 equals (z - mean) / std channel by channel
+    out_bfchw = _run(z_bfchw)
+    assert out_bfchw.shape == (1, 4, 3, 2, 2)
+    np.testing.assert_allclose(out_bfchw[:, :, 0:1, :, :], expected_f0, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(out_bfchw[:, :, 1:, :, :], init_noise[:, :, 1:, :, :], rtol=1e-5, atol=1e-5)
+
+    # 2. Already [B, C, F, H, W] -> unchanged layout, identical normalized frame 0
+    out_bcfhw = _run(z_bcfhw)
+    np.testing.assert_allclose(out_bcfhw[:, :, 0:1, :, :], expected_f0, rtol=1e-5, atol=1e-5)
+
+    # 3. Wrong shapes refused by name (never silently broadcast)
+    for bad_shape in ((1, 2, 4, 2, 2), (1, 1, 8, 2, 2), (1, 1, 4, 3, 2)):
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            _run(np.zeros(bad_shape, dtype=np.float32))
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_4064_video_start_normalizes_channels_first_even_for_bfchw_encoder(branch, tmp_path, monkeypatch):
+    """Part B #7: condition_latents_from_vae_encoder normalizes per-channel mean/std in channels-first
+    before permuting to the denoiser's layout, and refuses ambiguous F == C when src_roles is unknown."""
+    from neurobrix.core.runtime.resolution.latent_statistics import LatentScale
+    from tests.unit.flow.denoising_loop import FLOW, numbers, put_under_the_triton_flows, stepper, tensor
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder as cond_fn
+    else:
+        put_under_the_triton_flows(monkeypatch)
+        from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder as cond_fn
+
+    mean = [1.0, -2.0, 3.0, 0.5]
+    std = [2.0, 4.0, 0.5, 2.5]
+    scale = LatentScale(channels=4, scale=1.0, shift=None, mean=mean, std=std)
+    # Encoder outputs [B, F, C, H, W] = [1, 4, 4, 2, 2] (F == C == 4!), distinct per channel
+    z_bfchw = np.zeros((1, 4, 4, 2, 2), dtype=np.float32)
+    for ch in range(4):
+        z_bfchw[:, :, ch, :, :] = 2.0 + 3.0 * ch
+    noise_bfchw = np.zeros((1, 4, 4, 2, 2), dtype=np.float32)
+
+    driver = stepper(branch, {**FLOW, "shift": 1.0})
+    driver.set_timesteps(4)
+    out = cond_fn(
+        tensor(branch, z_bfchw), tensor(branch, noise_bfchw), driver, 2, scale,
+        src_roles=["batch", "time", "channels", "height", "width"],
+        dst_roles=["batch", "time", "channels", "height", "width"],
+    )
+    # sigma at step 2 of 4 is 0.5 -> 0.5 * ((z - mean) / std)
+    expected = (z_bfchw - np.asarray(mean, np.float32).reshape(1, 1, 4, 1, 1)) / np.asarray(std, np.float32).reshape(1, 1, 4, 1, 1)
+    np.testing.assert_allclose(numbers(out), 0.5 * expected, rtol=1e-5, atol=1e-5)
+
+    # Without src_roles, F == C == 4 is ambiguous and must be refused
+    driver2 = stepper(branch, {**FLOW, "shift": 1.0})
+    driver2.set_timesteps(4)
+    with pytest.raises(RuntimeError, match="as many frames as"):
+        cond_fn(
+            tensor(branch, z_bfchw), tensor(branch, noise_bfchw), driver2, 2, scale,
+            dst_roles=["batch", "time", "channels", "height", "width"],
+        )
