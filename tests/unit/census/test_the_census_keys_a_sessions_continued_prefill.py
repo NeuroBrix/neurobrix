@@ -205,9 +205,10 @@ def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_t
     (cand,) = record["candidates"]
     assert [r[0] for r in cand["graph"]] == ["matmul", "reduce"], "the record's graph keeps the attention"
     assert sorted({a[0] for a in cand["attention"]}) == [page, 2 * page]
-    assert not any(kind == "amax" for _u, kind, _k in keys), "no chunk is planned: no spill cuts one"
     plan["kv_cache"]["prefill_chunk"] = page
+    unplanned = keys
     keys, planned = D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)
+    assert unplanned == keys, "the chunk Prism chooses once its keys are certified asks keys the census never named"
     cut = {k for _u, kind, k in keys if kind == "amax"}
     assert {(page, page, 1), (page, 2 * page, 1)} <= cut, "a spilled chunk's parts are not keyed at every page count"
     assert {n for n, _j, _h in cut} == set(range(1, page + 1)), "a chunk cut inside the only page is not keyed"
@@ -220,6 +221,43 @@ def test_a_chunks_own_keys_reach_the_census_and_its_record_leaves_attention_to_t
     monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, pages, windows: asked.append(set(windows)) or {page: pages})
     D._session_chunks("m", "triton", plan, {"lm_config": slides}, session, "float32", True, (), None)
     assert asked == [{None, 8}], "the decoder's read patterns do not size the spilled chunk"
+
+
+def test_every_candidates_cut_chunks_are_keyed_before_a_chunk_is_chosen(monkeypatch):
+    """A container with no chunk record yet plans no chunk: the keys of every candidate, those a spill cuts included, are
+    the union of what each would ask once chosen - a row count two candidates share is read up to the longer reach."""
+    D = _tools()
+    import nbxtensor.device
+    from nbxtensor import tuning
+    from neurobrix.core.state import price as P
+    from neurobrix.kernels import census_table
+    from neurobrix.triton.kernels import autotune_certify
+    monkeypatch.setattr(tuning, "certified", lambda: types.SimpleNamespace(output_dtype=lambda t, k: "fp32",
+                                                                            key_repr=repr))
+    monkeypatch.setattr(tuning, "tiling_sizes", lambda: types.SimpleNamespace(PAGED_DECODE_TILE_CANDIDATES=(16,)))
+    monkeypatch.setattr(nbxtensor.device, "device_files", lambda: types.SimpleNamespace(
+        in_force=lambda: {"memory": {"state_page_granule_bytes": 1, "async_release": False}}))
+    monkeypatch.setattr(P, "paged_cache_params", lambda *a: (64, None))
+    monkeypatch.setattr(P, "session_prefill_rows", lambda defaults: 128)
+    monkeypatch.setattr(autotune_certify, "census_tuners", lambda names: {})
+    monkeypatch.setattr(census_table, "container_sha", lambda path: "sha")
+    monkeypatch.setattr(D, "runtime_graph", lambda model, comp: {"ops": {
+        "sdpa": {"op_type": "aten::scaled_dot_product_attention"}, "mm": {"op_type": "aten::mm"}}})
+    monkeypatch.setattr(D, "run_at_inputs", lambda m, c, cd, mo, inputs, *a, **k: (
+        [("mm", "matmul", (inputs["input_ids"][1],))], {}))
+    monkeypatch.setattr(D, "_continued_at", lambda m, mo, lm, cd, feed, n, keys_len, bf16, sdpa, unhandled, spilled=None:
+                        frozenset({("sdpa", "part" if spilled else "pages", (n, keys_len))}))
+    cuts = {64: {7: 1, 9: 5}, 128: {7: 4, 9: 2, 100: 3}}
+    monkeypatch.setattr(D, "_spilled_rows", lambda c, pg, pages, windows: cuts[c])
+
+    def keys_of(chunk):
+        plan = {"kv_cache": {"num_kv_heads": 1, "k_head_dim": 8, "v_head_dim": 8, "dtype": "float16",
+                             "memory_bytes": 1 << 20, "prefill_chunk": chunk}}
+        session = {"lm": "lm", "feed": lambda n: {"input_ids": [1, n]}, "reach": 6 * 64}
+        return D._session_chunks("m", "triton", plan, {}, session, "float32", True, (), None)[0]
+    unplanned = keys_of(None)
+    assert unplanned == keys_of(64) | keys_of(128)
+    assert {("sdpa", "part", (7, 4 * 64)), ("sdpa", "part", (9, 5 * 64)), ("mm", "matmul", (100,))} <= unplanned
 
 
 @pytest.mark.parametrize("apart", [16, 128])

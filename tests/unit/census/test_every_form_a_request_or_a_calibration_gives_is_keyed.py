@@ -169,6 +169,12 @@ def test_a_flow_encoder_that_reads_the_voice_s_own_sound_is_handed_it_at_the_len
         assert (slot, fed[ENCODER_PROMPT_INPUT]) == ("flow_encoder", [1, 2 * voice, 80])
 
 
+def test_a_flow_encoder_that_declares_no_sound_is_handed_its_codes_and_its_voice_print_alone(monkeypatch):
+    deaf = {**VOICE, "flow_encoder": _slot(ids=[1, 5], embedding=[1, 192])}
+    (slot, fed), *_ = _voice(monkeypatch, graphs=deaf)["speech codes"][2](7)
+    assert (slot, fed) == ("flow_encoder", {"ids": [1, 7], "embedding": [1, 192]})
+
+
 SITES = ("_vlm_sites", "_visual_size_sites", "_text_head_sites", "_spoken_answer_sites")
 
 
