@@ -698,7 +698,7 @@ class TritonDtypeEngine:
         return getattr(self, "_fp32_op_uids", set())
 
     def wrap_op(self, op_name: str, func: Callable, op_uid: Optional[str] = None,
-                op_record: Optional[dict] = None, dag: Optional[dict] = None) -> Callable:
+                op_record: Optional[dict] = None) -> Callable:
         """Wrap an op function with AMP casting rules.
 
         Args:
@@ -738,9 +738,9 @@ class TritonDtypeEngine:
         if is_built_fp64(op_record) and self.compute_dtype in (DType.float16, DType.bfloat16):
             return self._wrap_complex_output(func) if self.stores_fp64 else self._wrap_fp32(func)
         def _island_wrap(f: Callable) -> Callable:
-            g = dag if dag is not None else self._dag
-            prods = dag_producers(dag) if dag is not None else self._dag_producers
-            keep_idx = fp32_island_narrow_weight_index(op_name, op_record, g, producers=prods)
+            keep_idx = fp32_island_narrow_weight_index(
+                op_name, op_record, self._dag, producers=self._dag_producers
+            )
             bare = op_name.split("::")[-1].split(".")[0]
             return self._wrap_fp32(
                 f, keep_narrow_weight_index=keep_idx, require_weight_2d=(bare == "matmul")
