@@ -253,9 +253,9 @@ GATES = [({}, 5), ({"gen_type": "autoregressive_image"}, 0), ({"batch": 2}, 0), 
 @BRANCHES
 @pytest.mark.parametrize("given,start", GATES, ids=["restored", "image", "two sequences", "no tier", "no cache", "not paged", "split"])
 def test_a_request_without_a_session_restores_its_prefix_when_nothing_forbids_it(branch, given, start):
-    asked = {"gen_type": "autoregressive_text", "batch": 1, "tier": True, "cache": SimpleNamespace(paged=True), "placed": True, **given}
+    asked = {"gen_type": "autoregressive_text", "batch": 1, "tier": True, "cache": SimpleNamespace(paged=True, spilled=False, page_tokens=4), "placed": True, **given}
     _, handler = _handler(branch, decoding("autoregressive_generation", "lm"))
-    handler.ctx.kv_tier = SimpleNamespace(restore_into=lambda cache, ids, state: len(ids)) if asked["tier"] else None
+    handler.ctx.kv_tier = SimpleNamespace(restore_into=lambda cache, ids, state: len(ids), has_match=lambda *a, **kw: True, note_request=lambda *a: None) if asked["tier"] else None
     handler._can_restore_prefix = handler._place_private_cache_for_restore = lambda *_a: asked["placed"]
     session = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=asked["cache"]), recurrent_state=None, executor=None)
     assert handler._restore_prefix(None, session, [1, 2, 3, 4, 5], asked["batch"], asked["gen_type"]) == start

@@ -66,7 +66,10 @@ entries (vendor nvidia/volta, apple/apple_m4_pro, active 7.0 and apple-m4-pro) a
 under the new pin each is the figure stored before, so no other value moved.
 2026-12-27 (pin nbxtensor 95f9ed7): `autotune.buckets.conv_patches` of nvidia/volta, the ladder of the patches a
 convolution embeds, is added. Its two entries (vendor nvidia/volta, active 7.0) are re-derived: with that one key
-dropped under the new pin each is the figure stored before, so no other value moved."""
+dropped under the new pin each is the figure stored before, so no other value moved.
+2026-12-27 (pin nbxtensor 7edf3c0): the ladders `autotune.buckets.one_deep_columns`, `attention_rows` and `attention_keys` of
+nvidia/volta are added. The same two entries are re-derived: with those three keys dropped under the new pin each is
+the figure stored before, so no other value moved."""
 import hashlib
 import json
 import subprocess

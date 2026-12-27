@@ -410,6 +410,8 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
 
     class _PrivCache:
         paged = True
+        spilled = False
+        page_tokens = 4
         num_layers = 1
         num_kv_heads = 2
         k_head_dim = 4
@@ -434,6 +436,12 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
             return 0
 
     class _KVTierSpy:
+        def has_match(self, *a, **kw):
+            return True
+
+        def note_request(self, *a):
+            pass
+
         def restore_into(self, cache, prompt_ids, recurrent_state):
             seen["restored_cache"] = cache
             seen["restored_prompt_ids"] = list(prompt_ids)
@@ -700,7 +708,7 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
 
     # Triton split without primary pools
     called = []
-    priv = SimpleNamespace(paged=True, num_layers=2, k_pools=[None, None], tier_resume=lambda *a: 0)
+    priv = SimpleNamespace(paged=True, spilled=False, page_tokens=4, num_layers=2, k_pools=[None, None], tier_resume=lambda *a: 0)
     sess = TritonLMSession(
         executor=SimpleNamespace(device="cuda:0"),
         kv_wrapper=SimpleNamespace(cache=priv),
@@ -710,7 +718,7 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
     )
     th = TritonAutoregressiveHandler(
         SimpleNamespace(
-            kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8),
+            kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8, has_match=lambda *a, **kw: True, note_request=lambda *a: None),
             kv_session=None,
             primary_device="cuda:0", pkg=PACKAGE,
             plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])}),
