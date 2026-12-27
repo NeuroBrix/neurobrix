@@ -1,8 +1,8 @@
 """`prism.flow_bindings.FlowBindings` of both branches - the per-component bindings no symbol NAME carries, which
 the plan prices with and the derived census keys with (one map for both):
 
-* the loop denoiser runs the CFG batch (2 under guidance), nothing else does - unless it embeds the
-  guidance scale (a `guidance` input: no batch-2 pass);
+* the loop denoiser runs the CFG batch (2 under guidance), nothing else does; one that takes a `guidance`
+  input runs it when the request states its passes (`guidance_passes`), and keeps its build's batch otherwise;
 * a diffusion encoder runs at its tokenized length (its declared input shape), not its build;
 * the denoiser's text axis is bound by SOURCE (the text input and its mask) at the FINALIZED length -
   never by symbol name (Flex names its image-token symbol `seq_len` too).
@@ -26,6 +26,7 @@ def prism(request):
         pytest.importorskip("torch")
     profiler = importlib.import_module(f"neurobrix.{request.param}.prism.profiler")
     return SimpleNamespace(FlowBindings=importlib.import_module(f"neurobrix.{request.param}.prism.flow_bindings").FlowBindings,
+                           PrismSolver=importlib.import_module(f"neurobrix.{request.param}.prism").PrismSolver,
                            ActivationProfiler=profiler.ActivationProfiler, InputConfig=profiler.InputConfig)
 
 
@@ -84,6 +85,34 @@ def test_a_guidance_embedding_denoiser_runs_no_cfg_batch(prism, tmp_path):
     topo, te, tr = _container(tmp_path, guidance_input=True)
     ic = prism.InputConfig(batch_size=2, seq_len=None, flow=prism.FlowBindings(topo, tmp_path))
     assert prism.ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
+
+
+def _batch(prism, topo, tr, tmp_path, split=(), **request):
+    bindings = prism.FlowBindings(topo, tmp_path)
+    ic = prism.InputConfig(flow=bindings.split_guidance(list(split)) if split else bindings, seq_len=None, **request)
+    return prism.ActivationProfiler(tr).build_symbol_map(ic)["s0"]
+
+
+@pytest.mark.parametrize("guidance_input", [True, False])
+def test_a_denoiser_guided_by_two_passes_runs_the_pair_whatever_its_inputs(prism, tmp_path, guidance_input):
+    """A guidance-embedding denoiser its container guides by two passes (`guidance_mode` cfg) was priced at batch 1
+    while the engine ran [negative, prompt]."""
+    topo, _te, tr = _container(tmp_path, guidance_input=guidance_input)
+    assert _batch(prism, topo, tr, tmp_path, batch_size=2, guidance_passes=2) == 2
+    assert _batch(prism, topo, tr, tmp_path, split=["transformer"], batch_size=2, guidance_passes=2) == 1
+    assert _batch(prism, topo, tr, tmp_path, split=["transformer"], batch_size=6, guidance_passes=3) == 2
+
+
+@pytest.mark.parametrize("guidance_input", [True, False])
+def test_the_guidance_split_is_offered_when_the_request_states_its_passes(prism, tmp_path, monkeypatch, guidance_input):
+    topo, _te, _tr = _container(tmp_path, guidance_input=guidance_input)
+    solver = prism.PrismSolver()
+    monkeypatch.setattr(solver, "_flow_topology", lambda container: topo)
+    neural = [SimpleNamespace(name=n) for n in ("text_encoder", "transformer")]
+    flow = prism.FlowBindings(topo, tmp_path)
+    offered = lambda **request: solver._guidance_loop(prism.InputConfig(flow=flow, **request), None, neural)  # noqa: E731
+    assert offered(batch_size=2, guidance_passes=2) == ["transformer"]
+    assert offered(batch_size=2) == []
 
 
 def test_without_a_flow_the_map_is_the_name_driven_one(prism, tmp_path):

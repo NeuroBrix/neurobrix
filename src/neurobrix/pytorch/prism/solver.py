@@ -6894,9 +6894,6 @@ class PrismSolver:
         if not getattr(input_config, "guidance_passes", None) or getattr(input_config, "flow", None) is None:
             return []
         topology = self._flow_topology(container)
-        from neurobrix.core.cfg_steps import guidance_embedding_component
-        if guidance_embedding_component(topology) is not None:
-            return []
         return [c for c in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []
                 if c in {n.name for n in neural_components}]
 
