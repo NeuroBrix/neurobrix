@@ -150,9 +150,9 @@ def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkey
     assert site == ("t3", 34 + 7 + len(places))
 
 
-def _spoken(side, tmp_path, monkeypatch, drawn, most, **census):
+def _spoken(side, tmp_path, monkeypatch, drawn, most, places=None, **census):
     """(the ids given to the speech leg, the rows of the decoder's context at each of its passes) of a decode that
-    draws `drawn`, bounded at `most`."""
+    draws `drawn`, bounded at `most`; `places` receives the positions of each pass."""
     flow = _speech_flow(side, tmp_path, monkeypatch, [0])
     monkeypatch.setenv("NBX_KV_RECOMPUTE", "1")
     module, resolved = __import__(type(flow).__module__, fromlist=["x"]), flow.ctx.variable_resolver.resolved
@@ -164,6 +164,8 @@ def _spoken(side, tmp_path, monkeypatch, drawn, most, **census):
 
     def execute(component, *_a):
         rows.append(np.asarray(resolved["inputs_embeds"].numpy())[0, :, 0].tolist())
+        if places is not None:
+            places.append(np.asarray(resolved["position_ids"].numpy()).reshape(-1).tolist())
         resolved[f"{component}.output_0"] = resolved["inputs_embeds"]
     flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
     flow._execute_component = execute

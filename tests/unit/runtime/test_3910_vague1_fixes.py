@@ -120,7 +120,7 @@ def test_3_decoder_cache_strips_torch_prefix_for_kv_cache_config(monkeypatch):
     monkeypatch.setattr(
         "neurobrix.core.runtime.lm_facts.decoder_cache_from_plan",
         lambda _p, facts, max_tok, _n: SimpleNamespace(
-            num_layers=2, num_kv_heads=4, k_head_dim=64, v_head_dim=64, max_cache_len=max_tok,
+            num_layers=2, num_kv_heads=4, k_head_dim=64, v_head_dim=64, max_cache_len=max_tok, prefill_chunk=None,
         ),
     )
     monkeypatch.setattr("neurobrix.core.runtime.lm_facts.decoder_masks", lambda *a, **kw: None)

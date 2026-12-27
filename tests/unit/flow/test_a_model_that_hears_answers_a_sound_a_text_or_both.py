@@ -166,8 +166,9 @@ class _Asked:
         self.table, self.tmp_path = self.side.tensor(rows, "float32"), tmp_path
 
     def ask(self, asked, served=True):
-        """[(the ids of the rows, the scale under each name it is read by, its dtype) of each pass], and the parts run."""
-        resolved, passes, ran = dict(asked), [], []
+        """[(the ids of the rows, the scale under each name it is read by, its dtype) of each pass], and the parts run;
+        `places` holds the positions of each pass."""
+        resolved, passes, ran, self.places = dict(asked), [], [], []
         ctx = self.side.context(self.tmp_path, self.plan, self.topology, {}, resolved,
                                 defaults_of_the_request(self.facts, self.topology, asked), {LM: {TABLE: self.table}})
         ctx.persistent_mode = served
@@ -185,6 +186,7 @@ class _Asked:
             embeds = resolved["inputs_embeds"]
             assert resolved["global.inputs_embeds"] is embeds and self.side.dtype_of(embeds) == self.plan[LM]
             scales = [resolved.get(name) for name in ("global.adapter_scale", "adapter_scale")]
+            self.places.append(np.asarray(resolved["position_ids"].numpy()).reshape(-1).tolist())
             passes.append(([int(v) for v in self._host(embeds)[0, :, 0]],
                            [None if s is None else self._host(s).tolist() for s in scales],
                            {self.side.dtype_of(s) for s in scales if s is not None}))

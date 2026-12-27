@@ -121,6 +121,12 @@ def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: 
     return n
 
 
+def bind_inputs(resolved: Dict[str, Any], **values: Any) -> None:
+    """Hand a component its inputs by name, under both keys an executor resolves a graph input from."""
+    for name, value in values.items():
+        resolved[name] = resolved[f"global.{name}"] = value
+
+
 class AudioLLMSteps:
     """The steps the compiled `AudioLLMEngine` and the Triton `TritonAudioLLMEngine` ran alike (core/flow/audio_llm.py,
     triton/flow/audio_llm.py)."""
@@ -136,6 +142,20 @@ class AudioLLMSteps:
             raise RuntimeError(f"ZERO FALLBACK: the audio_llm flow reads its audio vectors from {comp!r}, which gave "
                                f"no output.")
         return vectors[:, :valid_audio_length(stage, self.ctx.variable_resolver.resolved, int(vectors.shape[1]))]
+
+    def _run_decoder(self, steps, lm_name: str, context, positions):
+        """One step of the decoder over `context`, the rows so far: the whole question at the prefill, in chunks past the
+        cache's share of the card, then the one new token (`DecodeSteps`). `positions(first, past)` is the branch's
+        tensor of those positions; the output is the last pass's, None when the decoder left none."""
+        for first, past in steps.passes(int(context.shape[1])):
+            bind_inputs(self.ctx.variable_resolver.resolved, inputs_embeds=steps.feed(context, context[:, -1:]),
+                        position_ids=positions(first, past))
+            with steps:
+                self._execute_component(lm_name, "forward", None)
+            output = self._get_component_output(lm_name)
+            if output is None:
+                return None
+        return output
 
 
 class StaticGraphSteps:
@@ -341,7 +361,7 @@ def _is_tensor(val) -> bool:
     return hasattr(val, "shape") and hasattr(val, "dtype")
 
 
-def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
+def keep_hidden_tap(rows, resolved, lm_name, from_start) -> None:
     """Keep this forward's hidden_tap rows for the speech leg, when the request asks for speech."""
     from neurobrix.core.flow.base import requests_speech
     if not requests_speech(resolved.get("global.mode")):
@@ -352,7 +372,7 @@ def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
             "ZERO FALLBACK: the LM graph exposes no hidden_tap "
             "output - rebuild the container with the speech contract (R15 "
             "registry-driven tap).")
-    rows.keep(tap, was_whole)
+    rows.keep(tap, from_start)
 
 
 def streams_its_weight(executor: Any) -> bool:

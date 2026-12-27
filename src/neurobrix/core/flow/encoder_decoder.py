@@ -160,13 +160,16 @@ class WindowedTranscription:
 
     def logits(self, ids: Sequence[int], at: Sequence[int], beam: int = 0) -> np.ndarray:
         step = self._beam_steps[beam]
-        fed: List[int] = step.feed(list(ids), list(ids[-1:]))
-        self._bind("global.input_ids", self._place_ids(np.array([fed], dtype=np.int64)))
-        with step:
-            self._run(self._decoder)
-        hidden = self._output(self._decoder)
-        first = len(ids) - int(hidden.shape[1])
-        rows = [self._row(self._logits_of(hidden[:, i - first:i - first + 1, :])) for i in at]
+        read: Dict[int, np.ndarray] = {}
+        for _, past in step.passes(len(ids)):       # one pass, or the chunks of a prompt past the cache's share of the card
+            fed: List[int] = step.feed(list(ids), list(ids[-1:]), axis=0)
+            self._bind("global.input_ids", self._place_ids(np.array([fed], dtype=np.int64)))
+            with step:
+                self._run(self._decoder)
+            hidden = self._output(self._decoder)
+            first = past - int(hidden.shape[1])
+            read.update({i: self._row(self._logits_of(hidden[:, i - first:i - first + 1, :])) for i in at if first <= i < past})
+        rows = [read[i] for i in at]
         maybe_log_topk(rows[-1], len(ids), self.SIDE, "raw")
         return np.stack(rows)
 

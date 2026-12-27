@@ -983,6 +983,7 @@ def test_triton_stateless_autoregressive_marks_kv_taken_and_spares_live_memo(mon
         initial_cache_len=16,
         max_context=64,
         memory_bytes=64 * _MB,
+        prefill_chunk=None,
     )
     handler = object.__new__(TritonAutoregressiveHandler)
     handler.ctx = SimpleNamespace(

@@ -50,7 +50,11 @@ class _Steps:
     def __init__(self, _cache):
         _Steps.log = []
 
-    def feed(self, whole, new):
+    def passes(self, total):
+        yield 0, total
+
+    def feed(self, whole, new, axis):
+        assert axis == 2
         self.log.append("feed")
         assert np.array_equal(whole[:, :, -1:], new)
         return whole

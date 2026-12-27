@@ -186,11 +186,13 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 for ri, val in enumerate(col):
                     inp_t[0, ri, ci] = val
             # A cached step hands the slow decoder the one new column, its position counted by the
-            # graph's cumsum and offset by the cache; the prefill (and the recompute oracle) the grid.
-            feed_t = _steps.feed(inp_t, inp_t[:, :, -1:])
-            pos = int(feed_t.shape[2]) - 1
-            with _steps:
-                out = slow_exec.run({"inp": feed_t})
+            # graph's cumsum and offset by the cache; the prefill (and the recompute oracle) the grid,
+            # in chunks past the cache's share of the card.
+            for first, past in _steps.passes(len(grid_cols)):
+                feed_t = _steps.feed(inp_t, inp_t[:, :, -1:], axis=2)
+                pos = past - first - 1
+                with _steps:
+                    out = slow_exec.run({"inp": feed_t})
             logits = out.get("logits") if isinstance(out, dict) else out
             hidden = out.get("hidden_states") if isinstance(out, dict) else None
             if logits is None or hidden is None:

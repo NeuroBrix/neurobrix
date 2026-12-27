@@ -12,7 +12,8 @@ import nbxtensor as nt
 from nbxtensor import Tensor, device as _nbx_device
 
 from neurobrix.core.runtime.kv_mask_facts import CAUSAL
-from neurobrix.core.state.price import spilled_chunk_rows, tail_chunk_rows
+from neurobrix.core.flow.decoder_cache import card_cut, card_share
+from neurobrix.core.state.price import tail_chunk_rows
 
 
 class TritonLMSession:
@@ -150,8 +151,7 @@ class TritonLMSession:
         req_chunk = int(getattr(self, "chunked_prefill_tokens", 0) or 0)
         eff_chunk = self._resolve_prefill_chunk(cache, chunk, req_chunk)
         # a one-pass prompt past a served card's pages (its host spill beyond them) takes the chunked path, cut to them
-        past_the_card = getattr(cache, "host_spill", None) is not None and \
-            0 < int(getattr(cache, "card_pages", 0) or 0) * cache.page_tokens < int(input_ids.shape[1])
+        past_the_card = 0 < card_share(cache) < int(input_ids.shape[1])
         chunk_needed = eff_chunk is not None and (int(input_ids.shape[1]) - int(start) > eff_chunk)
         if chunk_needed and req_chunk > 0:
             import logging as _logging
@@ -287,19 +287,12 @@ class TritonLMSession:
         from nbxtensor.memory import chunk_rows
         rows_planned = int(chunk) if chunk else total - start
         outputs, s, rows_run = None, start, 0
-        # a card bounded to its pages (a served session's host spill past them, nbxtensor memory/paged_kv): every whole
-        # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of
-        # a page the card's positions already fill - cut there, the older pages spilling as the chunks write
-        bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
         windows = [mask.window for mask in set(self.kv_wrapper.masks) or {CAUSAL}]      # one mask a read pattern
         while s < total:
             rows = rows_planned
             if chunk and not self.certified_chunk:
                 rows = tail_chunk_rows(cache.page_tokens, rows_planned, total - s)
-            if bound and chunk and (cache.spilled or s + rows > bound):
-                rows = min(rows, spilled_chunk_rows(rows_planned, cache.page_tokens, bound, windows))
-            if bound:
-                rows = min(rows, bound - (s - cache.spilled) % cache.page_tokens)
+            rows = card_cut(cache, s, rows, rows_planned if chunk else None, windows)
             (s, real, chunk_ids, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             _nbx_device.select(self.device_idx)
             input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))

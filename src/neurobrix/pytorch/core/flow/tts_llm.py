@@ -143,19 +143,19 @@ class TTSLLMEngine(ComponentFlowHandler):
         return context_embeds, uncond_context, speech_emb_w, speech_pos_emb_w, speech_head_w.to(dtype=dtype)
 
     def _t3_step_logits(self, lm_name: str, ctx_embeds: torch.Tensor, steps, speech_head_w_typed: torch.Tensor, device) -> Optional[torch.Tensor]:
-        """Run one batch=1 backbone forward (whole context at prefill, one new token at its absolute position after) and project last hidden row to [1, 1, vocab]."""
-        seq_len = ctx_embeds.shape[1]
-        feed = steps.feed(ctx_embeds, ctx_embeds[:, -1:])
-        position_ids = torch.arange(seq_len - feed.shape[1], seq_len, dtype=torch.long, device=device).unsqueeze(0)
-        self.ctx.variable_resolver.resolved["global.inputs_embeds"] = feed
-        self.ctx.variable_resolver.resolved["inputs_embeds"] = feed
-        self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
-        self.ctx.variable_resolver.resolved["position_ids"] = position_ids
-        with steps:
-            self._execute_component(lm_name, "forward", None)
-        out = self._get_component_output(lm_name)
-        if out is None:
-            return None
+        """Run one batch=1 backbone forward (whole context at prefill, in chunks past the cache's share of the card; one new token at its absolute position after) and project last hidden row to [1, 1, vocab]."""
+        for first, past in steps.passes(ctx_embeds.shape[1]):
+            feed = steps.feed(ctx_embeds, ctx_embeds[:, -1:])
+            position_ids = torch.arange(first, past, dtype=torch.long, device=device).unsqueeze(0)
+            self.ctx.variable_resolver.resolved["global.inputs_embeds"] = feed
+            self.ctx.variable_resolver.resolved["inputs_embeds"] = feed
+            self.ctx.variable_resolver.resolved["global.position_ids"] = position_ids
+            self.ctx.variable_resolver.resolved["position_ids"] = position_ids
+            with steps:
+                self._execute_component(lm_name, "forward", None)
+            out = self._get_component_output(lm_name)
+            if out is None:
+                return None
         # The backbone's output dtype is the DtypeEngine's decision
         # (its AMP tail can legitimately return fp32 on fp16
         # hardware) - the flow must not assume it. Match the head

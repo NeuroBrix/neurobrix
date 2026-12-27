@@ -202,7 +202,7 @@ def test_open_decoder_cache_triton_served_spill_cold_warm_replan_and_refusals(mo
     ex = _FakeExecutor(dag)
     tier = _triton_tier(budget_mb=4096.0, slice_positions=3456)
     defaults_128k = {"lm_config": {"max_position_embeddings": 131072}}
-    kv = _kv_plan(max_cache_len=3456, served=True)
+    kv = _kv_plan(max_cache_len=3456, prefill_chunk=256, served=True)
     ctx = _make_ctx(ex, kv, defaults=defaults_128k, kv_tier=tier, compute_dtype=DType.float16)
 
     # Cold open at warmup max_tokens=1, then warm hit at 130893
@@ -213,6 +213,7 @@ def test_open_decoder_cache_triton_served_spill_cold_warm_replan_and_refusals(mo
     assert inter.cache.decode_budget == 1
     assert inter.cache.card_pages == math.ceil(3456 / inter.cache.page_tokens)
     assert inter.cache.host_spill is not None
+    assert inter.planned_chunk == 256, "a question past the card is read in the plan's chunks"
 
     inter_warm = open_decoder_cache(ctx, "language_model", max_tokens=130893)
     assert inter_warm is inter
@@ -225,13 +226,14 @@ def test_open_decoder_cache_triton_served_spill_cold_warm_replan_and_refusals(mo
         open_decoder_cache(ctx, "language_model", max_tokens=131073)
 
     # Re-plan with smaller card budget refreshes card_pages and host_spill
-    kv_replan = _kv_plan(max_cache_len=1024, served=True)
+    kv_replan = _kv_plan(max_cache_len=1024, prefill_chunk=128, served=True)
     ctx.plan = SimpleNamespace(kv_cache_plan=kv_replan)
     old_spill = inter.cache.host_spill
     open_decoder_cache(ctx, "language_model", max_tokens=130893)
     assert inter.cache.card_pages == math.ceil(1024 / inter.cache.page_tokens)
     assert inter.cache.host_spill is not None
     assert inter.cache.host_spill is not old_spill
+    assert inter.planned_chunk == 128
 
     # Served WITHOUT kv_tier: session_reach=4096 honoured, ceiling raised, no host_spill
     ex_no_tier = _FakeExecutor(dag)
@@ -488,6 +490,7 @@ def test_open_decoder_cache_pytorch_served_spill_cold_warm_replan_and_refusals(m
     assert wrapper.cache.card_pages == math.ceil(3456 / wrapper.cache.page_tokens)
     assert wrapper.cache.host_spill is not None
     assert wrapper.spill_scores_bytes == session_chunk_reserve(kv, pt_itemsize)
+    assert wrapper.planned_chunk == 256, "a question past the card is read in the plan's chunks"
 
     wrapper_warm = open_decoder_cache(ctx, "language_model", max_tokens=130893)
     assert wrapper_warm is wrapper
@@ -506,6 +509,7 @@ def test_open_decoder_cache_pytorch_served_spill_cold_warm_replan_and_refusals(m
     assert wrapper.cache.host_spill is not None
     assert wrapper.cache.host_spill is not old_spill
     assert wrapper.spill_scores_bytes == session_chunk_reserve(kv_replan, pt_itemsize)
+    assert wrapper.planned_chunk == 128
 
     # Served WITHOUT kv_tier: session_reach=4096 honoured, ceiling raised, no host_spill
     ex_no_tier = _FakeExecutor(dag)

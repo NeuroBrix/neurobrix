@@ -7,6 +7,7 @@ at those of the sound: a vector left out, read twice, moved, or put where a toke
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -139,6 +140,9 @@ class _HostContext:
 
 class _Cache:
     """The decoder cache a decode's steps drive (`DecodeSteps`)."""
+    decoding = False                                          # whether the question is read
+    chunks = ()
+
     def use_branch(self, _branch):
         pass
 
@@ -146,7 +150,53 @@ class _Cache:
         pass
 
     def set_decode_mode(self, actual_seq_len=None):
-        pass
+        self.decoding = True
+
+
+class PagedCache(_Cache):
+    """One whose card holds `pages` pages of `page` positions, the older ones in host memory: it refuses a run past them,
+    or one that does not follow the last. `chunks` holds (its first position, its rows) of each part of the question."""
+    planned_chunk = None
+
+    def __init__(self, page, pages, masks=()):
+        self.cache = SimpleNamespace(host_spill=object(), card_pages=pages, page_tokens=page, spilled=0)
+        self.share, self.masks, self.image_spans, self.chunks, self.length = page * pages, masks, (), [], 0
+
+    def begin_chunk(self, start, real, whole_pages=True):
+        assert start == self.length and whole_pages and not self.decoding
+        self.cache.spilled = start // self.cache.page_tokens * self.cache.page_tokens
+        assert start - self.cache.spilled + real <= self.share, "a chunk past the card's reach"
+        self.chunks.append((start, real))
+        self.length += real
+
+
+class BranchedCache(PagedCache):
+    """One that holds several sequences (a guided decode's two, the beams of a search), each with its own length."""
+
+    def __init__(self, page, pages, masks=()):
+        super().__init__(page, pages, masks)
+        self.branches = []
+        self.used = self.new_branch()
+        self.use_branch(self.used)                              # its list of parts is the one filled from now on
+
+    def new_branch(self):
+        branch = SimpleNamespace(length=0, decoding=False, chunks=[])
+        self.branches.append(branch)
+        return branch
+
+    def branch_state(self):
+        return self.used
+
+    def clone_branch(self, branch):
+        self.use_branch(self.used)
+        copy = self.new_branch()
+        copy.__dict__.update(length=branch.length, decoding=branch.decoding, chunks=list(branch.chunks))
+        return copy
+
+    def use_branch(self, branch):
+        self.used.__dict__.update(length=self.length, decoding=self.decoding, chunks=self.chunks)
+        self.used = branch
+        self.__dict__.update(branch.__dict__)
 
 
 class Walk:
@@ -156,6 +206,7 @@ class Walk:
                  graphs=None, resolved=None, topology=None, **defaults):
         self.side, self.creator, self.fed, self.spans, self.calls = side, creator, {}, [], []
         self.cache, self.steps, self.decodes = None, [], False
+        self.levels_read, self.layers_read = [], []
         self.plan = plan or dict.fromkeys(COMPONENTS, "float32")
         self.graphs = graphs or GRAPHS[creator]
         names, parts, template, order = CREATORS[creator]
@@ -214,6 +265,8 @@ class Walk:
 
     def _open_cache(self, _ctx, _name, _bound, image_spans=()):
         self.spans.append(tuple(image_spans))
+        if self.cache is not None:
+            self.cache.image_spans = tuple(image_spans)
         return self.cache
 
     def _vectors(self, component):
@@ -238,6 +291,10 @@ class Walk:
             if not self.decodes:
                 raise Reached
             self.steps.append((self.read(), self.positions()))
+            if LEVELS.keys() <= self.graphs[LM].keys():
+                self.levels_read.append(self.levels())
+            if "per_layer_inputs" in self.graphs[LM]:
+                self.layers_read.append(self.layer_text())
             rows = np.repeat(np.array(self.steps[-1][1][0], F32)[None, :, None], H, 2)      # a row is its position
             for name, out in (("output_0", rows), ("hidden_tap", rows + TAP)):
                 self.resolved[f"{LM}.{name}"] = self.side.tensor(out, self.plan[LM])
@@ -271,8 +328,9 @@ class Walk:
 
     def decode(self, monkeypatch, sampled, cached=True):
         """Run the whole request, the ids `sampled` one a step; `steps` holds (what the language model reads, the
-        positions it is handed) at each of its runs, whose row at position p is p, and TAP + p in its `hidden_tap`;
-        `held_back` the tokens each draw was refused."""
+        positions it is handed) at each of its runs (`levels_read` and `layers_read` its further inputs), whose row at
+        position p is p, and TAP + p in its `hidden_tap`;
+        `held_back` the tokens each draw was refused. `cached`: whether it has a cache, or the cache itself."""
         if self.side.name == "pytorch":
             import neurobrix.pytorch.core.flow.audio_utils as output
             import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
@@ -291,7 +349,7 @@ class Walk:
             return next(ids)
         monkeypatch.setattr(samplers, "sample_next_id", draw)
         monkeypatch.setattr(output, written, lambda ctx: None)
-        self.cache, self.decodes = _Cache() if cached else None, True
+        self.cache, self.decodes = _Cache() if cached is True else cached or None, True
         self.flow.execute()
         return self
 
@@ -322,7 +380,7 @@ class Walk:
         rows = self._rows("inputs_embeds")[0]
         for mask, vectors in SPLICES.get(self.creator, ()):
             at, values = self._mask(mask), self._rows(vectors)
-            cached = self.cache is not None and self.steps               # a decoded token: no place, the same vectors
+            cached = self.cache is not None and self.cache.decoding               # a decoded token: no place, the same vectors
             assert cached or (at.sum() == len(values) if at.any() else values.tolist() == [0.0]), f"{mask}: other vectors"
             rows[at] = values if at.any() else 0
         return self._text(rows)

@@ -322,7 +322,8 @@ def test_dual_ar_loop_prefill_is_unpenalized_and_never_enters_history(branch, mo
 
     class _NoCache:
         def __init__(self, _): pass
-        def feed(self, full, last): return full
+        def passes(self, total): yield 0, total
+        def feed(self, full, last, axis): return full
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
