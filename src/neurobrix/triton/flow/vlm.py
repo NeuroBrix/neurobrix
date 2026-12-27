@@ -448,7 +448,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.audio_frontend import (
             postprocess_text_output_np as postprocess_text_output,
         )
-        postprocess_text_output(self.ctx)
+        postprocess_text_output(self.ctx, keep_tokens=True)
         return self._resolved_with_the_prefilled_ids(turn.ids)
 
     # ─── staged-splice contract (MiniCPM-o class; R30 mirror) ─────────
@@ -661,7 +661,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.audio_frontend import (
             postprocess_text_output_np as postprocess_text_output,
         )
-        postprocess_text_output(self.ctx)
+        postprocess_text_output(self.ctx, keep_tokens=True)
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── M-RoPE masked-splice contract (bailingmm class; R30 mirror) ──
@@ -900,7 +900,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         from neurobrix.triton.audio_frontend import (
             postprocess_text_output_np as postprocess_text_output,
         )
-        postprocess_text_output(self.ctx)
+        postprocess_text_output(self.ctx, keep_tokens=True)
         return self._resolved_with_the_prefilled_ids(ids)
 
     # ─── helpers (Tensor mirrors) ───────────────────────────────────
@@ -1023,5 +1023,5 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
-        postprocess_text_output(self.ctx)
+        postprocess_text_output(self.ctx, keep_tokens=True)
         return self._resolved_with_the_prefilled_ids(ids)

@@ -158,12 +158,12 @@ class _KeptChat:
 
     def say(self, text: str) -> dict:
         """The answer to `text`, said of the files added since the last one; a turn the daemon refuses is not kept."""
-        said = {"role": "user", "content": [*self._media, {"type": "text", "text": text}] if self._media else text}
-        result = self._client.generate("", messages=[*self._turns, said], **self._asked)
-        answer = {"role": "assistant", "content": result.get("content", result.get("text", ""))}
-        if result.get("reasoning_content"):
-            answer["reasoning_content"] = result["reasoning_content"]
-        self._turns += [said, answer]
+        from neurobrix.core.flow.conversation import play_kept_turn, user_turn
+        result = play_kept_turn(
+            self._turns,
+            user_turn(text, self._media),
+            lambda messages: self._client.generate("", messages=messages, **self._asked),
+        )
         self._media = []
         return result
 

@@ -154,8 +154,13 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     ctx.variable_resolver.resolved["attention_mask"] = attention_mask
 
 
-def postprocess_text_output(ctx: FlowContext) -> None:
-    """Decode generated token IDs to text."""
+def postprocess_text_output(ctx: FlowContext, *, keep_tokens: bool = False) -> None:
+    """Decode generated token IDs to text.
+
+    `keep_tokens`: True when the decoded text is a language-model reply (the `vlm` flow) whose raw token IDs must
+    travel with it for reasoning/tool-call parsing, stop/bound checks and `usage`; False for true transcriptions
+    (transducer / encoder-decoder) that carry no reply token IDs.
+    """
     generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
     if generated_ids is None:
         return
@@ -166,5 +171,12 @@ def postprocess_text_output(ctx: FlowContext) -> None:
     from neurobrix.pytorch.core.module.audio.output_processor import AudioOutputProcessor
     text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
 
-    ctx.variable_resolver.resolved["global.transcription"] = text
+    resolved = ctx.variable_resolver.resolved
+    resolved["global.transcription"] = text
+    if keep_tokens:
+        from neurobrix.core.runtime.output_dispatch import TEXT_FROM_TOKENS
+        ids = [int(t) for t in (generated_ids if isinstance(generated_ids, list) else generated_ids.flatten().tolist())]
+        resolved["global.output_tokens"] = ids
+        resolved["output_tokens"] = ids
+        resolved[TEXT_FROM_TOKENS] = True
     log.debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
