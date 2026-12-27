@@ -1,4 +1,4 @@
-"""Chooses the rows a serving session's prefill chunk is priced at, on an engine that keeps no certified kernel times.
+"""Chooses the rows a serving session's prefill chunk is priced at, when no certified kernel time chooses them.
 
 Why it exists. A served turn is prefilled in chunks of the rows the plan prices, and every chunk is one pass of the
 whole graph: at 128 rows a 19 931-token turn of Qwen3-Coder-30B-A3B took 322 s on two V100-32GB (156 passes), at
