@@ -101,6 +101,18 @@ def test_the_executor_runs_the_items_group_by_group_and_joins_them_in_order():
         Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x}, fed=4, per_pass=3)
 
 
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_item_handed_alone_after_the_stack_runs_once(branch):
+    """VACE's reference image goes through the encoder alone after its control pair: cut as the pair, it ran twice and came
+    back as two items, which no longer joined the clip's latents on the time axis. Red without the rule: two calls, two rows."""
+    import importlib
+    Executor = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    fake = _Fake()
+    x = torch.arange(3, dtype=torch.float32).view(1, 3)
+    out = Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x, "count": 7}, fed=2, per_pass=1)
+    assert len(fake.calls) == 1 and torch.equal(out["out"], x * 2) and out["count"] == 7
+
+
 @pytest.mark.skipif(not triton_device(), reason="the Triton kind lives on a card")
 def test_the_join_is_the_run_s_own_tensor_kind():
     from neurobrix import branch_door as _branch_door

@@ -1457,12 +1457,15 @@ class RuntimeExecutor:
         `fed` is cut into item groups (the others are handed whole to each pass), each group runs the component's own
         cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order - in the run's
         tensor kind (torch or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
-        (a scalar, a table) is the first pass's; a later pass that returns another is refused by name."""
+        (a scalar, a table) is the first pass's. A call no input of which is the stack is one pass, its output as it is."""
         from neurobrix.core.module.temporal_stream_runner import empty_like_shape
         if fed <= 0 or per_pass <= 0 or fed % per_pass:
             raise ValueError(f"ZERO FALLBACK: {comp_name}: {per_pass} items per pass do not cover {fed} items")
         def leading(t):
             return int(t.shape[0]) if hasattr(t, "shape") and len(t.shape) > 0 else None
+        if not any(leading(t) == fed for t in comp_inputs.values()):
+            # not the stack: one item the flow hands alone (a reference image after the control pair), run once
+            return self._run_component_once(comp_name, phase, executor, comp_inputs)
         joined: Dict[str, Any] = {}
         passes = fed // per_pass
         for k in range(passes):
@@ -1474,9 +1477,7 @@ class RuntimeExecutor:
             for key, y in items.items():
                 if leading(y) == per_pass:
                     if key not in joined:
-                        shape = list(y.shape)
-                        shape[0] = fed
-                        joined[key] = empty_like_shape(y, shape)
+                        joined[key] = empty_like_shape(y, [fed, *y.shape[1:]])
                     joined[key][lo:hi] = y
                 elif key not in joined:
                     joined[key] = y
