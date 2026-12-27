@@ -8,16 +8,18 @@ No torch imports in hot path.
 """
 
 from neurobrix.core.runtime.run_seed import seed_of
-from neurobrix.core.flow.audio_utils import (bind_waveform, dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
-                                              dual_ar_sampling, creator_penalty_window)
+from neurobrix.core.flow.audio_utils import (bind_waveform, creator_nucleus_mask, creator_penalty_window,
+                                              creator_slow_penalty_window, dual_ar_ids, dual_ar_prompt_ids,
+                                              dual_ar_sampling, ends_turn, request_voice_from_resolved)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
-from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
+from nbxtensor.random import (apply_repetition_penalty,
+                              draw_from_probabilities as _sample_token_np)   # a census shadow replaces it
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
@@ -46,24 +48,24 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     """
 
     @staticmethod
-    def _draw_slow_token(slow_logits: np.ndarray, sem_lo: int, sem_hi: int, stop_ids: tuple, temperature: float,
-                         top_p: float, sampling: Dict[str, Any], slow_history: List[int], sampler_rng) -> int:
-        """The slow head's draw: only semantic ids or a stop id (the creator masks the rest), penalized on the
-        creator's window of the semantic history. R30 mirror of the PyTorch twin."""
-        masked = np.full_like(slow_logits, -np.inf)
-        masked[sem_lo:sem_hi] = slow_logits[sem_lo:sem_hi]
-        masked[list(stop_ids)] = slow_logits[list(stop_ids)]
-        return _sample_token_np(masked, temperature, top_p=top_p, repetition_penalty=sampling["repetition_penalty"],
-                                seen_ids=creator_penalty_window(slow_history, sampling["repetition_window"]),
-                                rng=sampler_rng)
+    def _draw_slow_token(slow_logits: np.ndarray, temperature: float, top_p: float, sampling: Dict[str, Any],
+                         seen_ids, sampler_rng) -> int:
+        """The slow head's draw, matching fish-speech `logits_to_probs` and `decode_one_token_ar`
+        (`inference.py:50-78,120-130`): no vocab mask, repetition penalty on `seen_ids` (`None` at prefill, else
+        `creator_slow_penalty_window`), top-p nucleus cut on the unscaled softmax (`cum_probs > top_p`, first kept),
+        then temperature scaling and draw. R30 mirror of the PyTorch twin."""
+        z = np.array(slow_logits, dtype=np.float64, copy=True)
+        apply_repetition_penalty(z, seen_ids, sampling["repetition_penalty"])
+        return _sample_token_np(creator_nucleus_mask(z, top_p), temperature, top_p=1.0, seen_ids=None, repetition_penalty=1.0, rng=sampler_rng)
 
     @staticmethod
     def _run_fast_codebooks(fast_exec, hidden_pos: np.ndarray, slow_token: int, semantic_begin_id: int,
                             num_codebooks: int, temperature: float, top_p: float, sampler_rng, step_idx: int, *,
-                            sampling: Dict[str, Any], residual_history: List[List[int]]) -> List[int]:
-        """The N-1 residual codebooks via the fast/depth transformer, each penalized on its own last
-        repetition_window codes as the creator does (fish-speech inference.py:154-164); each drawn code joins its
-        codebook's history here. R30 mirror of the PyTorch twin."""
+                            sampling: Dict[str, Any], residual_history: Optional[List[List[int]]]) -> List[int]:
+        """The N-1 residual codebooks via the fast/depth transformer, matching fish-speech `logits_to_probs` and
+        `decode_one_token_ar` (`inference.py:50-78,145-167`): no penalty at prefill (`residual_history is None`),
+        else each codebook penalized on its own `creator_penalty_window`, top-p nucleus cut on the unscaled
+        softmax, then temperature scaling and draw. R30 mirror of the PyTorch twin."""
         from neurobrix.triton.flow.decode_topk import log_topk
         ctx = [max(0, slow_token - semantic_begin_id)]
         for _ in range(1, num_codebooks):
@@ -75,12 +77,13 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             read_pos = len(ctx)
             cb_logits = float32_host(flogits)[0, read_pos, :sampling["residual_codebook_size"]]
             log_topk(cb_logits, step_idx, tag=f"codebook:{read_pos}")
-            sampled = _sample_token_np(cb_logits.astype(np.float64), temperature, top_p=top_p,
-                                       repetition_penalty=sampling["repetition_penalty"],
-                                       seen_ids=creator_penalty_window(residual_history[read_pos],
-                                                                       sampling["repetition_window"]),
-                                       rng=sampler_rng)
-            residual_history[read_pos].append(sampled)
+            z = np.array(cb_logits, dtype=np.float64, copy=True)
+            seen = None if residual_history is None else creator_penalty_window(
+                residual_history[read_pos], sampling["repetition_window"])
+            apply_repetition_penalty(z, seen, sampling["repetition_penalty"])
+            sampled = _sample_token_np(creator_nucleus_mask(z, top_p), temperature, top_p=1.0, seen_ids=None, repetition_penalty=1.0, rng=sampler_rng)
+            if residual_history is not None:
+                residual_history[read_pos].append(sampled)
             ctx.append(sampled)
         return ctx
 
@@ -97,9 +100,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def execute(self) -> Dict[str, Any]:
         """Execute DualAR pipeline."""
-        flow = self.ctx.pkg.topology.get("flow", {})
-        audio_config = flow.get("audio", {})
-        stages = audio_config.get("stages", [])
+        stages = self.ctx.pkg.topology.get("flow", {}).get("audio", {}).get("stages", [])
         defaults = self.ctx.pkg.defaults
 
         if not stages:
@@ -183,11 +184,10 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                                                 open_bound=lambda: window_bound(defaults, len(prompt_ids), plan=self.ctx.plan)))
         _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
 
-        # the slow head emits only the semantic codebook_size ids or a stop id (contract 2.7.5)
-        sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
-
+        # Post-prefill decode frames (`previous_tokens` in fish-speech `decode_n_tokens`): the prefill step
+        # (`step_idx == 0`) is drawn with `previous_tokens=None` and never enters `decode_frames` or `residual_history`.
         acoustic_codes: List[List[int]] = []
-        slow_history: List[int] = []
+        decode_frames: List[List[int]] = []
         residual_history: List[List[int]] = [[] for _ in range(num_codebooks)]   # index 0 unused: codebook 0 is derived
 
         # The slow decoder decodes on its KV cache (triton/flow/decoder_cache): the whole code
@@ -195,7 +195,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # graph's cumsum and offset by the cache. NBX_KV_RECOMPUTE=1 keeps the whole-grid oracle.
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
-        for _ in range(max_tokens):
+        for step_idx in range(max_tokens):
             clen = len(grid_cols)
             inp = np.zeros((1, n_codebooks, clen), dtype=np.int64)
             for ci, col in enumerate(grid_cols):
@@ -205,32 +205,35 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             pos = feed.shape[2] - 1
             with _steps:
                 out = executor.run({"inp": Tensor.from_numpy(feed)})
-            logits = out.get("logits") if isinstance(out, dict) else None
-            hidden = out.get("hidden_states") if isinstance(out, dict) else None
+            logits, hidden = (out.get("logits"), out.get("hidden_states")) if isinstance(out, dict) else (None, None)
             if logits is None or hidden is None:
                 raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
             logits_np = float32_host(logits)
-            hidden_np = float32_host(hidden)            # [1, clen, dim]
             slow_logits = logits_np[0, pos, :].astype(np.float64)
+            hidden_np = float32_host(hidden)            # [1, clen, dim]
             from neurobrix.triton.flow.decode_topk import log_topk
-            log_topk(slow_logits, len(slow_history))
-            slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p,
-                                               sampling, slow_history, sampler_rng)
+            log_topk(slow_logits, len(acoustic_codes))
+            is_prefill = step_idx == 0
+            slow_seen = None if is_prefill else creator_slow_penalty_window(decode_frames, sampling["repetition_window"])
+            slow_token = self._draw_slow_token(slow_logits, temperature, top_p, sampling, slow_seen, sampler_rng)
             if ends_turn(slow_token, stop_ids):
                 break
-            slow_history.append(slow_token)
 
             ctx = self._run_fast_codebooks(fast_exec, hidden_np[:, pos, :], slow_token, semantic_begin_id,
-                                           num_codebooks, temperature, top_p, sampler_rng, len(slow_history),
-                                           sampling=sampling, residual_history=residual_history)
+                                           num_codebooks, temperature, top_p, sampler_rng, len(acoustic_codes) + 1,
+                                           sampling=sampling,
+                                           residual_history=None if is_prefill else residual_history)
+            frame = [slow_token] + ctx
             acoustic_codes.append(ctx)
-            grid_cols.append([slow_token] + ctx)
+            grid_cols.append(frame)
+            if not is_prefill:
+                decode_frames.append(frame)
             # A census shadow walks the grid by bucket classes, not by columns (the
             # positions up to the bucket's top produce this step's keys): triton/census.py.
             _skip = min(_triton_census.pace(len(grid_cols)), max_tokens - len(acoustic_codes))
             if _skip:
-                grid_cols.extend([[slow_token] + list(ctx)] * _skip)
-                slow_history.extend([slow_token] * _skip)
+                grid_cols.extend([list(frame)] * _skip)
+                decode_frames.extend([list(frame)] * _skip)
                 for k in range(1, num_codebooks):
                     residual_history[k].extend([ctx[k]] * _skip)
                 acoustic_codes.extend([list(ctx)] * _skip)

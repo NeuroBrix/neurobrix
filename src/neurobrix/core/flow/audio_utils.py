@@ -181,12 +181,11 @@ def speaker_tag_ids(tokenizer, voice: Optional[str], defaults: Optional[Dict[str
 def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str, Any]],
                 model: str = "dual_ar") -> Tuple[int, int, Tuple[int, ...]]:
     """The dual-AR decode's control ids, creator facts of the model, one reader for both branches and the census
-    (contract 2.6 and 2.7.3, amendment 15): `topology.flow.dual_ar.semantic_begin_id` (the first semantic id: the
-    slow model draws only `[semantic_begin_id, semantic_begin_id + codebook_size)` or a stop id, and an acoustic
-    code is the token minus it - fish-speech `tokenizer.py:94`, `inference.py:140`), `flow.dual_ar.modality_id`
-    (the id the creator puts first in the prompt to say its modality, `inference.py:429`) and the stop ids
-    `runtime/defaults.json` `stop_token_ids` (the turn end, `inference.py:224`). Each refused by name when absent;
-    the engine reads no token name from the tokenizer's table."""
+    (contract 2.6 and 2.7.3, amendment 15): `topology.flow.dual_ar.semantic_begin_id` (the first semantic id: an
+    acoustic code is `max(0, token - semantic_begin_id)` - fish-speech `tokenizer.py:94`, `inference.py:140-141`),
+    `flow.dual_ar.modality_id` (the id the creator puts first in the prompt to say its modality, `inference.py:429`)
+    and the stop ids `runtime/defaults.json` `stop_token_ids` (the turn end, `inference.py:224`). Each refused by
+    name when absent; the engine reads no token name from the tokenizer's table."""
     from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     flow = read_fact(topology or {}, "flow", where=f"{model} topology.json", kind=dict)
     block = read_fact(flow, "dual_ar", where=f"{model} topology.json flow", kind=dict)
@@ -223,12 +222,48 @@ def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults) -> Dict[str, 
 
 
 def creator_penalty_window(history: List[int], window: int) -> List[int]:
-    """The ids one dual-AR repetition penalty sees, as the creator's decode loop builds them (fish-speech
-    `inference.py:194-199`): the last `window` steps of that codebook; before `window` steps the creator reads the
-    first `window` columns of its zero-filled `previous_tokens`, so the id 0 is in the window too."""
+    """The ids one residual codebook's repetition penalty sees during post-prefill decode, as the creator's
+    `decode_n_tokens` builds them (`fish_speech/models/text2semantic/inference.py:160,198-201`):
+    `previous_tokens[codebook_idx + 1]` over the active `window` columns. Before `window` post-prefill steps,
+    the remaining columns are still zero, so 0 is in the window too; from `window` steps on, the last `window`
+    drawn codes. The prefill step (`previous_tokens=None`) is never penalized and never enters `history`."""
     if len(history) < window:
         return list(history) + [0]
     return list(history[-window:])
+
+
+def creator_slow_penalty_window(frames: List[List[int]], window: int) -> List[int]:
+    """The ids the dual-AR slow head's repetition penalty sees during post-prefill decode, as the creator's
+    `decode_one_token_ar` and `decode_n_tokens` build them (`fish_speech/models/text2semantic/inference.py:127,198-201`):
+    `window[:, 0]`, the first column of the active `window` (that step's slow token plus its raw acoustic codes
+    taken as token ids). At the first post-prefill step (`frames` empty), column 0 is all zeros (`[0]`); before
+    `window` post-prefill steps it stays column 0 (`frames[0]`); from `window` steps on it is column `i - window`
+    (`frames[-window]`). The prefill step (`previous_tokens=None`) is never penalized and never enters `frames`."""
+    if not frames:
+        return [0]
+    if len(frames) < window:
+        return list(frames[0])
+    return list(frames[-window])
+
+
+def creator_nucleus_mask(logits, top_p: float):
+    """Mask 1-D already-penalized logits outside the creator's top-p nucleus before temperature scaling
+    (`fish_speech/models/text2semantic/inference.py:66-74`): sort descending, compute softmax without temperature,
+    remove every candidate with `cum_probs > top_p` while always keeping index 0 (the highest logit), and fill
+    removed entries with `-inf`. Pass the result to `draw_from_probabilities(..., top_p=1.0)` so temperature
+    scaling and the final softmax happen after the nucleus cut, and temperature 0 remains argmax."""
+    import numpy as np
+    z = np.array(logits, dtype=np.float64, copy=True)
+    if z.size == 0 or top_p >= 1.0:
+        return z
+    order = np.argsort(-z, kind="stable")
+    sorted_z = z[order]
+    exp_z = np.exp(sorted_z - sorted_z[0])
+    cum_probs = np.cumsum(exp_z / exp_z.sum())
+    remove = cum_probs > float(top_p)
+    remove[0] = False
+    z[order[remove]] = -np.inf
+    return z
 
 
 # Contract 2.7.5 (amendment 7): the speech-diffusion LM's control ids, creator facts of the model (VibeVoice

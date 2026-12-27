@@ -28,7 +28,6 @@ class _Slow:
         grid = inputs["inp"]
         n, self.fed = len(self.fed), self.fed + [grid.copy()]
         logits = np.zeros((1, grid.shape[2], 20), np.float32)
-        logits[0, :, 19] = 50.0                                  # outside the semantic ids: never drawn
         logits[0, -1, self.tokens[n]] = 9.0
         hidden = np.full((1, grid.shape[2], 2), -1.0, np.float32)
         hidden[0, -1] = n
@@ -87,11 +86,12 @@ def _speak(monkeypatch, tokens, max_tokens, pace=0, without=()):
     draw, codebooks = D.TritonDualAREngine._draw_slow_token, D.TritonDualAREngine._run_fast_codebooks
 
     def slow_token(*a):
-        seen.histories.append(list(a[7]))
+        seen.histories.append(None if a[4] is None else list(a[4]))
         return draw(*a)
 
     def residual(*a, **k):
-        seen.residuals.append([list(h) for h in k["residual_history"]])
+        rh = k["residual_history"]
+        seen.residuals.append(None if rh is None else [list(h) for h in rh])
         return codebooks(*a, **k)
     monkeypatch.setattr(D.TritonDualAREngine, "_draw_slow_token", staticmethod(slow_token))
     monkeypatch.setattr(D.TritonDualAREngine, "_run_fast_codebooks", staticmethod(residual))
@@ -117,7 +117,7 @@ def test_each_step_appends_one_column_and_a_stop_id_ends_the_turn(monkeypatch):
     assert [g.shape[2] for g in seen.fed] == [4, 5, 6]
     assert seen.fed[-1][0].tolist() == [PROMPT + [11, 13], [0] * 4 + [1, 3], [0] * 4 + [1, 2], [0] * 4 + [2, 3]]
     assert seen.codes == [[1, 3], [1, 2], [2, 3]]                # semantic less its first id, then the residuals
-    assert seen.histories == [[], [11], [11, 13]] and seen.ranked == [0, 1, 2]
+    assert seen.histories == [None, [0], [13, 3, 2, 3]] and seen.ranked == [0, 1, 2]
     assert _Steps.log == ["feed", "before", "after"] * 3
 
 
@@ -135,7 +135,7 @@ def test_a_census_walk_repeats_the_column_up_to_the_next_size_class(monkeypatch)
     assert seen.fed[-1][0].tolist() == [PROMPT + [11, 11, 13, 13], [0] * 4 + [1, 1, 3, 3], [0] * 4 + [1, 1, 2, 2],
                                         [0] * 4 + [2, 2, 3, 3]]
     assert seen.codes == [[1, 1, 3, 3], [1, 1, 2, 2], [2, 2, 3, 3]]
-    assert seen.histories[-1] == [11, 11, 13, 13] and seen.residuals[1] == [[], [1, 1], [2, 2]]
+    assert seen.histories == [None, [11, 1, 1, 2], [11, 1, 1, 2]] and seen.residuals == [None, [[], [1], [2]]]
 
 
 def test_a_census_walk_never_goes_past_the_bound(monkeypatch):
@@ -144,7 +144,7 @@ def test_a_census_walk_never_goes_past_the_bound(monkeypatch):
     assert seen_width(seen) == 10 and len(seen.fed) == 1         # 1 drawn, 9 repeated
     seen = _speak(monkeypatch, [11, 13], 5, pace=2)
     assert [g.shape[2] for g in seen.fed] == [4, 7] and seen_width(seen) == 5
-    assert seen.histories == [[], [11] * 3] and seen.residuals == [[[], [], []], [[], [1] * 3, [2] * 3]]
+    assert seen.histories == [None, [11, 1, 1, 2]] and seen.residuals == [None, [[], [1, 1], [2, 2]]]
 
 
 @pytest.mark.parametrize("missing", ["logits", "hidden_states"])
