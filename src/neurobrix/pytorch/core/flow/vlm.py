@@ -676,6 +676,79 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     # ─── M-RoPE masked-splice contract (bailingmm class) ─────────────────
 
+    def _translate_image_gen_turn(self, vlm, defaults, request, counts, lm_name, _embed, logits_of, eos_ids, hidden_size, _zero_stub, device, turn):
+        from neurobrix.core.flow.image_gen import prompt_translation_spec, translate_messages_text
+        resolved = self.ctx.variable_resolver.resolved
+        spec = prompt_translation_spec(defaults)
+        def _translate_one(tr_prompt: str) -> str:
+            tr_turn = placed_prompt(self.ctx, vlm, [{"role": "user", "content": tr_prompt}], (), [])
+            tr_held, tr_next = on_three_planes(tr_turn.segments())
+            tr_base = torch.from_numpy(tr_held).to(device)
+            tr_gen: List[int] = []
+            tr_buf = _ContextEmbedsBuffer(_embed(list(tr_turn.ids)), spec["limit"])
+            for _ in range(spec["limit"]):
+                ng = len(tr_gen)
+                pos = (torch.cat([tr_base, torch.arange(tr_next, tr_next + ng, dtype=torch.long, device=device).view(1, 1, -1).expand(3, 1, -1)], dim=2)
+                       if ng else tr_base)
+                fe = tr_buf.view()
+                zmask = torch.zeros(1, fe.shape[1], hidden_size, dtype=torch.bool, device=device)
+                for k, v in (("inputs_embeds", fe), ("position_ids", pos), ("image_pos_masks", zmask),
+                             ("audio_pos_masks", zmask), ("image_embeds", _zero_stub), ("audio_embeds", _zero_stub)):
+                    resolved[k] = resolved[f"global.{k}"] = v
+                self._execute_component(lm_name, "forward", None)
+                tok = int(logits_of(self._get_component_output(lm_name)[:, -1:, :])[0, -1, :].argmax().item())
+                if tok in eos_ids:
+                    break
+                tr_gen.append(tok)
+                tr_buf.append(_embed([tok]))
+            return self.ctx.modules["tokenizer"].decode(tr_gen, skip_special_tokens=True)
+        new_msgs = translate_messages_text(request.messages, spec, _translate_one)
+        return placed_prompt(self.ctx, vlm, new_msgs, request.visuals, counts) if new_msgs != request.messages else turn
+
+    def _run_image_gen_splice(self, vlm, defaults, request, counts, lm_name, lm_cfg, _embed, logits_of, eos_ids, hidden_size, img_embeds, aud_src, _zero_stub, dtype, device, turn):
+        resolved = self.ctx.variable_resolver.resolved
+        ig_c = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
+        if not ig_c:
+            raise RuntimeError("ZERO FALLBACK: --mode image on a build without topology.flow.image_gen (P-OMNI-GEN image leg).")
+        from neurobrix.core.flow.image_gen import build_image_gen_spans, require as _ig_req
+        from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
+        _scales = [int(s) for s in _ig_req(ig_c, "img_gen_scales", "condition layout")]
+        _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_n}_token_id", where=LM_CONFIG, kind=int) for _n in ("", "_start", "_end"))
+        _qtp = str(_ig_req(ig_c, "query_tokens_constant", "query tokens"))
+        if resolved.get("global.translate_prompt"):
+            turn = self._translate_image_gen_turn(vlm, defaults, request, counts, lm_name, _embed, logits_of, eos_ids, hidden_size, _zero_stub, device, turn)
+        _gen_ids, _gen_pos, _segments = build_image_gen_spans(turn.ids, turn, _scales, _ptok, _stok, _etok)
+        _ctx_ig = _embed(_gen_ids)
+        _S_ig, _leg = int(_ctx_ig.shape[1]), ImageGenLeg(self)
+        _qts = _leg._load_query_tokens()
+        try:
+            _q_embeds = torch.cat([_qts[f"{_qtp}.{_s}x{_s}"].to(device=device, dtype=dtype) for _s in _scales], dim=0)
+        except KeyError as _ke:
+            raise RuntimeError(f"ZERO FALLBACK: query-token constant {_ke} absent from the container asset.") from _ke
+        _img_src_ig = torch.cat([img_embeds, _q_embeds], dim=0) if img_embeds is not None else _q_embeds
+        _m2d = torch.zeros(1, _S_ig, dtype=torch.bool, device=device)
+        for _lo, _hi in turn.spans("image", "video"):
+            _m2d[0, _lo:_hi] = True
+        _m2d[0, torch.tensor(_gen_pos, device=device)] = True
+        _img_mask_ig = _m2d.unsqueeze(-1).expand(-1, -1, hidden_size).contiguous()
+        _aud_mask_ig = torch.zeros(1, _S_ig, hidden_size, dtype=torch.bool, device=device)
+        _pos_ig = torch.from_numpy(on_three_planes(_segments).held).to(device)
+        for _k, _v in (("inputs_embeds", _ctx_ig), ("position_ids", _pos_ig), ("image_pos_masks", _img_mask_ig),
+                       ("audio_pos_masks", _aud_mask_ig), ("image_embeds", _img_src_ig), ("audio_embeds", aud_src)):
+            resolved[_k] = resolved[f"global.{_k}"] = _v
+        self._execute_component(lm_name, "forward", None)
+        _lm_out = self._get_component_output(lm_name)
+        if _lm_out is None:
+            raise RuntimeError("ZERO FALLBACK: the condition LM produced no output on the image-gen encoder pass.")
+        _last_s = _scales[-1]
+        _last_pos0 = _gen_pos[-_last_s * _last_s]
+        _gen_hidden = _lm_out[:, _last_pos0:_last_pos0 + _last_s * _last_s].to(dtype)
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(lm_name)
+            release_flow_memory(self.ctx.primary_device)
+        _leg.run({"gen_hidden": _gen_hidden, "device": device})
+        return self._resolved_with_the_prefilled_ids(_gen_ids)
+
     def _execute_mrope_masked_splice(self, vlm: Dict[str, Any]) -> Dict[str, Any]:
         """Third staged contract: two projection chains, TWO in-graph
         modality mask/embed pairs, 3-D M-RoPE positions.
@@ -801,80 +874,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # diffusion leg (connector → FlowMatchEuler + 2-chunk CFG →
         # vae) produces the image.
         if str(resolved.get("global.mode") or "") == "image":
-            ig_c = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
-            if not ig_c:
-                raise RuntimeError(
-                    "ZERO FALLBACK: --mode image on a build without "
-                    "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
-            from neurobrix.core.flow.image_gen import require as _ig_req
-            _scales = [int(s) for s in
-                       _ig_req(ig_c, "img_gen_scales", "condition layout")]
-            _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_name}_token_id", where=LM_CONFIG, kind=int)
-                                   for _name in ("", "_start", "_end"))
-            _qtp = str(_ig_req(ig_c, "query_tokens_constant",
-                               "query tokens"))
-            _gen_ids = list(ids)
-            _gen_pos: List[int] = []
-            _segments = [("text", len(ids), None)]
-            for _s in _scales:
-                _gen_ids.append(_stok)
-                _segments.append(("text", 1, None))
-                _b0 = len(_gen_ids)
-                _gen_ids.extend([_ptok] * (_s * _s))
-                _gen_pos.extend(range(_b0, _b0 + _s * _s))
-                _segments.append(("visual", _s * _s, (1, 1, _s * _s, 1.0)))
-                _gen_ids.append(_etok)
-                _segments.append(("text", 1, None))
-            _ctx_ig = _embed(_gen_ids)
-            _S_ig = int(_ctx_ig.shape[1])
-            _leg = ImageGenLeg(self)
-            _qts = _leg._load_query_tokens()
-            try:
-                _img_src_ig = torch.cat(
-                    [_qts[f"{_qtp}.{_s}x{_s}"]
-                     .to(device=device, dtype=dtype) for _s in _scales],
-                    dim=0)                                   # [Σs², H]
-            except KeyError as _ke:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: query-token constant {_ke} absent "
-                    f"from the container asset.") from _ke
-            _m2d = torch.zeros(1, _S_ig, dtype=torch.bool, device=device)
-            _m2d[0, torch.tensor(_gen_pos, device=device)] = True
-            _img_mask_ig = _m2d.unsqueeze(-1) \
-                .expand(-1, -1, hidden_size).contiguous()
-            _aud_mask_ig = torch.zeros(1, _S_ig, hidden_size,
-                                       dtype=torch.bool, device=device)
-            _pos_ig = torch.from_numpy(on_three_planes(_segments).held).to(device)
-            for _key, _value in (
-                    ("inputs_embeds", _ctx_ig),
-                    ("position_ids", _pos_ig),
-                    ("image_pos_masks", _img_mask_ig),
-                    ("audio_pos_masks", _aud_mask_ig),
-                    ("image_embeds", _img_src_ig),
-                    ("audio_embeds", aud_src)):
-                resolved[_key] = _value
-                resolved[f"global.{_key}"] = _value
-            _log.debug(f"   [{lm_name}] Image-gen ENCODER pass "
-                       f"(S={_S_ig}, gen tokens={len(_gen_pos)})...")
-            self._execute_component(lm_name, "forward", None)
-            _lm_out = self._get_component_output(lm_name)
-            if _lm_out is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: the condition LM produced no output "
-                    "on the image-gen encoder pass.")
-            _last_s = _scales[-1]
-            _last_pos0 = _gen_pos[-_last_s * _last_s]
-            _gen_hidden = _lm_out[:, _last_pos0:_last_pos0
-                                  + _last_s * _last_s].to(dtype)
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(lm_name)
-                release_flow_memory(self.ctx.primary_device)
-            _leg.run({
-                "gen_hidden": _gen_hidden,
-                "device": device,
-            })
-            return self._resolved_with_the_prefilled_ids(_gen_ids)
+            return self._run_image_gen_splice(vlm, defaults, request, counts, lm_name, lm_cfg, _embed, logits_of, eos_ids, hidden_size, img_embeds, aud_src, _zero_stub, dtype, device, turn)
 
         held, next_pos = on_three_planes(turn.segments())
         base_positions = torch.from_numpy(held).to(device)
