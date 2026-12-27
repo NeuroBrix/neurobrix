@@ -6,10 +6,13 @@ the language model ran out of device memory by a few tens of MB. Both engines' l
 
 What each test would do if the code were wrong: a constant placed at the opening, missing after the load, alive after
 the unload, or missing after the graph is replaced under loaded weights (red); a constant with no data accepted at the
-opening (red)."""
+opening (red); a streamed base that places its graph's constants, or gives up the flow's table, when its contract is
+reloaded (red); a component whose graph is only opened taken for a loaded one, and never loaded (red)."""
 from __future__ import annotations
 
 import base64
+import importlib
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -88,3 +91,57 @@ def test_a_graph_replaced_under_loaded_weights_takes_its_constants_at_once(mode,
 def test_a_constant_without_data_is_refused_at_the_opening(mode, opened):
     with pytest.raises(RuntimeError, match="scale"):
         opened(mode, constant_inline=None)
+
+
+@MODES
+@pytest.mark.parametrize("release", ["unload_weights", "cleanup"])
+def test_a_graph_replaced_after_the_weights_left_places_none(mode, release, opened):
+    """The strategy may take the component over after a whole load was given back: the flag alone says nothing."""
+    ex = opened(mode)
+    ex.load_weights("container", "lm")
+    getattr(ex, release)()
+    ex._weights_loaded = True                             # what the runtime writes on a base its strategy took over
+    ex.load_graph_from_dict(_dag(**INLINE))
+    assert ex._weights == {}
+
+
+@MODES
+def test_a_streamed_base_holds_only_what_the_flow_reads(mode, opened, monkeypatch):
+    branch = "triton" if mode == "triton" else "pytorch"
+    streaming = importlib.import_module(f"neurobrix.{branch}.strategies.layer_streaming").LayerStreamingStrategy
+    base, table, computed = opened(mode), object(), []
+    context = SimpleNamespace(component_executors={"lm": base}, layer_segments={"lm": [("aten.mul::0", "aten.mul::0")]})
+    strategy = streaming(context, "layer_streaming")
+    piece = SimpleNamespace(_weights={"token_embed.weight": table}, reload_from_source_graph=lambda: None)
+    monkeypatch.setattr(strategy, "_build_segment_executors", lambda name: [piece])
+    monkeypatch.setattr(strategy, "_ensure_flow_reads",
+                        lambda name, ex: ex._weights.setdefault("token_embed.weight", object()))
+    base._weights["token_embed.weight"] = table
+    assert strategy.install_for_executor("lm", base) is True
+    base._weights_loaded = True                           # what the runtime writes once the strategy took it over
+    monkeypatch.setattr(base, "source_graph", lambda: _dag(**INLINE))
+    monkeypatch.setattr(base, "_compute_computable_buffers", lambda: computed.append(1))
+    base.reload_from_source_graph()
+    assert list(base._weights) == ["token_embed.weight"] and base._weights["token_embed.weight"] is table
+    assert computed == []
+
+
+@MODES
+@pytest.mark.parametrize("door", ["base", "shared_steps"])
+def test_a_component_only_opened_is_not_taken_for_a_loaded_one(mode, door, opened):
+    branch = "triton" if mode == "triton" else "pytorch"
+    ex, loads, unloads = opened(mode), [], []
+    ex.load_weights = lambda *a: loads.append(a)
+    ex.unload_weights = lambda: unloads.append(1)
+    strategy = SimpleNamespace(
+        context=SimpleNamespace(component_executors={"lm": ex}, _active_component=None), _loaded_components=set(),
+        get_shard_map=lambda name: {}, resolve_artifact_path=lambda name: "container",
+        get_component_devices=lambda name: [])
+    module = importlib.import_module(f"neurobrix.{branch}.strategies.{door}")
+    if door == "base":
+        load, unload = module.ExecutionStrategy.load_weights, module.ExecutionStrategy.unload_weights
+    else:
+        load, unload = module._load_sharded_weights, module.unload_sharded_weights
+    unload(strategy, "lm")
+    load(strategy, "lm")
+    assert (loads, unloads) == ([("container", "lm")], [])

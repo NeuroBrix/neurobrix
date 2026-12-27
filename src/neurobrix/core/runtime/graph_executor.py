@@ -347,6 +347,9 @@ class GraphExecutor(_GraphReloadMixin):
         # Weight loading params for lazy loading (set by ExecutorFactory)
         self._weight_loading_params: Optional[Dict[str, Any]] = None
         self._weights_loaded: bool = False
+        # what `load_weights` loaded this component with, None while it holds no whole load: a streamed base is taken
+        # over (`_weights_loaded`) and never loaded whole
+        self._load_args: Optional[Dict[str, Any]] = None
         self._fp32_constants_bound: bool = False   # the Triton constants bound in fp32 (`_bind_fp32_constants`)
 
         # Persistent mode: when True, cleanup() and unload_weights() preserve weights in VRAM.
@@ -1027,9 +1030,10 @@ class GraphExecutor(_GraphReloadMixin):
         # The graph's constants are read here and placed with the weights (`load_weights`), given back with them
         # (`unload_weights`): placed at the opening, every component's sat on the card from the first module to the
         # last, those of the components the request never runs included. A graph replaced under weights already held
-        # (`reload_from_source_graph`) takes its own at once: no load follows.
+        # (`reload_from_source_graph`) takes its own at once, no load follows; the base of a streamed component, which
+        # its strategy took over without a load, takes none: its pieces hold the constants their ops read.
         self._read_graph_constants()
-        if self._weights_loaded:
+        if self._weights_loaded and self._load_args is not None:
             self._load_constants_from_graph()
 
         # Fix SDPA double-scaling from PyTorch's decomposition + pattern reassembly
@@ -3007,6 +3011,7 @@ class GraphExecutor(_GraphReloadMixin):
         self._ctx = None
         self._resolver = None
         self._weights_loaded = self._weights_bound = self._fp32_constants_bound = False
+        self._load_args = None
 
     def cleanup(self) -> None:
         """
@@ -3052,6 +3057,7 @@ class GraphExecutor(_GraphReloadMixin):
         getattr(self, "strategy_uninstall", lambda: None)()
         MemoryManager.unload_weights(self._weights)
         self._weights_loaded = False  # Allow re-loading on next use
+        self._load_args = None
         # The request's context and the host block go with the weights, as in `unload_weights` (its Step 3): the
         # context holds the weight dict the run was built on, so every weight outlived this cleanup until the NEXT
         # run rebuilt it - after that run's load. A cold-served daemon then held two copies at each load (Qwen3-Coder
