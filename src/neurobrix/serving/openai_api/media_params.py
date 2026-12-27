@@ -130,3 +130,39 @@ def parse_image_edit_params(body: dict, params: dict, number_fn) -> None:
             from neurobrix.serving.openai_api import errors
             raise errors.ApiError(400, "`translate_prompt` must be a boolean", param="translate_prompt")
         params["translate_prompt"] = val
+
+
+def parse_video_multi_n(body: dict, fmt: str, number_fn) -> int:
+    """Validate `n` on `/v1/videos/generations` and refuse binary `mp4` with `n > 1` before execution."""
+    n = number_fn(body, "n", int, 1) or 1
+    if fmt == "mp4" and n > 1:
+        from neurobrix.serving.openai_api import errors
+        raise errors.ApiError(
+            400,
+            "`response_format` 'mp4' returns a single binary video and cannot be combined with `n > 1`; use 'b64_json'",
+            param="response_format",
+        )
+    return n
+
+
+def render_video_generations(door, handler, served, mode, params: dict, fmt: str, n: int, binary_fn):
+    """Render `n` videos from one shared seed (request > container defaults > clock) and return mp4 or b64_json list."""
+    import base64
+    import time
+    from neurobrix.core.runtime.request_options import shared_multi_seed
+
+    pkg = getattr(served, "package", None)
+    pkg_defaults = getattr(pkg, "defaults", None) if pkg is not None else None
+    if n > 1:
+        params["num_images"] = n
+        params["seed"] = shared_multi_seed(params.get("seed"), pkg_defaults)
+    data = []
+    mp4 = b""
+    for i in range(n):
+        one = {**params, "batch_image_index": i} if n > 1 else dict(params)
+        mp4 = binary_fn(door, handler, "/v1/videos/generations", mode, one, ".mp4")
+        if fmt != "mp4":
+            data.append({"b64_json": base64.b64encode(mp4).decode("ascii"), "mime_type": "video/mp4"})
+    if fmt == "mp4":
+        return mp4
+    return {"created": int(time.time()), "data": data}

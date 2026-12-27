@@ -8,6 +8,7 @@ without, stay errors.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
@@ -787,3 +788,20 @@ def _option_of() -> Dict[str, str]:
 
 #: The option a flag of the family files gives.
 FLAG_OPTIONS = _option_of()
+
+
+MULTI_OUTPUT_FAMILIES = frozenset({"image", "video"})
+
+
+def renders_multiple_outputs(family: str) -> bool:
+    """Whether `family` honours `-n` / `--num-images` by slicing n outputs from one shared seed."""
+    return family in MULTI_OUTPUT_FAMILIES
+
+
+def shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
+    """Shared seed for `-n > 1`: request seed first, else container `defaults['seed']`, else a clock seed."""
+    if explicit_seed is not None:
+        return int(explicit_seed)
+    if isinstance(defaults, dict) and defaults.get("seed") is not None:
+        return int(defaults["seed"])
+    return int(time.time() * 1e6) & 0x7FFFFFFF

@@ -252,27 +252,17 @@ def _cli_documents_and_controls(args) -> tuple:
     return docs, ctrls
 
 
-_MULTI_OUTPUT_FAMILIES = frozenset({"image", "video"})
+from neurobrix.core.runtime.request_options import (
+    renders_multiple_outputs as _renders_multiple_outputs,
+    shared_multi_seed as _shared_multi_seed,
+)
 
 
-def _renders_multiple_outputs(family: str) -> bool:
-    """Whether `family` honours `-n` / `--num-images` by slicing n outputs from one shared seed."""
-    return family in _MULTI_OUTPUT_FAMILIES
-
-
-def _shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
-    """Shared seed for `-n > 1`: request seed first, else container `defaults['seed']`, else a clock seed."""
-    if explicit_seed is not None:
-        return int(explicit_seed)
-    if isinstance(defaults, dict) and defaults.get("seed") is not None:
-        return int(defaults["seed"])
-    return int(time.time() * 1e6) & 0x7FFFFFFF
-
-
-def _prepare_cold_multi_seed(args, family: str, pkg, inputs: dict) -> None:
+def _prepare_cold_multi_seed(args, family: str, pkg, inputs: dict) -> dict:
     """Fix one shared seed in `inputs` before the first cold `_execute` when `-n > 1`, so slice 0 runs once."""
     if _renders_multiple_outputs(family) and int(getattr(args, "num_images", None) or 1) > 1:
         inputs["global.seed"] = _shared_multi_seed(inputs.get("global.seed"), getattr(pkg, "defaults", None))
+    return inputs
 
 
 def _numbered_output_paths(output_path: str, n: int) -> list:
@@ -1992,8 +1982,7 @@ def cmd_run(args):
         _drain_device()
         t_exec_start = time.time()
         run_timings.begin_request()
-        _prepare_cold_multi_seed(args, family, pkg, inputs)
-        outputs = _execute(executor, inputs, args)
+        outputs = _execute(executor, _prepare_cold_multi_seed(args, family, pkg, inputs), args)
         _drain_device()
         run_timings.end_request()
         t_exec_total = time.time() - t_exec_start

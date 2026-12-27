@@ -1352,13 +1352,8 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.unsupported("response_format", "only b64_json or mp4")
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
-    n = _number(body, "n", int, 1) or 1
-    if fmt == "mp4" and n > 1:
-        raise errors.ApiError(
-            400,
-            "`response_format` 'mp4' returns a single binary video and cannot be combined with `n > 1`; use 'b64_json'",
-            param="response_format",
-        )
+    from neurobrix.serving.openai_api.media_params import parse_video_multi_n, render_video_generations
+    n = parse_video_multi_n(body, fmt, _number)
     params: Dict[str, Any] = {"prompt": body["prompt"]}
     files = [file for file in _VIDEO_FILES if body.get(file[0]) is not None]
     for key, name in (("strength", "strength"), ("input_video_at", "video_at"), *(file[:2] for file in files)):
@@ -1392,32 +1387,10 @@ def videos_generations(door, handler, body) -> Any:
                 str(spool_data_url(item, spool, kind="image", param=f"reference_images_{idx}", default_ext=".png"))
                 for idx, item in enumerate(raw_refs)
             ]
-        pkg = getattr(served, "package", None)
-        pkg_defaults = getattr(pkg, "defaults", None) if pkg is not None else None
-        seed = params.get("seed")
-        if n > 1:
-            params["num_images"] = n
-            if seed is None:
-                if isinstance(pkg_defaults, dict) and pkg_defaults.get("seed") is not None:
-                    seed = int(pkg_defaults["seed"])
-                else:
-                    seed = int(time.time() * 1e6) & 0x7FFFFFFF
-            params["seed"] = seed
-        data = []
-        mp4 = b""
-        for i in range(n):
-            one = dict(params)
-            if n > 1:
-                one["batch_image_index"] = i
-            mp4 = _binary(door, handler, "/v1/videos/generations", mode, one, ".mp4")
-            if fmt != "mp4":
-                data.append({"b64_json": base64.b64encode(mp4).decode("ascii"), "mime_type": "video/mp4"})
+        return render_video_generations(door, handler, served, mode, params, fmt, n, _binary)
     finally:
         if spool is not None:
             shutil.rmtree(spool, ignore_errors=True)
-    if fmt == "mp4":
-        return mp4
-    return {"created": int(time.time()), "data": data}
 
 
 def audio_voices(door) -> Dict[str, Any]:
