@@ -425,6 +425,7 @@ def test_streaming_mel_matches_creator_on_cpu():
 
     script = f"""
 import importlib.util, json, sys
+sys.modules['torchvision'] = None
 import numpy as np
 from pathlib import Path
 sys.path.insert(0, {str(REPO_ROOT / "src")!r})
