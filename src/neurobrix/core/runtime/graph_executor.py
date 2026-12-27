@@ -260,7 +260,7 @@ class GraphExecutor(_GraphReloadMixin):
     _position_rule = _position_tables = None    # set at load, on a chip without float64 (`position_table`)
 
     def __init__(self, family: str, vendor: str, arch: str, device: str, dtype: str = "float32",
-                 mode: str = "compiled", vendor_profile: Optional[str] = None, declared_moe: Optional[bool] = None):
+                 mode: str = "compiled", vendor_profile: Optional[str] = None):
         """
         Initialize GraphExecutor.
 
@@ -287,8 +287,6 @@ class GraphExecutor(_GraphReloadMixin):
         self.device = device
         self.dtype = dtype
         self.mode = mode
-        if declared_moe is not None:
-            self._moe_declared, self._moe_norm_topk_prob = True, bool(declared_moe)
         self._sequential_dispatcher = None  # For ATen op dispatch (sequential mode)
         # Prism's deferred-drain cliff for this component's device (`ComponentAllocation.
         # deferred_drain_cliff_bytes`), handed to the Triton sequence; None drains at the profile's.
@@ -501,6 +499,10 @@ class GraphExecutor(_GraphReloadMixin):
         Required by interface for compatibility with RuntimeExecutor.
         """
         pass
+
+    def declare_moe(self, norm_topk_prob: bool) -> None:
+        """Record a container MoE declaration before the graph loads so _init_from_dag fuses it immediately."""
+        self._moe_declared, self._moe_norm_topk_prob = True, bool(norm_topk_prob)
 
     def set_moe_config(self, norm_topk_prob: bool) -> None:
         """Set MoE routing configuration from lm_config.

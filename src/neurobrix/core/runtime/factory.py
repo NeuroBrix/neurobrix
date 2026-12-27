@@ -341,12 +341,6 @@ class ExecutorFactory:
         # ZERO HARDCODE: Extract family from manifest (not assumed)
         family = cls._extract_family(nbx_path)
 
-        cache_path = str(ensure_extracted(Path(nbx_path)))
-        eff_moe = declared_moe
-        if eff_moe is None:
-            from neurobrix.core.runtime.lm_facts import declared_component_moe_at_cache
-            eff_moe = declared_component_moe_at_cache(cache_path, component)
-
         # Create executor with Prism-provided values
         executor = GraphExecutor(
             family=family,
@@ -358,7 +352,6 @@ class ExecutorFactory:
             device=device,
             dtype=dtype,
             mode=mode,
-            declared_moe=eff_moe,
         )
 
         # POINT 2bis - the cache_path rides on the executor so that
@@ -369,6 +362,7 @@ class ExecutorFactory:
         # and resolves the component's matmul precision contract from the
         # manifest at that point (2026-09-04: set after load, the contract
         # resolved against no manifest and silently kept the default).
+        cache_path = str(ensure_extracted(Path(nbx_path)))
         executor._cache_path = cache_path
         # The drain cliff Prism planned for this device (Triton engine), as resident_weight_mb rides.
         executor._deferred_drain_cliff_bytes = getattr(allocation, "deferred_drain_cliff_bytes", None)
@@ -377,6 +371,12 @@ class ExecutorFactory:
         # The runs of this component the plan keeps captured (compiled engine, the decoder).
         executor.captured_phases = getattr(allocation, "captured_phases", None)
         executor._component_name = component
+        eff_moe = declared_moe
+        if eff_moe is None:
+            from neurobrix.core.runtime.lm_facts import declared_component_moe_at_cache
+            eff_moe = declared_component_moe_at_cache(cache_path, component)
+        if eff_moe is not None:
+            executor.declare_moe(bool(eff_moe))
 
         # Load DAG directly (NO reconstruction)
         executor.load_graph_from_dict(dag)
