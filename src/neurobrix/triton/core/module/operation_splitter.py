@@ -179,7 +179,7 @@ def _chain_roles(plan: OperationSplitPlan) -> Dict[str, Dict[str, List[Dict[str,
 class OperationSplitter:
     """Builds and registers per-op_uid interceptors on a GraphExecutor.
 
-    Constructed by Prism via from_op_level_constraint() once the strategy
+    Constructed by Prism via from_operation_split_plan() once the strategy
     cascade has decided that operation split is necessary on a given
     component. Wires interceptors via graph_executor.register_op_uid_interceptors
     which is hot-swap-safe (no recompilation of the CompiledSequence).
@@ -189,7 +189,7 @@ class OperationSplitter:
         self.plan = plan
 
     @classmethod
-    def from_op_level_constraint(cls, plan: OperationSplitPlan) -> Optional["OperationSplitter"]:
+    def from_operation_split_plan(cls, plan: OperationSplitPlan) -> Optional["OperationSplitter"]:
         """Factory - returns None if the plan is empty (no overflow ops)."""
         if plan.is_empty():
             return None

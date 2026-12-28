@@ -61,7 +61,7 @@ def _verdicts(serve: bool, observed=None):
     profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
     tiling = s._try_operation_split(comps, mem, [_CARD], {}, profile, container)
     lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
-    return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
+    return tiling, lifecycle, getattr(s, "_operation_split_declined", None)
 
 
 def test_served_the_overflow_the_tiling_rung_reads_is_one_no_whole_component_rung_accepts():

@@ -584,10 +584,10 @@ class ExecutionPlan:
     operation_split: Dict = field(default_factory=dict)
     #: Why the operation split RUNG declined, in words, or None when it did not
     #: decline. It rides on the plan because `explain_plan` never sees the
-    #: solver - the solver's own `_op_tiling_declined` was assigned in three
+    #: solver - the solver's own `_operation_split_declined` was assigned in three
     #: places and read in none, so the reason existed only for someone who
     #: wrapped the method from outside to look at it.
-    op_tiling_declined: Optional[str] = None
+    operation_split_declined: Optional[str] = None
     #: The band kept back from every card's capacity, and WHY it is that size.
     #: A budget whose variance exceeds its own shortfall cannot decide anything,
     #: so the plan states its margin rather than leaving a reader to discover it.
@@ -2484,7 +2484,7 @@ class PrismSolver:
             plan, cand_mem, _settled_why = settle_candidate_host_budget(
                 self._build_plan, self._zero3_resident_budgets, self._host_ram_ledger, self.__dict__,
                 container, strat_name, strat_allocs, strat_devices, component_memory, component_dtypes,
-                cand_kv_plan, profile, getattr(self, "_op_tiling_priced", None),
+                cand_kv_plan, profile, getattr(self, "_operation_split_priced", None),
             )
             if plan is None:
                 self._rejected.append((strat_name, float(score), _settled_why))
@@ -2578,12 +2578,12 @@ class PrismSolver:
             plan.transient_components = list(getattr(self, "_lifecycle_transient", []) or [])
 
         if chosen_strategy == "operation_split":
-            # Only when this rung WON. `_op_tiling_plans` is left behind by every
+            # Only when this rung WON. `_operation_split_plans` is left behind by every
             # attempt, including rejected ones, and carrying a rejected attempt's
             # tiling into another strategy's plan would hand the executor a
             # reshaping nothing agreed to - the same trap `layer_streaming`'s
             # partitions carry, and the same guard.
-            self._op_tiling_from_rung = dict(getattr(self, "_op_tiling_plans", {}) or {})
+            self._operation_split_from_rung = dict(getattr(self, "_operation_split_plans", {}) or {})
 
         if chosen_strategy == "layer_streaming":
             # Only when this rung WON. `_layer_stream_partitions` is left
@@ -2656,8 +2656,8 @@ class PrismSolver:
         # exists because tiling was promised.
         # The rung's reason travels ON THE PLAN, because `explain_plan` is a
         # module-level function that never sees the solver - which is why
-        # `_op_tiling_declined` was written three times and read nowhere.
-        plan.op_tiling_declined = getattr(self, "_op_tiling_declined", None)
+        # `_operation_split_declined` was written three times and read nowhere.
+        plan.operation_split_declined = getattr(self, "_operation_split_declined", None)
         if profile.devices:
             plan.margin_mb, plan.margin_reason = self._stated_margin(plan.strategy, max(profile.devices, key=lambda d: d.memory_mb))
         # THE EXECUTION DOOR (the owner, 2026-10-25 15:16): the plan was sized by each pool's declared fact; what is
@@ -2693,7 +2693,7 @@ class PrismSolver:
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
                 if self._shut_door(plan, _d, _planned, f"{_c} (experts of blocks {_v['blocks']})"):
                     break
-        _from_rung = getattr(self, "_op_tiling_from_rung", None)
+        _from_rung = getattr(self, "_operation_split_from_rung", None)
         if _from_rung:
             plan.operation_split = {**(plan.operation_split or {}), **_from_rung}
 
@@ -6685,7 +6685,7 @@ class PrismSolver:
         "_component_tails", "_stream_declined", "_tiling_exactness", "_cuts_of_candidate",
         "_tiling_declined",
         "_tiling_declined_by_rung", "_tiling_rung_figure", "_input_config",
-        "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
+        "_output_elements", "_operation_split_declined", "_operation_split_plans", "_operation_split_from_rung", "_operation_split_priced",
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes", "_layer_stream_disk_tensors",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
@@ -7468,17 +7468,17 @@ class PrismSolver:
         for _n, _m in blocking:
             live, at = floors.get(_n, (0, ""))
             if live / (1024 * 1024) > room_of(_n):
-                self._op_tiling_declined = (
+                self._operation_split_declined = (
                     f"{_n}: {live / (1024 * 1024):.0f} MB are live before {at} whatever its bands, over the "
                     f"{room_of(_n):.0f} MB the card leaves beside the weights resident while it runs - an op-level "
                     f"tile cuts an op's own output and workspace, never what earlier ops hold")
-                return self._decline("operation_split", str(self._op_tiling_declined))
+                return self._decline("operation_split", str(self._operation_split_declined))
 
         components = getattr(self, "_neural_components", None)
         input_config = getattr(self, "_input_config", None)
         if not components:
-            self._op_tiling_declined = "the solver did not stash the components, so the detector could not be asked"
-            return self._decline("operation_split", str(self._op_tiling_declined))
+            self._operation_split_declined = "the solver did not stash the components, so the detector could not be asked"
+            return self._decline("operation_split", str(self._operation_split_declined))
 
         # The hypothetical placement: every component on the accelerator. This is
         # the question the post-hoc call cannot ask, because by then the answer has
@@ -7495,16 +7495,16 @@ class PrismSolver:
             # it mattered - real-esrgan-x8 at 1024, where the pattern the detector
             # looks for DOES exist (3 upsample -> single-consumer-conv pairs, and
             # conv::349 is fed by upsample_nearest2d::2) and the rung still declined.
-            self._op_tiling_declined = f"the detector raised {type(e).__name__}: {e}"
-            return self._decline("operation_split", self._op_tiling_declined)
+            self._operation_split_declined = f"the detector raised {type(e).__name__}: {e}"
+            return self._decline("operation_split", self._operation_split_declined)
         if not plans:
-            self._op_tiling_declined = untiled_reason(blocking, components)
-            return self._decline("operation_split", self._op_tiling_declined)
+            self._operation_split_declined = untiled_reason(blocking, components)
+            return self._decline("operation_split", self._operation_split_declined)
 
         # Only claim the components the detector can actually tile.
         if any(n not in plans for n, _ in blocking):
-            self._op_tiling_declined = "the detector found no tileable op in " + ", ".join(n for n, _ in blocking if n not in plans)
-            return self._decline("operation_split", self._op_tiling_declined)
+            self._operation_split_declined = "the detector found no tileable op in " + ", ".join(n for n, _ in blocking if n not in plans)
+            return self._decline("operation_split", self._operation_split_declined)
 
         # The plan the detector offers is PRICED before it is claimed: the component's peak with every fused
         # upsample a proxy, every fused and standalone conv in bands, the chains streamed and the adds in place -
@@ -7518,14 +7518,14 @@ class PrismSolver:
             room = room_of(n)
             if peak_b / (1024 * 1024) > room:
                 pl = plans[n]
-                self._op_tiling_declined = (
+                self._operation_split_declined = (
                     f"{n}: tiled as the detector offers ({len(pl.fusion_pairs)} fused pairs, {len(pl.tiled_ops)} tiled ops, "
                     f"{len(pl.residual_chains)} chains), its activations still hold {peak_b / (1024 * 1024):.0f} MB at {at} "
                     f"over the {room:.0f} MB room")
-                return self._decline("operation_split", self._op_tiling_declined)
+                return self._decline("operation_split", self._operation_split_declined)
             priced[n] = (int(peak_b), str(at))
-        self._op_tiling_priced = priced
-        self._op_tiling_plans = plans
+        self._operation_split_priced = priced
+        self._operation_split_plans = plans
         allocations = {}
         fresh = self._fresh_devices(devices)
         for comp_name, _ in sorted_comps:
@@ -8450,8 +8450,8 @@ class PrismSolver:
         # Mac's 62 weight-over-rung refusals, 4a3658d7; earlier, P-SANA-4KPX-RUNTIME POINT 9).
         tried = list(self._strategies_tried)
         tried_str = (", ".join(tried) + " - ALL FAILED") if tried else "no strategy was evaluated"
-        if getattr(self, "_op_tiling_declined", None):
-            tried_str += f"\n  operation_split declined: {self._op_tiling_declined}"
+        if getattr(self, "_operation_split_declined", None):
+            tried_str += f"\n  operation_split declined: {self._operation_split_declined}"
         if self._layer_streaming_declined:
             tried_str += f"\n  layer_streaming declined: {self._layer_streaming_declined}"
         # the rungs after the first pass put the solver's state back when they decline: their own reasons, kept
@@ -8661,7 +8661,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
 
 
 #: what a component's operation split cuts, as `explain_plan` says it: its words, the list of `OperationSplitPlan`
-_OP_TILING_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", "tiled_ops"), ("in-place adds", "inplace_adds"),
+_OPERATION_SPLIT_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", "tiled_ops"), ("in-place adds", "inplace_adds"),
                    ("in-place activations", "inplace_unary"), ("residual chains", "residual_chains"),
                    ("3-D convolutions in chunks of frames", "conv3d_chunks"))
 
@@ -8753,7 +8753,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         # silence as no rendering.
         for _cname in sorted(plan.operation_split):
             _p = plan.operation_split[_cname]
-            _parts = [f"{len(cut)} {said}" for said, name in _OP_TILING_SAID if (cut := getattr(_p, name, None))]
+            _parts = [f"{len(cut)} {said}" for said, name in _OPERATION_SPLIT_SAID if (cut := getattr(_p, name, None))]
             lines.append(f"operation split {_cname}: "
                          + (", ".join(_parts) if _parts else "nothing planned"))
             for _u, _c, _f in (getattr(_p, "fusion_pairs", None) or [])[:6]:
@@ -8771,12 +8771,12 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         lines.append(f"temporal stream {name}: not run - {why}")
     if not plan.operation_split and not plan.component_tiling:
         lines.append("tiling          none planned")
-        # WHY, not just "none". `_op_tiling_declined` was assigned in three
+        # WHY, not just "none". `_operation_split_declined` was assigned in three
         # places and read in NONE, so the rung's reason existed only for
         # whoever thought to wrap the method from outside and look - which is
         # exactly what Apple silicon had to do. A reason nobody can read is the same
         # silence as no reason at all, and this file catalogues that family.
-        _why = getattr(plan, "op_tiling_declined", None)
+        _why = getattr(plan, "operation_split_declined", None)
         if _why:
             lines.append(f"                the tiling rung declined: {_why}")
     return "\n".join(lines)

@@ -817,10 +817,10 @@ class RuntimeExecutor:
         # GraphExecutor so upsample→conv fusion pairs stream band-by-band
         # without materializing the OOM intermediate. Plan emitted by Prism
         # when single-op overflow is detected (e.g. Sana 4Kpx VAE).
-        op_tiling_plans = getattr(self.plan, 'operation_split', None) or {}
-        if op_tiling_plans:
+        operation_split_plans = getattr(self.plan, 'operation_split', None) or {}
+        if operation_split_plans:
             from neurobrix.triton.core.module.operation_splitter import OperationSplitter
-            for comp_name, op_plan in op_tiling_plans.items():
+            for comp_name, op_plan in operation_split_plans.items():
                 if components is not None and comp_name not in components:
                     continue
                 comp_executor = self.executors.get(comp_name)
@@ -834,7 +834,7 @@ class RuntimeExecutor:
                         f"graph executor missing register_op_uid_interceptors"
                     )
                     continue
-                engine = OperationSplitter.from_op_level_constraint(op_plan)
+                engine = OperationSplitter.from_operation_split_plan(op_plan)
                 if engine is None:
                     continue
                 count = engine.register_into_graph_executor(graph_exec)
