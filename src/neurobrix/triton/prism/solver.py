@@ -1410,7 +1410,7 @@ class PrismSolver:
 
     def _zero3_ops(self) -> Dict[str, Any]:
         return {"is_unified": _device_is_unified, "live_act_mb": self._live_activation_mb,
-                "graph_constants_mb": self._graph_constants_mb, "loads_on_demand": self._loads_on_demand,
+                "graph_constants_mb": self._graph_constants_mb, "dealt_mb": self._held_as_planned_mb, "loads_on_demand": self._loads_on_demand,
                 "phase_peak": self._phase_peak, "phase_peak_carried_mb": self._phase_peak_carried_mb,
                 "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
                 "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,

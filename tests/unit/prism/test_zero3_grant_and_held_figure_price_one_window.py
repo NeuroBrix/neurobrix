@@ -108,8 +108,9 @@ def test_the_split_reads_the_class_of_the_plan_the_cascade_would_take(branch, de
     assert s._plan_class([resident]) == -1
 
 
-def _flow(branch, specs, usable_mb, *, phases=(), lm=None, kv_priced_mb=0.0, kv_planned_mb=0.0):
-    """A solver and a plan on one card, loaded on demand. `specs`: `{name: (strategy, weight, activation, block) MB}`."""
+def _flow(branch, specs, usable_mb, *, phases=(), lm=None, kv_priced_mb=0.0, kv_planned_mb=0.0, dealt=None):
+    """A solver and a plan on one card, loaded on demand. `specs`: `{name: (strategy, weight, activation, block) MB}`.
+    `dealt`: `{name: (devices, MB held on the card besides its cache, share of its cache held there)}`."""
     parsed = {n: _parsed(block_mb=b, tables_mb=(), n_blocks=max(1, int(w // b))) for n, (_s, w, _a, b) in specs.items()}
     s, mod = _solver(branch, None, usable_mb=usable_mb)
     s._component_dtypes = {n: "float16" for n in specs}
@@ -127,6 +128,9 @@ def _flow(branch, specs, usable_mb, *, phases=(), lm=None, kv_priced_mb=0.0, kv_
                                            architecture="volta", vendor="nvidia", strategy=strategy)
         mems[n] = mod.ComponentMemory(component_name=n, weight_bytes=int(weight * MB),
                                       activation_bytes=int(act * MB), overhead_bytes=0)
+    for n, (devices, _held, _share) in (dealt or {}).items():
+        comps[n].devices, comps[n].shard_map = devices, {str(i): d for i, d in enumerate(devices)}
+    s._sharded_held_mb = lambda c, n, *a, kv_cache_bytes=None, **kw: dealt[n][1] + dealt[n][2] * (kv_cache_bytes or 0) / MB
     plan = SimpleNamespace(strategy="lazy_sequential", components=comps, component_memory=mems,
                            kv_cache_plan=SimpleNamespace(memory_bytes=int(kv_planned_mb * MB)) if lm else None)
     s._zero3_resident_budgets(None, plan, [_DEV], _PROFILE)
@@ -253,6 +257,58 @@ def test_a_dealt_decoders_cache_outlives_it_on_the_card_where_the_grant_reads_it
     lm = plan.components["lm"]
     lm.devices, lm.shard_map = devices, {"a": "cuda:0", "b": "cuda:1"}
     s._sharded_held_mb = lambda *a, **kw: 800.0
-    assert s._on_demand_peak_mb(plan, None, _DEV) == 1000.0 + 100.0 + 600.0 + outliving
+    assert s._on_demand_peak_mb(plan, None, _DEV) == 1000.0 + 100.0 + 600.0 + 7.0 + outliving
     s._sharded_held_mb = lambda *a, **kw: 4600.0
     assert s._on_demand_peak_mb(plan, None, _DEV) == 4600.0
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("devices", [["cuda:0", "cuda:1"], ["cuda:1", "cuda:0"]])
+def test_a_grant_settled_beside_a_dealt_component_passes_the_door(branch, devices):
+    """The grant charges the part the card holds, on the first card and on the second, and fills the rest."""
+    s, plan = _flow(branch, {"enc": ("zero3", 9000.0, 100.0, 300.0), "big": ("pipeline_parallel", 20000.0, 900.0, 200.0)},
+                    8000.0, dealt={"big": (devices, 3000.0, 0.0)})
+    assert plan.components["enc"].resident_weight_mb == pytest.approx(8000.0 - 3000.0 - 100.0 - 600.0, abs=1.0)
+    assert 8000.0 - 1.0 <= s._on_demand_peak_mb(plan, None, _DEV) <= 8000.0 + 1e-3
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("devices, outliving", [(["cuda:0", "cuda:1"], 1500.0), (["cuda:1", "cuda:0"], 0.0)])
+def test_a_grant_beside_a_dealt_decoder_reads_the_planned_cache_as_the_door_does(branch, devices, outliving):
+    """Half the planned cache is in the decoder's part; the outputs its phase hands on are carried to the next one."""
+    s, plan = _flow(branch, {"lm": ("pipeline_parallel", 9000.0, 900.0, 200.0), "dec": ("zero3", 9000.0, 100.0, 300.0)},
+                    8000.0, phases=(("lm",), ("dec",)), lm="lm", kv_priced_mb=700.0, kv_planned_mb=1500.0,
+                    dealt={"lm": (devices, 2000.0, 0.5)})
+    assert plan.components["dec"].resident_weight_mb == pytest.approx(8000.0 - 100.0 - 600.0 - 7.0 - outliving, abs=1.0)
+    assert 8000.0 - 1.0 <= s._on_demand_peak_mb(plan, None, _DEV) <= 8000.0 + 1e-3
+    plan.components["dec"].resident_weight_mb = 0.0
+    assert s._on_demand_peak_mb(plan, None, _DEV) == 2000.0 + 750.0
+    plan.kv_cache_plan = None                               # no plan of the cache: the part keeps its own estimate
+    seen = []
+    s._sharded_held_mb = lambda *a, kv_cache_bytes=None, **kw: seen.append(kv_cache_bytes) or 2000.0
+    s._on_demand_peak_mb(plan, None, _DEV)
+    assert seen and set(seen) == {None}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_planned_cache_is_handed_to_the_decoder_alone(branch):
+    s, plan = _flow(branch, {"lm": ("zero3", 6000.0, 900.0, 200.0), "big": ("pipeline_parallel", 20000.0, 900.0, 200.0)},
+                    8000.0, lm="lm", kv_priced_mb=700.0, kv_planned_mb=1500.0,
+                    dealt={"big": (["cuda:0", "cuda:1"], 3000.0, 1.0)})
+    assert plan.components["lm"].resident_weight_mb == pytest.approx(8000.0 - 3000.0 - 200.0 - 1500.0 - 400.0, abs=1.0)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_streamed_components_alone_carry_no_output_and_a_part_on_other_cards_changes_nothing(branch):
+    specs = {"enc": ("zero3", 9000.0, 100.0, 300.0), "dec": ("zero3", 9000.0, 100.0, 300.0)}
+    phases = (("enc",), ("dec",))
+    s, plan = _flow(branch, specs, 8000.0, phases=phases)
+    alone = [a.resident_weight_mb for a in plan.components.values()]
+    assert alone == pytest.approx([8000.0 - 700.0] * 2, abs=1.0)
+    s, plan = _flow(branch, {**specs, "vae": ("single_gpu", 500.0, 100.0, 100.0)}, 8000.0, phases=(*phases, ("vae",)),
+                    dealt={"vae": (["cuda:0"], 1.0, 0.0)})      # whole on one card: its map names it, it is not dealt
+    assert [plan.components[n].resident_weight_mb for n in specs] == alone
+    s, plan = _flow(branch, {**specs, "far": ("pipeline_parallel", 20000.0, 900.0, 200.0)}, 8000.0, phases=phases,
+                    dealt={"far": (["cuda:1", "cuda:2"], 3000.0, 0.0)})
+    assert [plan.components[n].resident_weight_mb for n in specs] == alone
+    assert s._on_demand_peak_mb(plan, None, _DEV) == pytest.approx(8000.0, abs=1.0)

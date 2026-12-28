@@ -321,6 +321,7 @@ def test_served_expert_store_under_zero3_reserves_unnamed_kv_before_expert_cache
         "is_unified": lambda dev_str, prof: False,
         "live_act_mb": (lambda m, d=None: float(m.activation_mb)),
         "graph_constants_mb": lambda c, n, d: 0.0,
+        "dealt_mb": lambda c, n, m, d, a, **kw: 0.0,
         "loads_on_demand": lambda s: True,
         "phase_peak": lambda c, local, outliving=0, owner=None, holding=None: sum(local.values()) + outliving,
         "usable_mb": lambda d: usable_mb,
