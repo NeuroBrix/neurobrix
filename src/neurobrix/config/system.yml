@@ -99,6 +99,10 @@ serving:
   # read once per token, so this bounds ONE decode step plus the flow's own wind-down; chosen
   # far above a token step of a streamed plan (seconds), and below a client's patience.
   cancel_ack_timeout_s: 120
+  # How long the serving daemon stays alive without a request before unloading weights and exiting, in seconds
+  # (30 minutes). Overridden per machine by `neurobrix config set idle_timeout_s <seconds>`, and per launch by
+  # `neurobrix serve --timeout <seconds>`.
+  idle_timeout_s: 1800
   # The KV host tier's cap in MB (core/state/kv_tier.py): null = default break-even gate (uses the profile budget
   # only where host_tier_pays_off holds, else off by default); a positive number forces the tier on with that cap;
   # 0 turns the tier off. CLI --hicache-l2-mb > 0 or --hicache-l3-dir also forces the tier on.

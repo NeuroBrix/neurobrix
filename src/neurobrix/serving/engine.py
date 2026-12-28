@@ -575,16 +575,32 @@ class InferenceEngine:
                                      inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path, reference_images=_ref_imgs)
         if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
             inputs["global.mask_path"] = mask_path
+        self._apply_request_extras(inputs, kwargs, cache_path, detail)
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
+
+    def _apply_request_extras(self, inputs: dict, kwargs, cache_path, detail) -> None:
+        """Apply VLM video inputs, `--no-resolution-binning`, and `--set` overrides onto executor inputs."""
+        if kwargs.get("input_video") and (self._pkg.topology.get("flow") or {}).get("vlm"):
+            from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+            inputs.update(prepare_video_inputs(
+                self._pkg.topology, self._pkg.manifest.get("model_name"), kwargs["input_video"], cache_path, detail))
+        if kwargs.pop("no_resolution_binning", False):
+            from neurobrix.core.runtime.resolution.resolution_binning import REQUEST_FLAG
+            inputs[REQUEST_FLAG] = False
+        set_items = kwargs.pop("set", None)
+        if set_items:
+            from neurobrix.serving.request_plan import parse_set_overrides
+            inputs.update(parse_set_overrides(set_items))
 
     def _plan_for(self, params: Dict[str, Any]) -> None:
         """The plan of a request, before its first step: the one in force when the request's axes are its own, else the
         one the served planner gives at the request's (`serving/request_plan`), or its refusal by name. Such a request
         runs alone (`batchable`), so no other one reads the plan it replaces."""
         from neurobrix.serving import request_plan
+        from neurobrix.core.runtime.lm_facts import decode_lm_component
         cache_path, topology = self._container._cache_path, self._pkg.topology
-        decodes = self.holds_decode_session()
+        decodes = self.holds_decode_session() or decode_lm_component(topology) is not None
         kv_plan = getattr(self._plan, "kv_cache_plan", None) if self._plan is not None else None
         raw_mcl = getattr(kv_plan, "max_cache_len", None)
         max_cache_len = int(raw_mcl) if raw_mcl is not None else None
@@ -624,7 +640,8 @@ class InferenceEngine:
             plan, config = self._solve_served(hw_profile, asked, request)
         except RuntimeError as refusal:
             before = (":" if self._plan is None else
-                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}), and planned again")
+                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}"
+                      f"{request_plan.said_beyond(asked, self._input_config, self._pkg.topology)}), and planned again")
             raise RuntimeError(f"this request ({request_plan.said(asked)}){before} no plan holds it; nothing ran:\n"
                                f"{refusal}") from refusal
         if getattr(plan, "execution_door", None):
@@ -754,6 +771,8 @@ class InferenceEngine:
             inputs["global.top_k"] = params["top_k"]
         if "top_p" in params and params["top_p"] is not None:
             inputs["global.top_p"] = params["top_p"]
+        if "min_p" in params and params["min_p"] is not None:
+            inputs["global.min_p"] = params["min_p"]
         if "max_tokens" in params and params["max_tokens"] is not None:
             inputs["global.max_tokens"] = params["max_tokens"]
         if "seed" in params and params["seed"] is not None:
@@ -1166,7 +1185,12 @@ class InferenceEngine:
             self._last_chat_notes = list(_notes)
             for _n in _notes:
                 _log.info(_n)
+        system_prompt = kwargs.pop("system", None)
+        set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
+        if set_items:
+            from neurobrix.serving.request_plan import parse_set_overrides
+            decode.update(parse_set_overrides(set_items))
 
         _had_history = self._session is not None and bool(getattr(self._session, "messages", None))
         if self._session is None or kwargs.get("rope_factor") is not None:
@@ -1182,6 +1206,8 @@ class InferenceEngine:
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                                 policy=lambda: compaction_policy(self._pkg.defaults, self._family),
                                                 chat_template_kwargs=ctk)
+            if system_prompt:
+                self._session.messages.append({"role": "system", "content": system_prompt})
         else:
             if kwargs.get("rope_factor") is not None:
                 self._session.ceiling, self._session.ceiling_source = ceiling, source

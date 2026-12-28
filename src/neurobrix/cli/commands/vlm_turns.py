@@ -158,6 +158,7 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         drop_keys.add(vlm_cfg["image_variable"])
     turn_base = {k: v for k, v in inputs.items() if k not in drop_keys}
     history = [{"role": "system", "content": args.system}] if getattr(args, "system", None) else []
+    out_path = validate_turns_output(args, pkg.manifest.get("family", ""), mode)
     first_msg = _first_turn_message(args, pkg, turns[0], mode, cache_dir)
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
@@ -165,6 +166,7 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         return _execute_vlm_turn(args, executor, pkg, execution_plan, turn_base, cache_dir, tokenizer, mode,
                                  ceiling, source, max_tokens, messages, drain, replan_turn, empty_answer_fn)
 
+    records = []
     for i, message in enumerate(turns, 1):
         drain()
         t0 = time.time()
@@ -183,6 +185,9 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         print(run_timings.format_line(run_timings.measured()), flush=True)
         print(f"[User {i}] {message}")
         print(f"[Assistant {i}] {result['content']}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": result["content"]})
+    if out_path:
+        write_turns_output(out_path, records)
     return 0
 
 
@@ -219,3 +224,200 @@ def turn_max_tokens(args, defaults: dict, ceiling: int) -> int:
         return int(ceiling)
     return int(_resolve_runtime("max_tokens", container=defaults, extra=[("the request", raw)],
                                 why="It bounds each turn's generation."))
+
+
+_DAEMON_CHAT_KEYS = (
+    "max_tokens", "temperature", "repetition_penalty", "presence_penalty",
+    "top_k", "top_p", "min_p", "seed", "enable_thinking", "rope_factor",
+    "chat_template_kwargs", "system", "set", "accept_slow",
+)
+
+
+from neurobrix.serving.request_plan import parse_set_overrides  # noqa: F401
+
+
+def resolve_warm_messages(raw):
+    """Load `--messages` (JSON file path or list) and resolve local media paths to absolute paths."""
+    if isinstance(raw, (str, Path)):
+        raw = json.loads(Path(raw).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        return raw
+    resolved = []
+    for turn in raw:
+        if not isinstance(turn, dict) or not isinstance(turn.get("content"), list):
+            resolved.append(turn)
+            continue
+        parts = [
+            {**part, "path": str(Path(part["path"]).expanduser().resolve())}
+            if (isinstance(part, dict) and part.get("type") in ("image", "video", "audio")
+                and isinstance(part.get("path"), (str, Path)) and part["path"])
+            else part
+            for part in turn["content"]
+        ]
+        resolved.append({**turn, "content": parts})
+    return resolved
+
+
+def validate_turns_output(args, family: str, mode: Optional[str]) -> Optional[str]:
+    """Validate and resolve `--output` for `--turns` before turn 1 runs (allows `.json` or the family's text ext)."""
+    out = getattr(args, "output", None)
+    if not out:
+        return None
+    if Path(out).suffix.lower() == ".json":
+        return str(out)
+    from neurobrix.core.runtime.output_dispatch import resolve_output_path
+    return resolve_output_path(out, args.model, family, mode)
+
+
+def write_turns_output(out_path: str, records: list) -> None:
+    """Write completed `--turns` transcript to `out_path` (JSON list for `.json`, else `[User i]/[Assistant i]` text)."""
+    p = Path(out_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.suffix.lower() == ".json":
+        p.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        body = "\n\n".join(f"[User {r['turn']}] {r['user']}\n[Assistant {r['turn']}] {r['assistant']}" for r in records)
+        p.write_text(body + "\n", encoding="utf-8")
+    print(f"SAVED: {out_path}")
+
+
+def _build_warm_chat_session(client, args, family: str, mode: Optional[str], kwargs: dict):
+    from neurobrix.cli.commands.chat import DaemonsChat, KeptChat, chat_with
+    chat_gen_kwargs = {k: v for k, v in kwargs.items() if k in _DAEMON_CHAT_KEYS}
+    if getattr(args, "clear_thinking", None) is not None or kwargs.get("documents") is not None or kwargs.get("controls") is not None:
+        ctk = dict(chat_gen_kwargs.get("chat_template_kwargs") or {})
+        if getattr(args, "clear_thinking", None) is not None:
+            ctk["clear_thinking"] = bool(args.clear_thinking)
+        if kwargs.get("documents") is not None:
+            ctk["documents"] = kwargs["documents"]
+        if kwargs.get("controls") is not None:
+            ctk["controls"] = kwargs["controls"]
+        chat_gen_kwargs["chat_template_kwargs"] = ctk
+
+    chat_session = chat_with(client, family, dict(chat_gen_kwargs))
+    if chat_session is None:
+        raise RuntimeError(f"ZERO FALLBACK: --turns is not supported for family {family!r}")
+    if isinstance(chat_session, DaemonsChat):
+        chat_session.new()
+    elif isinstance(chat_session, KeptChat):
+        kept_kw = {k: v for k, v in kwargs.items()
+                   if k not in ("image_path", "input_video", "audio_path", "system", "messages")}
+        if "chat_template_kwargs" in chat_gen_kwargs:
+            kept_kw["chat_template_kwargs"] = dict(chat_gen_kwargs["chat_template_kwargs"])
+        if mode is not None and "mode" not in kept_kw:
+            kept_kw["mode"] = mode
+        chat_session.configure(kept_kw, system=getattr(args, "system", None), media=cli_media_parts(args))
+    return chat_session
+
+
+def run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], kwargs: dict, empty_answer_fn) -> None:
+    """Play `--turns` through the serving daemon (`DaemonsChat` for LLM, `KeptChat` for VLM/multimodal/audio_llm)."""
+    import logging
+    log = logging.getLogger(__name__)
+    out_path = validate_turns_output(args, family, mode)
+    chat_session = _build_warm_chat_session(client, args, family, mode, kwargs)
+    print(f"\n[Turns] {len(turns)} turns, one session")
+    records = []
+    for i, message in enumerate(turns, 1):
+        t0 = time.time()
+        try:
+            result = chat_session.say(message)
+        except Exception as e:
+            log.error(f"Error: turn {i} failed: {e}")
+            client.close()
+            sys.exit(1)
+        dt = time.time() - t0
+        text = result.get("text") or result.get("content") or ""
+        refused = empty_answer_fn(text, result.get("tokens", 0))
+        if refused:
+            log.error(f"Error: turn {i}: {refused}; nothing written")
+            client.close()
+            sys.exit(1)
+        if result.get("note"):
+            print(f"\n[NeuroBrix] {result['note']}")
+        print(f"\n[Turn {i}] {dt:.2f}s")
+        compaction = result.get("compaction")
+        if result.get("summarized") and compaction:
+            print(f"[Turn {i}] {compaction['compacted_messages']} earlier messages compacted into the model's own summary")
+        print(f"[User {i}] {message}")
+        print(f"[Assistant {i}] {text}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": text})
+    if out_path:
+        write_turns_output(out_path, records)
+
+
+def _default_flow_decode_bound(cache_dir: Path, decode_bound_fn) -> Optional[int]:
+    """Decode bound of the container default flow (topology.json + runtime/defaults.json + prompt_margin_of),
+    computed via run.request_decode_bound with no hardcoded flow name or constant."""
+    topo_file = cache_dir / "topology.json"
+    defaults_file = cache_dir / "runtime" / "defaults.json"
+    if not topo_file.is_file() or not defaults_file.is_file():
+        return None
+    topology = json.loads(topo_file.read_text(encoding="utf-8"))
+    defaults = json.loads(defaults_file.read_text(encoding="utf-8"))
+    from neurobrix.core.state.price import prompt_margin_of
+    margin = prompt_margin_of(SimpleNamespace(topology=topology, cache_path=cache_dir), defaults)
+    default_args = SimpleNamespace(max_tokens=None, prompt=None, system=None, audio=None, messages=None, mode=None)
+    default_flow = SimpleNamespace(flow=topology.get("flow") or {})
+    return decode_bound_fn(default_args, defaults, default_flow, None, margin)
+
+
+def windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bound_fn=None):
+    """Return (bound, request_draws) for a windowless KV container using run.request_input_config and
+    run.request_decode_bound (falling back to the container default flow when the request draws nothing)."""
+    model_arg = getattr(args, "model", None)
+    if getattr(args, "max_context", None) is not None or not has_windowless_fn(model_arg):
+        return None, False
+    from neurobrix.cli.utils import find_model
+    from neurobrix.nbx.cache import ensure_extracted
+    target = Path(model_arg)
+    if not target.exists():
+        target = Path(find_model(model_arg))
+    cache_dir = target if target.is_dir() else Path(ensure_extracted(str(target)))
+    manifest_file = cache_dir / "manifest.json"
+    if not manifest_file.is_file():
+        raise RuntimeError(
+            f"ZERO FALLBACK: windowless KV container {model_arg!r} has no manifest.json in {cache_dir}; "
+            f"pass --max-context <N> explicitly."
+        )
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    ic_args = args
+    raw_msgs = getattr(args, "messages", None)
+    if isinstance(raw_msgs, (str, Path)):
+        ic_args = SimpleNamespace(**{**vars(args), "messages": resolve_warm_messages(raw_msgs)})
+    input_config = input_config_fn(ic_args, manifest, manifest.get("family"), cache_dir)
+    bound = getattr(input_config, "max_tokens", None)
+    if bound is not None and int(bound) > 0:
+        return int(bound), True
+    if decode_bound_fn is None:
+        from neurobrix.cli.commands.run import request_decode_bound as decode_bound_fn
+    container_bound = _default_flow_decode_bound(cache_dir, decode_bound_fn)
+    if container_bound is not None and int(container_bound) > 0:
+        return int(container_bound), False
+    raise RuntimeError(
+        f"ZERO FALLBACK: container {model_arg!r} declares no KV window and no decode bound could be "
+        f"derived (request_input_config.max_tokens={bound!r}); pass --max-context <N>."
+    )
+
+
+
+def same_served_model(served_model: Optional[str], asked_model: Optional[str]) -> bool:
+    """True when `served_model` and `asked_model` name the same model (exact match or same resolved cache path)."""
+    if not served_model or not asked_model:
+        return False
+    if served_model == asked_model:
+        return True
+    from neurobrix.cli.utils import find_model
+    from neurobrix.core.paths import PathNotConfigured
+
+    def _resolved(m: str) -> Optional[Path]:
+        p = Path(m)
+        if p.exists():
+            return p.resolve()
+        try:
+            return Path(find_model(m)).resolve()
+        except (PathNotConfigured, FileNotFoundError, OSError):
+            return None
+
+    r_served, r_asked = _resolved(served_model), _resolved(asked_model)
+    return r_served is not None and r_asked is not None and r_served == r_asked
