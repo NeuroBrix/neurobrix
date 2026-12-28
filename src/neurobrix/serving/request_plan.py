@@ -17,7 +17,8 @@ A decode session's plan prices its reach, not an image's size: of its axes only 
 image generation the request guides) is planned again, for the plan of the larger batch holds the smaller. A request to
 speak also sizes the parts of the voice: its prompt where the flow reads it in one pass (`ONE_PASS`), its sound to copy;
 one that hands a component more than the plan in force priced (`_outgrows`) is planned again. So does a request about
-images, videos and sounds: its largest medium for each tower, its whole conversation for the language model.
+images, videos and sounds: its largest medium for each tower, its whole conversation for the language model. A component
+the request never loads (`unloaded_by_request`) is compared with nothing: a text after an image keeps the image's plan.
 """
 from __future__ import annotations
 
@@ -204,13 +205,35 @@ def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
         profiler(flow.graph(comp)).build_symbol_map(config, placement_floor=True)
 
 
+def _never_loaded(config: Any, mode: Optional[str]) -> set:
+    """The components the request `config` was made for never loads when its answer is a `mode` (None: not known); none for
+    the plan of a load, which no request asked for and which prices every component."""
+    from neurobrix.cli.commands.run import _inputs_carried
+    from neurobrix.core.flow.base import unloaded_by_request
+    flow = config.flow
+    if not (flow.messages or flow.seen or flow.heard or flow.voice):
+        return set()
+    media = dict(flow.seen)                                                # those of its turns too
+    said = {name.removeprefix("global."): value for name, value in flow.voice.items()}
+    carried = _inputs_carried(SimpleNamespace(**{**said, "input_image": media.get("image"), "input_video": media.get("video"),
+                                                 "audio": next(iter(flow.heard), None)}))
+    return unloaded_by_request(flow.topology, mode=mode, inputs=carried)
+
+
 def _outgrown(asked: Any, planned: Any, topology: Mapping[str, Any]) -> list:
-    """[(component, symbol, what the plan priced, what the request hands it)] of every axis a component is handed more
-    of by the request `asked` than the plan solved for `planned` priced."""
+    """[(component, symbol, what the plan priced, what the request hands it)] of every axis a component the request loads
+    is handed more of by the request `asked` than the plan solved for `planned` priced: nothing, for a component the
+    request of that plan never loaded."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
+    mode = asked.flow.voice.get("global.mode")
+    idle = _never_loaded(asked, mode)
+    # a request whose mode is not known may load any leg: the plan's own mode then says nothing of what it lacks
+    unpriced = _never_loaded(planned, mode and planned.flow.voice.get("global.mode"))
     beyond = []
     for comp in topology["components"]:
-        held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
+        if comp in idle:
+            continue
+        held = {} if comp in unpriced else profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         beyond += [(comp, symbol, held.get(symbol, 0), extent) for symbol, extent in now.items()
                    if extent > held.get(symbol, 0)]

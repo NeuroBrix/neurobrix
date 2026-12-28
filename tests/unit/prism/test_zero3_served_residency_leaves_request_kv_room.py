@@ -227,7 +227,7 @@ def test_request_plan_replans_vlm_and_audio_llm_when_request_exceeds_max_cache_l
 
     class _FakeFlow:
         def __init__(self, seen=False, heard=False, messages=False):
-            self.seen = [1] if seen else []
+            self.seen, self.voice = [("image", "a")] if seen else [], {}
             self.heard = [1] if heard else []
             self.messages = [1] if messages else []
             self.topology = {"flow": {"type": "autoregressive_generation", "vlm": {"vision_tower": "v"}}, "components": {}}
@@ -358,7 +358,7 @@ def test_engine_plan_for_passes_max_cache_len_and_does_not_replan_identical_requ
 
     class _FakeFlow:
         def __init__(self):
-            self.seen = []
+            self.seen, self.voice = [], {}
             self.heard = []
             self.messages = []
             self.topology = {"flow": {"type": "autoregressive_generation", "vlm": {"vision_tower": "v"}, "generation": {"lm_component": "lm", "head_component": None}}, "components": {"lm": {}}}
@@ -486,7 +486,7 @@ def test_request_plan_exact_max_cache_len_boundary_seq_len_growth_and_planned_de
 
     class _FakeFlow:
         def __init__(self):
-            self.seen = []
+            self.seen, self.voice = [], {}
             self.heard = []
             self.messages = []
             self.topology = {
@@ -795,9 +795,9 @@ def test_request_plan_preserves_served_prefill_chunk_for_multimodal_within_cache
     class _FakeFlow:
         def __init__(self, topology, *, seen=False, heard=False, media_len=64):
             self.topology = topology
-            self.seen = seen
-            self.heard = heard
-            self.messages = None
+            self.seen = [("image", "a")] if seen else []
+            self.heard = ["a"] if heard else []
+            self.messages, self.voice = None, {}
             self.container_name = "fake-mm"
             self._media_len = media_len
             self._graphs = {
