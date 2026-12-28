@@ -135,21 +135,23 @@ def _mem(mod, act_mb=0.0):
 UNLINKED = SimpleNamespace(devices_have_fast_interconnect=lambda cards: False)
 
 
-def _place(branch, strategy, layers):
-    """(the card of each block, the cards) of the 8 blocks dealt over two cards."""
+def _plan(branch, strategy, layers, rooms):
+    """(shard map, cards) of the 8 blocks dealt over cards of `rooms` MB, None when the strategy refuses them."""
     blocks = _blocks(layers)
     mod, solver = _solver(branch, blocks)
-    mem, cards = _mem(mod), _cards(mod, CARD_MB, CARD_MB)
+    mem, cards = _mem(mod), _cards(mod, *rooms)
     if strategy == "fgp_sequential":
         place = importlib.import_module(f"neurobrix.{branch}.prism.fgp_sequential").place_component_fgp_sequential
         out = place("model", mem, blocks, cards, "float16", solver._place_block_across_gpus)
-        assert out is not None
-        smap = out[1]
-    else:
-        out = getattr(solver, f"_try_{strategy}")([("model", mem)], {"model": mem}, cards, {"model": {}},
-                                                  SimpleNamespace(topology=UNLINKED), None)
-        assert out is not None, solver._declined
-        smap, cards = out[0]["model"][1], out[1]
+        return out and (out[1], cards)
+    out = getattr(solver, f"_try_{strategy}")([("model", mem)], {"model": mem}, cards, {"model": {}},
+                                              SimpleNamespace(topology=UNLINKED), None)
+    return out and (out[0]["model"][1], out[1])
+
+
+def _place(branch, strategy, layers, rooms=(CARD_MB, CARD_MB)):
+    """(the card of each block, the cards) of a plan that is not refused."""
+    smap, cards = _plan(branch, strategy, layers, rooms)
     return {i: smap[_key(i)] for i in range(N)}, cards
 
 
@@ -165,6 +167,36 @@ def test_each_card_keeps_the_room_of_the_attentions_it_receives(branch, strategy
     for card in cards:
         attentions = sum(1 for i in FIRST_HALF if placed[i] == card.device_string)
         assert card.used_mb + attentions * KV_MB / 4 <= CARD_MB, (card.device_string, placed)
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_block_enters_a_card_with_the_cache_it_brings(branch, strategy):
+    """Cards of 5 500 MB: after two blocks and their cache (4 000 MB) a third one fits by its weights (1 000 MB) and not
+    with the 1 000 MB of cache it brings."""
+    placed, cards = _place(branch, strategy, FIRST_HALF, rooms=(5500.0,) * 4)
+    for card in cards:
+        attentions = sum(1 for i in FIRST_HALF if placed[i] == card.device_string)
+        assert card.used_mb + attentions * KV_MB / 4 <= 5500.0, (card.device_string, placed)
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_cache_the_last_card_cannot_hold_is_refused(branch, strategy):
+    """The one attention is in the last block: 4 000 MB of weights and 4 000 MB of cache on a card of 5 500 MB."""
+    assert _plan(branch, strategy, {N - 1: 1}, (5500.0, 5500.0)) is None
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_room_on_the_other_card_does_not_seat_the_cache(branch, strategy):
+    """The same decoder on 7 500 + 5 500 MB: the cards hold it together, the last one still cannot hold block 7."""
+    plan = _plan(branch, strategy, {N - 1: 1}, (7500.0, 5500.0))
+    if plan is not None:
+        smap, cards = plan
+        for card in cards:
+            cache = KV_MB if smap[_key(N - 1)] == card.device_string else 0.0
+            assert card.used_mb + cache <= card.capacity_mb, (card.device_string, smap)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
