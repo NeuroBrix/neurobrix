@@ -98,32 +98,42 @@ def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
 
 def _should_use_ephemeral(args, *, turns=None) -> bool:
     """True when `run` must execute in-process rather than through the serving daemon."""
+    del turns
     return bool(
         getattr(args, "ephemeral", False)
         or getattr(args, "explain_plan", False)
         or getattr(args, "certified_only", False)
-        or turns is not None
         or getattr(args, "profile_kernels", None) is not None
         or getattr(args, "proof_card", None) is not None
-        or getattr(args, "input_image", None) is not None
-        or getattr(args, "messages", None) is not None
-        or getattr(args, "last_image", None) is not None
-        or getattr(args, "image_cfg", None) is not None
-        or getattr(args, "input_video", None) is not None
-        or getattr(args, "mask_image", None) is not None
-        or getattr(args, "video", None) is not None
-        or getattr(args, "fps", None) is not None
-        or getattr(args, "num_frames", None) is not None
-        or bool(getattr(args, "set", None))
-        or bool(getattr(args, "no_resolution_binning", False))
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
         or _os_dbg.environ.get("NBX_EPHEMERAL") == "1"
         or _os_dbg.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY") == "1"
-        or (
-            getattr(args, "max_context", None) is None
-            and _has_windowless_kv_state(getattr(args, "model", None))
-        )
     )
+
+
+def _windowless_request_bound(args):
+    from neurobrix.cli.commands.vlm_turns import windowless_request_bound
+    return windowless_request_bound(args, _has_windowless_kv_state, request_input_config, request_decode_bound)
+
+
+def _served_max_context_for_run(args) -> Optional[int]:
+    """Return `--max-context`, or the request decode bound for a windowless KV container (unless a running daemon already holds it)."""
+    explicit = getattr(args, "max_context", None)
+    if explicit is not None:
+        return explicit
+    from neurobrix.cli.commands.vlm_turns import same_served_model
+    bound, request_draws = _windowless_request_bound(args)
+    if bound is None:
+        return None
+    from neurobrix.cli.commands.serve import query_running_daemon
+    from neurobrix.serving.client import DaemonClient
+    if DaemonClient.is_running():
+        st = query_running_daemon()
+        if same_served_model(st.get("model"), args.model):
+            cur_mc = st.get("max_context")
+            if not request_draws or (cur_mc is not None and int(cur_mc) >= bound):
+                return None
+    return bound
 
 
 def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
@@ -136,7 +146,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 args.model,
                 hardware_id=getattr(args, "hardware", None),
                 mode=explicit_engine_mode(args),
-                max_context=getattr(args, "max_context", None),
+                max_context=_served_max_context_for_run(args),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
                 **kv_runtime_kwargs_from(args),
@@ -154,7 +164,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
             log.error(f"Error: {exc}")
             sys.exit(1)
-        if _try_warm_path(args):
+        if (_try_warm_path(args, turns=turns) if turns is not None else _try_warm_path(args)):
             sys.exit(0)
         log.error(f"Error: the serving daemon for {args.model} did not answer the request. "
                   f"Try --ephemeral or inspect: neurobrix status")
@@ -341,7 +351,8 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
     from neurobrix.core.module.vision.visual_detail import DETAIL
-    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
+    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'),
+                      ('input_video', 'input_video'), ('video', 'video_path'), ('mask_image', 'mask_path'),
                       ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
         if val is not None:
@@ -386,6 +397,11 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         voices = [from_anywhere(one) if any(map(is_a_file, one.split(","))) else one
                   for one in (asked if isinstance(asked, list) else [asked])]
         kwargs["speaker"] = voices if isinstance(asked, list) else voices[0]
+    _attach_warm_extra_flags(args, kwargs)
+
+
+def _attach_warm_extra_flags(args, kwargs: dict) -> None:
+    from neurobrix.cli.commands.vlm_turns import resolve_warm_messages
     docs, ctrls = _cli_documents_and_controls(args)
     if docs is not None:
         kwargs["documents"] = docs
@@ -394,6 +410,12 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     extra_ctk = template_args_of(args)
     if extra_ctk:
         kwargs["chat_template_kwargs"] = extra_ctk
+    if (msgs := getattr(args, "messages", None)) is not None:
+        kwargs["messages"] = resolve_warm_messages(msgs)
+    if (set_items := getattr(args, "set", None)):
+        kwargs["set"] = list(set_items)
+    if getattr(args, "no_resolution_binning", False):
+        kwargs["no_resolution_binning"] = True
 
 
 def _empty_answer(text, tokens) -> Optional[str]:
@@ -476,7 +498,7 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     return 0
 
 
-def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> None:
+def _print_warm_text_output(args, result: dict, family: str, total_s: float, mode: Optional[str] = None) -> None:
     text = result.get("text") or result.get("transcription") or ""
     tokens = result.get("tokens", 0)
     if tokens:
@@ -499,14 +521,29 @@ def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> 
         }
         if _finish_stt_format(args, text, warm_outputs, stt_fmt) != 0:
             sys.exit(1)
-    elif getattr(args, "output", None) and family == "stt":
-        Path(args.output).write_text(text, encoding="utf-8")
-        print(f"SAVED: {args.output}")
+    elif getattr(args, "output", None):
+        from neurobrix.core.runtime.output_dispatch import resolve_output_path
+        out_path = resolve_output_path(args.output, args.model, family, mode)
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_path).write_text(text, encoding="utf-8")
+        print(f"SAVED: {out_path}")
     else:
         print(text)
 
 
-def _try_warm_path(args) -> bool:
+def _dispatch_warm_turns(client, args, turns: list, family: str, mode: Optional[str], kwargs: dict) -> bool:
+    from neurobrix.cli.commands.vlm_turns import run_warm_turns
+    try:
+        run_warm_turns(client, args, turns, family, mode, kwargs, _empty_answer)
+        client.close()
+    except RuntimeError as e:
+        log.error(f"Error: the daemon answered: {e}")
+        client.close()
+        sys.exit(1)
+    return True
+
+
+def _try_warm_path(args, *, turns=None) -> bool:
     """Attempt warm-path execution via running daemon. Returns True if handled."""
     from neurobrix.serving.client import DaemonClient
 
@@ -558,6 +595,9 @@ def _try_warm_path(args) -> bool:
         kwargs["audio_path"] = str(Path(args.audio).resolve())
         kwargs["from_cli"] = True
 
+    if turns is not None:
+        return _dispatch_warm_turns(client, args, turns, family, mode, kwargs)
+
     # For binary-output families (image, video, audio-wav): pass output_path
     # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
     # audio_llm) return text in the JSON response and don't need a server-side
@@ -581,7 +621,7 @@ def _try_warm_path(args) -> bool:
     total_s = timing.get("total_s", 0)
 
     if fmt == "txt":
-        _print_warm_text_output(args, result, family, total_s)
+        _print_warm_text_output(args, result, family, total_s, mode=mode)
     elif kwargs.get("phonemes_only"):
         _finish_speech(args, result["spoken"], None)
     else:
@@ -702,9 +742,12 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
+    from neurobrix.cli.commands.vlm_turns import validate_turns_output, write_turns_output
+    out_path = validate_turns_output(args, pkg.manifest.get("family", ""), inputs.get("global.mode") or getattr(args, "mode", None))
     # Each turn switches YaRN and clamps its reply bound to active_window (`_switch_yarn_for_turn`).
     generate = _make_turn_generator(args, executor, pkg.defaults, base, drain)
 
+    records = []
     for i, message in enumerate(turns, 1):
         drain()
         t0 = time.time()
@@ -727,6 +770,9 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
                   f"model's own summary to stay within {ceiling} positions")
         print(f"[User {i}] {message}")
         print(f"[Assistant {i}] {result['text']}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": result["text"]})
+    if out_path:
+        write_turns_output(out_path, records)
     sys.exit(0)
 
 
@@ -738,7 +784,7 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     bounds what is drawn (the solver's floor then holds the prompt alone), or when the flow caches no prompt of its own."""
     asked, defaults = getattr(args, 'max_tokens', None), cached_defaults
     runs, read = getattr(flow, 'flow', None) or {}, prompt_positions or 0
-    if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion'):
+    if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion', 'tts_llm'):
         return None
     if runs['type'] == 'next_token_diffusion':
         from neurobrix.core.flow.audio_utils import most_spoken_steps
@@ -1861,37 +1907,8 @@ def cmd_run(args):
 
     # Universal --set injection
     if args.set:
-        for item in args.set:
-            if "=" not in item:
-                log.warning(f"Warning: --set {item} ignored: expected key=value")
-                continue
-            key, value = item.split("=", 1)
-            stripped = value.strip()
-            if stripped[:1] in ("[", "{"):
-                # A list or an object, as JSON. The one runtime variable that
-                # needs it is `global.input_token_ids`: the serving path sets
-                # it programmatically, and a measurement that must land on an
-                # EXACT context length - the head_dim cell of the protocol -
-                # cannot get there through a text prompt, because the number
-                # of tokens a sentence becomes is the tokenizer's to decide.
-                import json as _json_set
-                try:
-                    value = _json_set.loads(stripped)
-                except ValueError as exc:
-                    raise SystemExit(
-                        f"--set {key}: value starts with {stripped[:1]!r} so it "
-                        f"is read as JSON, and it does not parse ({exc}). "
-                        f"Quote it differently rather than have it silently "
-                        f"become a string.")
-            elif value.lower() in ('true', 'false'):
-                value = value.lower() == 'true'
-            elif value.isdigit():
-                value = int(value)
-            else:
-                try:
-                    value = float(value)
-                except ValueError:
-                    pass
+        from neurobrix.cli.commands.vlm_turns import parse_set_overrides
+        for key, value in parse_set_overrides(args.set).items():
             inputs[key] = value
             shown = value if not isinstance(value, list) else (
                 f"[{len(value)} values: {value[:4]}...]" if len(value) > 8 else value)

@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from neurobrix.core.config.system import default_idle_timeout_s
+
 KNOWN: Dict[str, Dict[str, Any]] = {
     "keep_archive": {
         "type": bool, "default": False,
         "description": "keep the downloaded .nbx in the store after `import` installs the model "
                        "(default: removed, one copy per model)",
+    },
+    "idle_timeout_s": {
+        "type": int, "default": default_idle_timeout_s(), "positive": True,
+        "description": "idle timeout in seconds before the serving daemon unloads weights and exits "
+                       "(default from config/system.yml serving.idle_timeout_s)",
     },
 }
 
@@ -40,6 +47,18 @@ def parse(key: str, raw: str) -> Any:
         if word not in _BOOL_WORDS:
             raise SettingRefused(f"{key} takes true or false, not {raw!r}")
         return _BOOL_WORDS[word]
+    if spec["type"] is int:
+        if isinstance(raw, bool):
+            raise SettingRefused(f"{key} takes a positive integer, not {raw!r}")
+        s = str(raw).strip()
+        try:
+            value = int(s)
+        except (ValueError, TypeError) as exc:
+            kind = "a positive integer" if spec.get("positive") else "an integer"
+            raise SettingRefused(f"{key} takes {kind}, not {raw!r}") from exc
+        if spec.get("positive") and value <= 0:
+            raise SettingRefused(f"{key} must be a positive integer (> 0), not {raw!r}")
+        return value
     return spec["type"](raw)
 
 
@@ -53,6 +72,9 @@ def get(key: str) -> Any:
     value = config[key]
     if type(value) is not spec["type"]:
         raise SettingRefused(f"{CONFIG_FILE}: {key} holds {value!r}, which is not a {spec['type'].__name__}; "
+                             f"set it again with `neurobrix config set {key} <value>`")
+    if spec.get("positive") and value <= 0:
+        raise SettingRefused(f"{CONFIG_FILE}: {key} holds {value!r}, which must be a positive integer (> 0); "
                              f"set it again with `neurobrix config set {key} <value>`")
     return value
 

@@ -145,7 +145,8 @@ def test_should_use_ephemeral_for_local_windowless_kv_containers(tmp_path: Path,
     extracted = cache_root / "windowless-dir"
     extracted.mkdir()
     _write_dir_container(extracted, model_name="windowless-dir", window=None)
-    assert run_mod._should_use_ephemeral(_make_args(model="windowless-dir")) is True
+    assert run_mod._has_windowless_kv_state("windowless-dir") is True
+    assert run_mod._should_use_ephemeral(_make_args(model="windowless-dir")) is False
     assert run_mod._should_use_ephemeral(_make_args(model="windowless-dir", max_context=4096)) is False
 
     # 2. model.nbx inside cache entry -> True (and False when max_context is given)
@@ -154,7 +155,8 @@ def test_should_use_ephemeral_for_local_windowless_kv_containers(tmp_path: Path,
     _write_dir_container(cached_nbx_dir, model_name="windowless-cached-nbx", window=None)
     _write_nbx_archive(cached_nbx_dir / "model.nbx", model_name="windowless-cached-nbx", window=None)
     (cached_nbx_dir / ".cache_meta.json").write_text(json.dumps({"source": str(cached_nbx_dir / "model.nbx")}), encoding="utf-8")
-    assert run_mod._should_use_ephemeral(_make_args(model="windowless-cached-nbx")) is True
+    assert run_mod._has_windowless_kv_state("windowless-cached-nbx") is True
+    assert run_mod._should_use_ephemeral(_make_args(model="windowless-cached-nbx")) is False
     assert run_mod._should_use_ephemeral(_make_args(model="windowless-cached-nbx", max_context=4096)) is False
 
     # 3. Direct .nbx archive path with window=None -> True (and False when max_context is given)
@@ -162,7 +164,8 @@ def test_should_use_ephemeral_for_local_windowless_kv_containers(tmp_path: Path,
     nbx_dir.mkdir()
     nbx_file = nbx_dir / "model.nbx"
     _write_nbx_archive(nbx_file, model_name="windowless", window=None)
-    assert run_mod._should_use_ephemeral(_make_args(model=str(nbx_file))) is True
+    assert run_mod._has_windowless_kv_state(str(nbx_file)) is True
+    assert run_mod._should_use_ephemeral(_make_args(model=str(nbx_file))) is False
     assert run_mod._should_use_ephemeral(_make_args(model=str(nbx_file), max_context=4096)) is False
 
     # 4. Container without topology components map -> False (no fallback guessing)
@@ -201,7 +204,8 @@ def test_should_use_ephemeral_for_bare_post_resolve_entry_name(tmp_path: Path, m
     from neurobrix.nbx.names import record_name
     record_name(chatterbox_dir, "ResembleAI/chatterbox")
 
-    assert run_mod._should_use_ephemeral(_make_args(model="chatterbox")) is True
+    assert run_mod._has_windowless_kv_state("chatterbox") is True
+    assert run_mod._should_use_ephemeral(_make_args(model="chatterbox")) is False
     assert run_mod._should_use_ephemeral(_make_args(model="chatterbox", max_context=4096)) is False
 
 
