@@ -184,11 +184,11 @@ def test_a_machine_that_holds_no_length_refuses_as_it_did(branch, planned):
         planned(branch, 60)
 
 
+FED_BY = {"asr": ["predictor.asr"]}
+
+
 class _Run:
     """The run's executor as `cover_the_length_made` reads it: a decoder fed by the predictor's frames."""
-    _connections_index = {"decoder": {"asr": ["predictor.asr"]}}
-    _persistent_mode = False
-
     def __init__(self, plan, ask, consent=None):
         self.plan, self.asked, self.consented = plan, [], []
         self.executors = {"decoder": SimpleNamespace(source_graph=lambda: _graphs()["decoder"])}
@@ -204,7 +204,7 @@ class _Run:
         from neurobrix.core.runtime.replan import cover_the_length_made
         bind = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").bind_from_shapes
         self.variable_resolver.resolved = {"predictor.asr": SimpleNamespace(shape=(1, 64, frames))} if frames else {}
-        cover_the_length_made(self, "decoder", bind)
+        cover_the_length_made(self, "decoder", FED_BY, bind, False)
 
 
 @BRANCHES
@@ -226,7 +226,7 @@ def test_only_a_longer_sound_is_decided_again_and_never_twice(branch, planned):
 def test_a_length_already_covered_is_not_shortened_by_another_that_grows():
     from neurobrix.core.runtime.replan import cover_the_length_made
     run = _Run(SimpleNamespace(awaited_lengths={"decoder": {"s1": 100, "s3": 100}}), lambda lengths: SimpleNamespace())
-    cover_the_length_made(run, "decoder", lambda graph, shapes: {"s1": 200, "s3": 50})
+    cover_the_length_made(run, "decoder", FED_BY, lambda graph, shapes: {"s1": 200, "s3": 50}, False)
     assert run.asked == [{"decoder": {"s1": 200, "s3": 100}}]
 
 

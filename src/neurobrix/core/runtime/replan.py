@@ -140,16 +140,17 @@ def lengths_covered(plan: Any) -> dict:
     return {} if covered is None else {"lengths": covered}
 
 
-def cover_the_length_made(runtime_exec: Any, comp_name: str, bind: Callable[[dict, dict], dict]) -> None:
+def cover_the_length_made(runtime_exec: Any, comp_name: str, fed_by: dict, bind: Callable[[dict, dict], dict], warm: bool) -> None:
     """Before `comp_name` runs: where its plan covers a length its producer has just made longer
     (`ExecutionPlan.awaited_lengths`), Prism's plan at that length is taken; one it covers changes nothing. The lengths
-    covered only grow, so a request decides again once per longer segment at most. `bind(graph, {input: shape})`: the
-    branch's own binder of a graph's symbols (`prism.flow_bindings.bind_from_shapes`)."""
+    covered only grow, so a request decides again once per longer segment at most. `fed_by`:
+    {input: ports} the topology feeds it by; `bind(graph, {input: shape})`: the branch's own binder of a graph's symbols
+    (`prism.flow_bindings.bind_from_shapes`); `warm`: whether this run keeps its components between requests."""
     awaited = getattr(runtime_exec.plan, "awaited_lengths", None) or {}
     if comp_name not in awaited:
         return
     resolved = runtime_exec.variable_resolver.resolved
-    fed = {name: list(resolved[port].shape) for name, ports in runtime_exec._connections_index[comp_name].items()
+    fed = {name: list(resolved[port].shape) for name, ports in fed_by.items()
            for port in ports if not port.startswith("global.") and resolved.get(port) is not None}
     made = bind(runtime_exec.executors[comp_name].source_graph(), fed)
     covered = awaited[comp_name]
@@ -163,7 +164,6 @@ def cover_the_length_made(runtime_exec: Any, comp_name: str, bind: Callable[[dic
         raise RuntimeError(f"ZERO FALLBACK: {comp_name} is handed {({sid: made[sid] for sid in covered})}, its plan covers "
                            f"{covered}, and this run was given no way to plan again (RuntimeExecutor.replan).")
     lengths = {**awaited, comp_name: {sid: max(made[sid], extent) for sid, extent in covered.items()}}
-    warm = runtime_exec._persistent_mode
 
     def solve():
         plan = replan.solve(lengths=lengths)

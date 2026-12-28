@@ -147,7 +147,7 @@ class FlowBindings:
         self._born: Dict[str, Dict[str, int]] = {}
         # {component: {symbol: extent}} the lengths made before a component, where they are known or planned shorter than the
         # most they may be (`at_lengths`)
-        self._at: Dict[str, Dict[str, int]] = {}
+        self.known_lengths: Dict[str, Dict[str, int]] = {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -490,7 +490,7 @@ class FlowBindings:
                 self.topology, comp, lambda name: dag if name == comp else self.graph(name)).items():
             made = ActivationProfiler(self.graph(producer)).build_symbol_map(input_config, placement_floor=False)
             out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
-        return {**out, **self._at.get(comp, {})}
+        return {**out, **self.known_lengths.get(comp, {})}
 
     def lengths_awaited(self, input_config, share: int = 1) -> Dict[str, Dict[str, int]]:
         """{component: {symbol id: extent}} of the stages of a voice fed a length its producer bounds by no expression of
@@ -523,7 +523,7 @@ class FlowBindings:
         """These bindings with the components of `lengths` fed those extents ({component: {symbol id: extent}})."""
         import copy
         other = copy.copy(self)
-        other._at = lengths
+        other.known_lengths = lengths
         return other
 
     def born_lengths(self, dag: Dict[str, Any]) -> Dict[str, int]:

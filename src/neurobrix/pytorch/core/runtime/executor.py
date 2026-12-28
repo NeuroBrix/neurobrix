@@ -62,6 +62,7 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 #: (pytorch/core/flow/autoregressive.py `_setup_kv_cache`, R30 mirror of triton/flow/autoregressive.py `_kv_cache_memo`),
 #: and the one a live request took from them
 from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+from neurobrix.core.runtime.replan import cover_the_length_made as _cover
 KV_MEMO = "_kv_wrapper_memo"
 
 
@@ -1297,9 +1298,8 @@ class RuntimeExecutor:
         _reload(self, comp_name, normalize_for_container)
 
     def cover_the_length_made(self, comp_name: str) -> None:
-        from neurobrix.core.runtime.replan import cover_the_length_made as _cover
         from neurobrix.pytorch.prism.flow_bindings import bind_from_shapes
-        _cover(self, comp_name, bind_from_shapes)
+        _cover(self, comp_name, self._connections_index[comp_name], bind_from_shapes, self._persistent_mode)
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another

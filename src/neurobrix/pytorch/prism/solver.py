@@ -4806,42 +4806,33 @@ class PrismSolver:
     ) -> Optional[Tuple[Dict, List[DeviceState]]]:
         """All components on largest GPU.
 
-        Budget depends on serve_mode:
-        - Hot (serve): sum(all_weights) + max(activations) - all weights resident
-        - Cold (run): max(component_weights + component_activations) - one at a time
+        Budget: sum(all_weights) + max(activations), all weights resident, for a serve as for a run.
         """
         if not devices:
             return None
 
         largest = devices[0]
-        serve_mode = getattr(self, '_serve_mode', False)
         mode = getattr(self, "_mode", "compiled")      # a component's captured runs: held with its weights
 
-        if serve_mode:
-            # Hot mode: all weights resident + peak activation of any single component
-            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
-            max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
-            total_required = total_weights_mb + max_activation_mb
-        else:
-            # Cold mode. The budget has to be the one this strategy is
-            # EXECUTED under, not the most generous one available.
-            # SingleGPUStrategy is eager (AllocationStrategy.SINGLE_GPU is in
-            # _EAGER_STRATEGIES): `execute_component` adds each component to
-            # `self._loaded_components` and never unloads it, so once every
-            # component has run they are all resident. Budgeting the largest
-            # component alone accepted plans that then hold the SUM -- on a
-            # 24 GB device an image pipeline was accepted on a 16663 MB peak
-            # and executes at 28380 MB, an OOM the planner had declared safe.
-            #
-            # Weights are what stay; only one component's ACTIVATION is live
-            # at a time, since components run one after another. So the budget
-            # is sum(weights) + max(activation) -- the same shape as hot mode.
-            # Where the sum fits, nothing changes; where it does not,
-            # single_gpu now declines and the cascade falls through to
-            # lazy_sequential, which budgets a peak AND executes lazily.
-            total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
-            max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
-            total_required = total_weights_mb + max_activation_mb
+        # Hot (serve) or cold (run), the budget has to be the one this strategy is
+        # EXECUTED under, not the most generous one available.
+        # SingleGPUStrategy is eager (AllocationStrategy.SINGLE_GPU is in
+        # _EAGER_STRATEGIES): `execute_component` adds each component to
+        # `self._loaded_components` and never unloads it, so once every
+        # component has run they are all resident. Budgeting the largest
+        # component alone accepted plans that then hold the SUM -- on a
+        # 24 GB device an image pipeline was accepted on a 16663 MB peak
+        # and executes at 28380 MB, an OOM the planner had declared safe.
+        #
+        # Weights are what stay; only one component's ACTIVATION is live
+        # at a time, since components run one after another. So the budget
+        # is sum(weights) + max(activation), served or run.
+        # Where the sum fits, nothing changes; where it does not,
+        # single_gpu now declines and the cascade falls through to
+        # lazy_sequential, which budgets a peak AND executes lazily.
+        total_weights_mb = sum(m.weight_mb + held_mb(m, largest.device_string, mode) for _, m in sorted_comps)
+        max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
+        total_required = total_weights_mb + max_activation_mb
 
         needs_kv = getattr(self, '_needs_kv_cache', False)
         overhead_pct = 0.0 if needs_kv else 0.05
