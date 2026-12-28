@@ -142,21 +142,35 @@ def memo_weight_sizes_by_component(container: Any) -> Dict[str, Dict[str, int]]:
     return out
 
 
+def _request_key(container: Any, asked: Any) -> tuple:
+    return str(getattr(container, "cache_path", None)), json.dumps(asked, sort_keys=True, default=repr)
+
+
 def memo_flow_topology(container: Any, asked: Any) -> Dict[str, Any]:
-    """Read `topology_as_asked` once per `(cache_path, asked)` in the active session memo."""
+    """`topology_as_asked`, read once per `(cache_path, asked)` in the active session memo and shared READ-ONLY by every
+    reader (`core/read_only.py`): copied at each read, it was two thirds of the time of a served plan."""
+    from neurobrix.core.read_only import read_only
     from neurobrix.core.runtime.speech_model import topology_as_asked
     cache_path = getattr(container, "cache_path", None)
-    bucket = None
-    key = None
-    if cache_path is not None:
-        bucket = plan_memo_bucket("flow_topology")
-        key = (str(cache_path), json.dumps(asked, sort_keys=True, default=repr))
-        if bucket is not None and key in bucket:
-            return copy.deepcopy(bucket[key])
-    val = topology_as_asked(cache_path, asked)
-    if cache_path is not None and bucket is not None:
-        bucket[key] = copy.deepcopy(val)
-    return val
+    bucket = plan_memo_bucket("flow_topology") if cache_path is not None else None
+    if bucket is None:
+        return read_only(topology_as_asked(cache_path, asked))
+    key = _request_key(container, asked)
+    if key not in bucket:
+        bucket[key] = read_only(topology_as_asked(cache_path, asked))
+    return bucket[key]
+
+
+def memo_flow_fact(name: str, container: Any, asked: Any, given: tuple, read: Callable[[], Any]) -> Any:
+    """What the flow declares under `name` for `given` (engine, served, output mode, inputs), read once per container and
+    request in the active session memo. `read` returns a value no caller can change (a tuple, a frozenset)."""
+    bucket = plan_memo_bucket(name) if getattr(container, "cache_path", None) is not None else None
+    if bucket is None:
+        return read()
+    key = (*_request_key(container, asked), *given)
+    if key not in bucket:
+        bucket[key] = read()
+    return bucket[key]
 
 
 def memo_parse_blocks(

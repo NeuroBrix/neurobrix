@@ -55,7 +55,7 @@ from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _b
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.triton.prism.plan_cache import (
     cached_device_sharing, clear_solve_caches,
-    init_solve_caches, lookup_memory_cache, memo_flow_topology, memo_parse_blocks,
+    init_solve_caches, lookup_memory_cache, memo_flow_fact, memo_flow_topology, memo_parse_blocks,
     memo_read_defaults, memo_stored_dtypes_by_component, memo_weight_sizes_by_component,
     store_memory_cache, with_plan_session_memo,
 )
@@ -1264,10 +1264,14 @@ class PrismSolver:
         under that pass, a served VLM's streamed tower was cut beside nothing, though the head and
         the speech leg the request before left are loaded beside it."""
         from neurobrix.core.flow.base import resident_together
-        return resident_together(self._flow_topology(container), engine_of(getattr(self, "_mode", "compiled")),
-                                 served=bool(getattr(self, "_serve_requested", False)))
+        engine, served = engine_of(getattr(self, "_mode", "compiled")), bool(getattr(self, "_serve_requested", False))
 
-    def _unloaded_by_request(self, container) -> set:
+        def read():
+            phases = resident_together(self._flow_topology(container), engine, served=served)
+            return None if phases is None else tuple(frozenset(ph) for ph in phases)
+        return memo_flow_fact("flow_phases", container, self._asked_of_the_flow(), (engine, served), read)
+
+    def _unloaded_by_request(self, container) -> frozenset:
         """The components the REQUEST never loads (`core/flow/base.py unloaded_by_request`): its
         output mode (`InputConfig.mode`) decides the legs the flow runs, and a leg that does not run
         loads nothing. A text request to an omni VLM never loads its speech components; they were
@@ -1277,8 +1281,12 @@ class PrismSolver:
         segments. Empty for a served session, and where the mode is not known: every leg is priced."""
         from neurobrix.core.flow.base import unloaded_by_request
         request = getattr(self, "_input_config", None)
-        return unloaded_by_request(self._flow_topology(container), getattr(request, "mode", None),
-                                   bool(getattr(self, "_serve_requested", False)), getattr(request, "inputs", None))
+        mode, served = getattr(request, "mode", None), bool(getattr(self, "_serve_requested", False))
+        inputs = getattr(request, "inputs", None)
+        return memo_flow_fact(
+            "unloaded_by_request", container, self._asked_of_the_flow(),
+            (mode, served, None if inputs is None else frozenset(inputs)),
+            lambda: frozenset(unloaded_by_request(self._flow_topology(container), mode, served, inputs)))
 
     def _phase_peak(self, container, costs: Dict[str, int], outliving: int = 0, owner: Optional[str] = None,
                     holding: Optional[str] = None, carry: bool = False) -> int:
@@ -3636,6 +3644,8 @@ class PrismSolver:
             resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
+            if host_free is not None:           # what this process holds itself is not another application's
+                held = max(0.0, held - resident_mb)
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning -
             # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
@@ -8608,10 +8618,10 @@ class PrismSolver:
             # `_estimate_kv_cache_bytes` already exists and is already what the component
             # estimate uses; this is the same number, reserved one level down where the
             # segments are cut. A model with no cache estimates zero and nothing changes.
-            kv_bytes = kv_in_window = 0
+            kv_bytes = kv_in_window = kv_stage = 0
             if getattr(self, "_needs_kv_cache", False):
-                kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
-                                                                 resident_beside, cost)
+                kv_bytes, kv_in_window, kv_stage = self._kv_reserve_beside(
+                    container, sorted_comps, streamed, resident_beside, target, budget_bytes, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
             _auto_mb = min(128, max(16, int(_avail_flow // (16 * _mb)))) if (self.ssd_stream_budget_mb == 0 and _avail_flow > 0 and can_drop_pages()) else 0
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
@@ -8744,7 +8754,7 @@ class PrismSolver:
                     # Re-entered every token or step: the pieces the rung holds beside the window stay loaded and
                     # only the rest is reloaded per run (S5, 2026-10-27) - a cut that holds none is the plain one.
                     _held = cut_beside_the_cache(lambda room: _cutter.hybrid(room, max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack),
-                                                 segment_budget, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) - kv_in_window)
+                                                 segment_budget, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) + kv_stage - kv_in_window)
                     if _held is not None:
                         part = _held
                 partitions[comp_name] = part
@@ -8884,9 +8894,10 @@ class PrismSolver:
             return {}
         return memo_stored_dtypes_by_component(container)
 
-    def _kv_reserve_beside(self, container, sorted_comps, streamed, resident_beside: int, cost=None):
+    def _kv_reserve_beside(self, container, sorted_comps, streamed, resident_beside: int, target,
+                           budget_bytes: int, cost=None):
         """(bytes reserved for the KV cache beside the streamed segments, the cache's bytes inside the
-        window).
+        window, those of them its KV host tier's staging buffer takes) of segments cut against `budget_bytes`.
 
         At least the minimum the KV plan will demand of this plan (`_kv_min_bytes`): in serve mode
         two turns, twice the run estimate. Reserving only the run estimate cut segments that left too
@@ -8900,6 +8911,12 @@ class PrismSolver:
         whole need."""
         _kv_est = self._estimate_kv_cache_bytes(container)
         _kv_need = max(_kv_est, self._kv_min_bytes(container))
+        # A served cache is sized once its KV host tier's staging buffer is off the room (`_candidate_cache`), and a
+        # serve plan re-solved on the cold budget is still served (`_kv_min_tokens` reads the same two flags).
+        _served = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
+        _stage = sum(served_stage_reserve(_served, lambda: self._kv_declared(container), self._kv_dtype, "layer_streaming",
+                                          [target], None, lambda _d: budget_bytes, budget_bytes)[1].values())
+        _kv_need += _stage
         _lm = self._lm_component_name
         _carried = 0
         if _lm is not None and _lm not in streamed:
@@ -8907,7 +8924,7 @@ class PrismSolver:
                 container, [(n, m) for n, m in sorted_comps if n != _lm], streamed, cost=cost)
             _carried = min(int(_kv_est), max(0, int(_lm_beside)))
         kv_bytes = max(0, int(_kv_need) - _carried)
-        return kv_bytes, kv_bytes + _carried
+        return kv_bytes, kv_bytes + _carried, _stage
 
     def _resident_beside_streamed(self, container, sorted_comps, streamed, cost=None) -> int:
         """Bytes held beside a streamed component's segments by the components kept WHOLE.
@@ -8959,8 +8976,11 @@ class PrismSolver:
     def _flow_topology(self, container) -> Dict[str, Any]:
         """The container's topology.json (its flow) as the request runs it, read from its cache - the NBXContainer object
         carries only the flags from it. Empty when the container has no cache path or no topology."""
-        flow = getattr(getattr(self, "_input_config", None), "flow", None)
-        return memo_flow_topology(container, getattr(flow, "asked", None))
+        return memo_flow_topology(container, self._asked_of_the_flow())
+
+    def _asked_of_the_flow(self) -> Any:
+        """What the request asks of the flow (`FlowBindings.asked`), None where the plan has no request."""
+        return getattr(getattr(getattr(self, "_input_config", None), "flow", None), "asked", None)
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.
