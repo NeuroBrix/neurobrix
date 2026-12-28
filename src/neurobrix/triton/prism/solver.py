@@ -36,6 +36,7 @@ from neurobrix.triton.prism.host_ram_ledger import (
     solver_host_ram_ledger, store_budget_with_peers,
     apply_zero3_residency, held_with_grants_mb, zero3_device_room, streaming_window_mb,
 )
+from neurobrix.core.flow.decoder_kv import kv_mb_by_block
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
@@ -1326,7 +1327,7 @@ class PrismSolver:
         return int(self._dealt_usable_mb(dev) * 1024 * 1024)
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
-        """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
+        """Per-card compute-dtype weight bytes and KV cache layers for a block-sharded (`fgp:`) component."""
         return fgp_per_card_weights_bytes(lambda c, n: QP.blocks_at_held_width(self._parse_blocks(c, n), getattr(mem, "weight_quant", None)), container, comp_name, mem, shard_map)
 
     def _per_card_kv_accounting(self, strat_name: str, strat_allocs: Dict, component_memory: Dict, cards, profile, kv_already_counted: int = 0, container=None) -> Optional[Tuple[Dict[str, int], Dict[str, float]]]:
@@ -5638,8 +5639,7 @@ class PrismSolver:
             # 2026-10-25, registres/journaux/prism_choices_2026_10_25.tsv).
             # Separate per-layer KV cache from non-KV activation so each card reserves only the KV of its own blocks.
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
-            n_blocks = len(blocks['blocks'])
-            block_kv_mb = kv_mb / n_blocks if n_blocks > 0 else 0.0
+            block_kv_mb = kv_mb_by_block(comp_name, blocks, kv_mb)
             non_kv_act_by_dev = {d.device_string: max(0.0, self._held_activation_mb(mem, d) - kv_mb) for d in fresh}
 
             # the blocks are read at their stored bytes and held at the component's dtype
@@ -5671,7 +5671,7 @@ class PrismSolver:
                     if d.can_fit(
                         _block_cost(d)
                         + kv_by_dev.get(d.device_string, 0.0)
-                        + block_kv_mb
+                        + block_kv_mb[block_num]
                         + max(reserve_by_dev.get(d.device_string, 0.0), non_kv_act_by_dev[d.device_string])
                     )
                 ]
@@ -5700,7 +5700,7 @@ class PrismSolver:
                     target = max(fit_devs, key=lambda d: d.free_mb - kv_by_dev.get(d.device_string, 0.0))
 
                 target.used_mb += _block_cost(target)
-                kv_by_dev[target.device_string] = kv_by_dev.get(target.device_string, 0.0) + block_kv_mb
+                kv_by_dev[target.device_string] = kv_by_dev.get(target.device_string, 0.0) + block_kv_mb[block_num]
                 reserve_by_dev[target.device_string] = max(reserve_by_dev.get(target.device_string, 0.0), non_kv_act_by_dev[target.device_string])
                 target.components.append(f"{comp_name}.block.{block_num}")
                 for key in block_keys:
@@ -5771,8 +5771,7 @@ class PrismSolver:
             # figure nor a share of the card (both were literals: ZERO HARDCODE).
             # Separate per-layer KV cache from non-KV activation so each card reserves only the KV of its own blocks.
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
-            n_blocks = len(blocks['blocks'])
-            block_kv_mb = kv_mb / n_blocks if n_blocks > 0 else 0.0
+            block_kv_mb = kv_mb_by_block(comp_name, blocks, kv_mb)
             non_kv_act_by_dev = {d.device_string: max(0.0, self._held_activation_mb(mem, d) - kv_mb) for d in fresh}
             default_non_kv = max(0.0, float(mem.activation_mb) - kv_mb)
 

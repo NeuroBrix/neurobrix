@@ -181,7 +181,8 @@ def test_session_memo_counts_and_purge_on_solve_and_solve_smart(branch, tmp_path
     monkeypatch.setattr(et_mod, "can_drop_pages", lambda: True)
 
     base = _make_container_dir(tmp_path)
-    container = SimpleNamespace(cache_path=base, has_preloaded_plan_metadata=False)
+    container = SimpleNamespace(cache_path=base, has_preloaded_plan_metadata=False,
+                                get_component=lambda name: SimpleNamespace(graph={"ops": {}}))
     topo = _make_topo(et_mod)
     dag = _TrackableDag(_make_dag())
     dag_ref = weakref.ref(dag)
@@ -546,7 +547,7 @@ def test_session_memo_keys_counts_and_solve_smart_decorator(branch, tmp_path, mo
     orig_lu = liv_mod.last_uses
     orig_json_loads = json.loads
 
-    monkeypatch.setattr(bp_mod, "parse_blocks", lambda c, name, *_a: (counts.__setitem__("parse_blocks", counts["parse_blocks"] + 1) or {"comp": name}))
+    monkeypatch.setattr(bp_mod, "parse_blocks", lambda c, name, *_a: (counts.__setitem__("parse_blocks", counts["parse_blocks"] + 1) or {"comp": name, "blocks": {}}))
     monkeypatch.setattr(wp_mod, "read_weights_index", lambda comp, cdir: (counts.__setitem__("weights_index", counts["weights_index"] + 1) or orig_rwi(comp, cdir)))
     monkeypatch.setattr(sm_mod, "topology_as_asked", lambda cp, asked: (counts.__setitem__("topology", counts["topology"] + 1) or {"flow": {}, "asked_seen": dict(asked or {})}))
     monkeypatch.setattr(liv_mod, "last_uses", lambda *a, **kw: (counts.__setitem__("last_uses", counts["last_uses"] + 1) or orig_lu(*a, **kw)))

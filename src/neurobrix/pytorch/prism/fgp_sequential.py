@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional, Tuple
 
+from neurobrix.core.flow.decoder_kv import kv_mb_by_block
+
 
 def proportional_pipeline_targets(
     fresh: List,
@@ -106,8 +108,7 @@ def place_component_fgp_sequential(
 
     disk_mb = sum(blocks["block_sizes"].values()) + blocks.get("non_block_mb", 0)
     dtype_scale = (mem.weight_mb / disk_mb) if disk_mb > 0 else 1.0
-    n_blocks = len(blocks["blocks"])
-    block_kv_mb = kv_val / n_blocks if n_blocks > 0 else 0.0
+    block_kv_mb = kv_mb_by_block(comp_name, blocks, kv_val)
     kv_by_dev: Dict[str, float] = {}
     shard_map: Dict[str, str] = {}
 
@@ -311,12 +312,12 @@ def _spill_block_keys(
     comp_name: str, bnum: int, bkeys: List[str], blocks: Dict, dtype_scale: float,
     fresh: List, model_dtype: str, place_block_fn: Callable, default_non_kv: float,
     kv_val: float, non_kv_act_by_dev: Optional[Dict[str, float]], kv_by_dev: Dict[str, float],
-    block_kv_mb: float, act_by_dev: Dict[str, float], shard_map: Dict[str, str],
+    block_kv_mb: Dict, act_by_dev: Dict[str, float], shard_map: Dict[str, str],
 ) -> bool:
     scaled_ks = {k: int(v * dtype_scale) for k, v in blocks.get("key_sizes", {}).items()}
     if kv_val > 0.0 or non_kv_act_by_dev is not None:
         res_map = {
-            d.device_string: kv_by_dev.get(d.device_string, 0.0) + block_kv_mb + act_by_dev[d.device_string]
+            d.device_string: kv_by_dev.get(d.device_string, 0.0) + block_kv_mb[bnum] + act_by_dev[d.device_string]
             for d in fresh
         }
         placed = place_block_fn(
@@ -333,7 +334,7 @@ def _spill_block_keys(
     shard_map.update(placed)
     owner = next((placed.get(k) for k in bkeys if k in placed), None)
     if owner is not None:
-        kv_by_dev[owner] = kv_by_dev.get(owner, 0.0) + block_kv_mb
+        kv_by_dev[owner] = kv_by_dev.get(owner, 0.0) + block_kv_mb[bnum]
     return True
 
 
@@ -397,7 +398,7 @@ def sharded_held_mb(
     strategy: str = "", devices: Optional[List[str]] = None, kv_cache_bytes: Optional[int] = None,
 ) -> float:
     """Per-card held MB of a multi-card sharded component (`fgp:` or `tp:`): weights on `dev`, non-KV live
-    activation, and `kv_share` of the KV cache (`blocks_on_card / total_blocks` for block-sharded placements,
+    activation, and `kv_share` of the KV cache (`self-attentions on the card / all of them` for block-sharded placements,
     `1.0` on the first card for `tp:`)."""
     kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
     non_kv_act_mb = max(0.0, float(live_act_mb) - kv_mb)
@@ -414,22 +415,22 @@ def sharded_held_mb(
         )
         kv_share = 1.0 if dev.device_string == first_dev else 0.0
     else:
-        w_by_card, blocks_by_card = fgp_weights_fn(container, comp_name, mem, shard_map)
+        w_by_card, layers_by_card = fgp_weights_fn(container, comp_name, mem, shard_map)
         if w_by_card:
             weight_on_dev_mb = (w_by_card.get(dev.device_string, 0) / (1024 * 1024)) * mult
         else:
             ks = (parse_blocks_fn(container, comp_name) or {}).get("key_sizes", {}) if container is not None else {}
             share = dealt_weight_share(container, comp_name, shard_map, ks, dev.device_string)
             weight_on_dev_mb = mem.weight_mb * share * mult
-        total_blocks = sum(blocks_by_card.values())
-        kv_share = (blocks_by_card.get(dev.device_string, 0) / total_blocks) if total_blocks > 0 else 0.0
+        total_layers = sum(layers_by_card.values())
+        kv_share = (layers_by_card.get(dev.device_string, 0) / total_layers) if total_layers > 0 else 0.0
     return weight_on_dev_mb + non_kv_act_mb + kv_share * effective_kv_mb
 
 
 def _place_blocks_sequential(
     comp_name: str, blocks: Dict, dtype_scale: float, fresh: List, cur: int,
     start_idx: int, last_pp_idx: int, targets: List[float], room_base: List[float],
-    total_block_mb: float, model_dtype: str, kv_val: float, block_kv_mb: float,
+    total_block_mb: float, model_dtype: str, kv_val: float, block_kv_mb: Dict,
     default_non_kv: float, non_kv_act_by_dev: Optional[Dict[str, float]],
     act_by_dev: Dict[str, float], kv_by_dev: Dict[str, float],
     shard_map: Dict[str, str], place_block_fn: Callable,
@@ -446,11 +447,11 @@ def _place_blocks_sequential(
             rel = cur - start_idx
             can_defer = (cur < last_pp_idx and remaining_base_mb <= sum(room_base[rel + 1:]))
             over_share = (can_defer and gpu_weight_mb + real_b > targets[rel])
-            dev_res = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb + act_by_dev[dev.device_string]
+            dev_res = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb[bnum] + act_by_dev[dev.device_string]
             if dev.can_fit(real_b + dev_res) and not over_share:
                 dev.used_mb += real_b
                 gpu_weight_mb += real_b
-                kv_by_dev[dev.device_string] = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb
+                kv_by_dev[dev.device_string] = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb[bnum]
                 dev.components.append(f"{comp_name}.block.{bnum}")
                 for key in bkeys:
                     shard_map[key] = dev.device_string
@@ -471,7 +472,7 @@ def _place_blocks_sequential(
 def place_pipeline_blocks(
     comp_name: str, blocks: Dict, dtype_scale: float, model_dtype: str, fresh: List,
     start_idx: int, total_block_mb: float, default_non_kv: float, kv_mb: float,
-    block_kv_mb: float, non_kv_act_by_dev: Dict[str, float], kv_by_dev: Dict[str, float],
+    block_kv_mb: Dict, non_kv_act_by_dev: Dict[str, float], kv_by_dev: Dict[str, float],
     reserve_by_dev: Dict[str, float], shard_map: Dict[str, str],
 ) -> Tuple[int, Optional[int]]:
     """Fill pipeline blocks contiguously across `fresh` starting at `start_idx`; returns `(end_idx, failed_block_num)`."""
@@ -492,10 +493,10 @@ def place_pipeline_blocks(
             rel = cur - start_idx
             can_defer = (cur < last_pp_idx and remaining_base_mb <= sum(room_base[rel + 1:]))
             over_share = (can_defer and gpu_weight_mb + real_block > targets[rel])
-            if dev.can_fit(real_block + kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb + eff_res) and not over_share:
+            if dev.can_fit(real_block + kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb[block_num] + eff_res) and not over_share:
                 dev.used_mb += real_block
                 gpu_weight_mb += real_block
-                kv_by_dev[dev.device_string] = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb
+                kv_by_dev[dev.device_string] = kv_by_dev.get(dev.device_string, 0.0) + block_kv_mb[block_num]
                 reserve_by_dev[dev.device_string] = eff_res
                 dev.components.append(f"{comp_name}.block.{block_num}")
                 for key in block_keys:

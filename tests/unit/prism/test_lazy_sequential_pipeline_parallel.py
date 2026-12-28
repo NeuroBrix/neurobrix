@@ -49,6 +49,7 @@ def _make_2x32g_fixture():
 
     tr_blocks = {
         "blocks": {i: [f"blocks.{i}.weight"] for i in range(40)},
+        "kv_layers": {},
         "block_sizes": {i: 1600.0 for i in range(40)},
         "non_block_keys": ["patch_embedding.weight", "head.weight"],
         "non_block_mb": 1600.0,

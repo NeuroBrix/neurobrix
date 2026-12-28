@@ -77,6 +77,7 @@ def test_per_card_kv_accounting_and_drain_cliff_respect_heavier_card():
     blocks_dict = {
         "blocks": {i: [f"block.{i}.w"] for i in range(4)},
         "block_sizes": {i: 2000.0 for i in range(4)},
+        "kv_layers": {i: 1 for i in range(4)},
         "non_block_keys": ["embed.w"],
         "non_block_mb": 1000.0,
     }

@@ -238,6 +238,7 @@ def _blocks():
     non-block (MB on disk; the parser reads every key of the shards)."""
     return {"blocks": {0: ["proj.weight", "layers.0.unread.weight"]},
             "block_sizes": {0: (STORED["proj.weight"] + UNREAD) / MB},
+            "kv_layers": {0: 1},
             "non_block_keys": ["embed.weight", "odd.weight"],
             "non_block_mb": (STORED["embed.weight"] + STORED["odd.weight"]) / MB}
 
