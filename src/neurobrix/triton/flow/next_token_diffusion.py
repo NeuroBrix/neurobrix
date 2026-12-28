@@ -43,7 +43,7 @@ from neurobrix.triton.cfg.engine import TritonCFGEngine
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime.lm_facts import NextTokenParts, head_component, lm_component, next_token_parts, token_table
 from neurobrix.triton.flow.logits_head import LogitsHead
-from neurobrix.triton.flow.table_gather import TokenRows
+from neurobrix.triton.flow.table_gather import TokenRows, align_to_device
 from neurobrix.core.flow.shared_steps import (   # both branches
     _require_default, declared_scheduler_config, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
@@ -266,7 +266,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
                 features = semantic.step({semantic.input_name: chunk.clone()})                # [1,1,sem]
                 semantic_embed = self._connector(self._parts.semantic_connector, _to_numpy(features))      # [1,1,H]
-                next_embed = nbxtensor.add(acoustic_embed, semantic_embed)                    # [1,1,H]
+                next_embed = nbxtensor.add(acoustic_embed, align_to_device(semantic_embed, acoustic_embed))  # [1,1,H]
             if next_token == speech_end_id:                       # the segment is closed: the next one opens its own
                 acoustic.restart()
                 semantic.restart()
@@ -305,7 +305,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         mean = _to_numpy(sole_output(executor.run({sole_input_name(executor, name): Tensor.from_numpy(script.sounds)}), name))
         far = _to_numpy(run_stream.normal((len(mean),), getattr(DType, drawn_in))) * np.float32(scale)
         latents = mean + far[:, None, None] * _to_numpy(run_stream.normal(mean.shape, getattr(DType, drawn_in)))      # [voices, frames, vae]
-        rows = self._connector(self._parts.acoustic_connector, (latents + np.float32(bias)) * np.float32(scaling))
+        rows = align_to_device(self._connector(self._parts.acoustic_connector, (latents + np.float32(bias)) * np.float32(scaling)), embeds)
         pieces, read, places = [], 0, iter(script.places)
         for voice, count in enumerate(script.frames):
             first = next(places)

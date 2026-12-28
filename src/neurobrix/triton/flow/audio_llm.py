@@ -29,7 +29,7 @@ from nbxtensor import Tensor
 from nbxtensor.memory import release_flow_memory
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
 from neurobrix.triton.flow.logits_head import LogitsHead
-from neurobrix.triton.flow.table_gather import TokenRows
+from neurobrix.triton.flow.table_gather import TokenRows, align_to_device
 from neurobrix.triton.flow.vlm_placed import joined
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -92,7 +92,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             beam_contexts = [beam_contexts[s_i] for s_i in src_indices]
 
         def _step_fn(b_idx: int, last_tok: int, _off: int) -> np.ndarray:
-            beam_contexts[b_idx] = nbxtensor.cat([beam_contexts[b_idx], token_rows([[last_tok]], dtype=dtype)], dim=1)
+            beam_contexts[b_idx] = nbxtensor.cat([beam_contexts[b_idx], align_to_device(token_rows([[last_tok]], dtype=dtype), beam_contexts[b_idx])], dim=1)
             return _run_one(b_idx, beam_contexts[b_idx])
 
         res["global.generated_token_ids"] = beam_decode_ar(
@@ -201,7 +201,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         prompt = heard_prompt(self.ctx, counts)
         parts: List[Tensor] = [token_rows([prompt.ids[start:end]], dtype=dtype) if sense == "text" else heard[:, start:end]
                                for sense, start, end in prompt.pieces()]
-        context_embeds = nbxtensor.cat(parts, dim=1)
+        context_embeds = parts[0] if len(parts) == 1 else nbxtensor.cat([align_to_device(p, parts[0]) for p in parts], dim=1)
         adapter = adapter_scale(defaults, heard is not None)
         if adapter is not None:
             scale = Tensor.from_numpy(np.array([adapter.value], np.float32)).to(self.ctx.compute_dtype(adapter.component))
@@ -243,7 +243,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if next_token == eos_token_id or _stop:
                 break
 
-            context_embeds = nbxtensor.cat([context_embeds, token_rows([[next_token]], dtype=dtype)], dim=1)
+            context_embeds = nbxtensor.cat([context_embeds, align_to_device(token_rows([[next_token]], dtype=dtype), context_embeds)], dim=1)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
 

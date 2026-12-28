@@ -1,8 +1,8 @@
 """A Triton flow's row lookup in a table it reads outside the graph: one gather, and the declared table it reads.
 
-The compiled engine's twin is `pytorch/core/flow/table_gather.py`. The Triton loader keeps a component's non-block
-weights on its card under every plan (`triton/weight_loader.py`), so the gather runs where the table lives and the rows
-join a context on the same card."""
+The compiled engine's twin is `pytorch/core/flow/table_gather.py`. Under multi-card plans a table may live on a card
+other than the caller's (or on the host), so `gather_rows` places an index tensor on the table's device before the
+lookup (no copy when it is already there)."""
 from __future__ import annotations
 
 from typing import Any, Callable, Optional, Sequence, Union
@@ -13,6 +13,17 @@ import nbxtensor
 from nbxtensor import DType, Tensor
 
 from neurobrix.core.runtime.lm_facts import TokenTable
+
+
+def align_to_device(tensor: Tensor, target: Any) -> Tensor:
+    """Place `tensor` on `target` (`Device`, tensor with `.device`, or ordinal): no copy when already there."""
+    if not isinstance(tensor, Tensor):
+        return tensor
+    dev = getattr(target, "device", target)
+    if getattr(dev, "kind", None) == "cpu":
+        return tensor if tensor.device.kind == "cpu" else tensor.to_host()
+    idx = dev.index if hasattr(dev, "index") else int(dev)
+    return tensor.to_device(idx)
 
 
 def gather_rows(table: Any, ids: Union[Tensor, Sequence[Any]], *, dtype: Optional[DType] = None) -> Tensor:
@@ -26,8 +37,11 @@ def gather_rows(table: Any, ids: Union[Tensor, Sequence[Any]], *, dtype: Optiona
         flat = table.stream_ids(index.reshape(-1).tolist())
         rows = flat.reshape(*index.shape, int(flat.shape[-1]))
     else:
-        index = ids if isinstance(ids, Tensor) else Tensor.from_numpy(
-            np.asarray(ids, dtype=np.int64), device="cpu" if table.device.kind == "cpu" else table.device.index)
+        if isinstance(ids, Tensor):
+            index = align_to_device(ids, table)
+        else:
+            index = Tensor.from_numpy(
+                np.asarray(ids, dtype=np.int64), device="cpu" if table.device.kind == "cpu" else table.device.index)
         rows = nbxtensor.nn.functional.embedding(index, table)
     return rows if dtype is None else rows.to(dtype)
 

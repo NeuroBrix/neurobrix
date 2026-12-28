@@ -23,6 +23,7 @@ class TritonLMSession:
     All tensors are Tensor throughout.
     """
     certified_chunk = True      # every chunk runs the plan's rows, unless the plan says no certified time chose them
+    device_idx: int = 0
 
     def __init__(self, executor, kv_wrapper, hidden_dim: int,
                  graph_inputs: List[str], uses_embeds: bool,
@@ -188,8 +189,10 @@ class TritonLMSession:
             if "position_ids" in self.graph_inputs:
                 run_inputs["position_ids"] = position_ids
         elif "position_ids" in self.graph_inputs:
+            input_ids = self._to_session_device(input_ids)
             run_inputs = {"input_ids": input_ids, "position_ids": position_ids}
         else:
+            input_ids = self._to_session_device(input_ids)
             run_inputs = {"input_ids": input_ids}
 
         # Mark the pre-lm_head tensor as persistent BEFORE first run so the
@@ -365,14 +368,15 @@ class TritonLMSession:
 
         # Build inputs
         if self.uses_embeds:
-            embeds = inputs_embeds if inputs_embeds is not None else self._embed_from_ids(input_ids)
+            embeds = (self._to_session_device(inputs_embeds) if inputs_embeds is not None
+                      else self._embed_from_ids(input_ids))
             run_inputs = {"inputs_embeds": embeds}
             if "position_ids" in self.graph_inputs:
                 run_inputs["position_ids"] = position_ids
         elif "position_ids" in self.graph_inputs:
-            run_inputs = {"input_ids": input_ids, "position_ids": position_ids}
+            run_inputs = {"input_ids": self._to_session_device(input_ids), "position_ids": position_ids}
         else:
-            run_inputs = {"input_ids": input_ids}
+            run_inputs = {"input_ids": self._to_session_device(input_ids)}
 
         # Decode step with KV cache: same-size intermediates every
         # step, arena slots are always overwritten before being read,
@@ -454,8 +458,14 @@ class TritonLMSession:
     def _to_session_device(self, t: Tensor) -> Tensor:
         """Move a tensor to the session device if it lives elsewhere
         (e.g. produced by a head/aligner executor pinned to another GPU,
-        or a zero3 CPU-offloaded producer). `Tensor.to_device` returns
+        a table on another card, or a zero3 CPU-offloaded producer). `Tensor.to_device` returns
         `self` when already on the target device and handles H2D/D2D."""
+        if not isinstance(t, nt.Tensor):
+            return t
+        if str(getattr(getattr(self, "executor", None), "device", "") or "").lower() == "cpu":
+            return t if t.device.kind == "cpu" else t.to_host()
+        if getattr(self, "executor", None) is None and t.device.kind == "cpu":
+            return t
         return t.to_device(self.device_idx)
 
     def _decode_step_full_context(self, new_token_ids: Tensor,
@@ -565,8 +575,8 @@ class TritonLMSession:
         return None
 
     def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
-        """The declared table's rows for `input_ids`."""
-        return self.token_rows(input_ids)
+        """The declared table's rows for `input_ids`, on the session's device."""
+        return self._to_session_device(self.token_rows(input_ids))
 
     def _prompt_rows(self, input_ids: Tensor, embeds: Optional[Tensor], start: int = 0) -> Tensor:
         """The rows of the prompt's `input_ids`, its positions from `start`: the declared table's, or those of `embeds`, the
@@ -577,7 +587,8 @@ class TritonLMSession:
             raise RuntimeError("ZERO FALLBACK: this language model reads token ids alone; a prompt's own rows have no input.")
         end = min(start + input_ids.shape[1], embeds.shape[1])
         rows, past = embeds[:, start:end], start + input_ids.shape[1] - end
-        return nt.cat([rows, *[rows[:, -1:]] * past], 1) if past else rows.contiguous()
+        out = nt.cat([rows, *[rows[:, -1:]] * past], 1) if past else rows.contiguous()
+        return self._to_session_device(out)
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
     def branch_state(self):

@@ -62,7 +62,7 @@ from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
-from .table_gather import TokenRows
+from .table_gather import TokenRows, align_to_device
 from .vlm_placed import placed_vectors, sound_vectors, visual_vectors
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
@@ -159,7 +159,7 @@ class _ContextEmbedsBuffer:
             raise ValueError(
                 f"_ContextEmbedsBuffer capacity {self._cap} exceeded by append of {step} at len {self._len}"
             )
-        self._buf[:, self._len:self._len + step, :] = token_embed
+        self._buf[:, self._len:self._len + step, :] = align_to_device(token_embed, self._buf)
         self._len += step
 
 
@@ -206,7 +206,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         `vectors` [1, N, width] of that sense."""
         parts = [token_rows([turn.ids[start:end]], dtype=dtype) if sense == "text"
                  else vectors[sense][:, start:end].to(dtype) for sense, start, end in turn.pieces()]
-        return nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        return nbxtensor.cat([align_to_device(p, parts[0]) for p in parts], dim=1) if len(parts) > 1 else parts[0]
 
     def _configure_moe(self, defaults: Dict[str, Any], lm_exec) -> Dict[str, Any]:
         """Read optional `lm_config` via `read_fact` and configure MoE normalization on `lm_exec` when declared."""
@@ -683,7 +683,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 if tok in eos_ids:
                     break
                 tr_gen.append(tok)
-                tr_cur = nbxtensor.cat([tr_cur, token_rows([[tok]], dtype=dtype)], dim=1)
+                tr_cur = nbxtensor.cat([tr_cur, align_to_device(token_rows([[tok]], dtype=dtype), tr_cur)], dim=1)
             return self.ctx.modules["tokenizer"].decode(tr_gen, skip_special_tokens=True)
         new_msgs = translate_messages_text(request.messages, spec, _translate_one)
         return placed_prompt(self.ctx, vlm, new_msgs, request.visuals, counts) if new_msgs != request.messages else turn
@@ -709,7 +709,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         except KeyError as _ke:
             raise RuntimeError(f"ZERO FALLBACK: query-token constant {_ke} absent from the container asset.") from _ke
         _q_embeds = Tensor.from_numpy(_img_src_np).to(dtype)
-        _img_src_ig = nbxtensor.cat([img_embeds, _q_embeds], dim=0) if img_embeds is not None else _q_embeds
+        _img_src_ig = nbxtensor.cat([img_embeds, align_to_device(_q_embeds, img_embeds)], dim=0) if img_embeds is not None else _q_embeds
         _img_mask_np = np.zeros((1, _S_ig, hidden_size), dtype=bool)
         for _lo, _hi in turn.spans("image", "video"):
             _img_mask_np[0, _lo:_hi, :] = True
