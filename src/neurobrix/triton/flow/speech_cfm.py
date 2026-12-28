@@ -44,8 +44,8 @@ from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
-    is_causal_backbone_dag, speaker_key, speech_contract, start_noise, watermarked,
+    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_facts, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    speaker_key, speech_contract, start_noise, watermarked,
 )
 from neurobrix.core.runtime.speech_model import spoken_samples
 from neurobrix.core.flow.speech_ref_dsp import COPIED, ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
@@ -237,10 +237,7 @@ class SpeechCFMLeg(FlowLeg):
         dtype = self.ctx.compute_dtype(c_bb)   # the context is the backbone's input
         context = prefix.to(dtype)
         self.engine._ensure_weights_loaded(c_bb)
-        _bb_exec = self.ctx.executors.get(c_bb)
-        _bb_dag = getattr(_bb_exec, "_dag", None) if _bb_exec is not None else None
-        _use_buckets = is_causal_backbone_dag(_bb_dag)
-        _max_pos = causal_backbone_max_positions(_bb_dag) if _use_buckets else None
+        _use_buckets, _max_pos = causal_backbone_facts(self.ctx.executors.get(c_bb))
         _pos_cache: Dict[int, Tensor] = {}
         _log.debug(f"   [speech_cfm:triton] codec AR start ("
                    f"max {max_new}, causal_buckets={_use_buckets}, max_pos={_max_pos})...")
