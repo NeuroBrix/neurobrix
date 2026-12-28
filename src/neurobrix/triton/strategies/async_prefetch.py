@@ -1,7 +1,7 @@
 """Async layer double/N-buffering prefetcher for Triton streaming strategies.
 
 Wires Prism's `ResidencyPlan.prefetch_depth` to `nbxtensor`'s pure `NBXStream`,
-`NBXEvent`, and `NBXTensor.to(device, non_blocking=True, stream=...)` primitives
+`NBXEvent`, and `NBXTensor.to_device_async(ordinal, stream=...)` primitives
 so weight transfers for layer L+1..L+depth overlap with compute on layer L.
 
 Zero Torch imports; zero raw allocator/driver calls; gracefully degrades to
@@ -74,7 +74,7 @@ def _is_cpu_tensor(tensor: Any) -> bool:
 def _transfer_sync(tensor: Any, device_str: str, device_idx: int) -> Any:
     """Transfer a host tensor synchronously onto `device_str`: for any target but the host, the library's host-to-device
     copy (`to_device`, which its DeviceAllocator runs on the active backend: CUDA, HIP or Metal alike), never a branch on
-    one vendor's device name (an NBXTensor's synchronous `.to(device)` moves nothing)."""
+    one vendor's device name."""
     if device_str.split(":", 1)[0] != "cpu" and hasattr(tensor, "to_device"):
         return tensor.to_device(device_idx)
     if hasattr(tensor, "to"):
@@ -215,7 +215,7 @@ class AsyncLayerPrefetcher:
             # page-locked host memory is the library's fact (`NBXTensor.is_pinned`); a host weight that does not
             # state it (an int4 triplet) is copied synchronously
             if self._copy_stream is not None and bool(getattr(tensor, "is_pinned", False)):
-                moved[name] = tensor.to(target_str, non_blocking=True, stream=self._copy_stream)
+                moved[name] = tensor.to_device_async(target_idx, stream=self._copy_stream)
                 enqueued_async = True
             else:
                 moved[name] = _transfer_sync(tensor, target_str, target_idx)

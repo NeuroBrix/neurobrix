@@ -81,8 +81,8 @@ def test_the_triton_condition_is_the_encoders_output_padded(tmp_path, invert):
     from nbxtensor import Tensor
     ctx = _ctx(tmp_path, invert)
     lat = _latent()
-    ctx.variable_resolver.resolved["vae_encoder.output_0"] = Tensor.from_numpy(lat).to("cuda")
-    ctx.variable_resolver.resolved["global.latents"] = Tensor.from_numpy(np.zeros(STATE, np.float32)).to("cuda")
+    ctx.variable_resolver.resolved["vae_encoder.output_0"] = Tensor.from_numpy(lat)
+    ctx.variable_resolver.resolved["global.latents"] = Tensor.from_numpy(np.zeros(STATE, np.float32))
     got = triton_i2v.build_condition(ctx, {"style": "cogvideox", "condition_component": "vae_encoder"}, 49)
     assert tuple(got.shape) == STATE
     np.testing.assert_array_equal(got.numpy(), _expected(lat))

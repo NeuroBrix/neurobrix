@@ -6,13 +6,35 @@ stay concise while mirroring `pytorch/core/runtime/graph/compiled_sequence.py`:
   slow path its target card is the first device tensor in `args` (or `kwargs`),
   and all remaining operands are transferred onto that card.
 - Zero3 metadata ops whose operands are all CPU are never promoted.
+- The card an op is told (a device argument, by position or by keyword) is the card it runs on.
 """
 from __future__ import annotations
 
+import functools
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 
-from nbxtensor import Tensor
+from nbxtensor import Device, Tensor, device as _nbx_device
+from neurobrix.core.runtime.op_arguments import put_card
 from nbxtensor.memory import needs_move as _default_needs_move, transfer_tensor as _default_transfer_tensor
+
+
+_device = functools.lru_cache(maxsize=None)(Device)       # one object per (backend, index): the hot loop asks per op
+
+
+def card(index: int) -> Device:
+    """Card `index` of the backend in force, as the library names it ("cuda:1", "hip:0", "metal:0")."""
+    return _device(_nbx_device.gpu_backend(), index)
+
+
+@dataclass(frozen=True)
+class DeviceArg:
+    """A compiled device argument: the sequence's own card, None when the graph names none. In a multi-device run the
+    op's card is written over it (`tell_card`). The backend is asked at the call: a graph compiles without one."""
+    device_idx: Optional[int]
+
+    def resolve(self, _arena: Any) -> Optional[Device]:
+        return None if self.device_idx is None else card(self.device_idx)
 
 
 def find_device_arg(args: Iterable[Any]) -> Optional[int]:
@@ -82,6 +104,22 @@ def transfer_kwargs(
     return new_kw
 
 
+def op_card(op_device_idx: Optional[int], args: Sequence[Any], kwargs: Dict[str, Any]) -> Optional[int]:
+    """The card a multi-device op runs on: its own, else (an op before the first weighted one) that of its first device
+    operand; None when it has neither."""
+    if op_device_idx is not None:
+        return op_device_idx
+    found = find_device_arg(args)
+    return find_device_arg(kwargs.values()) if found is None and kwargs else found
+
+
+def tell_card(places: Sequence[Any], op_device_idx: Optional[int], args: list, kwargs: Dict[str, Any]) -> None:
+    """Write the card an op runs on (`op_card`) at the `places` of its call that hold a device (`device_places`)."""
+    told = op_card(op_device_idx, args, kwargs) if places else None
+    if told is not None:
+        put_card(places, args, kwargs, card(told))
+
+
 def align_slow_op(
     op_device_idx: Optional[int],
     args: Sequence[Any],
@@ -89,21 +127,18 @@ def align_slow_op(
     *,
     needs_move_fn: Callable[[Any, int], bool] = _default_needs_move,
     transfer_fn: Callable[[Any, int], Any] = _default_transfer_tensor,
-    transfer_kwargs_fn: Optional[Callable[[Dict[str, Any], int], Dict[str, Any]]] = None,
+    device_places: Tuple[Any, ...] = (),
 ) -> Tuple[Optional[int], Any, Dict[str, Any]]:
-    """Resolve `target` for a slow-path multi-device op and move mismatched operands."""
-    target = op_device_idx
-    if target is None:
-        target = find_device_arg(args)
-    if target is None and kwargs:
-        target = find_device_arg(kwargs.values())
+    """Resolve `target` for a slow-path multi-device op, move mismatched operands, and write `target` at the op's
+    `device_places`."""
+    target = op_card(op_device_idx, args, kwargs)
     if target is not None:
         args = transfer_args(args, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn)
         if kwargs:
-            kwargs = (transfer_kwargs_fn(kwargs, target) if transfer_kwargs_fn is not None
-                      else transfer_kwargs(kwargs, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn))
-            if "device" in kwargs:
-                kwargs["device"] = f"cuda:{target}"
+            kwargs = transfer_kwargs(kwargs, target, needs_move_fn=needs_move_fn, transfer_fn=transfer_fn)
+        if device_places:
+            args = list(args)
+            tell_card(device_places, target, args, kwargs)
     return target, args, kwargs
 
 

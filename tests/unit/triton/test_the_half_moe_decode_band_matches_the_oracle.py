@@ -65,7 +65,7 @@ def test_the_half_band_is_the_routed_swiglu_sum(dtype, launched):
     wts = np.array([[0.4, 0.3, 0.2, 0.1]], dtype=np.float32)
 
     def dev(a, dt):
-        return Tensor.from_numpy(a).to(dt).to("cuda:0")
+        return Tensor.from_numpy(a).to(dt)
     half = lambda a: dev(a, nbx)                                        # noqa: E731
     rounded = lambda ws: [half(w).to(DType.float32).numpy() for w in ws]  # noqa: E731
     out = moe.execute_moe_fused(

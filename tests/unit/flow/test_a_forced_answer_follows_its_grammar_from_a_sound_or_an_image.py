@@ -42,7 +42,7 @@ def test_a_token_the_grammar_forbids_is_never_drawn(branch, temperature):
     else:
         nbxtensor = pytest.importorskip("nbxtensor")
         from neurobrix.triton import samplers
-        logits = nbxtensor.Tensor.from_numpy(row).to("cuda")
+        logits = nbxtensor.Tensor.from_numpy(row)
     grammar = Allows([35], [2, 7], [39])
     sampler = samplers.CombinedSampler({**CFG, "temperature": temperature, "top_k": 1 if temperature else 0})
     drawn = [samplers.sample_next_id(sampler, logits, [], constraint=grammar) for _ in range(3)]

@@ -66,7 +66,7 @@ def test_a_token_its_creator_suppresses_is_never_drawn_beside_the_ones_a_step_re
     else:
         np, nbxtensor = pytest.importorskip("numpy"), pytest.importorskip("nbxtensor")
         from neurobrix.triton import samplers as module
-        logits = nbxtensor.Tensor.from_numpy(np.asarray(row, np.float32)).to("cuda")
+        logits = nbxtensor.Tensor.from_numpy(np.asarray(row, np.float32))
     assert module.sample_next_id(module.CombinedSampler(cfg), logits, []) == 1
     never = module.CombinedSampler({**cfg, "suppress_tokens": (1,)})
     assert [module.sample_next_id(never, logits, [], refused) for refused in ((), (3,), (3, 0))] == [3, 0, 2]

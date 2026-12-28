@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from neurobrix.core.runtime import symexpr as _symexpr
+from neurobrix.core.runtime.op_arguments import graph_device_kind
 from neurobrix.core.dtype.entry_width import enters_at_built_width
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.pytorch import dtype_rules as _dtypes
@@ -506,8 +507,8 @@ class TensorResolver:
         elif arg_type == "device":
             # The kind on the component's device, never the build's index
             # (see sequential_dispatcher.placement_device).
-            kind = str(arg_info.get("value", "cpu")).split(":")[0]
-            return torch.device(self._ctx.device) if kind == "cuda" else torch.device(kind)
+            kind = graph_device_kind(arg_info.get("value", "cpu"))
+            return torch.device(self._ctx.device if kind == "accelerator" else kind)
 
         elif arg_type == "slice":
             return slice(arg_info.get("start"), arg_info.get("stop"), arg_info.get("step"))

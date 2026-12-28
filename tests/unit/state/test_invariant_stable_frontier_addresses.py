@@ -526,8 +526,8 @@ def test_real_nbxtensor_warm_requests_keep_stable_frontier_addresses():
     inv = InvariantState(plan, Tensor.same_bits, Tensor.clone, Tensor.shares_storage, Tensor.data_ptr)
 
     # Request 1
-    in1 = Tensor.from_numpy(np.ones((2, 3), dtype=np.float32)).to("cuda")
-    f1 = Tensor.from_numpy(np.full((2, 3), 2.0, dtype=np.float32)).to("cuda")
+    in1 = Tensor.from_numpy(np.ones((2, 3), dtype=np.float32))
+    f1 = Tensor.from_numpy(np.full((2, 3), 2.0, dtype=np.float32))
     arena = [in1, None]
     assert inv.begin(arena) is False
     arena[1] = f1
@@ -542,8 +542,8 @@ def test_real_nbxtensor_warm_requests_keep_stable_frontier_addresses():
     assert 1 in inv._frontier_buffers
 
     # Request 2 with different values, same shape/dtype/device -> identical GPU address
-    in2 = Tensor.from_numpy(np.full((2, 3), 5.0, dtype=np.float32)).to("cuda")
-    f2 = Tensor.from_numpy(np.full((2, 3), 7.0, dtype=np.float32)).to("cuda")
+    in2 = Tensor.from_numpy(np.full((2, 3), 5.0, dtype=np.float32))
+    f2 = Tensor.from_numpy(np.full((2, 3), 7.0, dtype=np.float32))
     arena = [in2, None]
     assert inv.begin(arena) is False
     arena[1] = f2

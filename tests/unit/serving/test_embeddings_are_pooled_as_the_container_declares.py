@@ -146,8 +146,8 @@ def test_a_hidden_state_left_on_the_accelerator_by_the_triton_engine_is_read_bac
     from nbxtensor import Tensor
     if DeviceAllocator.device_count() == 0:          # only a machine without an accelerator skips; any other error fails
         pytest.skip("no accelerator on this machine")
-    x = Tensor.from_numpy(DEVICE_HIDDEN).to(device="cuda:0").to(dtype=getattr(DType, dtype))
+    x = Tensor.from_numpy(DEVICE_HIDDEN).to(dtype=getattr(DType, dtype))
     host = D_TRITON.final_as_array(x, None)
     assert np.all(np.abs(host - DEVICE_HIDDEN) <= ROUNDING[dtype] * np.abs(DEVICE_HIDDEN))
-    mask = Tensor.from_numpy(DEVICE_MASK.astype(np.float32)).to(device="cuda:0")
+    mask = Tensor.from_numpy(DEVICE_MASK.astype(np.float32))
     assert np.allclose(_pooled(x, mask, kind, D_TRITON), l2_normalize(pool_hidden(host, DEVICE_MASK, kind)), rtol=0, atol=1e-6)

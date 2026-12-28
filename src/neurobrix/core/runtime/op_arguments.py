@@ -13,7 +13,7 @@ Torch-free and library-free: plain graph data.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # aten::bucketize.Tensor(Tensor self, Tensor boundaries, *, bool out_int32, bool right):
 # (name, schema position) of each flag (no default table).
@@ -178,6 +178,59 @@ def asks_only_a_dtype(attrs: Dict[str, Any]) -> bool:
         if val is not None and val is not False:
             return False
     return True
+
+
+def graph_device_kind(value: Any) -> str:
+    """What a graph's device attribute names: "accelerator" (written so, or "cuda" in an older container) or "cpu". The
+    index after ":" is the card of the builder's machine, never read: a card is Prism's to choose. Any other word is
+    refused by name."""
+    kind = str(value).split(":")[0]
+    if kind in ("accelerator", "cuda"):
+        return "accelerator"
+    if kind == "cpu":
+        return "cpu"
+    raise ValueError(f"ZERO FALLBACK: a graph's device attribute is 'accelerator', 'cuda' or 'cpu', not {value!r}")
+
+
+def told_device(arg: Dict[str, Any], card: Any) -> Any:
+    """What a compiled op is told for the graph's device argument `arg`: `card`, whichever word names it (a graph's
+    `cpu` too: its `arange` feeds card operands), or None when the graph writes none."""
+    if arg.get("value") is None:
+        return None
+    graph_device_kind(arg["value"])
+    return card
+
+
+def _converts(op_type: str) -> bool:
+    """Whether the op is `aten::to` or `aten::_to_copy`: the ops that hand back their input, not a tensor of their own."""
+    return op_type.split("::")[-1].split(".")[0] in ("to", "_to_copy")
+
+
+def stated_kwargs(op_type: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
+    """The op's `kwargs` without the null device of a conversion: `device: null` asks for no move, so no card is ever
+    written over it."""
+    kwargs = attrs.get("kwargs") or {}
+    if "device" in kwargs and _converts(op_type) and _unwrap(kwargs["device"]) is None:
+        return {k: v for k, v in kwargs.items() if k != "device"}
+    return kwargs
+
+
+def device_places(op_type: str, attrs: Dict[str, Any]) -> Tuple[Any, ...]:
+    """Where the op's call holds a device: the positions of its device arguments, and "device" for the keyword. The
+    executor writes the card the op runs on there (`put_card`). A conversion that states none has none; an op that makes
+    a tensor of its own (`ones_like`, `new_zeros`, ...) makes it on its card, its device null or not."""
+    places: Tuple[Any, ...] = tuple(i for i, a in enumerate(attrs.get("args") or [])
+                                    if isinstance(a, dict) and a.get("type") == "device" and a.get("value") is not None)
+    return places + (("device",) if "device" in stated_kwargs(op_type, attrs) else ())
+
+
+def put_card(places: Tuple[Any, ...], args: List[Any], kwargs: Dict[str, Any], card: Any) -> None:
+    """Write `card` at every place of an op's resolved call that holds a device (`device_places`)."""
+    for place in places:
+        if place == "device":
+            kwargs[place] = card
+        else:
+            args[place] = card
 
 
 def bucketize_flags(attrs: Dict[str, Any]) -> Tuple[bool, bool]:

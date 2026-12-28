@@ -22,7 +22,7 @@ def test_the_sampler_receives_fp32_logits(dt):
     gen._state = type("S", (), {"generated_tokens": [], "device_idx": 0, "step_idx": 0, "is_done": False})()
     gen.temperature, gen.repetition_penalty, gen.presence_penalty = 0.7, 1.0, 0.0
     gen.constraint, gen._eos_ids, gen.max_tokens, gen._seen = None, set(), 16, None
-    logits = Tensor.from_numpy(np.arange(8, dtype=np.float32).reshape(1, 8)).to("cuda").to(dt)
+    logits = Tensor.from_numpy(np.arange(8, dtype=np.float32).reshape(1, 8)).to(dt)
     gen.step(logits, 0)
     assert seen and seen[0] == DType.float32, seen
 
@@ -35,7 +35,7 @@ def test_the_flow_samplers_draw_in_fp32(dt, helper):
     (70 / 1e-3 = 70 000 > 65 504) - in half it becomes inf, the softmax NaN and the draw garbage; in fp32 the draw is
     the argmax, token 7."""
     import importlib
-    logits = Tensor.from_numpy((np.arange(8, dtype=np.float32) * 10).reshape(1, 8)).to("cuda").to(dt)
+    logits = Tensor.from_numpy((np.arange(8, dtype=np.float32) * 10).reshape(1, 8)).to(dt)
     if helper == "combined_sampler":
         from neurobrix.triton import samplers as S
         sampler = S.CombinedSampler({"temperature": 1e-3, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0})

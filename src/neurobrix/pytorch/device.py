@@ -27,9 +27,8 @@ def _torch_backend() -> str:
     return "cpu"
 
 
-def set_torch_device(device) -> None:
-    """Make `device` current for PyTorch, where the backend declares device selection."""
-    backend = _torch_backend()
+def _selects(backend: str) -> bool:
+    """Whether PyTorch selects a device on `backend`; a backend with no row is refused by name."""
     selects = _TORCH_HAS_DEVICE_SELECTION.get(backend)
     if selects is None:
         raise RuntimeError(
@@ -38,7 +37,21 @@ def set_torch_device(device) -> None:
             f"({sorted(_TORCH_HAS_DEVICE_SELECTION)}). Adding a backend is "
             f"adding a row, not guessing."
         )
-    if not selects:
+    return selects
+
+
+def current_torch_card() -> torch.device:
+    """The device this process computes on, as torch names it: the current card where torch numbers them ("cuda", CUDA
+    and ROCm alike), "mps" on Metal, the processor on a machine without a card."""
+    backend = _torch_backend()
+    if _selects(backend):
+        return torch.device("cuda", torch.cuda.current_device())
+    return torch.device("mps" if backend == "metal" else "cpu")
+
+
+def set_torch_device(device) -> None:
+    """Make `device` current for PyTorch, where the backend declares device selection."""
+    if not _selects(_torch_backend()):
         return
     if isinstance(device, torch.device) and device.type == "cpu":
         return

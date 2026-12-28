@@ -110,10 +110,9 @@ class FakeHostTensor:
         self.log.append(("to_device_sync", self.name, device_idx))
         return FakeHostTensor(f"{self.name}@cuda:{device_idx}", is_cpu=False, pinned=False, log=self.log)
 
-    def to(self, device: str, *, non_blocking: bool = False, stream: Any = None) -> "FakeHostTensor":
-        stream_h = int(stream) if stream is not None else 0
-        self.log.append(("to", self.name, device, non_blocking, stream_h))
-        return FakeHostTensor(f"{self.name}@{device}", is_cpu=False, pinned=False, log=self.log)
+    def to_device_async(self, device_idx: int = 0, stream: Any = 0) -> "FakeHostTensor":
+        self.log.append(("to_device_async", self.name, device_idx, int(stream)))
+        return FakeHostTensor(f"{self.name}@cuda:{device_idx}", is_cpu=False, pinned=False, log=self.log)
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +167,7 @@ def test_prefetch_depth_one_double_buffering_with_nbx_stream_and_event():
     w1 = FakeHostTensor("l1.w", is_cpu=True, pinned=True, log=transfer_log)
     moved = prefetcher.prefetch(1, {"w": w1})
     assert moved["w"].name == "l1.w@cuda:1"
-    assert transfer_log == [("to", "l1.w", "cuda:1", True, 100)]
+    assert transfer_log == [("to_device_async", "l1.w", 1, 100)]
     assert ("record_event", 500, 100) in ops.log
 
     # Compute stream waits on the readiness event without blocking host
@@ -374,7 +373,7 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
     # (2-block GPU window priced by zero3_window_mb: current block 0 + prefetched block 1).
     res_d2 = _run_zero3_with_plan(rp_host, depth_expected=1)
     assert res_d2["cached_after_b0"] == [0, 1]
-    assert all(t[0] == "to" and t[3] is True for t in res_d2["transfers"])
+    assert all(t[0] == "to_device_async" for t in res_d2["transfers"])
 
 
 # ---------------------------------------------------------------------------

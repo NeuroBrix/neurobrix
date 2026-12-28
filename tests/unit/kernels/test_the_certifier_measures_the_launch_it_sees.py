@@ -119,9 +119,9 @@ def test_a_batched_key_with_a_bias_is_certified_by_its_synthesized_oracle(monkey
     tuner.run = lambda *a, **k: captured.setdefault("key", tuple(atc.key_of(tuner, a, k)))
     try:
         B, M, N, K = 2, 64, 32, 16
-        nbxtensor.baddbmm(Tensor.from_numpy(np.ones((B, M, N), np.float32)).to("cuda"),
-                          Tensor.from_numpy(np.ones((B, M, K), np.float32)).to("cuda"),
-                          Tensor.from_numpy(np.ones((B, K, N), np.float32)).to("cuda"))
+        nbxtensor.baddbmm(Tensor.from_numpy(np.ones((B, M, N), np.float32)),
+                          Tensor.from_numpy(np.ones((B, M, K), np.float32)),
+                          Tensor.from_numpy(np.ones((B, K, N), np.float32)))
     finally:
         tuner.run = saved
     key = captured["key"]

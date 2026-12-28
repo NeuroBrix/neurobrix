@@ -205,9 +205,9 @@ def test_on_a_card_the_triton_sequence_answers_each_request_with_its_own_length(
     seq.register_op_interceptor("aten::repeat_interleave", lambda d, *a, **k: Tensor.from_numpy(
         np.repeat(np.arange(3), d.numpy())).to("cuda"))
     seq.compile()
-    seq.bind_weights({"w": Tensor.from_numpy(W).to("cuda")})
+    seq.bind_weights({"w": Tensor.from_numpy(W)})
     for durations in REQUESTS * 3:                       # enough runs of each length for a sequence to be recorded
-        inputs = {"input::x": Tensor.from_numpy(_x()).to("cuda"), "input::d": Tensor.from_numpy(np.array(durations)).to("cuda")}
+        inputs = {"input::x": Tensor.from_numpy(_x()), "input::d": Tensor.from_numpy(np.array(durations))}
         seq.bind_symbols(inputs)
         seq.bind_inputs(inputs)
         seq.run()

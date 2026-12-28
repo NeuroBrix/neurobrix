@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(not _card(), reason="needs a device")
 
 def _nbx(a):
     from nbxtensor import Tensor
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to("cuda")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 def test_ramp_crop_hands_back_its_input():

@@ -62,7 +62,7 @@ def test_a_scale_of_zero_leaves_the_model_bit_for_bit(mode, request):
         if mode == "compiled":
             return executor.run({name: torch.from_numpy(v) for name, v in values.items()})["out"].detach().numpy()
         from nbxtensor import Tensor
-        return executor.run({name: Tensor.from_numpy(v).to("cuda") for name, v in values.items()})["out"].numpy()
+        return executor.run({name: Tensor.from_numpy(v) for name, v in values.items()})["out"].numpy()
 
     alone = run(False)
     assert alone.shape == (1, 5, 6) and np.array_equal(run(True, 0.0), alone)

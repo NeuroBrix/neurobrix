@@ -244,7 +244,7 @@ def test_on_a_card_the_triton_rows_are_the_library_s(dtype):
     import nbxtensor
     from nbxtensor import DType, Tensor
     from neurobrix.triton.flow.table_gather import TokenRows
-    held = Tensor.from_numpy(_value().astype(dtype)).to("cuda:0")
+    held = Tensor.from_numpy(_value().astype(dtype))
     rows = TokenRows(_context({"lm": _holds(**{TABLE: held})}), pytest.fail, TokenTable("lm", TABLE, SCALE))
     got = rows([[3, 0, 5]])
     assert tuple(got.shape) == (1, 3, 4) and got.dtype == held.dtype and isinstance(got, nbxtensor.Tensor)
