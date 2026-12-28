@@ -992,12 +992,7 @@ class InferenceEngine:
         the note of a decode bound trimmed to the context end (the real rendered prompt against the session's reach;
         None when it fits). A prompt that alone fills the reach is refused (ContextLengthExceeded: the OpenAI door's 400
         context_length_exceeded); a max_tokens past it never is."""
-        system_prompt = kwargs.pop("system", None)
-        set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
-        if set_items:
-            from neurobrix.cli.commands.run import parse_set_overrides
-            decode.update(parse_set_overrides(set_items))
         from neurobrix.core.runtime.prompt_length import bound_note, declared_context_keeps
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
@@ -1185,7 +1180,12 @@ class InferenceEngine:
             self._last_chat_notes = list(_notes)
             for _n in _notes:
                 _log.info(_n)
+        system_prompt = kwargs.pop("system", None)
+        set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
+        if set_items:
+            from neurobrix.cli.commands.run import parse_set_overrides
+            decode.update(parse_set_overrides(set_items))
 
         _had_history = self._session is not None and bool(getattr(self._session, "messages", None))
         if self._session is None or kwargs.get("rope_factor") is not None:
