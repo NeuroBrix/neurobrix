@@ -105,7 +105,7 @@ def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
         solver._layer_stream_window_bytes = int(window * (1 << 20))
         solver._layer_stream_partitions = {"text_encoder": SimpleNamespace(
             segments=[SimpleNamespace(index=0, first_op="op0", last_op="op1", op_count=2, weight_bytes=GB, weight_names=["w"])],
-            chunks=[], sizes={}, swapped=False, resident=[], total_weight_bytes=5 * GB)}
+            chunks=[], sizes={}, swapped=False, budget_bytes=0, card_mb=0.0, resident=[], total_weight_bytes=5 * GB)}
         solver._layer_stream_graphs, solver._layer_stream_moe, solver._layer_stream_tilings = {}, {}, {}
         solver._layer_stream_cut_graphs = {"text_encoder": {"tensors": {}, "execution_order": ["op0", "op1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("op0", "op1",)}}}
         solver._layer_stream_cost = {"text_encoder": int(window * (1 << 20))}

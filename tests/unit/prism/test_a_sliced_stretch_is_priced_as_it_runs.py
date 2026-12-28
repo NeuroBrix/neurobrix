@@ -13,6 +13,7 @@ Held here, no card, in both branches' partitioners and in the PyTorch pieces on 
     solver, taken only where the card cannot hold the output, never for an output the component declares."""
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -107,7 +108,8 @@ def test_a_stretch_refused_in_slices_of_one_is_refused_by_name(cutter):
     first = _only(_cut(cutter))
     part = _cut(cutter, seen=[_measure(first, -MAP // 100, slice=1)])
     assert not part.fits
-    assert first["first_op"] in part.refusal and "slices of one" in part.refusal, part.refusal
+    # every stretch over those ops is one, however its ends are drawn
+    assert re.search(rf"{first['last_op']}\.\.\S+ ran out of device memory in slices of one s1", part.refusal), part.refusal
 
 
 @BRANCHES

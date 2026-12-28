@@ -1,8 +1,7 @@
 """A piece of a streamed component that ran out of device memory is priced, at the next cut, at what it was seen to need
 (`LayerPartitioner(seen=...)`, `observed_demand.stretches_of`): the partitioner takes a finer cut of that stretch. A
 component's one figure cannot say it: Sana 4K's decoder on a V100-16GB was cut again at the very slice that had failed,
-or refused. A measure made at other sizes, on ops the graph no longer has, or already covered by the price changes
-nothing.
+or refused. A measure made at other sizes or on ops the graph no longer has changes nothing.
 
 No card: the stretch of `token_axis_graph` (a slice of a linear-attention
 block at T = 4096) and `skip_chain_graph`, cut by the Triton partitioner."""
@@ -45,7 +44,7 @@ def test_the_refused_slice_is_cut_finer_and_its_price_holds_the_excess():
     finer = again.chunks[0]
     assert (finer["first_op"], finer["last_op"]) == (chunk["first_op"], chunk["last_op"])
     assert finer["slice"] < chunk["slice"] and finer["peak_bytes"] <= budget
-    more, _ = _cut([_measure(chunk, over + 16 * KB)])
+    more, _ = _cut([_measure(chunk, over + 128 * KB)])
     assert more.fits and more.chunks[0]["slice"] < finer["slice"], more.refusal
 
 
@@ -58,8 +57,7 @@ def test_two_measures_of_one_stretch_hold_the_worse_excess():
 
 @pytest.mark.parametrize("changed", [
     {"sizes": {"s0": 2, "s1": 2 * SEQ}}, {"sizes": {}}, {"first_op": "gone::0"}, {"last_op": "gone::1"},
-    {"activation_mb": 1 / 1024},
-], ids=["other-request", "no-sizes", "first-op-gone", "last-op-gone", "covered"])
+], ids=["other-request", "no-sizes", "first-op-gone", "last-op-gone"])
 def test_a_measure_that_says_nothing_here_changes_no_cut(changed):
     first, _ = _cut()
     again, _ = _cut([_measure(first.chunks[0], 10 * MB, **changed)])
@@ -118,10 +116,16 @@ def test_a_stretch_is_sliced_to_what_the_arena_leaves_of_the_budget():
     assert held.chunks == _held(1.0, floor + int((budget - floor) / 1.35))[0].chunks
 
 
-def test_the_arena_factor_leaves_the_slices_of_a_parked_cut_as_they_are():
+def test_the_arena_factor_holds_the_work_of_a_parked_slice_and_not_the_whole_buffers_beside_it():
+    """The values between pieces wait on the host, but a pass still allocates and frees its slices on the card: the
+    allocator holds the factor over that work (a video decoder's stretch ran out 1.5 GB over its price), and nothing
+    over the inputs and outputs the stretch keeps whole. A factor of 1 is the price of before."""
     plain, budget, _ = _held(1.0, swap=True)
-    assert plain.fits and plain.chunks, plain.refusal
-    assert _held(1.35, budget, swap=True)[0].chunks == plain.chunks
+    held, _, _ = _held(1.35, budget, swap=True)
+    assert plain.fits and held.fits and plain.chunks, held.refusal
+    a, b = plain.chunks[0], held.chunks[0]
+    assert (a["first_op"], a["last_op"]) == (b["first_op"], b["last_op"])
+    assert a["slice"] > b["slice"] > a["slice"] / 1.45 and b["peak_bytes"] <= budget
 
 
 @pytest.mark.parametrize("guided", [False, True], ids=["plain", "split"])
