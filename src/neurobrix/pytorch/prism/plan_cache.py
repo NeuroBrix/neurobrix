@@ -173,6 +173,30 @@ def memo_flow_fact(name: str, container: Any, asked: Any, given: tuple, read: Ca
     return bucket[key]
 
 
+def asked_of_the_flow(request: Any) -> Any:
+    """What `request` asks of the flow (`FlowBindings.asked`), None where the plan has no request."""
+    return getattr(getattr(request, "flow", None), "asked", None)
+
+
+def memo_flow_phases(container: Any, resident_together: Callable, topology: Callable[[Any], Any], request: Any,
+                     engine: str, served: bool) -> Any:
+    """`resident_together` of the flow `topology(container)` declares, one frozenset per phase (None: not declared)."""
+    def read():
+        phases = resident_together(topology(container), engine, served=served)
+        return None if phases is None else tuple(frozenset(ph) for ph in phases)
+    return memo_flow_fact("flow_phases", container, asked_of_the_flow(request), (engine, served), read)
+
+
+def memo_unloaded_by_request(container: Any, unloaded_by_request: Callable, topology: Callable[[Any], Any], request: Any,
+                             served: bool) -> frozenset:
+    """`unloaded_by_request` of the flow `topology(container)` declares, for the output mode and the inputs of `request`."""
+    mode, inputs = getattr(request, "mode", None), getattr(request, "inputs", None)
+    return memo_flow_fact(
+        "unloaded_by_request", container, asked_of_the_flow(request),
+        (mode, served, None if inputs is None else frozenset(inputs)),
+        lambda: frozenset(unloaded_by_request(topology(container), mode, served, inputs)))
+
+
 def memo_parse_blocks(
     container: Any,
     comp_name: str,

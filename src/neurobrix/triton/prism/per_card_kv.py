@@ -233,6 +233,14 @@ def kv_stage_reserve(remaining: int, cards, kv_share: Optional[Dict[str, float]]
     return max(after, 0), by_card
 
 
+def reserve_beside_a_cut(kv_estimate: float, kv_minimum: float, stage: int, lm_beside: float) -> tuple:
+    """(bytes reserved for the KV cache beside streamed segments, the cache's bytes inside the window, those of them the
+    staging buffer takes). `lm_beside`: what a WHOLE language model holds beside them, which carries the estimate already."""
+    carried = min(int(kv_estimate), max(0, int(lm_beside)))
+    reserved = max(0, int(max(kv_estimate, kv_minimum) + stage) - carried)
+    return reserved, reserved + carried, stage
+
+
 def served_stage_reserve(serve_mode: bool, kv_declared, kv_dtype_of, strat_name: str, cards, per_card_kv,
                          room_of, remaining: int) -> Tuple[int, Dict[str, int]]:
     """(the room the decode cache is sized from, the KV host tier's staging buffer on each card it lives on): the
