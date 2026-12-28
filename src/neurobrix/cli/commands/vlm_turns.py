@@ -400,11 +400,6 @@ def windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bo
     )
 
 
-def windowless_request_max_context(args, has_windowless_fn, input_config_fn, decode_bound_fn=None) -> Optional[int]:
-    """Compute the served max_context for a windowless KV container using run.request_input_config."""
-    bound, _ = windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bound_fn)
-    return bound
-
 
 def same_served_model(served_model: Optional[str], asked_model: Optional[str]) -> bool:
     """True when `served_model` and `asked_model` name the same model (exact match or same resolved cache path)."""

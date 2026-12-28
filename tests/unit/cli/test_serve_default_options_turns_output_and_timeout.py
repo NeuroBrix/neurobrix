@@ -373,20 +373,20 @@ def test_windowless_kv_audio_llm_and_messages_count_full_prompt_rows_and_refuse_
     monkeypatch.setattr("neurobrix.pytorch.prism.flow_bindings.FlowBindings", _FakeFlow)
     monkeypatch.setattr("neurobrix.triton.prism.flow_bindings.FlowBindings", _FakeFlow)
 
-    bound_audio = run_mod._windowless_request_max_context(_base_args(model=str(audio_dir), audio=str(wav), prompt="transcribe"))
+    bound_audio, _ = run_mod._windowless_request_bound(_base_args(model=str(audio_dir), audio=str(wav), prompt="transcribe"))
     assert bound_audio == 120 + 448
 
     # 2. --messages on a windowless VLM container counts message rows + max_tokens
     vlm_dir = _write_windowless_flow_container(tmp_path / "win_vlm", family="vlm", flow_type="vlm", max_tokens=128)
     msgs_file = tmp_path / "msgs.json"
     msgs_file.write_text(json.dumps([{"role": "user", "content": "hi"}]), encoding="utf-8")
-    bound_msgs = run_mod._windowless_request_max_context(_base_args(model=str(vlm_dir), messages=str(msgs_file)))
+    bound_msgs, _ = run_mod._windowless_request_bound(_base_args(model=str(vlm_dir), messages=str(msgs_file)))
     assert bound_msgs == 85 + 128
 
     # 3. Unbounded windowless container (no max_tokens in defaults or CLI) raises ZERO FALLBACK (never silent None)
     unbounded_dir = _write_windowless_flow_container(tmp_path / "unbounded", family="vlm", flow_type="vlm", max_tokens=None)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        run_mod._windowless_request_max_context(_base_args(model=str(unbounded_dir), messages=str(msgs_file)))
+        run_mod._windowless_request_bound(_base_args(model=str(unbounded_dir), messages=str(msgs_file)))
 
 
 def test_idle_timeout_s_config_set_read_by_serve_and_run_and_refuses_invalid(tmp_path, monkeypatch):
@@ -689,7 +689,7 @@ def test_windowless_tts_llm_cli_main_serves_text_and_voice_conversion_and_reuses
     unbounded_vc = _write_windowless_tts_llm_container(tmp_path / "unb" / "chatterbox-fake", max_tokens=None)
     monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: False))
     with pytest.raises(RuntimeError) as exc_info:
-        run_mod._windowless_request_max_context(_base_args(model=str(unbounded_vc), audio=str(wav)))
+        run_mod._windowless_request_bound(_base_args(model=str(unbounded_vc), audio=str(wav)))
     msg = str(exc_info.value)
     assert "ZERO FALLBACK" in msg and "--max-context" in msg and "--max-tokens" not in msg
 

@@ -111,9 +111,9 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
     )
 
 
-def _windowless_request_max_context(args) -> Optional[int]:
-    from neurobrix.cli.commands.vlm_turns import windowless_request_max_context
-    return windowless_request_max_context(args, _has_windowless_kv_state, request_input_config, request_decode_bound)
+def _windowless_request_bound(args):
+    from neurobrix.cli.commands.vlm_turns import windowless_request_bound
+    return windowless_request_bound(args, _has_windowless_kv_state, request_input_config, request_decode_bound)
 
 
 def _served_max_context_for_run(args) -> Optional[int]:
@@ -121,10 +121,8 @@ def _served_max_context_for_run(args) -> Optional[int]:
     explicit = getattr(args, "max_context", None)
     if explicit is not None:
         return explicit
-    from neurobrix.cli.commands.vlm_turns import same_served_model, windowless_request_bound
-    bound, request_draws = windowless_request_bound(
-        args, _has_windowless_kv_state, request_input_config, request_decode_bound,
-    )
+    from neurobrix.cli.commands.vlm_turns import same_served_model
+    bound, request_draws = _windowless_request_bound(args)
     if bound is None:
         return None
     from neurobrix.cli.commands.serve import query_running_daemon
