@@ -162,6 +162,8 @@ class SpokenText:
                 log.debug(f"   [text] {length} phonemes: {segment.phonemes[:60]}")
                 self._bind_segment(phoneme_ids(segment.phonemes, vocab, pad), voice.style(length), rate.at(length))
                 for component in stages:
+                    if component in self.ctx.plan.awaited_lengths:
+                        self.ctx.cover_the_length_made(component)
                     sound = self._run(component)
                     self._leave(component)
                 sounds.append(decode_progress.emit_sound(self._host(sound)))

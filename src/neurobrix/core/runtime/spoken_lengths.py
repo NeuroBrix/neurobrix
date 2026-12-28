@@ -7,6 +7,7 @@ greatest the run may reach. One is not: a talker of a whole question draws GROUP
 sound ever repeats one, so its sound is counted at the slowest pace of the voices. Pure Python, for both branches."""
 from __future__ import annotations
 
+import dataclasses
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -110,20 +111,66 @@ def spoken_frames(topology: Mapping[str, Any], cache_path, graph: Mapping[str, A
     container bounds by no expression of its inputs: it is as long as its longest token lasts at the slowest speed of the
     request (contract `generation.max_frames_per_token`). Empty for any other graph."""
     from neurobrix.core.components.speaking_rate import frames_per_token, rate_of
-    from neurobrix.core.components.text_to_phonemes import ENDS, front_end_of
-    from neurobrix.core.flow.spoken_request import reads_by_phonemes
+    from neurobrix.core.components.text_to_phonemes import ENDS, front_end_of, most_phonemes
     from neurobrix.core.runtime.heard_sounds import container_defaults
     from neurobrix.core.runtime.symbols import output_symbols, symbol_table
-    if not reads_by_phonemes(topology) or cache_path is None:
+    stages = spoken_stages(topology)
+    if not stages or cache_path is None:
         return {}
-    stages = {stage.get("component") for stage in (topology["flow"].get("audio") or {}).get("stages") or ()}
     born = [sid for sid in output_symbols(graph) if symbol_table(graph)[sid]["constraints"]["max"] is None]
     if not born or graph.get("component_name") not in stages:
         return {}
     defaults = container_defaults(cache_path)
-    most = rate_of(request.get("global.speed"), defaults).most_frames(front_end_of(topology, cache_path).max_phonemes, ENDS,
-                                                                      frames_per_token(defaults))
+    most = rate_of(request.get("global.speed"), defaults).most_frames(
+        most_phonemes(front_end_of(topology, cache_path), request), ENDS, frames_per_token(defaults))
     return dict.fromkeys(born, most)
+
+
+def spoken_stages(topology: Mapping[str, Any]) -> List[str]:
+    """The components a voice that reads phonemes runs for each segment, in their order; none for any other model."""
+    from neurobrix.core.flow.spoken_request import reads_by_phonemes
+    if not reads_by_phonemes(topology):
+        return []
+    return [stage.get("component") for stage in (topology["flow"].get("audio") or {}).get("stages") or ()]
+
+
+def plan_by_length(solve: Callable[..., Any], input_config: Any, replan: bool, lengths: Optional[Mapping[str, Mapping[str, int]]]) -> Any:
+    """Prism's plan of a request part of whose lengths are born as it runs (`FlowBindings.lengths_awaited`): the frames
+    of a voice, known once its predictor has spoken and rarely near the most they may be.
+
+    The plan at the most they may be stands wherever it holds: nothing is decided again on the way. Where it does not,
+    the components fed by such a length are planned at a half, a quarter... of it, the longest that holds, and the plan
+    names the lengths it covers (`ExecutionPlan.awaited_lengths`): a longer one is decided when it is made
+    (`replan.cover_the_length_made`). Their producer keeps its price at the most. Where none holds, the plan is the one
+    of the most, on the memory free now.
+
+    `solve(input_config, replan)`: Prism's plan, solved again on a busy machine when `replan`. `lengths`: what the
+    components' lengths are now known to be ({component: {symbol: extent}}), planned as they are; empty, a plan made while
+    the request runs in place of one at the most: at the most again."""
+    flow = getattr(input_config, "flow", None)
+
+    def covering(known: Mapping[str, Mapping[str, int]], again: bool) -> Any:
+        plan = solve(dataclasses.replace(input_config, flow=flow.at_lengths(known)), again)
+        plan.awaited_lengths = {comp: dict(extents) for comp, extents in known.items()}
+        return plan
+
+    def holds(asked: Callable[[], Any]) -> Any:
+        try:
+            plan = asked()
+        except RuntimeError:            # Prism's refusal: said by the last solve below, where nothing shorter holds
+            return None
+        return None if getattr(plan, "execution_door", None) else plan
+
+    if lengths:
+        return covering(lengths, replan)
+    shares = flow.shares_of_a_length(input_config) if replan and lengths is None and flow is not None else ()
+    if shares:
+        plan = holds(lambda: solve(input_config, False))
+        for share in shares:
+            plan = plan or holds(lambda: covering(flow.lengths_awaited(input_config, share), False))
+        if plan is not None:
+            return plan
+    return solve(input_config, replan)
 
 
 class _Speech(NamedTuple):

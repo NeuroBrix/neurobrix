@@ -71,6 +71,7 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
 #: on a component executor: the KV caches a request that runs alone takes, kept between requests
 #: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
 from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+from neurobrix.core.runtime.replan import cover_the_length_made as _cover, first_in_chain
 KV_MEMO = "_kv_cache_memo"
 _KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
 
@@ -498,6 +499,7 @@ class RuntimeExecutor:
             primary_device=self._get_primary_device(),
             open_stream=self.open_stream,
             reload_component_contract=self.reload_component_contract,
+            cover_the_length_made=self.cover_the_length_made,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -1143,7 +1145,6 @@ class RuntimeExecutor:
 
     def _observed_oom_figures_mb(self, comp_name: str, exc: BaseException) -> tuple:
         """(demand_mb, tried_mb, cap_mb) at a device out-of-memory, or (None, None, None)."""
-        from neurobrix.core.runtime.replan import first_in_chain
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
         if oom is None:
@@ -1161,7 +1162,6 @@ class RuntimeExecutor:
         early-loaded component after later ones loaded beside it, and their weights are not its demand; nor is the KV
         cache another component keeps on that card, its weights loaded or not (`_kv_on_card`: its pools as allocated;
         R30 mirror of the compiled engine's `_kv_tensors`). None where the error states no figures."""
-        from neurobrix.core.runtime.replan import first_in_chain
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
         if oom is None:
@@ -1199,13 +1199,13 @@ class RuntimeExecutor:
         re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) - one more each
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
-        from neurobrix.core.runtime.replan import signature
+        from neurobrix.core.runtime.replan import lengths_covered, signature
         plan_cfg_split = bool(getattr(self.plan, "cfg_split_components", None))
         self._oom_strategies.add(self.plan.strategy)
         if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
+        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan)}
 
         def asked(**below):
             try:
@@ -1305,6 +1305,10 @@ class RuntimeExecutor:
         from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
         from neurobrix.triton import replay as _triton_replay
         _reload(self, comp_name, normalize_for_container, _triton_replay.retire_component_size_cache)
+
+    def cover_the_length_made(self, comp_name: str) -> None:
+        from neurobrix.triton.prism.flow_bindings import bind_from_shapes
+        _cover(self, comp_name, self._connections_index[comp_name], bind_from_shapes, self._persistent_mode)
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another

@@ -1134,10 +1134,10 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     from neurobrix.core.runtime.speech_model import ASKED
-    seq_len = longest_segment(_topology, cache_path)
     _mode = resolve_mode(family, args)
     height, width = _image_gen_reference_dims(args, cache_path, _topology, _mode, height, width)
-    _voice = {"global.mode": _mode, **{f"global.{n}": getattr(args, n, None) for n in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}}
+    _voice = {"global.mode": _mode, **{f"global.{n}": getattr(args, n, None) for n in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", "phonemes", *ASKED)}}
+    seq_len = longest_segment(_topology, cache_path, _voice)
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
