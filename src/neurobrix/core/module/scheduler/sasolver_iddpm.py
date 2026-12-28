@@ -349,8 +349,10 @@ def resolve_scheduler_choice(
     if cfg is not None:
         if cfg.get("use_flow_sigmas"):
             cfg = {**cfg, "flow_shift": val}
-        elif cfg.get("_class_name") == "FlowMatchEulerDiscreteScheduler" and not cfg.get("use_dynamic_shifting"):
-            cfg = {**cfg, "shift": val}
+        elif cfg.get("_class_name") == "FlowMatchEulerDiscreteScheduler" and (
+            not cfg.get("use_dynamic_shifting") or cfg.get("time_shift_type") == "linear"
+        ):
+            cfg = {**cfg, "shift": val, "use_dynamic_shifting": False}
         else:
             info.append(f"--flow-shift={val} ignored by active scheduler {cfg.get('_class_name')!r}.")
     return cfg, where, d_steps, d_cfg, info
