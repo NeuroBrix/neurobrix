@@ -301,3 +301,50 @@ def test_a_pytorch_request_as_long_as_a_head_is_wide_matches_the_reference(entry
     t = [torch.from_numpy(np.ascontiguousarray(x)).float() for x in (q, k, v)]
     out = getattr(it, ENTRIES["pytorch"][entry])(*t, is_causal=True, k_pre_transposed=transposed, v_pre_transposed=False)
     np.testing.assert_allclose((out if entry == "plain" else out[0]).numpy(), want, atol=1e-4)
+
+
+# ── the op-by-op Triton engine, whose attention is called without a cache ────────────────────────────
+every_attention = pytest.mark.parametrize("op", ["scaled_dot_product_attention",
+                                                 "_scaled_dot_product_efficient_attention",
+                                                 "_scaled_dot_product_flash_attention",
+                                                 "_scaled_dot_product_flash_attention_for_cpu"])
+
+
+def _op_by_op(op, q, k, v, recorded):
+    """The output of one causal attention op whose graph recorded `recorded` as K's layout (None: nothing)."""
+    from nbxtensor import DType
+    from neurobrix.triton.sequential import TritonSequentialDispatcher
+    dispatcher = TritonSequentialDispatcher(0, DType.float16, stores_fp64=True)
+    attrs = {} if recorded is None else {"nbx_k_pre_transposed": recorded}
+    out = dispatcher._dispatch_sdpa(op, [q, k, v], {**attrs, "kwargs": {"is_causal": True}})
+    return out[0] if isinstance(out, tuple) else out
+
+
+@pytest.mark.parametrize("recorded", [None, False, True])
+@every_attention
+def test_the_op_by_op_engine_hands_on_what_the_graph_recorded(monkeypatch, op, recorded):
+    """An unrecorded layout stays unsaid: said False, the library would believe it and read a square K at random."""
+    from neurobrix.triton import sequential
+    seen = []
+    monkeypatch.setattr(sequential._nbx_nn_functional, "scaled_dot_product_attention",
+                        lambda *a, **kw: seen.append(kw["k_pre_transposed"]) or a[0])
+    monkeypatch.setattr(sequential.nt, "zeros", lambda *a, **kw: None)
+    t = SimpleNamespace(shape=(1, H, D, D))
+    _op_by_op(op, t, t, t, recorded)
+    assert seen == [recorded]
+
+
+@every_attention
+def test_the_op_by_op_engine_refuses_a_square_k_of_unrecorded_layout_and_computes_a_recorded_one(op):
+    from nbxtensor import Tensor, device
+    if not device.count():
+        pytest.skip("no accelerator on this machine")
+    q, k, v, want = _square_request(H)
+
+    def run(k, recorded):
+        return _op_by_op(op, *(Tensor.from_numpy(np.ascontiguousarray(x)) for x in (q, k, v)), recorded)
+    for recorded in (False, True):
+        out = run(k.swapaxes(-1, -2) if recorded else k, recorded)
+        np.testing.assert_allclose(out.numpy(), want, atol=6e-3)
+    with pytest.raises(RuntimeError, match="K is square"):
+        run(k, None)
