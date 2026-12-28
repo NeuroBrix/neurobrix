@@ -54,7 +54,7 @@ class Piece:
 
 
 def _strategy(LS, card_held, host_held):
-    ctx = SimpleNamespace(layer_resident={"lm": frozenset(card_held)}, layer_swapped=frozenset(), layer_segments={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", layer_resident={"lm": frozenset(card_held)}, layer_swapped=frozenset(), layer_segments={},
                           layer_host_held={"lm": host_held}, cpu_ram_mb=64 * 1024, component_executors={}, topology={})
     s = LS.__new__(LS)
     s.context = ctx

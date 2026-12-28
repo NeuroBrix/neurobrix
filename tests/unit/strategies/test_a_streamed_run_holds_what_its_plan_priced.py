@@ -50,7 +50,7 @@ def test_an_output_made_early_and_read_on_the_way_is_returned_from_its_device(st
     parking = strategies("value_parking")
     monkeypatch.setattr(parking, "to_host", lambda value: parked.append(float(value.sum())) or value)
     monkeypatch.setattr(parking, "to_device", lambda value, device: value)
-    context = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
+    context = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
                               layer_swapped={"c"} if swapped else set())
     strategy = module.LayerStreamingStrategy(context, "layer_streaming")
     strategy._nbx_path = lambda component: "<no container>"

@@ -69,7 +69,7 @@ def test_a_value_no_later_piece_reads_is_released():
 
     pieces = [_First(0, ["x"], "a"), _Piece(1, ["a"], "b"), _Piece(2, ["b"], "c", check=a_is_gone)]
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["c"]}, _persistent_tensor_ids=set())
-    ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
                           layer_chunks={})
     out = _Strategy(ctx, "layer_streaming")._run_pieces("c", base, pieces, {"x": torch.zeros(4)})
     assert torch.equal(out["c"], torch.full((4,), 3.0))

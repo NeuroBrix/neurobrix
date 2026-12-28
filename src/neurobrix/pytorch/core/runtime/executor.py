@@ -1125,7 +1125,6 @@ class RuntimeExecutor:
                 # the KV caches the executors keep between requests, no live request holding them, are given back
                 # first and the call runs again: room the plan counted, never a re-plan or a refusal for it
                 continue
-            self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
             self._last_oom_extra = (comp_name, tried_mb, cap_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
@@ -1264,7 +1263,8 @@ class RuntimeExecutor:
         return {d: mb for d, mb in live.items() if mb > 0.0}
 
     def _release_for_a_new_plan(self) -> bool:
-        """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
+        """Every component released, the pieces streamed from host RAM included, and the cache of every card one ran on
+        returned, so that Prism reads cards and RAM this process no longer holds.
         Returns the persistence in force before, which a refused plan gives back (`hold_components`)."""
         was_warm = self._persistent_mode
         # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold
@@ -1272,12 +1272,15 @@ class RuntimeExecutor:
         stream_rt = self.__dict__.get("_stream_runtime")
         if isinstance(stream_rt, dict):
             stream_rt.clear()
+        self.release_host_tiers()
         for name, ex in list(self.executors.items()):
             self._unload_component_weights(name)
+            getattr(ex, "unload_for_replan", lambda: None)()       # pieces on a card under a base that holds no weight
             getattr(ex, "release_invariant_state", lambda: None)()
         _release_kept_kv_caches_of(self)
         gc.collect()
-        _release_device_memory(self._get_primary_device())
+        for device in sorted({self._get_primary_device(), *(str(getattr(e, "device", "")) for e in self.executors.values())} - {""}):
+            _release_device_memory(device)
         self._live_left = self._live_on_the_cards()
         return was_warm
 
@@ -1290,7 +1293,8 @@ class RuntimeExecutor:
         adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
         self.hold_components(persistent)
         for c in changed:
-            self.executors[c] = self._build_executor(c)
+            replaced, self.executors[c] = self.executors[c], self._build_executor(c)
+            self.executors[c].take_the_request_of(replaced)
             if (getattr(self, "_active_user_lora", None) or {}).get(c):
                 _ne = self.executors[c]
                 _ne.user_lora_on_load = lambda _c=c, _e=_ne: self._apply_user_lora_to_component(_c, _e)
@@ -1303,17 +1307,13 @@ class RuntimeExecutor:
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
 
-    def adopt_component_plan(self, new_plan, comp_name: str) -> None:
-        persist = self.replan.persistent(new_plan) if (self.replan and self.replan.persistent is not None) else self._persistent_mode
-        self._take_plan(new_plan, [comp_name], persist)
-
     def refresh_component_tiling(self, comp_name: str) -> None:
         self._apply_plan_tiling(components={comp_name})
 
     def reload_component_contract(self, comp_name: str) -> None:
         from neurobrix.core.runtime.replan import reload_component_contract as _reload
         from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
-        _reload(self, comp_name, normalize_for_container)
+        _reload(self, comp_name, normalize_for_container, warm=self._persistent_mode)
 
     def _plan_on_the_records(self, kv_session: Any) -> None:
         """The records the last request wrote, read by the plan before this one's first step. Left for a later request
@@ -1330,10 +1330,11 @@ class RuntimeExecutor:
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another
-        size than its plan's, `serving/request_plan`): every component released first, so the plan is priced on the card
-        as the request will find it. A refusal leaves the plan and the persistence as they were; the weights load again
-        at the next request. `persistent`: the daemon's warm or cold decision for a plan. Returns the components the plan
-        executes otherwise."""
+        size than its plan's, `serving/request_plan`) or inside one (`replan._plan_again`), whose own tensors stay on
+        their card: the strategy brings a component's inputs to it and its output back. Every component released first, so
+        the plan is priced on the card as the request will find it. A refusal leaves the plan and the persistence as they
+        were; the weights load again at the next request. `persistent`: the daemon's warm or cold decision for a plan.
+        Returns the components the plan executes otherwise."""
         from neurobrix.core.runtime.replan import signature
         was_warm = self._release_for_a_new_plan()
         try:
@@ -1574,7 +1575,7 @@ class RuntimeExecutor:
             # mismatch error. P-RUNTIME-HYBRID-DEVICE-DISPATCH
             # 2026-05-12.
             return self.strategy.execute_component(comp_name, phase, comp_inputs)
-        return executor.run(comp_inputs)
+        return executor.run(self._where_it_runs(comp_name, comp_inputs))
 
     def _is_tp_component(self, comp_name: str) -> bool:
         """Check if component uses Tensor Parallel allocation."""
@@ -1717,11 +1718,11 @@ class RuntimeExecutor:
             p.unload_weights()
 
     def _where_it_runs(self, comp_name: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """`inputs` on the device `comp_name` computes on. `strategy.execute_component` moves them for the component's
-        own executor; a piece or a tile the runtime runs itself goes through here, under the same two conditions as
-        `_execute_component_inputs`."""
+        """`inputs` on the device `comp_name` computes on, the same tensors where they are there already.
+        `strategy.execute_component` moves them for the components it runs; what the runtime runs itself (a whole
+        component, a piece, a tile) goes through here."""
         strategy = getattr(self, "strategy", None)
-        if strategy is not None and (self._component_manages_own_residency(comp_name) or self._is_hybrid_strategy()):
+        if strategy is not None:
             return strategy.prepare_inputs(comp_name, inputs)
         return inputs
 

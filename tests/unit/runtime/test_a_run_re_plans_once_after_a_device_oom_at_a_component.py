@@ -51,7 +51,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
     ex.pkg = types.SimpleNamespace(topology=topology or {})
     ex._persistent_mode = persistent is not None
     ex.executors = {c: types.SimpleNamespace(name=f"exec-{c}-0", _op_uid_interceptors={"sdpa::3": "kv"} if c in kv else {},
-                                             _weights_loaded=c in loaded, _persistent=ex._persistent_mode)
+                                             _weights_loaded=c in loaded, _persistent=ex._persistent_mode, take_the_request_of=lambda _old: None)
                     for c in ("text_encoder", "transformer", "vae")}
     ex._stream_runtime = {"vae": "pieces borrowing exec-vae-0"}
     ex._completed, ex._replanned, ex._oom_strategies, ex._oom_observed = set(), set(), set(), {}
@@ -91,7 +91,7 @@ def _run(plans, fails, armed=True, error=None, kv=(), loaded=(), persistent=None
     ex._ensure_weights_loaded = lambda c: log.append(("load", c))
     # as `_build_executor` does: the new executor takes the executor's persistence at its creation
     ex._build_executor = lambda c: log.append(("build", c)) or types.SimpleNamespace(name=f"exec-{c}-1",
-                                                                                     _persistent=ex._persistent_mode)
+                                                                                     _persistent=ex._persistent_mode, take_the_request_of=lambda _old: None)
     ex._init_strategy = lambda: setattr(ex, "strategy", "S1")
     ex._apply_plan_tiling = lambda components=None: log.append(("tiling", sorted(components)))
     ex._get_primary_device = lambda: "mps:0"

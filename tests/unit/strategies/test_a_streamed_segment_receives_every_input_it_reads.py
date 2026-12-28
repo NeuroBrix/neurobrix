@@ -99,6 +99,7 @@ def _strategy():
     base._component_handler = types.SimpleNamespace(get_latent_scale=lambda: VAE_SCALE)
     pkg = types.SimpleNamespace(cache_path="/nonexistent-container")
     ctx = types.SimpleNamespace(
+        get_device=lambda _c: "cpu",
         component_executors={COMPONENT: base},
         layer_segments={COMPONENT: [["aten.add::0", "aten.add::0"],
                                     ["aten.mul::0", "aten.mul::0"]]},

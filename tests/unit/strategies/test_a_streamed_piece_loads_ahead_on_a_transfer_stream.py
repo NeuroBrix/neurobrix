@@ -176,7 +176,7 @@ class Piece:
 
 
 def _strategy(depth):
-    ctx = SimpleNamespace(layer_resident={}, layer_swapped=frozenset(), layer_segments={}, component_executors={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", layer_resident={}, layer_swapped=frozenset(), layer_segments={}, component_executors={},
                           topology={}, layer_prefetch={"lm": depth} if depth > 1 else {})
     s = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
     s.context = ctx

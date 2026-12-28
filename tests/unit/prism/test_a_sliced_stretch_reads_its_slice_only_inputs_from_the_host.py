@@ -85,6 +85,7 @@ def test_the_strategy_leaves_a_slice_only_input_on_the_host(monkeypatch):
     pieces = [_Piece(0, ["x"], ["skip", "h"]), _Piece(1, ["skip", "h"], ["z"], sliced=["skip"])]
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set())
     ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
-                          layer_chunks={}, layer_swapped=frozenset({"comp"}))
+                          layer_chunks={}, layer_swapped=frozenset({"comp"}),
+                          get_device=lambda _c: "cuda:0")
     _Strategy(ctx, "layer_streaming")._run_pieces("comp", base, pieces, {"x": _T("x")})
     assert pieces[1].fed == {"skip": "cpu", "h": "cuda:0"}, pieces[1].fed

@@ -69,7 +69,7 @@ def test_a_received_value_is_freed_at_its_last_use_inside_the_piece(monkeypatch)
     pieces = [_Piece(0, ["x"], ["h", "mask"], [], alive), _Piece(1, ["h", "mask"], ["g"], ["h"], alive),
               _Piece(2, ["mask", "g"], ["z"], ["mask", "g"], alive)]
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set())
-    ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
                           layer_chunks={}, layer_swapped=frozenset())
     out = _Strategy(ctx, "layer_streaming")._run_pieces("comp", base, pieces, {"x": _Tensor("x")})
     assert alive == {"h": False, "mask": False, "g": False}, f"a handed value outlived its last use: {alive}"
@@ -87,7 +87,7 @@ def test_a_value_handed_to_a_piece_a_later_piece_reads_stays_for_it(monkeypatch)
     pieces = [_Piece(0, ["x"], ["h"], [], alive), _Piece(1, ["h"], ["g"], ["h"], alive),      # piece 1 handed "h"
               _Piece(2, ["h", "g"], ["z"], ["g"], alive)]                                    # yet piece 2 reads it
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set())
-    ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
                           layer_chunks={}, layer_swapped=frozenset())
     out = _Strategy(ctx, "layer_streaming")._run_pieces("comp", base, pieces, {"x": _Tensor("x")})
     assert set(out) == {"z"}

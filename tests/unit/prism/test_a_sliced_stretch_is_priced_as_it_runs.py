@@ -225,7 +225,7 @@ def _streamed(mode, chunk, graph, *, device="cpu", dtype="float32"):
         base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     ctx = SimpleNamespace(
-        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
+        get_device=lambda _c: "cpu", component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
         layer_segments={COMPONENT: [[order[0], order[0]], [chunk["first_op"], chunk["last_op"]], [order[-1], order[-1]]]},
         layer_graphs={COMPONENT: graph_fingerprint(cut)}, layer_moe={}, layer_chunks={COMPONENT: [chunk]},
         layer_swapped=frozenset({COMPONENT}))
@@ -340,7 +340,7 @@ def test_a_failed_sliced_piece_is_kept_for_the_re_plan_and_a_whole_one_is_not(mo
         piece.run = run
         base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set(), _weights={})
         ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
-                              layer_swapped=frozenset({COMPONENT}))
+                              get_device=lambda _c: "cuda:0", layer_swapped=frozenset({COMPONENT}))
         strategy = host._Strategy(ctx, "layer_streaming")
         with pytest.raises(RuntimeError, match="out of memory"):
             strategy._run_pieces(COMPONENT, base, [piece], {"x": host._T("x")})

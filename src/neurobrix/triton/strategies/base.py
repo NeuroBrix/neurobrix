@@ -418,6 +418,11 @@ class TritonStrategy(ExecutionStrategy):
         return to_named_device(tensor, target_device) if hasattr(tensor, "to_device") and getattr(getattr(tensor, "device", None), "kind", None) is not None \
             else tensor
 
+    def transfer_model_output(self, model_output: Any, state_tensor: Any) -> Any:
+        """A component's output on the card of the loop's state, which stays where the loop began: the same tensor where
+        it is there already."""
+        return self.transfer_tensor(model_output, str(state_tensor.device))
+
     def transfer_dict(
         self,
         tensors: Dict[str, Any],

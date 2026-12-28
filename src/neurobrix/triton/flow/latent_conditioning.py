@@ -51,11 +51,9 @@ def _apply_vae_norm(latents: Tensor, scale: LatentScale) -> Tensor:
     latents = encoded_latents(latents, scale)
     if scale.mean is not None:
         shape = (1, -1) + (1,) * (len(latents.shape) - 2)
-        mean = Tensor.from_numpy(np.asarray(scale.mean, dtype=np.float32).reshape(shape))
-        inv_std = Tensor.from_numpy((1.0 / np.asarray(scale.std, dtype=np.float32)).reshape(shape))
-        if getattr(latents, "device", None) is not None:
-            mean = mean.to(latents.device)
-            inv_std = inv_std.to(latents.device)
+        on = "cpu" if latents.device.kind == "cpu" else latents.device.index
+        mean = Tensor.from_numpy(np.asarray(scale.mean, dtype=np.float32).reshape(shape), device=on)
+        inv_std = Tensor.from_numpy((1.0 / np.asarray(scale.std, dtype=np.float32)).reshape(shape), device=on)
         latents = ((latents.float() - mean) * inv_std).to(latents.dtype)
     return latents
 
