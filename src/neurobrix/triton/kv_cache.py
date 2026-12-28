@@ -257,7 +257,7 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
                 v = v.to(target_dtype)
             return scaled_dot_product_attention(
                 q, k, v, attn_mask=mask, dropout_p=dropout_p,
-                is_causal=mask is None, scale=scale, contract_half=contract_half)
+                is_causal=mask is None, scale=scale, k_pre_transposed=False, contract_half=contract_half)
 
         # GQA: un-expand K/V if needed
         if self._expanded_heads(q, k):
