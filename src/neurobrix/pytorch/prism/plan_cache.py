@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Optional
 
+from neurobrix.core.runtime.lm_facts import kv_layers_by_block
+
 _ACTIVE_PLAN_MEMO: ContextVar[Optional[Dict[str, Dict[Any, Any]]]] = ContextVar(
     "nbx_pytorch_prism_plan_memo", default=None
 )
@@ -204,7 +206,7 @@ def memo_parse_blocks(
     parse_index_fn: Callable,
     dtype_reader: Any,
 ) -> Dict[str, Any]:
-    """Parse transformer blocks once per `(container, cache_path, preloaded, comp_name)` in the active session."""
+    """Parse transformer blocks, with the KV cache layers each one holds (`kv_layers`), once per `(container, cache_path, preloaded, comp_name)` in the active session."""
     preloaded = bool(getattr(container, "has_preloaded_plan_metadata", False))
     bucket = plan_memo_bucket("parse_blocks")
     key = (id(container), str(getattr(container, "cache_path", None) or ""), preloaded, str(comp_name))
@@ -213,6 +215,7 @@ def memo_parse_blocks(
         if hit is not None and hit[0] is container:
             return dict(hit[1])
     res = (parse_index_fn if preloaded else parse_fn)(container, comp_name, dtype_reader)
+    res["kv_layers"] = kv_layers_by_block(container.get_component(comp_name).graph) if res["blocks"] else {}
     if bucket is not None:
         bucket[key] = (container, res)
     return dict(res) if isinstance(res, dict) else res

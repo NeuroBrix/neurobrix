@@ -121,7 +121,7 @@ def test_an_unknown_or_missing_dtype_is_refused_by_name(tmp_path, branch):
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_a_solver_without_a_cache_path_has_no_blocks(branch):
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver()
-    assert solver._parse_blocks(None, "model") == EMPTY
+    assert solver._parse_blocks(None, "model") == {**EMPTY, "kv_layers": {}}
 
 
 def test_both_readers_give_every_shared_dtype_the_same_name_and_width():

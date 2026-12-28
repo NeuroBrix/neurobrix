@@ -42,6 +42,7 @@ def _glm_blocks(n_blocks: int = 47, block_mb: float = 1190.0, non_block_mb: floa
     return {
         "blocks": blocks,
         "block_sizes": block_sizes,
+        "kv_layers": {i: 1 for i in range(n_blocks)},
         "non_block_mb": non_block_mb,
         "non_block_keys": ["model.embed_tokens.weight"],
         "key_sizes": key_sizes,
@@ -285,6 +286,7 @@ def test_pipeline_parallel_protects_reserve_from_regular_and_checks_max_capacity
         "non_block_keys": [],
         "blocks": {i: [f"layers.{i}.weight"] for i in range(10)},
         "block_sizes": {i: 2000.0 for i in range(10)},
+        "kv_layers": {i: 1 for i in range(10)},
     }
     mod, solver = _make_solver(branch, blocks)
     act_mb = 4000.0
@@ -415,6 +417,7 @@ def _gemma31b_blocks(n_blocks: int = 60, total_weight_mb: float = 58038.0):
     return {
         "blocks": blocks,
         "block_sizes": block_sizes,
+        "kv_layers": {i: 1 for i in range(n_blocks)},
         "non_block_mb": 0.0,
         "non_block_keys": [],
         "key_sizes": key_sizes,

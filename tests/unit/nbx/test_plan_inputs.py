@@ -631,7 +631,7 @@ def test_m1_run_missing_local_shards_keeps_main_behavior_while_predownload_plan_
         PrismSolver = branch_door.names("prism", "", "PrismSolver")[0]
         solver = PrismSolver()
         assert solver._parse_blocks(installed_container, "model") == {
-            "blocks": {}, "block_sizes": {}, "non_block_keys": [], "non_block_mb": 0
+            "blocks": {}, "block_sizes": {}, "non_block_keys": [], "non_block_mb": 0, "kv_layers": {}
         }
         mat_blocks = solver._parse_blocks(mat_container, "model")
         assert ("layers.", 0) in mat_blocks["blocks"]

@@ -23,7 +23,7 @@ def cut_beside_the_cache(cut, room_bytes: int, wanted_bytes: int):
 def fgp_per_card_weights_bytes(
     parse_blocks_fn, container, comp_name: str, mem, shard_map: Dict[str, str],
 ) -> Tuple[Dict[str, int], Dict[str, int]]:
-    """Per-card compute-dtype weight bytes and block counts for a block-sharded (`fgp:`) component."""
+    """Per-card compute-dtype weight bytes and KV cache layers (its blocks' self-attentions) for a block-sharded (`fgp:`) component."""
     if container is None or not shard_map:
         return {}, {}
     blocks = parse_blocks_fn(container, comp_name)
@@ -36,14 +36,15 @@ def fgp_per_card_weights_bytes(
         return {}, {}
     scale = float(mem.weight_bytes) / (disk_mb * 1024 * 1024)
     weights_by_card: Dict[str, float] = {}
-    blocks_by_card: Dict[str, int] = {}
+    layers_by_card: Dict[str, int] = {}
+    kv_layers = blocks["kv_layers"]
     for b_num, keys in block_keys_map.items():
         dev = next((shard_map.get(k) for k in keys if k in shard_map), None)
         if dev is not None:
             weights_by_card[dev] = weights_by_card.get(dev, 0.0) + float(block_sizes.get(b_num, 0.0)) * 1024 * 1024 * scale
-            blocks_by_card[dev] = blocks_by_card.get(dev, 0) + 1
+            layers_by_card[dev] = layers_by_card.get(dev, 0) + kv_layers.get(b_num, 0)
     _add_non_block_weights(weights_by_card, non_block_mb, non_block_keys, shard_map, scale)
-    return {d: int(b) for d, b in weights_by_card.items()}, blocks_by_card
+    return {d: int(b) for d, b in weights_by_card.items()}, layers_by_card
 
 
 def _add_non_block_weights(
@@ -111,12 +112,12 @@ def per_card_kv_accounting(
     lm_mem = component_memory.get(lm)
     if lm_mem is None:
         return None
-    _, lm_blocks = fgp_weights_fn(container, lm, lm_mem, lm_smap)
-    total_blocks = sum(lm_blocks.values())
-    if total_blocks <= 0:
+    _, lm_layers = fgp_weights_fn(container, lm, lm_mem, lm_smap)
+    total_layers = sum(lm_layers.values())
+    if total_layers <= 0:
         return None
     card_names = [d.device_string for d in cards]
-    kv_share = {d: lm_blocks.get(d, 0) / total_blocks for d in card_names}
+    kv_share = {d: lm_layers.get(d, 0) / total_layers for d in card_names}
     fgp_cache = _build_fgp_weight_cache(component_memory, unloaded, strat_allocs, container, fgp_weights_fn)
     held_by_card: Dict[str, int] = {}
     for d_name in card_names:
@@ -188,14 +189,14 @@ def kv_card_room_map(cards, held: int, kv_plan, per_card, mode: str, engine_of_f
 
 def compute_fgp_drain_costs_mb(fgp_weights_fn, container, name: str, m, shard_map, by_name, whole_mb: Dict[str, float]) -> None:
     """Accumulate per-card whole-component cost (MB) for a block-sharded component."""
-    w_by_card, blocks_by_card = fgp_weights_fn(container, name, m, shard_map)
+    w_by_card, layers_by_card = fgp_weights_fn(container, name, m, shard_map)
     mib = 1024 * 1024
-    total_blocks = sum(blocks_by_card.values())
+    total_layers = sum(layers_by_card.values())
     kv_bytes = int(getattr(m, "kv_bytes", 0) or 0)
     non_kv_act = max(0, int(m.activation_bytes) - kv_bytes)
     for d_key, w_bytes in w_by_card.items():
         if d_key in by_name:
-            kv_share = (blocks_by_card.get(d_key, 0) / total_blocks) if total_blocks > 0 else 0.0
+            kv_share = (layers_by_card.get(d_key, 0) / total_layers) if total_layers > 0 else 0.0
             act_on_card = non_kv_act + kv_share * kv_bytes
             cost_mb = (w_bytes + act_on_card + m.overhead_bytes) / mib
             whole_mb[d_key] = max(whole_mb.get(d_key, 0.0), cost_mb)
