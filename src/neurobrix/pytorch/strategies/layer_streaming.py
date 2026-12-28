@@ -61,16 +61,6 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
     return cur
 
 
-def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str, index: Any) -> Dict[str, Any]:
-    """{name: value} of what the piece `index` reads (`_piece_input`), refused by name where nothing before it made one."""
-    feed = {n: _piece_input(values, n) for n in needed}
-    missing = [n for n, v in feed.items() if v is _ABSENT]
-    if missing:
-        raise RuntimeError(f"layer_streaming: segment {index} of '{component_name}' needs {missing[:3]} and "
-                           f"nothing before it produced them")
-    return feed
-
-
 def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str]) -> None:
     """Bring what a piece reads to its device and park every other value on the host, the component's own outputs
     (`final`) excepted."""
@@ -772,7 +762,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 needed = sub.get("segment_input_names") or []
                 if swapped:
                     _place_values(values, seg_exec, needed, final)
-                feed = _piece_feed(values, needed, component_name, sub.get("segment_index"))
+                feed = self._piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
                 # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
@@ -835,6 +825,17 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     del values[n]
 
         return _declared_outputs(component_name, declared, tensors, values)
+
+    @staticmethod
+    def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str,
+                    index: Any) -> Dict[str, Any]:
+        """{name: value} of what the piece `index` reads (`_piece_input`), refused by name where nothing before it made one."""
+        feed = {n: _piece_input(values, n) for n in needed}
+        missing = [n for n, v in feed.items() if v is _ABSENT]
+        if missing:
+            raise RuntimeError(f"layer_streaming: segment {index} of '{component_name}' needs {missing[:3]} and "
+                               f"nothing before it produced them")
+        return feed
 
     def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
         """The stretch run in slices that failed, said while its piece still holds its weights: what is live at a refusal
