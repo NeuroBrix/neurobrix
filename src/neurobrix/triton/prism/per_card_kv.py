@@ -188,11 +188,16 @@ def kv_card_room_map(cards, held: int, kv_plan, per_card, mode: str, engine_of_f
 
 def compute_fgp_drain_costs_mb(fgp_weights_fn, container, name: str, m, shard_map, by_name, whole_mb: Dict[str, float]) -> None:
     """Accumulate per-card whole-component cost (MB) for a block-sharded component."""
-    w_by_card, _ = fgp_weights_fn(container, name, m, shard_map)
+    w_by_card, blocks_by_card = fgp_weights_fn(container, name, m, shard_map)
     mib = 1024 * 1024
+    total_blocks = sum(blocks_by_card.values())
+    kv_bytes = int(getattr(m, "kv_bytes", 0) or 0)
+    non_kv_act = max(0, int(m.activation_bytes) - kv_bytes)
     for d_key, w_bytes in w_by_card.items():
         if d_key in by_name:
-            cost_mb = (w_bytes + m.activation_bytes + m.overhead_bytes) / mib
+            kv_share = (blocks_by_card.get(d_key, 0) / total_blocks) if total_blocks > 0 else 0.0
+            act_on_card = non_kv_act + kv_share * kv_bytes
+            cost_mb = (w_bytes + act_on_card + m.overhead_bytes) / mib
             whole_mb[d_key] = max(whole_mb.get(d_key, 0.0), cost_mb)
 
 
