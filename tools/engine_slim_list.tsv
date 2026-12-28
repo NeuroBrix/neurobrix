@@ -4,7 +4,7 @@
 # the test prints the current count against it and never fails on it.
 # nbxtensor: a427e33710cb3ac4b962b5c9c6687bc16d384764
 # engine_lines: 139358
-# findings: 119
+# findings: 118
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/nbx/cache.py	NBXCache.list_cached	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
@@ -119,7 +119,6 @@ wrapper	src/neurobrix/triton/kv_cache.py	replay_restore	the KV wrapper is the ha
 wrapper	src/neurobrix/triton/kv_cache.py	skip_positions	the KV wrapper is the handle the Triton flows hold (triton/flow/*); the paged cache behind it is the wrapper's to replace - a caller reaching `.cache` would bind to that internal
 wrapper	src/neurobrix/triton/sequence.py	_fuse_swiglu_ops	its one caller is the normalize pass list (triton/core/optim/passes/normalize.py), which open PR 405 rewrites: the pass calls fusion_store directly there
 wrapper	src/neurobrix/triton/sequential.py	bind_inputs	the interface every sequence implements (TritonSequence.bind_inputs, CompiledSequence.bind_inputs): the flows bind through it
-wrapper	src/neurobrix/triton/session.py	_embed_from_ids	the session's one step from ids to rows, under the name the PyTorch session gives it: its five passes call it
 wrapper	src/neurobrix/triton/session.py	prefill(chunk)	the Triton twin of the PyTorch flow's prefill(chunk), dropped together in the file open PR 418 rewrites
 wrapper	src/neurobrix/triton/session.py	use_branch	the session is the flows' handle; the KV wrapper behind it is the session's to replace
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import ShardMaps	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
