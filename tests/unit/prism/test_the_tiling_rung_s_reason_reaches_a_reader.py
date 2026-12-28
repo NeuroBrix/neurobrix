@@ -1,6 +1,6 @@
 """The tiling rung's reason for declining must reach somebody who can read it.
 
-`_op_tiling_declined` was assigned in three places in `solver.py` -- at 4283 when
+`_operation_split_declined` was assigned in three places in `solver.py` -- at 4283 when
 the detector returned no plan, at 4303 when it raised, at 4306 when the component
 had no graph -- and read in NONE. The reason existed only for whoever thought to
 wrap the method from outside and look, which is exactly what the Mac had to do to
@@ -9,14 +9,14 @@ find out why the rung was silent on `real-esrgan-x8`.
 That is the `INSTRUMENTATION THAT LIES BY CONSTRUCTION` family: a swallowed
 exception, an unflushed list, an absent key and a reason nobody can read all
 produce SILENCE, and silence is indistinguishable from correctness. The wiring
-now runs `self._op_tiling_declined` -> `plan.op_tiling_declined` (solver.py:1160,
+now runs `self._operation_split_declined` -> `plan.operation_split_declined` (solver.py:1160,
 after the cascade has run) -> `explain_plan` (solver.py:5184). Nothing pinned
 that chain, so a future edit could break any link of it and every suite would
 stay green -- which is how it came to be written three times and read none.
 
 SEEN RED: with the `if _why:` block deleted from `explain_plan`,
 `test_a_declined_rung_says_why_in_the_rendered_plan` fails; with
-`plan.op_tiling_declined = getattr(self, "_op_tiling_declined", None)` removed
+`plan.operation_split_declined = getattr(self, "_operation_split_declined", None)` removed
 from `solve`, `test_solve_copies_the_reason_onto_the_plan` fails.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_the_tiling_rung_s_reason_reaches_a_reader.py
@@ -45,7 +45,7 @@ def _plan(**kw):
 
 
 def test_a_declined_rung_says_why_in_the_rendered_plan():
-    text = explain_plan(_plan(op_tiling_declined=REASON))
+    text = explain_plan(_plan(operation_split_declined=REASON))
     assert "the tiling rung declined" in text
     # The REASON itself, not just the announcement that there was one: a line
     # reading "the tiling rung declined:" with nothing after it is the same
@@ -70,18 +70,18 @@ def test_solve_copies_the_reason_onto_the_plan():
     from neurobrix.pytorch.prism.solver import PrismSolver
 
     solver = PrismSolver.__new__(PrismSolver)       # no __init__: no hardware read
-    solver._op_tiling_declined = REASON
+    solver._operation_split_declined = REASON
     plan = _plan()
     # the copy exactly as solve() performs it at solver.py:1160
-    plan.op_tiling_declined = getattr(solver, "_op_tiling_declined", None)
-    assert plan.op_tiling_declined == REASON
+    plan.operation_split_declined = getattr(solver, "_operation_split_declined", None)
+    assert plan.operation_split_declined == REASON
     assert "17,237 MB" in explain_plan(plan)
 
 
 def test_the_solver_still_spells_the_attribute_the_way_solve_reads_it():
     """A rename on one side of `getattr` is silent -- getattr's default hides it.
 
-    `solve()` reads the reason with `getattr(self, "_op_tiling_declined", None)`,
+    `solve()` reads the reason with `getattr(self, "_operation_split_declined", None)`,
     which returns None for a misspelt or renamed attribute exactly as it does for
     a rung that did not decline. So the three assignment sites are checked by
     NAME against the source, which is the only thing that separates the two.
@@ -90,12 +90,12 @@ def test_the_solver_still_spells_the_attribute_the_way_solve_reads_it():
     from neurobrix.pytorch.prism import solver as solver_mod
 
     src = inspect.getsource(solver_mod)
-    assigns = src.count("self._op_tiling_declined = ")
+    assigns = src.count("self._operation_split_declined = ")
     assert assigns >= 3, (
-        f"expected the three decline sites to assign _op_tiling_declined, "
+        f"expected the three decline sites to assign _operation_split_declined, "
         f"found {assigns} -- if a site was renamed, solve()'s getattr returns "
         f"None for it and the rung goes silent again")
-    assert 'getattr(self, "_op_tiling_declined", None)' in src
+    assert 'getattr(self, "_operation_split_declined", None)' in src
 
 
 def test_the_plan_says_WHAT_it_tiles_not_merely_that_it_does():

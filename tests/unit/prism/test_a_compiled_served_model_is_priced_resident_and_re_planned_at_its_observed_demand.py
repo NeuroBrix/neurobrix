@@ -69,7 +69,7 @@ def _verdicts(serve: bool, observed=None):
     profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
     tiling = s._try_operation_split(comps, mem, [_CARD], {}, profile, container)
     lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
-    return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
+    return tiling, lifecycle, getattr(s, "_operation_split_declined", None)
 
 
 # --- 1. served pricing: no component is transient under a warm daemon ---
