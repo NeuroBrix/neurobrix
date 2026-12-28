@@ -78,6 +78,10 @@ class FlowContext:
     # layer-streaming graph or tiling plan changed). Provided by RuntimeExecutor on both branches.
     reload_component_contract: Any = None
 
+    # Before a component fed a length made while the request runs: Prism's plan taken at that length where the plan in
+    # force covers a shorter one (`core/runtime/replan.cover_the_length_made`). Provided by RuntimeExecutor on both branches.
+    cover_the_length_made: Any = None
+
     # Resolution binning (`resolution.resolution_binning.BinnedRequest`): set when the request
     # runs at a trained bin instead of its own size; the flow restores the requested size after
     # the decoder. None when the request is not binned.

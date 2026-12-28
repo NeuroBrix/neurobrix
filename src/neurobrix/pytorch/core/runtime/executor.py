@@ -503,6 +503,7 @@ class RuntimeExecutor:
             primary_device=self._get_primary_device(),
             open_stream=self.open_stream,
             reload_component_contract=self.reload_component_contract,
+            cover_the_length_made=self.cover_the_length_made,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -1190,13 +1191,13 @@ class RuntimeExecutor:
         re-plan: Prism is asked below every strategy that failed in this run (`solve(declined=...)`) - one more each
         time, so the descent is finite - down to CPU offload, then the CPU. The plan given passes the slow-plan consent
         (`Replan.consent`). Returns (the plan, the components whose placement it changes)."""
-        from neurobrix.core.runtime.replan import signature
+        from neurobrix.core.runtime.replan import lengths_covered, signature
         plan_cfg_split = bool(getattr(self.plan, "cfg_split_components", None))
         self._oom_strategies.add(self.plan.strategy)
         if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = {"observed": dict(self._oom_observed)} if self._oom_observed else {}
+        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan)}
 
         def asked(**below):
             try:
@@ -1294,6 +1295,11 @@ class RuntimeExecutor:
         from neurobrix.core.runtime.replan import reload_component_contract as _reload
         from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
         _reload(self, comp_name, normalize_for_container)
+
+    def cover_the_length_made(self, comp_name: str) -> None:
+        from neurobrix.core.runtime.replan import cover_the_length_made as _cover
+        from neurobrix.pytorch.prism.flow_bindings import bind_from_shapes
+        _cover(self, comp_name, bind_from_shapes)
 
     def replan_between_requests(self, solve, persistent) -> list:
         """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another

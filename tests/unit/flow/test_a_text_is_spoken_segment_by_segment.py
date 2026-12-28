@@ -77,7 +77,8 @@ def flow(request, tmp_path, monkeypatch):
     monkeypatch.setattr(spoken_text, "Misaki", _Programs)
     _voices(tmp_path)
 
-    def build(persistent=False, transient=(), block=None, stages=("first", "last"), defaults=None, **request_values):
+    def build(persistent=False, transient=(), block=None, stages=("first", "last"), defaults=None, awaited=None, cover=None,
+              **request_values):
         resolved = {f"global.{k}": v for k, v in request_values.items()}
         ran, loaded = [], []
         import torch
@@ -101,7 +102,8 @@ def flow(request, tmp_path, monkeypatch):
             resolved[f"{component}.output_0"] = torch.from_numpy(out) if engine.__name__ == "AudioEngine" else out
         ctx = SimpleNamespace(
             nbx_path_str=str(tmp_path), primary_device="cpu", persistent_mode=persistent, modules={},
-            plan=SimpleNamespace(loading_mode="eager", transient_components=set(transient)),
+            plan=SimpleNamespace(loading_mode="eager", transient_components=set(transient), awaited_lengths=awaited or {}),
+            cover_the_length_made=lambda component: cover(component, ran, resolved),
             variable_resolver=SimpleNamespace(resolved=resolved, resolve_all=lambda: resolved),
             pkg=SimpleNamespace(
                 topology={"flow": {"type": "audio", "text_front_end": block or BLOCK, "audio": {
@@ -126,6 +128,15 @@ def test_each_segment_is_spoken_in_the_row_of_its_own_length(flow):
     assert [v["global.predictor_style"].tolist() for v in spoken] == [[[54.0, 54.0]], [[52.0, 52.0]]]
     assert [c for c, _ in self.ran] == ["text_tagger", "text_tagger", "first", "last", "first", "last"]
     assert out.tolist() == [[[7.0, 7.0, 4.0, 4.0]]]
+
+
+def test_a_component_planned_below_its_longest_is_covered_once_its_length_is_made(flow):
+    """Before the component that awaits a length and after the one that makes it, for each segment; no other is asked."""
+    asked = []
+    self = flow(prompt="ab ca\nbaz", awaited={"last": {"s1": 4}}, cover=lambda component, ran, resolved: asked.append(
+        (component, [c for c, _ in ran if c != "text_tagger"], resolved["first.output_0"] is not None)))
+    self.execute()
+    assert asked == [("last", ["first"], True), ("last", ["first", "last", "first"], True)]
 
 
 def test_the_words_are_named_by_the_container_s_network(flow):

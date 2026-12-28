@@ -118,13 +118,21 @@ def split_pattern_asked(pattern: str) -> str:
     return pattern
 
 
-def longest_segment(topology: Mapping[str, Any], cache_path: Any) -> Optional[int]:
-    """The ids of the longest segment a model that reads phonemes speaks at once, its phonemes between two pads; None for
-    any other model. A plan is made at that length: a request's own segments are known only by the network that reads its
-    words."""
+def longest_segment(topology: Mapping[str, Any], cache_path: Any, request: Optional[Mapping[str, Any]] = None) -> Optional[int]:
+    """The ids of the longest segment a model that reads phonemes speaks at once for `request` (the run's variables),
+    its phonemes between two pads; None for any other model."""
     if (topology.get("flow") or {}).get("text_front_end") is None:
         return None
-    return front_end_of(topology, cache_path).max_phonemes + ENDS
+    return most_phonemes(front_end_of(topology, cache_path), request or {}) + ENDS
+
+
+def most_phonemes(facts: FrontEnd, request: Mapping[str, Any]) -> int:
+    """The most phonemes one segment of `request` holds: those it gives (`--phonemes`), else what the model reads at most.
+    A text says no less before it is read: a number or an abbreviation is spoken in more words than it is written in, and
+    the words are read by a network of the model."""
+    if request.get("global.phonemes") and request.get("global.prompt"):
+        return len(given_phonemes(request["global.prompt"], facts).phonemes)
+    return facts.max_phonemes
 
 
 def language_asked(asked: str, facts: FrontEnd) -> str:

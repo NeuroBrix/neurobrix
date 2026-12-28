@@ -532,6 +532,9 @@ class ExecutionPlan:
     # so the classification has to travel with the plan instead of dying in
     # the solver, which is where it used to stop.
     transient_components: List[str] = field(default_factory=list)
+    # {component: {symbol: extent}} the lengths made while the request runs that this plan covers, for the components
+    # planned below the most they may be; a longer one is planned when it is made (`replan.cover_the_length_made`)
+    awaited_lengths: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # component -> [[first_op_uid, last_op_uid], ...], the segments the
     # LAYER-STREAMING rung was budgeted against. Carried rather than
     # recomputed: the executor's dag may have been transformed since Prism
@@ -3124,7 +3127,15 @@ class PrismSolver:
 
     @with_plan_session_memo
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True, declined=(), observed=None):
+                    mode: str = "compiled", replan: bool = True, declined=(), observed=None, lengths=None):
+        """The plan that holds (`_solve_now`), at the most the lengths made while the request runs may be or, where that
+        one does not hold, at the longest that does (`spoken_lengths.plan_by_length`). `lengths`: those now known."""
+        from neurobrix.core.runtime.spoken_lengths import plan_by_length
+        return plan_by_length(
+            lambda config, again: self._solve_now(container, profile, config, serve_mode, mode, again, declined, observed),
+            input_config, replan, lengths)
+
+    def _solve_now(self, container, profile, input_config, serve_mode: bool, mode: str, replan: bool, declined, observed):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
         below what that plan places), the plan RE-SOLVED on what is really free - the owner, 2026-10-26 19:21: a user
         who opened a browser gets a slower plan that runs, said in clear ("machine busy: X MB taken by other

@@ -556,6 +556,9 @@ class ExecutionPlan:
     # so the classification has to travel with the plan instead of dying in
     # the solver, which is where it used to stop.
     transient_components: List[str] = field(default_factory=list)
+    # {component: {symbol: extent}} the lengths made while the request runs that this plan covers, for the components
+    # planned below the most they may be; a longer one is planned when it is made (`replan.cover_the_length_made`)
+    awaited_lengths: Dict[str, Dict[str, int]] = field(default_factory=dict)
     # component -> [[first_op_uid, last_op_uid], ...], the segments the
     # LAYER-STREAMING rung was budgeted against. Carried rather than
     # recomputed: the executor's dag may have been transformed since Prism
@@ -2148,6 +2151,12 @@ class PrismSolver:
             return arena_activation_mb(mem, self._triton_arena_factor(dev), kv_mb)
         return float(mem.activation_mb)
 
+    def _held_activation_mb(self, mem: "ComponentMemory", dev: "DeviceState") -> float:
+        """The activation a plan that holds every component on one card is accepted by. Re-planned on what is free now
+        (`_busy_caps`), it is the arena's figure, the one the execution door reads next: accepted on the bare profiled
+        peak, the plan the door had just refused came back and was refused again (a voice on an M4 Pro, 2026-12-27)."""
+        return self._live_activation_mb(mem, dev) if getattr(self, "_busy_caps", None) else float(mem.activation_mb)
+
     def _pool_rules(self, profile) -> Optional[Dict[str, Any]]:
         """The device allocator's rules a walk is replayed through - the pool's (the keywords of
         `nbxtensor.memory.pool.simulate`) and the Triton hot loop's deferred queue (`drain_cliff`,
@@ -3596,7 +3605,15 @@ class PrismSolver:
 
     @with_plan_session_memo
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True, declined=(), observed=None):
+                    mode: str = "compiled", replan: bool = True, declined=(), observed=None, lengths=None):
+        """The plan that holds (`_solve_now`), at the most the lengths made while the request runs may be or, where that
+        one does not hold, at the longest that does (`spoken_lengths.plan_by_length`). `lengths`: those now known."""
+        from neurobrix.core.runtime.spoken_lengths import plan_by_length
+        return plan_by_length(
+            lambda config, again: self._solve_now(container, profile, config, serve_mode, mode, again, declined, observed),
+            input_config, replan, lengths)
+
+    def _solve_now(self, container, profile, input_config, serve_mode: bool, mode: str, replan: bool, declined, observed):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is
         below what that plan places), the plan RE-SOLVED on what is really free - the owner, 2026-10-26 19:21: a user
         who opened a browser gets a slower plan that runs, said in clear ("machine busy: X MB taken by other
@@ -5373,7 +5390,7 @@ class PrismSolver:
         if serve_mode:
             # Hot mode: all weights resident + peak activation of any single component
             total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
-            max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
+            max_activation_mb = max((self._held_activation_mb(m, largest) for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
         else:
             # Cold mode. The budget has to be the one this strategy is
@@ -5393,7 +5410,7 @@ class PrismSolver:
             # single_gpu now declines and the cascade falls through to
             # lazy_sequential, which budgets a peak AND executes lazily.
             total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
-            max_activation_mb = max((m.activation_mb for _, m in sorted_comps), default=0)
+            max_activation_mb = max((self._held_activation_mb(m, largest) for _, m in sorted_comps), default=0)
             total_required = total_weights_mb + max_activation_mb
 
         needs_kv = getattr(self, '_needs_kv_cache', False)
@@ -5461,12 +5478,12 @@ class PrismSolver:
             comp_mem[n].weight_mb for n in persistent if n in comp_mem
         )
         persistent_max_act_mb = max(
-            (comp_mem[n].activation_mb for n in persistent if n in comp_mem),
+            (self._held_activation_mb(comp_mem[n], largest) for n in persistent if n in comp_mem),
             default=0.0,
         )
         persistent_mb = persistent_weights_mb + persistent_max_act_mb
         transient_peaks = [
-            comp_mem[n].weight_mb + comp_mem[n].activation_mb
+            comp_mem[n].weight_mb + self._held_activation_mb(comp_mem[n], largest)
             for n in transient if n in comp_mem
         ]
         max_transient = max(transient_peaks) if transient_peaks else 0.0

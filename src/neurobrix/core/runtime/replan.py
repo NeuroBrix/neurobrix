@@ -125,12 +125,52 @@ def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: C
         if retire_cache_fn is not None:
             retire_cache_fn(comp_name)
         gc.collect()
-        new_plan = runtime_exec.replan.solve()
+        new_plan = runtime_exec.replan.solve(**lengths_covered(runtime_exec.plan))
         if signature(runtime_exec.plan, comp_name) != signature(new_plan, comp_name):
             runtime_exec.adopt_component_plan(new_plan, comp_name)
             return
     executor.reload_from_source_graph()
     runtime_exec.refresh_component_tiling(comp_name)
+
+
+def lengths_covered(plan: Any) -> dict:
+    """What a plan made in place of `plan` while its request runs is asked with (`solve(lengths=)`): the lengths it covers,
+    none where it covers the most - never planned shorter than the length being run."""
+    covered = getattr(plan, "awaited_lengths", None)
+    return {} if covered is None else {"lengths": covered}
+
+
+def cover_the_length_made(runtime_exec: Any, comp_name: str, bind: Callable[[dict, dict], dict]) -> None:
+    """Before `comp_name` runs: where its plan covers a length its producer has just made longer
+    (`ExecutionPlan.awaited_lengths`), Prism's plan at that length is taken; one it covers changes nothing. The lengths
+    covered only grow, so a request decides again once per longer segment at most. `bind(graph, {input: shape})`: the
+    branch's own binder of a graph's symbols (`prism.flow_bindings.bind_from_shapes`)."""
+    awaited = getattr(runtime_exec.plan, "awaited_lengths", None) or {}
+    if comp_name not in awaited:
+        return
+    resolved = runtime_exec.variable_resolver.resolved
+    fed = {name: list(resolved[port].shape) for name, ports in runtime_exec._connections_index[comp_name].items()
+           for port in ports if not port.startswith("global.") and resolved.get(port) is not None}
+    made = bind(runtime_exec.executors[comp_name].source_graph(), fed)
+    covered = awaited[comp_name]
+    if missing := sorted(set(covered) - set(made)):
+        raise RuntimeError(f"ZERO FALLBACK: {comp_name} was planned for a length made before it, and no output handed to it "
+                           f"gives {', '.join(missing)}.")
+    if all(made[sid] <= extent for sid, extent in covered.items()):
+        return
+    replan = runtime_exec.replan
+    if replan is None:
+        raise RuntimeError(f"ZERO FALLBACK: {comp_name} is handed {({sid: made[sid] for sid in covered})}, its plan covers "
+                           f"{covered}, and this run was given no way to plan again (RuntimeExecutor.replan).")
+    lengths = {**awaited, comp_name: {sid: max(made[sid], extent) for sid, extent in covered.items()}}
+    warm = runtime_exec._persistent_mode
+
+    def solve():
+        plan = replan.solve(lengths=lengths)
+        if replan.consent is not None:
+            replan.consent(plan)
+        return plan
+    runtime_exec.replan_between_requests(solve, replan.persistent or (lambda _plan: warm))
 
 
 def read_source_graph(cache_path: Optional[str], component_name: Optional[str], saved_dag: Optional[dict]) -> dict:

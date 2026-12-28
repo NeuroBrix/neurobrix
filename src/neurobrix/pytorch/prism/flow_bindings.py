@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from neurobrix.core.runtime.prompt_rows import media_asked, prompt_rows
 from neurobrix.core.runtime.speech_model import as_asked, speech_models
@@ -145,6 +145,9 @@ class FlowBindings:
         self._spoken_media: Dict[str, Any] = {}
         self._next_token: Dict[str, Dict[str, Any]] = {}
         self._born: Dict[str, Dict[str, int]] = {}
+        # {component: {symbol: extent}} the lengths made before a component, where they are known or planned shorter than the
+        # most they may be (`at_lengths`)
+        self._at: Dict[str, Dict[str, int]] = {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -487,7 +490,41 @@ class FlowBindings:
                 self.topology, comp, lambda name: dag if name == comp else self.graph(name)).items():
             made = ActivationProfiler(self.graph(producer)).build_symbol_map(input_config, placement_floor=False)
             out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
+        return {**out, **self._at.get(comp, {})}
+
+    def lengths_awaited(self, input_config, share: int = 1) -> Dict[str, Dict[str, int]]:
+        """{component: {symbol id: extent}} of the stages of a voice fed a length its producer bounds by no expression of
+        its inputs (`born_lengths`), at a `share`-th of the most this request may make it; empty for any other model."""
+        from neurobrix.core.runtime import symexpr
+        from neurobrix.core.runtime.connections import lengths_fed
+        from neurobrix.core.runtime.spoken_lengths import spoken_stages
+        from neurobrix.core.runtime.symbols import mentioned_symbols
+        from neurobrix.pytorch.prism.profiler import ActivationProfiler
+        out: Dict[str, Dict[str, int]] = {}
+        for comp in spoken_stages(self.topology):
+            for sid, (producer, extent) in lengths_fed(self.topology, comp, self.graph).items():
+                born = self.born_lengths(self.graph(producer))
+                if mentioned_symbols(extent, born):
+                    made = {**ActivationProfiler(self.graph(producer)).build_symbol_map(input_config, placement_floor=False),
+                            **{s: max(1, most // share) for s, most in born.items()}}
+                    out.setdefault(comp, {})[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
         return out
+
+    def shares_of_a_length(self, input_config) -> List[int]:
+        """2, 4, 8...: the shares of the most a length awaited may be that a plan is sought at, down to a segment of one
+        phoneme; none where no length is awaited."""
+        from neurobrix.core.components.text_to_phonemes import ENDS, longest_segment
+        if not self.lengths_awaited(input_config):
+            return []
+        phonemes = longest_segment(self.topology, self.cache_path, self.voice) // (1 + ENDS)
+        return [2 ** halved for halved in range(1, phonemes.bit_length())]
+
+    def at_lengths(self, lengths: Dict[str, Dict[str, int]]) -> "FlowBindings":
+        """These bindings with the components of `lengths` fed those extents ({component: {symbol id: extent}})."""
+        import copy
+        other = copy.copy(self)
+        other._at = lengths
+        return other
 
     def born_lengths(self, dag: Dict[str, Any]) -> Dict[str, int]:
         """{symbol id: extent} of the lengths `dag` makes as it runs and declares no greatest for, where the request
