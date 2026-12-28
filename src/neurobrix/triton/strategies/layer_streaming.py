@@ -764,11 +764,6 @@ class LayerStreamingStrategy(TritonStrategy):
                 pieces.append(seg)
         for seg in pieces:
             seg.reload_from_source_graph()
-        base_weights = getattr(executor, "_weights", None)
-        if isinstance(base_weights, dict) and base_weights and pieces:
-            held = {n for seg in pieces for n in (getattr(seg, "_weights", None) or {})}
-            for name in [n for n in base_weights if n in held]:
-                base_weights.pop(name, None)
         self._ensure_flow_reads(component_name, executor)
 
     def release_host_tier(self, component_name: str) -> None:
@@ -845,35 +840,11 @@ class LayerStreamingStrategy(TritonStrategy):
         segments = self._build_segment_executors(component_name)
         self._installed_pieces[component_name] = segments
 
-        # The base executor's constants are now dead, and they are not small.
+        # The base holds no constant of its graph: a graph's constants are placed with its weights
+        # (`GraphExecutor.load_weights`), and this strategy never loads the base whole. Each piece places
+        # those its own ops read, with its weights. A second copy on the base was 1080 MB of a 16 GB card
+        # on DeepSeek-Coder-V2-Lite-Instruct (2026-09-22, `NBX_MALLOC_TRACE`).
         #
-        # Every executor loads the constants baked into ITS OWN graph at
-        # construction (`_load_constants_from_graph`). A segment executor's graph
-        # carries the constants its own ops read, so the segments together hold
-        # the whole set - and the base holds a second, complete copy of it, while
-        # its `run` is about to be replaced by `segmented_run` and never executes
-        # a single op again.
-        #
-        # Measured 2026-09-22 on DeepSeek-Coder-V2-Lite-Instruct (`NBX_MALLOC_TRACE`):
-        # 108 live blocks of 20 971 520 B = 2160 MB before the first segment loads,
-        # all from `_load_constant_triton`, for 54 distinct constants. Exactly half
-        # of that - 1080 MB on a 16 GB card - is this copy.
-        #
-        # The base is already weightless under this strategy: `_ensure_weights_loaded`
-        # returns early for a strategy that declares `loads_own_weights`, so it never
-        # loads a single weight. Holding its constants made it half-populated, which
-        # is the inconsistency, not the release.
-        released = 0
-        base_weights = getattr(executor, "_weights", None)
-        if isinstance(base_weights, dict) and base_weights:
-            held = {n for seg in segments
-                    for n in (getattr(seg, "_weights", None) or {})}
-            for name in [n for n in base_weights if n in held]:
-                released += 1
-                base_weights.pop(name, None)
-        if released and os.environ.get("NBX_LAYER_DIAG") == "1":
-            _log.debug(f"   [LAYERDIAG] released {released} base-executor constants of "
-                       f"'{component_name}' - the segment executors carry them")
         # What the flow reads by name from this executor, which it holds like a whole one.
         self._ensure_flow_reads(component_name, executor)
 

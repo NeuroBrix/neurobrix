@@ -265,7 +265,7 @@ class GraphReloadMixin:
         self.load_graph_from_dict(raw_dag)
         if is_sub and prev_comp:
             self._component_name = prev_comp
-        if self._weights_loaded:
+        if self._weights_loaded and self._load_args is not None:    # loaded whole here, not a base its strategy streams
             self._compute_computable_buffers()
             self._load_what_the_rewrite_added()
         reload_hook = getattr(self, "strategy_reload_contract", None)

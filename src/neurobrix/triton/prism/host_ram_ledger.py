@@ -388,7 +388,10 @@ def zero3_device_peak_mb(
     self_window_mb: float = 0.0,
     ungranted_windows: Optional[Mapping[str, int]] = None,
 ) -> float:
-    """Peak device MB around `name`, charging `self_window_mb` and any co-resident zero3 peer windows."""
+    """Peak device MB around `name`, charging `self_window_mb` and any co-resident zero3 peer windows. Around an expert
+    store (`ops["floor"]` prices one), with the outputs the flow carries from the earlier phases
+    (`_phase_peak_carried_mb`): its cache takes the room to the last slot, so an output left out is memory granted
+    twice."""
     mib = 1024 * 1024
     dev_str = dev.device_string
     def _dev_costs(c_map: Mapping[str, int]) -> Dict[str, int]:
@@ -400,8 +403,13 @@ def zero3_device_peak_mb(
     lm_on_dev = lm_alloc is not None and lm_alloc.device == dev_str
     kv_outliving = kv_planned if lm_on_dev else 0
     on_demand = ops["loads_on_demand"](plan.strategy)
+    mem = plan.component_memory.get(name)
+    mult = dev.get_cost_multiplier(ops["comp_dtype"](container, name))
+    store = mem is not None and ops["floor"](name, mem.weight_mb * mult, mult) is not None
     def _peak(c_map: Mapping[str, int]) -> int:
         local = _dev_costs(c_map)
+        if on_demand and store:
+            return int(ops["phase_peak_carried_mb"](container, local, outliving=kv_outliving, owner=lm if lm_on_dev else None, holding=name) * mib)
         if on_demand:
             return int(ops["phase_peak"](container, local, outliving=kv_outliving, owner=lm if lm_on_dev else None, holding=name))
         return sum(local.values())

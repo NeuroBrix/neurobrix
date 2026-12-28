@@ -85,6 +85,19 @@ def refuse_unplaceable(tid: str, record: Dict[str, Any]) -> None:
                            f"the container is malformed (rebuild it)")
 
 
+def computation_specs(graph: Dict[str, Any]) -> Dict[str, Any]:
+    """{weight name: computation spec} of the graph's computable buffers, recomputed at the load instead of placed; a
+    constant the load cannot place is refused by name (`refuse_unplaceable`). Reads the records alone, no byte."""
+    specs = {}
+    for tid, record in graph.get("tensors", {}).items():
+        if record.get("is_computable"):
+            if record.get("weight_name") and record.get("computation_spec"):
+                specs[record["weight_name"]] = record["computation_spec"]
+        elif record.get("constant"):
+            refuse_unplaceable(tid, record)
+    return specs
+
+
 def held_constants(tensors: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     """The records of the constants a load HOLDS, each once: a record carrying its bytes (`carries_constant`), not a
     computable buffer (recomputed at resolution), and of the names sharing one placed tensor (`shared_placement`) the

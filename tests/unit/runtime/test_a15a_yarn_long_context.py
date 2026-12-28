@@ -205,6 +205,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     ge_pt = GraphExecutor(mode="compiled", device="cpu", family="llm", vendor="nvidia", arch="volta")
     ge_pt.load_graph_from_dict(patched)
+    ge_pt._load_constants_from_graph()      # what the load does: the opening places nothing
     assert np.array_equal(ge_pt._weights["model.rotary_emb.inv_freq"].numpy(), want_inv)
     for uid in ("aten.mul::0", "aten.mul::1"):
         sc = [a["value"] for a in ge_pt._dag["ops"][uid]["attributes"]["args"] if isinstance(a, dict) and a.get("type") == "scalar"]
@@ -222,6 +223,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
         "dag = json.loads(sys.stdin.read())\n"
         "ge = GraphExecutor(mode='triton', device='cpu', family='llm', vendor='nvidia', arch='volta')\n"
         "ge.load_graph_from_dict(dag)\n"
+        "ge._load_constants_from_graph()\n"
         "assert 'torch' not in sys.modules\n"
         "assert 'model.rotary_emb.inv_freq' in placed\n"
         "for uid in ('aten.mul::0', 'aten.mul::1'):\n"

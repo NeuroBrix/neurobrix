@@ -333,7 +333,9 @@ def test_a_chunk_converted_on_the_host_is_priced_with_its_workspace(monkeypatch,
     """A pair with bfloat16 on one side converts through float32 on the host (on the card for bf16 held as fp16 when
     the card has memory of its own): the read buffer, the ring when there is one, and the workspace beside them,
     measured on the real reader. Without the workspace, bf16 held as fp16 on a unified card priced B where the reader
-    held 3 x B (red)."""
+    held 3 x B (red). The file is read once before the measure: the library builds its bf16 to fp16 table at a process's
+    first conversion, in every worker that finds it missing, which is no chunk's workspace (measured only when this
+    test was the first of its process to convert: red or green by the order of the files)."""
     import tracemalloc
     from nbxtensor.dtype import DType
     from nbxtensor.io import direct as D
@@ -350,12 +352,17 @@ def test_a_chunk_converted_on_the_host_is_priced_with_its_workspace(monkeypatch,
     bound = D.read_bound(n * width, workspace.direct_read_chunk_bytes())
     device = np.zeros(n * 2, np.uint8)                             # the card's bytes, allocated before the measure
     fd = os.open(path, os.O_RDONLY)
-    tracemalloc.start()
-    try:
-        tracemalloc.reset_peak()
-        before = tracemalloc.get_traced_memory()[0]
+
+    def load():
         D._to_card(D._Load(fd, layout, {"w": target}, bound, _ReadIntoReader()), ["w"], _CountingCard(unified),
                    workspace.pinned_uploads_in_flight(), lambda k: device.ctypes.data)
+
+    try:
+        load()
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        load()
         peak = tracemalloc.get_traced_memory()[1] - before
     finally:
         tracemalloc.stop()
