@@ -59,7 +59,7 @@ def test_triton_lazy_sequential_places_f32_disk_transformer_as_sequential_pipeli
     solver._whole_component_mb = lambda c, name, m, d: m.weight_mb + m.activation_mb + m.overhead_bytes / mib
     solver._usable_mb = lambda d: d.capacity_mb * 0.90
     solver._whole_usable_mb = lambda d: d.capacity_mb * 0.90
-    solver._live_activation_mb = lambda m: m.activation_mb
+    solver._live_activation_mb = lambda m, dev=None: m.activation_mb
     solver._phase_peak_carried_mb = lambda c, costs: max(costs.values()) / mib
     solver._expert_store_floor = lambda *a, **kw: None
     solver._host_ram_ledger = lambda *a, **kw: SimpleNamespace(fits=True)

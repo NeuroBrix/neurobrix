@@ -231,18 +231,28 @@ def solver_host_ram_ledger(
     )
 
 
+def _dealt_on(alloc, where: str) -> bool:
+    """Whether `alloc` is dealt over several cards and `where` holds one of its parts."""
+    cards = set((getattr(alloc, "shard_map", None) or {}).values())
+    return len(cards) >= 2 and where in cards
+
+
 def zero3_device_costs(
     plan, by_name: Mapping[str, Any], dev, profile, granted: Mapping[str, int],
     lm: Optional[str], kv_priced: int, kv_planned: int, *,
-    is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, container,
+    is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, dealt_mb: Callable, container,
 ) -> Dict[str, int]:
     """Per-component device byte costs while settling a zero3/expert_store component: a zero3 component or
     an expert store its activations and overhead, its grant when it came first, an expert store on a unified device its
-    graph constants; any other component its whole cost."""
+    graph constants; a component dealt over several cards the part `dev` holds, its share of the planned cache in it
+    (`dealt_mb`); any other component its whole cost."""
     mib = 1024 * 1024
     costs: Dict[str, int] = {}
     for n, m in plan.component_memory.items():
         a = plan.components.get(n)
+        if _dealt_on(a, dev.device_string):
+            costs[n] = int(dealt_mb(container, n, m, dev, a, kv_cache_bytes=kv_planned if n == lm and plan.kv_cache_plan is not None else None) * mib)
+            continue
         if a is not None and a.strategy in ("zero3", "expert_store"):
             c = int(live_act_mb(m) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
             if a.strategy == "expert_store" and is_unified(a.device, profile):
@@ -384,15 +394,16 @@ def zero3_device_peak_mb(
     ungranted_windows: Optional[Mapping[str, int]] = None,
 ) -> float:
     """Peak device MB around `name`, charging `self_window_mb` and any co-resident zero3 peer windows. Around an expert
-    store (`ops["floor"]` prices one), with the outputs the flow carries from the earlier phases
-    (`_phase_peak_carried_mb`): its cache takes the room to the last slot, so an output left out is memory granted
-    twice."""
+    store (`ops["floor"]` prices one), or beside a component dealt over several cards, with the outputs the flow carries
+    from the earlier phases (`_phase_peak_carried_mb`): the cache, or the cut, takes the room to the last slot, so an
+    output left out is memory granted twice."""
     mib = 1024 * 1024
     dev_str = dev.device_string
     def _dev_costs(c_map: Mapping[str, int]) -> Dict[str, int]:
         return {
             comp: c for comp, c in c_map.items()
-            if plan.components.get(comp) is not None and plan.components[comp].device == dev_str
+            if plan.components.get(comp) is not None
+            and (plan.components[comp].device == dev_str or _dealt_on(plan.components[comp], dev_str))
         }
     lm_alloc = plan.components.get(lm) if lm is not None else None
     lm_on_dev = lm_alloc is not None and lm_alloc.device == dev_str
@@ -400,10 +411,11 @@ def zero3_device_peak_mb(
     on_demand = ops["loads_on_demand"](plan.strategy)
     mem = plan.component_memory.get(name)
     mult = dev.get_cost_multiplier(ops["comp_dtype"](container, name))
-    store = mem is not None and ops["floor"](name, mem.weight_mb * mult, mult) is not None
+    carries = (mem is not None and ops["floor"](name, mem.weight_mb * mult, mult) is not None) or any(
+        _dealt_on(a, dev_str) for a in plan.components.values())
     def _peak(c_map: Mapping[str, int]) -> int:
         local = _dev_costs(c_map)
-        if on_demand and store:
+        if on_demand and carries:
             return int(ops["phase_peak_carried_mb"](container, local, outliving=kv_outliving, owner=lm if lm_on_dev else None, holding=name) * mib)
         if on_demand:
             return int(ops["phase_peak"](container, local, outliving=kv_outliving, owner=lm if lm_on_dev else None, holding=name))
@@ -419,6 +431,40 @@ def zero3_device_peak_mb(
     return best_mb
 
 
+def held_with_grants_mb(ops: Mapping[str, Callable], plan, container, dev, held_mb: Mapping[str, float],
+                        lm: Optional[str], kv_priced: int, kv_planned: int) -> float:
+    """The most `dev` holds at one moment under a settled plan that keeps a zero3 component or an expert store there:
+    the grant's own peak (`zero3_device_costs`, `zero3_device_peak_mb`) read with every grant in place, so a plan the
+    grant fills to its last MB reads as it was granted. Only the component whose pass runs streams a window; the
+    others keep their resident part. `held_mb`: what the plan holds of each component the grant does not size, as
+    placed: the cost of a tiled or a streamed one."""
+    import math
+    from types import SimpleNamespace
+    mib, where = 1024 * 1024, dev.device_string
+    unified = bool(getattr(getattr(dev, "spec", None), "has_unified_memory", False))
+    here = {n: a for n, a in plan.components.items() if where in (a.devices or []) and n in plan.component_memory}
+    on_card = SimpleNamespace(strategy=plan.strategy, components=here, kv_cache_plan=getattr(plan, "kv_cache_plan", None),
+                              component_memory={n: plan.component_memory[n] for n in here})
+    cut = {*(getattr(plan, "component_tiling", None) or {}), *(getattr(plan, "component_stream", None) or {})} & held_mb.keys()
+    granted, windows = {}, {}
+    for n, a in here.items():
+        if n in held_mb:
+            continue
+        resident = float(a.resident_weight_mb or 0.0)
+        granted[n] = int((resident + float(a.expert_cache_mb or 0.0)) * mib)
+        weight_mb = plan.component_memory[n].weight_mb * dev.get_cost_multiplier(ops["comp_dtype"](container, n))
+        if str(a.strategy) == "zero3" and not unified and resident < weight_mb:
+            windows[n] = _zw_window_mb(ops["zero3_blocks"](container, n), resident)
+    costs = zero3_device_costs(
+        on_card, {where: dev}, dev, None, granted, lm, kv_priced, kv_planned, is_unified=lambda _where, _profile: unified,
+        live_act_mb=ops["live_act_mb"], graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+    )
+    costs.update({n: int(held_mb[n] * mib) for n in cut})
+    window_bytes = {n: int(math.ceil(w * mib)) for n, w in windows.items()}
+    return max(zero3_device_peak_mb(ops, on_card, container, dev, costs, lm, kv_planned, n, granted_windows=window_bytes,
+                                    self_window_mb=windows.get(n, 0.0)) for n in here)
+
+
 def zero3_device_room(
     ops: Mapping[str, Callable], plan, by_name: Mapping[str, Any], dev, profile, container,
     granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,
@@ -428,7 +474,7 @@ def zero3_device_room(
     costs = zero3_device_costs(
         plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
     )
     windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows)
     ungranted = _ungranted_peer_windows(ops, plan, dev, profile, container, granted, name)
@@ -462,7 +508,7 @@ def _peer_held_mb(
     p_costs = zero3_device_costs(
         plan, by_name, dev, profile, p_granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
     )
     windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows) if include_peer_windows else {}
     if include_peer_windows:
@@ -561,7 +607,7 @@ def _feasible_peer_routes(
         p_costs = zero3_device_costs(
             plan, by_name, dev, profile, {**granted, **feasible, peer: floor_b}, lm, kv_priced, kv_planned,
             is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-            graph_constants_mb=ops["graph_constants_mb"], container=container,
+            graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
         )
         peak_mb = zero3_device_peak_mb(
             ops, plan, container, dev, p_costs, lm, kv_planned, name,
@@ -609,7 +655,7 @@ def zero3_room_with_peers(
     costs = zero3_device_costs(
         plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
     )
     base_held = zero3_device_peak_mb(ops, plan, container, dev, costs, lm, kv_planned, name)
     if not windows and not extra_windows:

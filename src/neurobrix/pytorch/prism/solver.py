@@ -35,7 +35,7 @@ from neurobrix.pytorch.prism.expert_topology import (
 from neurobrix.pytorch.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
     settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
-    apply_zero3_residency, zero3_device_room, streaming_window_mb,
+    apply_zero3_residency, held_with_grants_mb, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
@@ -1297,7 +1297,7 @@ class PrismSolver:
 
     def _zero3_ops(self) -> Dict[str, Any]:
         return {"is_unified": _device_is_unified, "live_act_mb": self._live_activation_mb,
-                "graph_constants_mb": self._graph_constants_mb, "loads_on_demand": self._loads_on_demand,
+                "graph_constants_mb": self._graph_constants_mb, "dealt_mb": self._held_as_planned_mb, "loads_on_demand": self._loads_on_demand,
                 "phase_peak": self._phase_peak, "phase_peak_carried_mb": self._phase_peak_carried_mb,
                 "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
                 "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,
@@ -1800,28 +1800,29 @@ class PrismSolver:
         return self._held_component_mb(container, comp_name, mem, dev, alloc)
 
     def _on_demand_peak_mb(self, plan: "ExecutionPlan", container, dev: "DeviceState") -> float:
-        """Peak memory a plan that loads on demand holds on `dev` across the flow's phases: each component
-        as the plan holds it (`_held_as_planned_mb`), combined by `_phase_peak_carried_mb` when >= 2
-        components share `dev`."""
-        costs_on_d: Dict[str, int] = {}
-        single_mb = 0.0
+        """Peak memory a plan that loads on demand holds on `dev` across the flow's phases. Where the plan keeps a zero3
+        component or an expert store on `dev`, the grant's own rule (`held_with_grants_mb`): the grant fills the card
+        to its usable part, one streaming window at a time. Elsewhere each component as the plan holds it
+        (`_held_as_planned_mb`), combined by `_phase_peak_carried_mb` when >= 2 components share `dev`."""
+        # as the plan holds it (a tiled component its tile, a streamed one a chunk, zero3 its resident part): mochi
+        # native's tiled VAE on an idle V100-16GB was read whole, 21 214 MB, and the door refused the plan the planner
+        # had accepted (gate ebm 16g, 2026-10-27 01:35)
         kv_plan = getattr(plan, "kv_cache_plan", None)
         lm_name = getattr(self, "_lm_component_name", None)
-        for comp_name, alloc in plan.components.items():
-            if dev.device_string not in (alloc.devices or []) or comp_name not in plan.component_memory:
-                continue
-            kv_bytes = int(kv_plan.memory_bytes) if (kv_plan is not None and comp_name == lm_name) else None
-            c_mb = self._held_as_planned_mb(
-                container, comp_name, plan.component_memory[comp_name], dev, alloc,
-                tiling=(getattr(plan, "component_tiling", None) or {}).get(comp_name),
-                stream=(getattr(plan, "component_stream", None) or {}).get(comp_name),
-                kv_cache_bytes=kv_bytes,
-            )
-            costs_on_d[comp_name] = int(c_mb * 1024 * 1024)
-            single_mb = c_mb
-        if len(costs_on_d) > 1:
-            return self._phase_peak(container, costs_on_d, carry=True) / (1024 * 1024)
-        return single_mb
+        kv_planned = int(kv_plan.memory_bytes) if (kv_plan is not None and lm_name is not None) else 0
+        here = {n: a for n, a in plan.components.items() if dev.device_string in (a.devices or []) and n in plan.component_memory}
+        held = {n: self._held_as_planned_mb(
+            container, n, plan.component_memory[n], dev, a,
+            tiling=(getattr(plan, "component_tiling", None) or {}).get(n),
+            stream=(getattr(plan, "component_stream", None) or {}).get(n),
+            kv_cache_bytes=kv_planned if (kv_plan is not None and n == lm_name) else None,
+        ) for n, a in here.items() if str(a.strategy) not in ("zero3", "expert_store")}
+        if len(held) < len(here):
+            kv_priced = self._estimate_kv_cache_bytes(container) if (kv_plan is not None and lm_name is not None) else 0
+            return held_with_grants_mb(self._zero3_ops(), plan, container, dev, held, lm_name, kv_priced, kv_planned)
+        if len(held) > 1:
+            return self._phase_peak(container, {n: int(mb * 1024 * 1024) for n, mb in held.items()}, carry=True) / (1024 * 1024)
+        return sum(held.values())
 
     def _zero3_window_mb(self, container, comp_name: str, resident_mb: Optional[float] = 0.0) -> float:
         """What a zero3 pass of `comp_name` moves onto the card at once beyond its resident part, at the dtype its loader
@@ -5055,6 +5056,10 @@ class PrismSolver:
 
             model_dtype = self._get_component_dtype(container, comp_name)   # refuses an undeclared name
 
+            # The room a card keeps beside this component's blocks is THIS component's live activation - not the
+            # largest activation of any component of the model (mochi's VAE decode, 20 GB, was reserved on every
+            # card beside every transformer block, and the scatter declined on four cards that hold the model;
+            # 2026-10-25, registres/journaux/prism_choices_2026_10_25.tsv).
             # Separate per-layer KV cache from non-KV activation so each card reserves only the KV of its own blocks.
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
             n_blocks = len(blocks['blocks'])
@@ -5129,6 +5134,8 @@ class PrismSolver:
             devices_used = set(shard_map.values())
             allocations[comp_name] = (f"fgp:{','.join(sorted(devices_used))}", shard_map)
 
+        # Reserve applies here too: a regular component's device may also execute OTHER components' forwards (the reserve
+        # is model-wide, not per-component).
         failed = place_regular_beside_blocks(sorted_comps, allocations, fresh, kv_by_dev, reserve_by_dev, shard_sizes)
         if failed is not None:
             return self._decline("block_scatter", f"{failed[0]} whole ({failed[1]:.0f} MB with its activation) fits no card beside the scattered blocks - free per card: " + net_free_summary(fresh, kv_by_dev, reserve_by_dev))
@@ -5169,11 +5176,23 @@ class PrismSolver:
                 return self._decline("pipeline_parallel", f"{comp_name}: no repeating block structure found in its weights (nothing to scatter block by block)")
 
             model_dtype = self._get_component_dtype(container, comp_name)   # refuses an undeclared name
+            # A request that casts its weights: each cast weight counts at its held width (`quant_price.blocks_at_held_width`),
+            # so the one scale below prices a dense weight at its own width and a cast one at its cast width.
+            # _parse_blocks reports ON-DISK sizes (safetensors header dtype, e.g. F32 for Wan = 65.6GB), but the runtime
+            # loads each weight at the COMPUTE dtype (fp16 on V100 = 32.8GB). Scale the block/non-block estimates to the
+            # compute size so the fit matches what is actually loaded - weight_sharding already uses the compute-dtype
+            # mem.weight_mb (31.27GB); pipeline_parallel must be consistent, otherwise a model whose F32 shards exceed 2x
+            # a GPU is wrongly rejected ("cannot fit") though its fp16 weights fit with headroom (Wan-I2V-14B: 32.8GB
+            # F32/2 = 16.4GB/GPU fits, but the F32 estimate 65.6/2=32.8 > 30.4 rejected).
+            # Data-driven, no-op when disk dtype == compute dtype (scale ~1.0).
             _disk_mb = sum(blocks['block_sizes'].values()) + blocks['non_block_mb']
             _dtype_scale = (mem.weight_mb / _disk_mb) if _disk_mb > 0 else 1.0
 
             shard_map = {}
 
+            # Activation headroom reserve (computed BEFORE any placement so both the non_block and the block fills enforce
+            # it per device). The room beside this component's blocks is its own live activation (profiled), not a doubled
+            # figure nor a share of the card (both were literals: ZERO HARDCODE).
             # Separate per-layer KV cache from non-KV activation so each card reserves only the KV of its own blocks.
             kv_mb = int(getattr(mem, "kv_bytes", 0) or 0) / (1024 * 1024)
             n_blocks = len(blocks['blocks'])
@@ -5188,6 +5207,12 @@ class PrismSolver:
             if nb_idx is None:
                 return self._decline("pipeline_parallel", f"{comp_name}: its non-block weights fit no card in the order the cards were filled - free per card: " + net_free_summary(fresh, kv_by_dev, reserve_by_dev))
             total_block_mb = sum(blocks['block_sizes'].values()) * _dtype_scale
+            # BALANCED PIPELINE FILL: contiguous layer ranges, spread EVENLY so each GPU keeps headroom for runtime
+            # activations + triton autotune workspace (neither fully modeled in the build-time activation peak). A greedy
+            # "pack GPU0 to capacity" fill leaves the first GPU with no room and OOMs/stalls under CFG batch=2
+            # (Wan-I2V-14B: 27 GB weights on cuda:2, ~2 GB free). Pick the minimum #GPUs whose EVEN weight share leaves a
+            # headroom reserve, then fill each to its even share (the last pipeline GPU takes the remainder). Still a
+            # pipeline: one cross-device transfer per GPU boundary, not per op.
             current_dev_idx, failed_block = place_pipeline_blocks(
                 comp_name, blocks, _dtype_scale, model_dtype, fresh, nb_idx, total_block_mb,
                 default_non_kv, kv_mb, block_kv_mb, non_kv_act_by_dev, kv_by_dev, reserve_by_dev, shard_map,
@@ -5198,6 +5223,8 @@ class PrismSolver:
             devices_used = set(shard_map.values())
             allocations[comp_name] = (f"fgp:{','.join(sorted(devices_used))}", shard_map)
 
+        # Reserve applies here too: a regular component's device may also execute OTHER components' forwards (the reserve
+        # is model-wide, not per-component).
         failed = place_regular_beside_blocks(sorted_comps, allocations, fresh, kv_by_dev, reserve_by_dev, shard_sizes)
         if failed is not None:
             return self._decline("pipeline_parallel", f"{failed[0]} whole ({failed[1]:.0f} MB with its activation) fits no card beside the pipelined blocks - free per card: " + net_free_summary(fresh, kv_by_dev, reserve_by_dev))
