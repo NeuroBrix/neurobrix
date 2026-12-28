@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
+from neurobrix import branch_door
 from tests._no_device import triton_device
 from tests.unit.strategies.test_layer_streaming_preserves_compiled_sequence import (
     _build_executor, _chunked_norm_and_contraction_dag)
@@ -106,6 +107,7 @@ def test_the_stretch_is_the_whole_op_and_nothing_whole_crosses(branch, parked, m
     cp, _ = _modules(branch)
     if not _has_card(branch):
         pytest.skip("a stretch in slices needs a device")
+    branch_door.choose("triton" if branch == "triton" else "compiled")     # its executors read this side's vendor file
     x, w = _values()
     whole, brought = [], []
     norm_statistics, to_device = cp.norm_statistics, cp.to_device
