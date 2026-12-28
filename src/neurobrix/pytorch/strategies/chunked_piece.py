@@ -37,8 +37,8 @@ from neurobrix.pytorch.strategies.utils.axis_slices import (
 from neurobrix.pytorch.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
 from neurobrix.pytorch.prism.chunked_region import TokenAxis
 
-from neurobrix.pytorch.strategies.value_parking import to_device
-from neurobrix.pytorch.strategies.tiled_norm import group_norm_apply, norm_statistics
+from neurobrix.pytorch.strategies.value_parking import is_parked, to_device
+from neurobrix.pytorch.strategies.tiled_norm import group_norm_apply, norm_statistics, norm_statistics_of_slices
 from neurobrix.core.dtype.config import graph_dtype_name
 from neurobrix.core.runtime.graph_executor import GraphExecutor, output_key
 from neurobrix.core.runtime.symexpr import SHAPE, evaluate
@@ -331,6 +331,33 @@ class ChunkedPiece:
             return cache[sid]
         return value
 
+    def _whole_norm_statistics(self, feed: Dict[str, Any], total: int, count: int,
+                               inner: Dict[str, Any]) -> Dict[str, Any]:
+        """uid -> (mean, rstd) of each group norm over the axis, over its WHOLE input, before any slice: the first of
+        the two passes of an exact tiled norm; the second is each slice normalised with them. An input kept on the host
+        (`sliced_input_names`) is read as the passes read it, a slice at a time on the pass's device and without the
+        margin, so each row counts once: the plan priced its slices, never the whole."""
+        plan, stats = self._plan, {}
+        by_tid = {self._tid(n): n for n in feed}
+        for uid, src in plan.norms.items():
+            if src not in by_tid:
+                raise RuntimeError(f"chunked piece: the norm {uid} reads {src}, which this stretch is not fed whole")
+            op = self._axis.ops.get(uid) or {}
+            scalars = [a.get("value") for a in ((op.get("attributes") or {}).get("args") or [])
+                       if a.get("type") == "scalar"]
+            group, eps = int(scalars[-2]), float(scalars[-1])
+            x = feed[by_tid[src]]
+            device = next((getattr(ex, "device", None) for cp, ex in zip(plan.passes, self._passes) if uid in cp.ops),
+                          None)
+            if is_parked(x, device):
+                axis = plan.layouts[src].axis
+                stats[uid] = norm_statistics_of_slices(
+                    (to_device(take_slice(x, axis, total, inner[src], start, length), device)
+                     for start, length in _chunked_region.chunk_extents(total, count)), group, eps)
+            else:
+                stats[uid] = norm_statistics(x, group, eps)
+        return stats
+
     def run(self, feed: Dict[str, Any], *args: Any, **kwargs: Any) -> Dict[str, Any]:
         if self._passes is None:
             self._build()
@@ -346,18 +373,7 @@ class ChunkedPiece:
         count = -(-total // self._slice)
         inner = {t: (lay.inner.evaluate(self._axis.scaled(value)) if lay.inner is not None else None)
                  for t, lay in plan.layouts.items()}
-        # a group norm over the axis: its statistics over its WHOLE input, once, before any slice (the first of the two
-        # passes of an exact tiled norm; the second is each slice normalised with them)
-        self._norm_stats = {}
-        by_tid = {self._tid(n): n for n in feed}
-        for uid, src in plan.norms.items():
-            if src not in by_tid:
-                raise RuntimeError(f"chunked piece: the norm {uid} reads {src}, which this stretch is not fed whole")
-            op = self._axis.ops.get(uid) or {}
-            scalars = [a.get("value") for a in ((op.get("attributes") or {}).get("args") or [])
-                       if a.get("type") == "scalar"]
-            group, eps = int(scalars[-2]), float(scalars[-1])
-            self._norm_stats[uid] = norm_statistics(feed[by_tid[src]], group, eps)
+        self._norm_stats = self._whole_norm_statistics(feed, total, count, inner)
         # what is sliced on the way in: the stretch's inputs and the carriers of its symbols
         sliced_in = set(plan.inputs) | {t for t in plan.layouts if t not in plan.outputs}
         done: Dict[str, Any] = {}          # tid -> whole value (contraction sums, assembled outputs)

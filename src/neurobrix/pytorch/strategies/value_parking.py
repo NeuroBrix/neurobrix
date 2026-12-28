@@ -34,3 +34,10 @@ def to_device(value: Any, device: Optional[str]) -> Any:
         from neurobrix.pytorch.core.runtime.card_handoff import to_card         # card to card: never torch's own copy
         return to_card(value, device)
     return value
+
+
+def is_parked(value: Any, device: Optional[str]) -> bool:
+    """Whether `value` is a tensor of the host while `device` (the piece's executor's) is an accelerator."""
+    from neurobrix.core.device_utils import accelerator_index
+    from neurobrix.core.runtime.tensor_compat import is_torch_tensor
+    return accelerator_index(device) is not None and is_torch_tensor(value) and value.device.type == "cpu"

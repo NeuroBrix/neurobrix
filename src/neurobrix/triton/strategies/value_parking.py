@@ -35,3 +35,16 @@ def to_device(value: Any, device: Optional[str]) -> Any:
     if hasattr(value, "to_device") and hasattr(value, "device"):        # nbxtensor.Tensor
         return value if value.device.kind != "cpu" else value.to_device(device)
     return _refuse_foreign(value)
+
+
+def is_parked(value: Any, device: Optional[str]) -> bool:
+    """Whether `value` is a tensor of the host while `device` (the piece's executor's) is an accelerator."""
+    if not device:
+        return False
+    from nbxtensor import Device
+    if Device.parse(device).kind == "cpu":
+        return False
+    if hasattr(value, "to_device") and hasattr(value, "device"):        # nbxtensor.Tensor
+        return value.device.kind == "cpu"
+    _refuse_foreign(value)
+    return False
