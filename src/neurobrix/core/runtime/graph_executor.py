@@ -37,7 +37,7 @@ from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.core.optim.passes import const_fold as _const_fold, dead_code as _dead_code
 from neurobrix.core.runtime import held_interceptors as _held_interceptors, position_table as _position_table
 from neurobrix.core.config.container_contract import component_config
-from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
+from neurobrix.core.runtime.stored_constants import StoredConstants, computation_specs, place_constants, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
 import time
@@ -1974,27 +1974,9 @@ class GraphExecutor(_GraphReloadMixin):
             self._weights_bound = self._fp32_constants_bound = False
 
     def _read_graph_constants(self) -> None:
-        """What the graph's constant records say, no byte read: the specs of the buffers computed at the load, and
-        the refusal, by name, of a constant that carries no data."""
-        assert self._dag is not None
-        tensors = self._dag.get("tensors", {})
-
-        for tid, tdata in tensors.items():
-            # Check for computable buffers FIRST
-            if tdata.get("is_computable"):
-                weight_name = tdata.get("weight_name")
-                computation_spec = tdata.get("computation_spec")
-
-                if weight_name and computation_spec:
-                    # Store the computation spec for later use in load_weights
-                    # Actual computation happens in _compute_buffer_at_runtime
-                    if not hasattr(self, "_computable_specs"):
-                        self._computable_specs = {}
-                    self._computable_specs[weight_name] = computation_spec
-                continue  # Skip loading constant_data for computable buffers
-
-            if tdata.get("constant"):
-                refuse_unplaceable(tid, tdata)
+        """What the graph's constant records say, no byte read (`stored_constants.computation_specs`): the specs of
+        the buffers `load_weights` computes, and the refusal, by name, of a constant that carries no data."""
+        self._computable_specs = {**getattr(self, "_computable_specs", {}), **computation_specs(self._dag)}
 
     def _triton_stores_fp64(self) -> bool:
         return self._triton_side().triton_stores_fp64(self)

@@ -46,6 +46,7 @@ def _executor(mode, dag, **attrs):
     ex._dag = dag
     ex._persistent_pre_op_callback = None
     ex._post_run_hook = None
+    ex._constants_placed = True         # the graph above carries none
     for k, v in attrs.items():
         setattr(ex, k, v)
     return ex
