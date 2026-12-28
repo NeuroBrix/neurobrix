@@ -103,11 +103,14 @@ def _has_card(branch):
 
 @pytest.mark.parametrize("parked", [True, False])
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
-def test_the_stretch_is_the_whole_op_and_nothing_whole_crosses(branch, parked, monkeypatch):
+def test_the_stretch_is_the_whole_op_and_nothing_whole_crosses(branch, parked, monkeypatch, request):
     cp, _ = _modules(branch)
     if not _has_card(branch):
         pytest.skip("a stretch in slices needs a device")
-    branch_door.choose("triton" if branch == "triton" else "compiled")     # its executors read this side's vendor file
+    if branch == "triton":
+        request.getfixturevalue("declared_profile")       # the hot loop reads its queue in the declared vendor file
+    else:
+        branch_door.choose("compiled")
     x, w = _values()
     whole, brought = [], []
     norm_statistics, to_device = cp.norm_statistics, cp.to_device
