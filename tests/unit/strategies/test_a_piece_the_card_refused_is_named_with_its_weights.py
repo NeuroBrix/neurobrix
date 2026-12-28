@@ -76,7 +76,7 @@ def strategy(monkeypatch):
             seg_exec.load_weights()
 
     def make(held=()):
-        ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
+        ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
                               layer_swapped=frozenset(), layer_resident={COMP: frozenset(held)})
         return _S(ctx, "layer_streaming")
     return make

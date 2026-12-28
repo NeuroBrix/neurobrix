@@ -347,6 +347,11 @@ class ExecutionStrategy(ABC):
 
         return tensor
 
+    def transfer_model_output(self, model_output: Any, state_tensor: Any) -> Any:
+        """A component's output on the card of the loop's state, which stays where the loop began: the same tensor where
+        it is there already."""
+        return self.transfer_tensor(model_output, str(state_tensor.device))
+
     def transfer_dict(
         self,
         tensors: Dict[str, Any],

@@ -689,9 +689,10 @@ def test_streamed_pieces_follow_contract_triton(tmp_path: Path, monkeypatch, arm
 @pytest.mark.parametrize("trigger", ["layer_stream_graph", "operation_split"])
 def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: Path, monkeypatch, trigger: str):
     """When planned graph or operation_split requires a replan, old streamed pieces are unloaded
-    BEFORE replan.solve() runs, cache is retired, and adopt_component_plan is called."""
+    BEFORE replan.solve() runs, cache is retired, and the new plan is taken for the component."""
     from neurobrix import branch_door
     from neurobrix.core.runtime.replan import Replan, reload_component_contract
+    from neurobrix.triton.core.runtime import executor as runtime
     from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
     from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
 
@@ -737,12 +738,16 @@ def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: 
     reloaded_in_place = []
     monkeypatch.setattr(base, "reload_from_source_graph", lambda: reloaded_in_place.append(True))
 
-    rt = SimpleNamespace(
-        executors={comp: base}, plan=old_plan, mode="triton", family="diffusion", pkg=pkg,
-        replan=Replan(None, None, fake_solve),
-        adopt_component_plan=lambda p, c: events.append(("adopt", p is new_plan, c)),
+    rt = runtime.RuntimeExecutor.__new__(runtime.RuntimeExecutor)
+    vars(rt).update(
+        executors={comp: base}, plan=old_plan, mode="triton", family="diffusion", pkg=pkg, strategy=strat,
+        _persistent_mode=False, _flow_ctx=None, replan=Replan(None, None, fake_solve),
+        _get_primary_device=lambda: "cuda:0", _unload_component_weights=lambda _c: None,
+        _take_plan=lambda p, changed, _persistent: events.append(("taken", p is new_plan, changed)),
         refresh_component_tiling=lambda c: events.append(("refresh_tiling", c)),
     )
+    monkeypatch.setattr(runtime, "_release_device_memory", lambda *_a, **_k: None)
+    monkeypatch.setattr(runtime, "live_on_cards", lambda _devices: {})
     reload_component_contract(
         rt, comp, normalize_for_container,
         retire_cache_fn=lambda c: events.append(("retire", c)),
@@ -750,8 +755,8 @@ def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: 
     assert events == [
         ("retire", comp),
         ("solve", False),
-        ("adopt", True, comp),
-    ], f"Expected pieces unloaded before solve and new plan adopted, got {events}"
+        ("taken", True, [comp]),
+    ], f"Expected pieces unloaded before solve and new plan taken, got {events}"
     assert reloaded_in_place == []
 
 

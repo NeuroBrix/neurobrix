@@ -66,7 +66,8 @@ def _strategy(side, keep):
     s = LS.__new__(LS)
     s.context = SimpleNamespace(layer_resident={"lm": frozenset()}, layer_swapped=frozenset(), layer_segments={},
                                 layer_host_held={"lm": {"pieces": [0, 1], "bytes": 32, "pinned": [], "pinned_bytes": 0}},
-                                cpu_ram_mb=64 * 1024, component_executors={}, topology={}, keep_host_tier=keep)
+                                cpu_ram_mb=64 * 1024, component_executors={}, topology={}, keep_host_tier=keep,
+                                get_device=lambda _name: "cpu")
     s._produced, s._last_read, s._host_tiers, s.failed_pieces = {}, {}, {}, {}
     s._nbx_path = lambda name: "/nowhere"
     reads = {}
@@ -124,31 +125,25 @@ def test_release_host_tiers_gives_back_every_component_s(side):
     ex.release_host_tiers()
 
 
-def test_a_re_plan_gives_the_host_tier_back_before_prism_reads_the_free_ram(side):
-    """A device out-of-memory at a component re-plans (`_replan_after_oom`: every component unloaded, Prism asked
-    again, the strategy replaced): the old plan's host-held pieces are given back first."""
+def test_a_re_plan_gives_the_host_tier_back_before_prism_reads_the_free_ram(side, monkeypatch):
+    """Every re-plan (after a device out-of-memory, a precision measured, a request of another size) releases through
+    `_release_for_a_new_plan`: the old plan's host-held pieces are given back before the cards and the RAM are read."""
     if side == "pytorch":
         pytest.importorskip("torch")
-    from neurobrix import branch_door as _branch_door
-    RuntimeExecutor = _branch_door.module("core.runtime", "executor",
-                                          mode="compiled" if side == "pytorch" else "triton").RuntimeExecutor
-    from neurobrix.core.runtime.replan import Replan
-    log, calls = [], []
+    runtime = importlib.import_module(f"neurobrix.{side}.core.runtime.executor")
+    RuntimeExecutor, log = runtime.RuntimeExecutor, []
+    if side == "triton":
+        monkeypatch.setattr(runtime, "live_on_cards", lambda _devices: log.append("read") or {})
+    monkeypatch.setattr(runtime, "_release_device_memory", lambda *_a, **_k: None)
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
     ex.strategy = SimpleNamespace(release_host_tier=lambda c: log.append(("release_host_tier", c)))
-    ex.executors = {"lm": object()}
-    ex._completed, ex._replanned = set(), set()
-    ex.replan = Replan(is_device_oom=lambda e: True, record_growth=lambda: None, solve=lambda: None)
-
-    def call(comp, phase, ts):
-        calls.append(comp)
-        if len(calls) == 1:
-            raise RuntimeError("CUDA out of memory")
-        return "out"
-    ex._execute_component_call = call
-    ex._replan_after_oom = lambda comp, failure, *_demand: log.append(("re-plan", comp))
-    assert ex._execute_component("lm", "forward", None) == "out"
-    assert log == [("release_host_tier", "lm"), ("re-plan", "lm")], log
+    ex.executors, ex.mode, ex._persistent_mode, ex._flow_ctx = {"lm": SimpleNamespace(device="cpu")}, side, False, None
+    ex._unload_component_weights = lambda c: log.append(("unload", c))
+    ex._get_primary_device = lambda: "cpu"
+    if side == "pytorch":
+        ex._live_on_the_cards = lambda: log.append("read") or {}
+    ex._release_for_a_new_plan()
+    assert log == [("release_host_tier", "lm"), ("unload", "lm"), "read"], log
 
 
 def _engine(tier):

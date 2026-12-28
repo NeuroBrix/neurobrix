@@ -221,7 +221,7 @@ def _streamed(mode, last_of_first_piece=MERGE, dtype="float32"):
     order = cut["execution_order"]
     split = order.index(last_of_first_piece) + 1
     ctx = SimpleNamespace(
-        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
+        get_device=lambda _c: "cpu", component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
         layer_segments={COMPONENT: [[order[0], order[split - 1]], [order[split], order[-1]]]},
         layer_graphs={COMPONENT: graph_fingerprint(cut)}, layer_moe={})
     strategy = Strategy(ctx, "layer_streaming")
@@ -392,7 +392,7 @@ def test_a_chain_in_the_second_piece_reads_piece1_weights(branch, monkeypatch):
     cut = normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     ctx = SimpleNamespace(
-        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
+        get_device=lambda _c: "cpu", component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
         layer_segments={COMPONENT: [[order[0], order[0]], [order[1], order[-1]]]},
         layer_graphs={COMPONENT: graph_fingerprint(cut)}, layer_moe={})
     strategy = Strategy(ctx, "layer_streaming")

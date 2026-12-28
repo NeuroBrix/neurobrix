@@ -35,7 +35,7 @@ class Piece:
 
 
 def _strategy(held):
-    ctx = SimpleNamespace(layer_resident={"lm": frozenset(held)}, layer_swapped=frozenset(), layer_segments={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", layer_resident={"lm": frozenset(held)}, layer_swapped=frozenset(), layer_segments={},
                           component_executors={}, topology={})
     s = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
     s.context = ctx

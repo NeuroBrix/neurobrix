@@ -149,17 +149,23 @@ class ComponentPlacementLazySteps:
         return super().execute_component(component_name, phase, inputs)
 
 
+def _any_moved(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    """Whether `transfer_dict` moved a value of `before`, nested dicts included: a value already in place comes back itself."""
+    return any(_any_moved(v, after[k]) if isinstance(v, dict) else after[k] is not v for k, v in before.items())
+
+
 class ComponentPlacementSteps:
     """What the compiled and the Triton `ComponentPlacementStrategy` ran alike (pytorch/strategies/component_placement.py, triton/strategies/component_placement.py)."""
 
     def prepare_inputs(self, component_name: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Transfer inputs to component's device (torch.Tensor)."""
+        """Transfer inputs to component's device (torch.Tensor); inputs already there are handed over as they are, and only a
+        move is waited for."""
         target_device = self.component_devices.get(component_name)
         if target_device is None:
             return inputs
 
         transferred = self.transfer_dict(inputs, target_device, self.use_async)
-        if self.use_async:
+        if self.use_async and _any_moved(inputs, transferred):
             self.synchronize_device(target_device)
         return transferred
 

@@ -49,7 +49,7 @@ def daemon(request, tmp_path, monkeypatch):
     ex = module.RuntimeExecutor.__new__(module.RuntimeExecutor)
     ex.mode, ex._flow_ctx, ex._persistent_mode, ex.kv_tier = mode, None, True, None
     ex.executors = {c: types.SimpleNamespace(built=0, loaded=True, _persistent=True) for c in ("transformer", "vae")}
-    ex._input_synthesizer = types.SimpleNamespace(plan=None)
+    ex._input_synthesizer, ex.strategy = types.SimpleNamespace(plan=None), None
     ex._get_primary_device = lambda: "cuda:0"
 
     def unload(name):
@@ -58,7 +58,7 @@ def daemon(request, tmp_path, monkeypatch):
 
     ex._unload_component_weights = unload
     ex._build_executor = lambda c: types.SimpleNamespace(built=ex.executors[c].built + 1, loaded=False,
-                                                         _persistent=ex._persistent_mode)
+                                                         _persistent=ex._persistent_mode, take_the_request_of=lambda _old: None)
     ex._init_strategy = lambda: setattr(ex, "strategy", ex._strategy_name)
     ex.tiled_again = []
     ex._apply_plan_tiling = lambda components=None: ex.tiled_again.append(components)

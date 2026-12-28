@@ -77,7 +77,7 @@ def _run(swapped, monkeypatch):
     monkeypatch.setattr(VP, "to_host", to_host)
     pieces = [_Piece(0, ["x"], "a"), _Piece(1, ["a"], "b"), _Piece(2, ["b"], "c"), _Piece(3, ["c", "a"], "z")]
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set())
-    ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
                           layer_chunks={}, layer_swapped=frozenset({"comp"} if swapped else ()))
     out = _Strategy(ctx, "layer_streaming")._run_pieces("comp", base, pieces, {"x": _Tensor("x")})
     return out, pieces, parked

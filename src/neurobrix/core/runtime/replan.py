@@ -109,10 +109,11 @@ def _cut_on_another_graph(runtime_exec: Any, comp_name: str, normalize_fn: Calla
 
 
 def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any],
-                              retire_cache_fn: Optional[Callable[[str], None]] = None) -> None:
-    """Reload `comp_name` from its source graph under the current precision contract. Replans `comp_name`
-    alone when its planned normalized graph (`layer_stream_graph`) or `operation_split` differs and
-    `runtime_exec.replan` is armed; otherwise reloads in place keeping weights in VRAM."""
+                              retire_cache_fn: Optional[Callable[[str], None]] = None, warm: bool = False) -> None:
+    """Reload `comp_name` from its source graph under the current precision contract. Where its planned normalized graph
+    (`layer_stream_graph`) differs or it is cut by operation, and `runtime_exec.replan` is armed, Prism plans again on
+    cards this run has given back, and every component the new plan executes otherwise is rebuilt (`_plan_again`).
+    `comp_name` itself, where that plan leaves it as it was or none was asked for, reloads in place."""
     executor = runtime_exec.executors.get(comp_name)
     if executor is None:
         return
@@ -123,15 +124,10 @@ def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: C
             needs_replan = _cut_on_another_graph(runtime_exec, comp_name, normalize_fn)
         elif comp_name in (getattr(runtime_exec.plan, "operation_split", None) or {}):
             needs_replan = True
-    if needs_replan and runtime_exec.replan is not None:
-        import gc
-        executor.unload_for_replan()
+    if needs_replan:
         if retire_cache_fn is not None:
             retire_cache_fn(comp_name)
-        gc.collect()
-        new_plan = runtime_exec.replan.solve(**lengths_covered(runtime_exec.plan))
-        if signature(runtime_exec.plan, comp_name) != signature(new_plan, comp_name):
-            runtime_exec.adopt_component_plan(new_plan, comp_name)
+        if comp_name in _plan_again(runtime_exec, lengths_covered(runtime_exec.plan), warm):
             return
     executor.reload_from_source_graph()
     runtime_exec.refresh_component_tiling(comp_name)
@@ -171,16 +167,18 @@ def cover_the_length_made(runtime_exec: Any, comp_name: str, fed_by: dict, bind:
     _plan_again(runtime_exec, {"lengths": lengths}, warm)
 
 
-def _plan_again(runtime_exec: Any, facts: dict, warm: bool) -> None:
-    """Prism's plan with `facts` (`Replan.solve`), past the slow-plan consent, taken for every component it changes."""
+def _plan_again(runtime_exec: Any, facts: dict, warm: bool) -> list:
+    """Prism's plan with `facts` (`Replan.solve`) beside what this run still holds on its cards (`_live_left`), past the
+    slow-plan consent, taken for every component it changes. Returns those components."""
     replan = runtime_exec.replan
 
     def solve():
-        plan = replan.solve(**facts)
+        live = getattr(runtime_exec, "_live_left", None)
+        plan = replan.solve(**facts, **({"live_before": live} if live else {}))
         if replan.consent is not None:
             replan.consent(plan)
         return plan
-    runtime_exec.replan_between_requests(solve, replan.persistent or (lambda _plan: warm))
+    return runtime_exec.replan_between_requests(solve, replan.persistent or (lambda _plan: warm))
 
 
 def plan_on_the_records_written(runtime_exec: Any, written: set, normalize_fn: Callable[..., Any], warm: bool) -> None:
@@ -237,6 +235,12 @@ class GraphReloadMixin:
                 self.unload_weights()
         finally:
             self._persistent = prev
+
+    def take_the_request_of(self, replaced: Any) -> None:
+        """The runtime size the running request gave the executor this one replaces, where it gave one."""
+        height, width = getattr(replaced, "_runtime_height", None), getattr(replaced, "_runtime_width", None)
+        if height is not None and width is not None:
+            self.set_runtime_resolution(height, width)
 
     def source_graph(self) -> dict:
         cache_path = None if self._contract_from is not None else self._cache_path

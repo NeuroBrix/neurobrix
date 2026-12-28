@@ -513,9 +513,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 comp_name, state_key, state_in, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply)
             self.ctx.variable_resolver.set(state_key, state_in)
             r_mo = self._kept_prediction(comp_name, self._signed_prediction(self._extract_primary_output(comp_name, r_out), r_fc), state_in)
-            tf = getattr(self.ctx.strategy, "transfer_model_output", None) if self.ctx.strategy is not None else None
-            if tf is not None:
-                r_mo = tf(r_mo, state_in)
+            if self.ctx.strategy is not None:
+                r_mo = self.ctx.strategy.transfer_model_output(r_mo, state_in)
             return r_mo, self._step_with_masked_keep(driver, r_mo, state_in, step_idx, num_steps)
         return self._retry_non_finite_short_step(
             comp_name, step_idx, timestep, state_key, driver, prev_state, driver_snap, apg_snap,
@@ -728,10 +727,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     model_output = self._kept_prediction(comp_name, model_output, current_state)
 
                     # Handle cross-device transfer
-                    if self.ctx.strategy is not None and hasattr(self.ctx.strategy, 'transfer_model_output'):
-                        transfer_fn = getattr(self.ctx.strategy, 'transfer_model_output', None)
-                        if transfer_fn is not None:
-                            model_output = transfer_fn(model_output, current_state)
+                    if self.ctx.strategy is not None:
+                        model_output = self.ctx.strategy.transfer_model_output(model_output, current_state)
 
                     if DEBUG:
                         self._print_step_diagnostics(step_idx, timestep, model_output, current_state)
@@ -896,8 +893,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 f"declares statistics for {len(std)}: the affine cannot be applied.")
         view = [1, len(std)] + [1] * (state.dim() - 2)
         np_dtype = np.float16 if state.nbx_dtype == DType.float16 else np.float32
-        std_t = Tensor.from_numpy(np.asarray(std, dtype=np_dtype).reshape(view))
-        mean_t = Tensor.from_numpy(np.asarray(mean, dtype=np_dtype).reshape(view))
+        std_t = self._from_numpy_on_device(np.asarray(std, dtype=np_dtype).reshape(view), state)
+        mean_t = self._from_numpy_on_device(np.asarray(mean, dtype=np_dtype).reshape(view), state)
         self.ctx.variable_resolver.set(state_key, nbxtensor.add(nbxtensor.mul(state, std_t), mean_t))
 
     def _replace_scheduler(self, cfg_ov: dict, where: str) -> None:
@@ -932,7 +929,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         cls = type(like)
         if cls is not Tensor and hasattr(cls, "from_numpy"):
             return cls.from_numpy(arr)
-        return Tensor.from_numpy(arr, device=getattr(like.device, "index", like.device))
+        on_host = getattr(like.device, "kind", None) == "cpu"
+        return Tensor.from_numpy(arr, device="cpu" if on_host else getattr(like.device, "index", like.device))
 
     @staticmethod
     def _to_numpy_f32(t):
@@ -941,7 +939,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def _build_step_timestep(self, comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep):
         from neurobrix.core.flow.video_start import timestep_axes_of
         if timestep_axes_of(self.ctx.pkg.cache_path, comp_name) != ("batch", "time") or len(scaled_state.shape) != 5:
-            return scaled_state, Tensor.from_numpy(np.array([_t], dtype=_t_dtype))
+            return scaled_state, self._from_numpy_on_device(np.array([_t], dtype=_t_dtype), scaled_state)
         t_arr = np.full((int(scaled_state.shape[0]), int(scaled_state.shape[2])), _t, dtype=_t_dtype)
         fsc = getattr(self, "_frame_start_clean", None)
         if fsc is not None:
@@ -957,7 +955,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     st_np[:, :, fp:fp + 1, :, :] = st_np[:, :, fp:fp + 1, :, :] + (t_norm * t_norm * fs_spec.noise_scale) * noise
                 scaled_state = Tensor.from_numpy(np.ascontiguousarray(st_np, dtype=np.float32), device=getattr(scaled_state.device, 'index', scaled_state.device))
                 self.ctx.variable_resolver.set(state_key, scaled_state)
-        return scaled_state, Tensor.from_numpy(t_arr)
+        return scaled_state, self._from_numpy_on_device(t_arr, scaled_state)
 
     def _restore_frame_start(self, current_state):
         fsc = getattr(self, "_frame_start_clean", None)

@@ -57,7 +57,8 @@ class _DummyRecurrentState:
 
 def _bare_graph_executor(device="cpu"):
     ex = object.__new__(GraphExecutor)
-    ex.device = device
+    ex._persistent = False
+    ex._persistent, ex._weights_loaded = False, False
     ex._compiled_seq = None
     ex._triton_seq = None
     ex._interceptors_dirty = False
@@ -276,6 +277,7 @@ def test_pytorch_release_for_a_new_plan_clears_stream_runtime_and_decoder_kv(mon
 
     rt = object.__new__(RuntimeExecutor)
     rt._persistent_mode = True
+    rt.strategy = None
     rt._stream_runtime = {"language_model": object()}
     rt.executors = {"language_model": ex}
     rt.hold_components = lambda flag: events.append(("hold", flag))
@@ -467,6 +469,7 @@ def test_triton_release_for_a_new_plan_clears_stream_runtime_and_decoder_kv(monk
     rt = object.__new__(RuntimeExecutor)
     rt.mode = "triton"
     rt._persistent_mode = True
+    rt.strategy = None
     rt._stream_runtime = {"language_model": object()}
     rt.executors = {"language_model": ex}
     rt.hold_components = lambda flag: events.append(("hold", flag))
@@ -527,9 +530,11 @@ def _run_live_decode_with_oom(oom_at, monkeypatch, oom_comp="dec"):
     ctx = one._ctx(ex)
     ctx.mode = "compiled"
     rt = object.__new__(RuntimeExecutor)
+    ex._persistent = True
     rt.executors = {"dec": ex, "other": SimpleNamespace(device="cpu")}
     rt.plan = SimpleNamespace(operation_split={}, cfg_split_components=(), strategy="s")
     rt._persistent_mode = True
+    rt.strategy = None
     rt._stream_runtime = {}
     rt._completed, rt._replanned, rt._oom_observed, rt._oom_strategies = set(), set(), {}, set()
     rt.replan = SimpleNamespace(
@@ -726,6 +731,7 @@ def test_pytorch_release_for_a_new_plan_preserves_taken_decoder_cache(monkeypatc
 
     rt = object.__new__(RuntimeExecutor)
     rt._persistent_mode = True
+    rt.strategy = None
     rt._stream_runtime = {}
     rt.executors = {"dec": ex}
     rt.hold_components = lambda flag: None
@@ -773,6 +779,7 @@ def test_triton_taken_guard_and_release_for_a_new_plan_preserve_live_caches(monk
     rt = object.__new__(RuntimeExecutor)
     rt.mode = "triton"
     rt._persistent_mode = True
+    rt.strategy = None
     rt._stream_runtime = {}
     rt.executors = {"dec": ex1, "lm": ex2}
     rt.hold_components = lambda flag: None

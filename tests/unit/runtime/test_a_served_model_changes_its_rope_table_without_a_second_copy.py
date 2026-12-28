@@ -32,7 +32,7 @@ def _runtime(mod, monkeypatch):
     """A warm runtime whose decoder is loaded; `at_build` records what the replaced one still held at the rebuild."""
     cls = mod.RuntimeExecutor
     rt = object.__new__(cls)
-    rt.mode, rt._persistent_mode, rt._yarn_plan, rt._flow_ctx = "triton", True, None, None
+    rt.mode, rt._persistent_mode, rt._yarn_plan, rt._flow_ctx, rt.strategy = "triton", True, None, None, None
     rt.executors = {"lm": _Component(True)}
     rt.at_build = []
     monkeypatch.setattr(mod, "_release_device_memory", lambda *a, **k: None)

@@ -33,7 +33,7 @@ def to_device(value: Any, device: Optional[str]) -> Any:
     if Device.parse(device).kind == "cpu":
         return value
     if hasattr(value, "to_device") and hasattr(value, "device"):        # nbxtensor.Tensor
-        return value if value.device.kind != "cpu" else value.to_device(device)
+        return value.to_device(device)                                  # itself when it is there already
     return _refuse_foreign(value)
 
 

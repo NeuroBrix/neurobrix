@@ -626,6 +626,7 @@ def test_c16_layer_streaming_run_pieces_applies_and_restores_lora_both_branches(
         strat._produced, strat._last_read, strat._host_tiers, strat.failed_pieces = {}, {}, {}, {}
         strat.context = SimpleNamespace(
             layer_resident={"transformer": {0}},
+            get_device=lambda _c: "cpu",
             layer_swapped=frozenset(),
             layer_prefetch={},
             layer_host_held={},

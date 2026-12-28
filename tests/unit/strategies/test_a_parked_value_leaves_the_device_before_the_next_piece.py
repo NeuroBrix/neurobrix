@@ -76,7 +76,7 @@ def test_a_parked_value_is_off_the_device_while_the_next_piece_runs(monkeypatch)
     # piece 0 makes `mask` (read only by piece 2) and `h`; piece 1 reads `h` alone; piece 2 reads `mask` and `g`
     pieces = [_Piece(0, ["x"], ["mask", "h"], seen), _Piece(1, ["h"], ["g"], seen), _Piece(2, ["mask", "g"], ["z"], seen)]
     base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set())
-    ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
+    ctx = SimpleNamespace(get_device=lambda _c: "cpu", component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={},
                           layer_chunks={}, layer_swapped=frozenset({"comp"}))
     _Strategy(ctx, "layer_streaming")._run_pieces("comp", base, pieces, {"x": _Tensor("x")})
     assert seen[1]["mask"] is False, seen      # parked: its device tensor gone while piece 1 computes

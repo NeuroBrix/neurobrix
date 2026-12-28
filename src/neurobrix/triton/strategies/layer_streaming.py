@@ -569,7 +569,7 @@ class LayerStreamingStrategy(TritonStrategy):
                 raise RuntimeError(
                     f"ZERO FALLBACK: no executor for '{component_name}'")
             self.load_weights(component_name)
-            return executor.run(inputs or {})
+            return executor.run(self.prepare_inputs(component_name, inputs or {}))
 
         if component_name not in self._segment_executors:
             self._segment_executors[component_name] = \
@@ -612,6 +612,12 @@ class LayerStreamingStrategy(TritonStrategy):
                 # 4.5 GB of them beside 10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26).
                 # Its outputs are `out` (taken into `values` by the caller), so the arena's references go now.
                 seg_exec.release_run_tensors()
+
+    def _inputs_of_the_pieces(self, component_name: str, inputs: Dict[str, Any], swapped: bool) -> Dict[str, Any]:
+        """The component's inputs on its card. Swapped, a tensor stays where Prism left it, the host included, and
+        `_place_values` moves it when a piece reads it; a dict, which `_place_values` passes by, is brought here."""
+        return {**inputs, **self.prepare_inputs(
+            component_name, {n: v for n, v in inputs.items() if isinstance(v, dict) or not swapped})}
 
     def _run_pieces(self, component_name: str, base: Any, pieces: List[Any],
                     inputs: Optional[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
@@ -664,11 +670,11 @@ class LayerStreamingStrategy(TritonStrategy):
         self.failed_pieces.pop(component_name, None)      # a failure is said by the run it stopped alone
         capture: Dict[str, Any] = {}
         base._pieces_capture = capture        # rebuilt every run: a decode step reads its own
-        values: Dict[str, Any] = dict(inputs or {})
         # The values between the pieces wait on the host (Prism `layer_stream_swapped`): before each piece, what it
         # reads comes to its device and every other value - the declared outputs excepted - is parked. The rule
         # Prism's `LayerPartitioner._greedy_swapped` priced: a piece holds its weights, its inputs and what it makes.
         swapped = component_name in (getattr(self.context, "layer_swapped", None) or ())
+        values: Dict[str, Any] = self._inputs_of_the_pieces(component_name, inputs or {}, swapped)
         # The pieces Prism holds between the component's runs (`layer_stream_resident`): loaded at the first run, kept
         # loaded until the component is released (`uninstall_for_executor`); the others load and unload around each run.
         held = (getattr(self.context, "layer_resident", None) or {}).get(component_name) or frozenset()

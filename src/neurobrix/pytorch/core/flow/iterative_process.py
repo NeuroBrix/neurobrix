@@ -461,11 +461,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 comp_name, state_key, state_in, driver, dual, do_cfg, step_cfg_scale, step_idx, timestep, num_steps, i2v_conditioning.apply)
             self.ctx.variable_resolver.set(state_key, state_in)
             r_mo = self._signed_prediction(self._kept_prediction(comp_name, self._extract_primary_output(comp_name, r_out), state_in), r_fc)
-            tf = getattr(self.ctx.strategy, "transfer_model_output", None) if self.ctx.strategy is not None else None
-            if tf is not None:
-                r_mo = tf(r_mo, state_in)
-            elif r_mo.device != state_in.device:
-                r_mo = r_mo.to(state_in.device)
+            if self.ctx.strategy is not None:
+                r_mo = self.ctx.strategy.transfer_model_output(r_mo, state_in)
             return r_mo, self._step_with_masked_keep(driver, r_mo, state_in, step_idx, num_steps)
         return self._retry_non_finite_short_step(
             comp_name, step_idx, timestep, state_key, driver, prev_state, driver_snap, apg_snap,
@@ -690,13 +687,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                                    f"velocity std={model_output.float().std().item():.4f} -> {_dd}")
 
                     # Handle cross-device transfer
-                    if self.ctx.strategy is not None and hasattr(self.ctx.strategy, 'transfer_model_output'):
-                        # Type guard: ensure the method exists (pipeline strategy)
-                        transfer_fn = getattr(self.ctx.strategy, 'transfer_model_output', None)
-                        if transfer_fn is not None:
-                            model_output = transfer_fn(model_output, current_state)
-                    elif model_output.device != current_state.device:
-                        model_output = model_output.to(current_state.device)
+                    if self.ctx.strategy is not None:
+                        model_output = self.ctx.strategy.transfer_model_output(model_output, current_state)
 
                     if DEBUG:
                         self._print_step_diagnostics(step_idx, timestep, model_output, current_state)
