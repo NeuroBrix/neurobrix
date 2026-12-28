@@ -62,7 +62,7 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
                "reference_images", "reference_image", "scheduler", "flow_shift", "guidance_type", "apg_mode", "stg_scale", "stg_layers", "step_spacing", "motion_score", "lora_path", "lora_scale", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "text_reading", "top_p", "top_k", "min_p",
                 "repetition_penalty", "max_tokens", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
-                "language", "response_format", "seed", "temperature"}
+                "language", "task", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"} | _STT_EXTRA_KEYS
@@ -246,7 +246,7 @@ class Served:
     def refusal(self, mode: Optional[str]) -> Optional[str]:
         """Why this BUILD does not serve `mode` (`build_refuses_mode`, the rule `run` applies), or None."""
         from neurobrix.core.runtime.build_modes import build_refuses_mode
-        return build_refuses_mode(getattr(self.package, "topology", None) or {}, mode) if mode else None
+        return build_refuses_mode(getattr(self.package, "topology", None) or {}, mode, multimodal_strict=bool(getattr(self, "strict", False))) if mode else None
 
     def mode_arg(self, mode: Optional[str]) -> Dict[str, Any]:
         """The `mode` input of a multimodal-strict family (the others resolve their own)."""
@@ -1406,7 +1406,7 @@ def audio_voices(door) -> Dict[str, Any]:
             "data": [{"object": "voice", **v} for v in listing["voices"]]}
 
 
-def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) -> None:
+def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path, defaults: Optional[Dict[str, Any]] = None, said_again: bool = False) -> None:
     """What the request says of the speech itself, beside its text and what every generation reads."""
     for key in ("reference_text", "reference_audio"):
         if body.get(key) == []:
@@ -1428,9 +1428,18 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         params["phonemes"] = True
     if body.get("speed") is not None:
         params["speed"] = body["speed"]
+    if body.get("task") is not None:
+        if not isinstance(body["task"], str) or not body["task"].strip():
+            raise errors.ApiError(400, "`task` must be a non-empty string", param="task")
+        params["task"] = body["task"]
+    elif not said_again and params.get("prompt"):
+        from neurobrix.core.flow.reference_turn import READ_ALOUD, voice_tasks
+        if READ_ALOUD in voice_tasks(defaults or {}):
+            if not (params.get("speaker") or params.get("reference_audio")):
+                raise errors.ApiError(400, "`voice` or `reference_audio` is required: pass a voice name in `voice`, or a recording in `reference_audio`", param="voice")
+            params["task"] = READ_ALOUD
     for key in ("language", "tts_model", "text_reading", "split_pattern", "tagger"):
-        if body.get(key) is not None:
-            params[key] = str(body[key])
+        if body.get(key) is not None: params[key] = str(body[key])
     if body.get("reference_text") is not None:
         words = [str(one) for one in each_of(body["reference_text"])]
         params["reference_text"] = words if len(words) > 1 else words[0]
@@ -1454,9 +1463,8 @@ def audio_speech(door, handler, body) -> Any:
     model = _model(door, body)
     served = Served(door.daemon._engine)
     mode = served.mode_with(".wav", prompt_only=True)
-    if mode is None:
-        raise errors.not_served("/v1/audio/speech", model, served.family,
-                                "its family has no prompt-only mode that writes audio")
+    if mode is None or served.refusal(mode):
+        raise errors.not_served("/v1/audio/speech", model, served.family, served.refusal(mode) or "its family has no prompt-only mode that writes audio")
     from neurobrix.core.runtime.speech_model import says_a_sound_again
     said_again = body.get("input_audio") is not None and says_a_sound_again(served.package.topology)
     if not said_again and (not isinstance(body.get("input"), str) or not body["input"]):
@@ -1469,31 +1477,23 @@ def audio_speech(door, handler, body) -> Any:
                                    f"its default: {', '.join(voices)}", param="voice")
     params: Dict[str, Any] = {**served.mode_arg(mode), **({"prompt": body["input"]} if body.get("input") else {})}
     for key, dst, kind, lo in (
-        ("seed", "seed", int, None), ("temperature", "temperature", float, None), ("top_p", "top_p", float, 0),
-        ("top_k", "top_k", int, 0), ("min_p", "min_p", float, None), ("repetition_penalty", "repetition_penalty", float, 0),
-        ("max_tokens", "max_tokens", int, 1), ("exaggeration", "exaggeration", float, None),
-        ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
+        ("seed", "seed", int, None), ("temperature", "temperature", float, None), ("top_p", "top_p", float, 0), ("top_k", "top_k", int, 0),
+        ("min_p", "min_p", float, None), ("repetition_penalty", "repetition_penalty", float, 0), ("max_tokens", "max_tokens", int, 1),
+        ("exaggeration", "exaggeration", float, None), ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
     ):
-        v = _number(body, key, kind, lo)
-        if v is not None:
-            params[dst] = v
-    if body.get("reference_audio") is not None:
-        params["reference_audio"] = body["reference_audio"]
-    if body.get("input_audio") is not None:
-        params["audio_path"] = body["input_audio"]
+        if (v := _number(body, key, kind, lo)) is not None: params[dst] = v
+    if body.get("reference_audio") is not None: params["reference_audio"] = body["reference_audio"]
+    if body.get("input_audio") is not None: params["audio_path"] = body["input_audio"]
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
-        _spoken_params(body, params, spool)
+        _spoken_params(body, params, spool, getattr(served.package, "defaults", None) or {}, said_again)
         _what_the_model_reads(door, params)
-        if "reference_audio" in params:
+        if "reference_audio" in params or "audio_path" in params:
             from neurobrix.serving.openai_api.media_params import spool_data_url
-            sounds = []
-            for n, sound in enumerate(each_of(params["reference_audio"])):
-                (folder := spool / str(n)).mkdir()
-                sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
+        if "reference_audio" in params:
+            sounds = [str(spool_data_url(sound, (folder := spool / str(n), folder.mkdir())[0], kind="audio", param="reference_audio", default_ext=".wav")) for n, sound in enumerate(each_of(params["reference_audio"]))]
             params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
         if "audio_path" in params:
-            from neurobrix.serving.openai_api.media_params import spool_data_url
             (folder := spool / "again").mkdir()
             params["audio_path"] = str(spool_data_url(params["audio_path"], folder, kind="audio", param="input_audio", default_ext=".wav"))
         if params.pop("as_made", None):

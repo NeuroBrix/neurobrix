@@ -51,3 +51,21 @@ def test_dual_image_and_vlm_build_serves_both_text_and_image():
     assert build_refuses_mode(dual, "image") is None
     assert build_refuses_mode(dual, "text") is None
     assert build_refuses_mode(dual, "chat") is None
+
+
+def test_multimodal_strict_refuses_audio_without_flow_speech_and_allows_it_with_speech():
+    why = build_refuses_mode(IMAGE_BUILD, "audio", multimodal_strict=True)
+    assert why and "topology.flow.speech" in why and "--mode audio" in why
+    with_speech = {"flow": {**TEXT_BUILD["flow"], "speech": {"components": {"talker": "talker"}}}}
+    assert build_refuses_mode(with_speech, "audio", multimodal_strict=True) is None
+    assert build_refuses_mode(IMAGE_BUILD, "audio", multimodal_strict=False) is None
+
+
+def test_served_refusal_forwards_multimodal_strict_for_audio():
+    served = Served.__new__(Served)
+    served._engine = SimpleNamespace(package=SimpleNamespace(topology=TEXT_BUILD))
+    served.strict = True
+    why = served.refusal("audio")
+    assert why and "topology.flow.speech" in why
+    served.strict = False
+    assert served.refusal("audio") is None

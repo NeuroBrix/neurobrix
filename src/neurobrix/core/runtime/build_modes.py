@@ -10,11 +10,22 @@ from typing import Any, Dict, Optional
 _MODE_GENERATION = {"text": "autoregressive_text", "image": "autoregressive_image"}
 
 
-def build_refuses_mode(topology: Dict[str, Any], mode: Optional[str]) -> Optional[str]:
+def build_refuses_mode(
+    topology: Dict[str, Any],
+    mode: Optional[str],
+    *,
+    multimodal_strict: bool = False,
+) -> Optional[str]:
     """The sentence refusing `mode` on this build, or None when the build serves it (or declares no generation type).
     A build declaring `flow.image_gen` serves `image` through its diffusion leg, whatever its generation type;
-    symmetrically, a build declaring `flow.vlm` serves `text` through its VLM understanding leg."""
+    symmetrically, a build declaring `flow.vlm` serves `text` through its VLM understanding leg.
+    In a `multimodal_strict` family, `--mode audio` requires `topology.flow.speech`."""
     flow = (topology or {}).get("flow") or {}
+    if multimodal_strict and mode == "audio" and not flow.get("speech"):
+        return (
+            "this build carries no generative-speech contract (topology.flow.speech); "
+            "--mode audio requires a speech-declaring build"
+        )
     built, asked = (flow.get("generation") or {}).get("type", ""), _MODE_GENERATION.get(mode or "")
     if (not asked or not built or asked == built
             or (mode == "image" and flow.get("image_gen"))
