@@ -21,6 +21,7 @@ import pytest
 from neurobrix.core.memory import observed_demand as od
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner as PyTorchPartitioner
 from neurobrix.triton.prism.layer_partition import LayerPartitioner as TritonPartitioner
+from tests._no_device import triton_device
 from tests.unit.prism._cut_graphs import B, COMPONENT, D, S0, S1, T_BUILD, X, _op, _ref, _t, token_axis_graph
 
 SEQ = 4096
@@ -199,14 +200,14 @@ def test_an_output_the_component_declares_stays_on_the_card(cutter):
     assert not any(c["last_op"] == "aten.mul::2" and c.get("host_outputs") for c in part.chunks)
 
 
-def _streamed(mode, chunk, graph):
-    """(the strategy over the CPU pieces of `graph`, the whole run's executor), its values parked between the pieces."""
+def _streamed(mode, chunk, graph, *, device="cpu", dtype="float32"):
+    """(the strategy over the pieces of `graph`, the whole run's executor), its values parked between the pieces."""
     from neurobrix import branch_door
     from neurobrix.core.optim.passes.normalize import graph_fingerprint
     from tests.unit.prism import test_a_stretch_over_the_rung_runs_in_slices_of_its_token_axis as rung
 
     def executor():
-        ex = rung._CpuExecutor(family="image", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode=mode)
+        ex = rung._CpuExecutor(family="image", vendor="nvidia", arch="volta", device=device, dtype=dtype, mode=mode)
         ex.load_graph_from_dict(graph)
         return ex
     base = executor()
@@ -241,6 +242,43 @@ def test_the_host_stitch_answers_as_the_whole_run_and_makes_no_whole_output_on_t
     got = strategy.execute_component(COMPONENT, "loop", {"hidden_states": x})["sample"]
     torch.testing.assert_close(got, whole.run({"hidden_states": x})["sample"], rtol=1e-5, atol=1e-5)
     assert not made, f"the whole output made on the pass's device: {made}"
+
+
+@pytest.mark.skipif(not triton_device(), reason="the Triton modes live on a card")
+@pytest.mark.usefixtures("branch_side")
+@pytest.mark.parametrize("on_host", [True, False], ids=["on_the_host", "on_the_card"])
+@pytest.mark.parametrize("mode", ["triton", "triton_sequential"])
+def test_the_triton_stitch_makes_the_whole_output_where_the_plan_says(mode, on_host, monkeypatch, declared_profile):
+    """The same stretch in the Triton modes: `host_outputs` makes the whole output once, in the host's pinned memory, and
+    the next piece answers what the whole run answers; without it nothing is made there."""
+    import numpy as np
+    import torch
+    from nbxtensor import Tensor
+    from neurobrix.pytorch.prism.chunked_region import TokenAxis, plan_region
+    from neurobrix.triton.strategies import chunked_piece
+    from tests.unit.prism import test_a_stretch_over_the_rung_runs_in_slices_of_its_token_axis as rung
+    _, card = rung._on_card(monkeypatch, "float16")
+    graph = rung._half_graph_of(lambda: _mean(token_axis_graph(), "aten.mul::2::out_0"), "float16")
+    ax = TokenAxis(graph, "s1")
+    first, last = "aten.mul::1", "aten.mul::2"
+    passes = len(plan_region(ax, ax.index[first], ax.index[last])[0].passes)
+    strategy, whole = _streamed(mode, {"first_op": first, "last_op": last, "symbol": "s1", "slice": 2, "count": 3,
+                                       "passes": passes, "peak_bytes": 0, "host_outputs": on_host}, graph,
+                                device="cuda:0", dtype="float16")
+    made, real = [], Tensor.empty_host
+
+    class _Spied(Tensor):
+        @staticmethod
+        def empty_host(shape, *a, **k):
+            made.append((tuple(shape), k.get("pinned")))
+            return real(shape, *a, **k)
+    monkeypatch.setattr(chunked_piece, "Tensor", _Spied)
+    rows = 4 * T_BUILD + 1                                                        # a short last slice
+    x = torch.randn(B, rows, D)
+    want = whole.run({"hidden_states": card(x)})["sample"].numpy().astype("float64")
+    got = strategy.execute_component(COMPONENT, "loop", {"hidden_states": card(x)})["sample"].numpy().astype("float64")
+    np.testing.assert_allclose(got, want, rtol=5e-2, atol=5e-2)
+    assert made == ([((B, rows, D), True)] if on_host else [])
 
 
 @BRANCHES
