@@ -104,7 +104,7 @@ def _run_hetero_solve(
 
     def _fake_layer_streaming(sorted_comps, comp_mem, devices, *a, **kw):
         solver._layer_stream_window_bytes = int(window_mb * 1024 * 1024)
-        solver._layer_stream_partitions = {"dit": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="op0", last_op="op1", op_count=2, weight_bytes=10 * 1024**3, weight_names=["w"])], chunks=[], sizes={}, swapped=False, resident=[], total_weight_bytes=35 * 1024**3)}
+        solver._layer_stream_partitions = {"dit": SimpleNamespace(segments=[SimpleNamespace(index=0, first_op="op0", last_op="op1", op_count=2, weight_bytes=10 * 1024**3, weight_names=["w"])], chunks=[], sizes={}, swapped=False, budget_bytes=0, card_mb=0.0, resident=[], total_weight_bytes=35 * 1024**3)}
         solver._layer_stream_graphs = {}
         solver._layer_stream_cut_graphs = {"dit": {"tensors": {}, "execution_order": ["op0", "op1"], "ops": {op: {"op_type": "aten::add", "input_tensor_ids": [], "output_tensor_ids": [], "attributes": {}} for op in ("op0", "op1",)}}}
         solver._layer_stream_moe = {}

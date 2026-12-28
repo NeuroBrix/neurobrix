@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
 from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
-from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, tiled_peak_at_observed
+from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, stretches_of, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
 from neurobrix.pytorch.prism.sequence_graph_reserve import CapturedStepPrice, captured_reserve, held_mb, plan_fields, solve_keeping_captures
 from neurobrix.pytorch.mapped_pages import can_drop_pages
@@ -560,6 +560,11 @@ class ExecutionPlan:
     # The streamed components whose values between pieces wait on the host (`Partition.swapped`):
     # the strategy parks every value the next piece does not read (`LayerStreamingStrategy._run_pieces`).
     layer_stream_swapped: List[str] = field(default_factory=list)
+    #: {component: the request's symbol values its pieces were priced at} (`Partition.sizes`)
+    layer_stream_sizes: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    #: {component: (the budget its cut was made under, the memory of the card it was made for), in MB}
+    #: (`Partition.budget_bytes`, `Partition.card_mb`): what a piece that runs out is recorded with (`observed_demand`)
+    layer_stream_limits: Dict[str, Tuple[float, float]] = field(default_factory=dict)
     # component -> the indices of its pieces held loaded between the component's runs (`Partition.resident`,
     # `LayerPartitioner.hybrid`): a re-entered component streams only the pieces the rung cannot hold beside the window.
     layer_stream_resident: Dict[str, List[int]] = field(default_factory=dict)
@@ -2347,16 +2352,17 @@ class PrismSolver:
             candidates, component_memory, input_config, devices = _sliced
             sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
         else:
-            _parked = self._park_values_between_pieces(candidates, strategies, sorted_components,
-                                                       component_memory, devices, shard_sizes, profile, container)
-            if _parked is None:
-                # the last stretch rung: a stretch encloses its same-axis neighbour and keeps the inputs it reads
-                # only in slices on the host (HAT-L at 2048 px on 16 GB, 2026-10-22)
-                _parked = self._park_values_between_pieces(candidates, strategies, sorted_components,
-                                                           component_memory, devices, shard_sizes, profile,
-                                                           container, beyond_walls=True)
-            if _parked is not None:
-                candidates = _parked
+            # The last stretch rungs: a stretch encloses its same-axis neighbour and keeps the inputs it reads only in
+            # slices on the host (HAT-L at 2048 px on 16 GB, 2026-10-22); and, last, its whole outputs assembled on the
+            # host, where they are parked anyway for the piece that reads them: the card holds one slice of each. Not
+            # on a unified memory, where the host is the card.
+            _rungs = [{}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True}]
+            for _rung in _rungs[:2] if any(d.has_unified_memory for d in profile.devices) else _rungs:
+                _parked = self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory,
+                                                           devices, shard_sizes, profile, container, **_rung)
+                if _parked is not None:
+                    candidates = _parked
+                    break
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -3152,10 +3158,13 @@ class PrismSolver:
 
     @with_plan_session_memo
     def solve_smart(self, container, profile, input_config=None, serve_mode: bool = False,
-                    mode: str = "compiled", replan: bool = True, declined=(), observed=None, lengths=None):
+                    mode: str = "compiled", replan: bool = True, declined=(), observed=None, lengths=None, live_before=None):
         """The plan that holds (`_solve_now`), at the most the lengths made while the request runs may be or, where that
-        one does not hold, at the longest that does (`spoken_lengths.plan_by_length`). `lengths`: those now known."""
+        one does not hold, at the longest that does (`spoken_lengths.plan_by_length`). `lengths`: those now known.
+        `live_before`: {device: MB} what this run holds on the card before the component it plans again, read by the
+        executor once the refused plan let go (`RuntimeExecutor._replan_after_oom`): no piece may count on it."""
         from neurobrix.core.runtime.spoken_lengths import plan_by_length
+        self._live_before = dict(live_before or {})
         return plan_by_length(
             lambda config, again: self._solve_now(container, profile, config, serve_mode, mode, again, declined, observed),
             input_config, replan, lengths)
@@ -6814,7 +6823,7 @@ class PrismSolver:
         return None
 
     def _park_values_between_pieces(self, candidates, strategies, sorted_components, component_memory, devices,
-                                    shard_sizes, profile, container, beyond_walls: bool = False):
+                                    shard_sizes, profile, container, beyond_walls: bool = False, host_outputs: bool = False):
         """The rung after the token-axis slices: the values between a streamed component's pieces wait on the
         host (`LayerPartitioner._greedy_swapped`), each piece holding only its weights, the inputs it reads and
         what it produces. Tried only when no plan holds the request on the accelerator otherwise - a parked
@@ -6827,7 +6836,7 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         self._swap_values = True
         self._token_split = True              # with the stretches in slices too: the rung before this one declined alone
-        self._regions_beyond_walls = beyond_walls
+        self._regions_beyond_walls, self._outputs_on_host = beyond_walls, host_outputs
         parked = self._evaluate_all_strategies(
             strategies, sorted_components, component_memory, self._prepare_devices(profile), shard_sizes,
             profile, container)
@@ -6839,15 +6848,13 @@ class PrismSolver:
                 "component's pieces wait on the host")
             return parked
         rung = ("values parked on the host, stretches enclosing their neighbours and reading from the host"
-                if beyond_walls else "values parked on the host")
+                if beyond_walls else "values parked on the host") + (", outputs assembled on the host" if host_outputs else "")
         self.__dict__.setdefault("_later_rung_refusals", {})[rung] = str(
             self.__dict__.get("_layer_streaming_declined") or "no streamed component was parked")
         self.__dict__.update(saved)
         for k in absent:
             self.__dict__.pop(k, None)
-        self._swap_values = False
-        self._token_split = False
-        self._regions_beyond_walls = False
+        self._swap_values = self._token_split = self._regions_beyond_walls = self._outputs_on_host = False
         return None
 
     def _guidance_loop(self, input_config, container, neural_components):
@@ -7839,7 +7846,8 @@ class PrismSolver:
             if getattr(self, "_needs_kv_cache", False):
                 kv_bytes, kv_in_window, kv_stage = self._kv_reserve_beside(
                     container, sorted_comps, streamed, resident_beside, target, budget_bytes, cost)
-            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            live_bytes = int((getattr(self, "_live_before", None) or {}).get(target.device_string, 0.0) * _mb)
+            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes - live_bytes
             _auto_mb = min(128, max(16, int(_avail_flow // (16 * _mb)))) if (self.ssd_stream_budget_mb == 0 and _avail_flow > 0 and can_drop_pages()) else 0
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = _dsp.resolve_flow_read_budget(
                 _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb,
@@ -7851,7 +7859,8 @@ class PrismSolver:
                     f"rung is filled by what stays resident beside the streamed "
                     f"{sorted(streamed)} - whole components {resident_beside / _mb:.0f} MB, graph "
                     f"constants {constant_bytes / _mb:.0f} MB, flow-read weights "
-                    f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB", crowded=True)
+                    f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB"
+                    + (f", values the run already holds {live_bytes / _mb:.0f} MB" if live_bytes else ""), crowded=True)
             partitions, fingerprints, moe_declared = {}, {}, {}
             _decoder = self._kv_declared(container)     # its attention reads the cache: no stretch slices across it
             for comp_name, mem in sorted_comps:
@@ -7900,20 +7909,17 @@ class PrismSolver:
                 # piece's op peak as the activation profile prices it
                 _scr = self._attention_scratch(profile, self._run_dtype(comp_name))
                 if _scr is not None:
-                    from neurobrix.pytorch.prism.profiler import ActivationProfiler, _is_attention
-                    _ap, _ic = ActivationProfiler(graph), getattr(self, "_input_config", None)
-                    for _uid, _op in (graph.get("ops") or {}).items():
-                        if _is_attention(_op.get("op_type")):
-                            _b = _ap._attention_scratch_of(_uid, _op, _sizing[0], _scr, self._cached_keys(container, comp_name, _ic), getattr(_ic, "prefill_key_dtype", None))
-                            if _b:
-                                _extra[_uid] = _extra.get(_uid, 0) + int(_b)
+                    _ic = getattr(self, "_input_config", None)
+                    ActivationProfiler(graph).add_attention_scratch(_extra, _sizing[0], _scr, self._cached_keys(container, comp_name, _ic),
+                                                                    getattr(_ic, "prefill_key_dtype", None))
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],
                                            compute_dtype_bytes=_sizing[1], widths=_sizing[2],
                                            op_extra=_extra or None, cached_keys=_decoder is not None and _decoder[0] == comp_name,
-                                           token_split=bool(getattr(self, "_token_split", False)),
-                                           swap_values=bool(getattr(self, "_swap_values", False)),
+                                           token_split=bool(getattr(self, "_token_split", False)), swap_values=bool(getattr(self, "_swap_values", False)),
                                            # and how many pieces the card holds at once, its vendor file's fact
-                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=lambda: LayerPartitioner.expandable_segments_for(getattr(target, "spec", None)))
+                                           beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), host_outputs=bool(getattr(self, "_outputs_on_host", False)),
+                                           seen=stretches_of(getattr(self, "_oom_observed", None), comp_name, comp_name in (getattr(self, "_cfg_split", None) or ()), target.spec.memory_mb),
+                                           prefetch_depth=prefetch_depth(getattr(target, "spec", None)), allocator_expandable=lambda: LayerPartitioner.expandable_segments_for(getattr(target, "spec", None)))
                 part = _cutter.partition(segment_budget)
                 if part.fits and len(part.segments) < 2 and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
@@ -7944,6 +7950,7 @@ class PrismSolver:
                     _held = cut_beside_the_cache(_cutter.hybrid, segment_budget, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) + kv_stage - kv_in_window)
                     if _held is not None:
                         part = _held
+                part.budget_bytes, part.card_mb = _cutter.capped(segment_budget), float(target.spec.memory_mb)
                 partitions[comp_name] = part
                 fingerprints[comp_name] = graph_fingerprint(graph)
                 orders[comp_name] = list(graph.get("execution_order") or [])
@@ -8639,7 +8646,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "layer_stream_prefetch"):
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "layer_stream_limits", "layer_stream_prefetch"):
         if getattr(plan, _key, None):
             rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:

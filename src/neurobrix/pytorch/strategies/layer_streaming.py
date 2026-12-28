@@ -33,7 +33,9 @@ import torch
 
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
+from neurobrix.core.memory.observed_demand import stretch_bounds
 from neurobrix.core.runtime.graph_executor import output_key
+from neurobrix.pytorch.core.device_utils import tensor_bytes_on
 from neurobrix.pytorch.strategies.base import ExecutionStrategy
 import logging
 _log = logging.getLogger(__name__)
@@ -316,6 +318,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         self._read_by_the_flow: Optional[frozenset] = None      # `_flow_read`
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
+        #: component -> the stretch of its last run that failed (`observed_demand.failed_piece`)
+        self.failed_pieces: Dict[str, Dict[str, Any]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
         self._disk_shard_maps = None
         self._wired_disk_specs: Dict[str, Dict[str, Dict[str, Any]]] = {}   # component -> its streamed tensors' specs
@@ -741,6 +745,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         last_read = self._last_read[component_name]
         final = {output_key(tensors.get(t), t) for t in declared} | set(declared)
 
+        self.failed_pieces.pop(component_name, None)
         capture: Dict[str, Any] = {}
         base._pieces_capture = capture        # rebuilt every run: a decode step reads its own
         values: Dict[str, Any] = dict(inputs or {})
@@ -757,13 +762,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 needed = sub.get("segment_input_names") or []
                 if swapped:
                     _place_values(values, seg_exec, needed, final)
-                feed = {n: _piece_input(values, n) for n in needed}
-                missing = [n for n, v in feed.items() if v is _ABSENT]
-                if missing:
-                    raise RuntimeError(
-                        f"layer_streaming: segment {sub.get('segment_index')} "
-                        f"of '{component_name}' needs {missing[:3]} and "
-                        f"nothing before it produced them")
+                feed = self._piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
                 # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
@@ -784,6 +783,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     capture.update(seg_exec.tensors_of_last_run(kept & produced))
                     _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                                f"{_segment_memory_line(seg_exec)}")
+                except Exception:
+                    self._keep_failed(component_name, base, pieces, seg_exec, sub)
+                    raise
                 finally:
                     # Released before the piece that takes its place in the window loads - a held piece keeps its
                     # weights (`_piece_window`). This is the residency the plan was budgeted against.
@@ -823,6 +825,26 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     del values[n]
 
         return _declared_outputs(component_name, declared, tensors, values)
+
+    @staticmethod
+    def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str,
+                    index: Any) -> Dict[str, Any]:
+        """{name: value} of what the piece `index` reads (`_piece_input`), refused by name where nothing before it made one."""
+        feed = {n: _piece_input(values, n) for n in needed}
+        missing = [n for n, v in feed.items() if v is _ABSENT]
+        if missing:
+            raise RuntimeError(f"layer_streaming: segment {index} of '{component_name}' needs {missing[:3]} and "
+                               f"nothing before it produced them")
+        return feed
+
+    def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
+        """The stretch run in slices that failed, said while its piece still holds its weights: what is live at a refusal
+        less these is what it ran."""
+        if getattr(seg_exec, "_chunk", None):
+            on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
+            self.failed_pieces[component_name] = {
+                **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
+                    [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], seg_exec.device)}
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
         """The component is released (`RuntimeExecutor._unload_component_weights`): its held pieces

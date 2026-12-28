@@ -68,7 +68,7 @@ def _piece(side, **plan):
     piece._axis = SimpleNamespace(dims=lambda tid: [2, _symbol("s_rows"), _symbol("s_other")], tensors={"x": {}},
                                   ops={"aten.bmm::0": {"output_tensor_ids": [SUM]}, "aten.add::0": {"output_tensor_ids": [OTHER]},
                                        "aten.mul::0": {}})
-    piece._sym, piece._sums, piece._settled_at = "s_rows", {}, {}
+    piece._sym, piece._sums, piece._settled_at, piece._chunk = "s_rows", {}, {}, {}
     return piece
 
 

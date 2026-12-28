@@ -103,6 +103,10 @@ class Partition:
     resident: List[int] = field(default_factory=list)
     #: The request's symbol values the cut was priced at: what a measure of one of its pieces is a measure OF.
     sizes: Dict[str, int] = field(default_factory=dict)
+    #: The budget the cut was made under, no larger than one the card refused (`LayerPartitioner.capped`).
+    budget_bytes: int = 0
+    #: The memory of the card the cut was made for, in MB: what tells a measure of a smaller card of the same chip.
+    card_mb: float = 0.0
 
     @property
     def fits(self) -> bool:
@@ -223,7 +227,7 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False, seen: Iterable[Dict[str, Any]] = ()):
+                 cached_keys: bool = False, seen: Iterable[Dict[str, Any]] = (), host_outputs: bool = False):
         self._dag = graph
         if intercepted_op_types is None:
             if cached_keys:
@@ -262,6 +266,9 @@ class LayerPartitioner:
         # cost nothing - between ops, and the guidance branches one pass each - have refused: a
         # sliced stretch recomputes what its later passes read.
         self._token_split = bool(token_split)
+        # Whether a stretch no slice of which fits beside its whole output may assemble that output on the host, where
+        # the values between pieces already wait (`_Region.host_outputs`): the solver's last stretch rung.
+        self._out_ok = bool(host_outputs) and self._swap and self._token_split
         # Tensors the runtime keeps past their last reader (the strategy's protected ids): a sliced
         # stretch must hand them out whole.
         self.protected: FrozenSet[str] = frozenset()
@@ -312,7 +319,29 @@ class LayerPartitioner:
         #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
         self._refuted: List[Tuple[int, int, int]] = []
         self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
+        self._refused_rows: List[Tuple[int, int, str, int]] = []
+        self._budget_cap: Optional[int] = None
         self._refuted = self._refuted_prices(seen)
+
+    def _keep_refused(self, one: Dict[str, Any], first: int, last: int) -> None:
+        """What a stretch that ran out at these sizes forbids the next cut, whatever its price: the budget it was cut
+        under is a ceiling (`capped`), and the rows of the widest slice it ran - its axis shared out in `count` slices
+        (`chunk_extents`), not the slice asked - are one too many (`_finest`). A measure of a smaller card of the same
+        chip (`smaller_card`) forbids nothing here."""
+        if one.get("smaller_card"):
+            return
+        if one.get("budget_mb"):
+            cap = int(float(one["budget_mb"]) * _MB)
+            self._budget_cap = cap if self._budget_cap is None else min(self._budget_cap, cap)
+        if one.get("slice") is not None and one["symbol"] in self._sizes:
+            unit = int(one["unit"])
+            total = self._sizes[one["symbol"]] // unit
+            count = -(-total // int(one["slice"]))
+            self._refused_rows.append((first, last, one["symbol"], -(-total // count) * unit - 1))
+
+    def capped(self, budget_bytes: int) -> int:
+        """`budget_bytes`, no larger than the smallest budget a cut of this request ran out under."""
+        return budget_bytes if self._budget_cap is None else min(budget_bytes, self._budget_cap)
 
     def _walk_scale(self) -> float:
         """What a cut multiplies its walked activations by before they meet the budget: the allocator's hold where the
@@ -334,6 +363,7 @@ class LayerPartitioner:
             first, last = index.get(one["first_op"]), index.get(one["last_op"])
             if first is None or last is None or last < first or one["sizes"] != self._sizes:
                 continue
+            self._keep_refused(one, first, last)
             held = int(float(one["activation_mb"]) * _MB / scale)
             if one.get("slice") is None:
                 priced = self._parked_piece_bytes(first, last) if self._swap else max(self.op_peak_curve()[first:last + 1])
@@ -342,7 +372,8 @@ class LayerPartitioner:
             ax = self._axis(one["symbol"], int(one["unit"]))
             plan, _why = plan_region(ax, first, last, protected=self.protected, carriers=region_carriers(
                 self._dag, self.order[first:last + 1], self._op_symbols()))
-            over = 0 if plan is None else held - self._region_peak(ax, plan, int(one["slice"]), bool(one.get("host_reads")))
+            over = 0 if plan is None else held - self._region_peak(ax, plan, int(one["slice"]), bool(one.get("host_reads")),
+                                                                    bool(one.get("host_outputs")))
             if over > 0:
                 refuted.append((first, last, over))
         # a piece run whole is priced on its ops: its excess goes there, the worst one where two overlap
@@ -526,6 +557,7 @@ class LayerPartitioner:
         if parked_cap_bytes is not None and pool_fit_slack is None:
             raise ValueError("LayerPartitioner.parked_partition: parked_cap_bytes given without pool_fit_slack - the "
                              "pool's take-back rule is the profile's memory.alloc_pool_fit_slack_fraction")
+        budget_bytes = self.capped(budget_bytes)
         part = self.partition(budget_bytes, max_arena_bytes)
         if parked_cap_bytes is None or not part.fits:
             return part
@@ -561,6 +593,7 @@ class LayerPartitioner:
         activations' peak, all within `budget_bytes`. Janus-Pro-7B's language model on the busy Mac (16 732 MB free):
         two pieces both re-read per token, 716 reloads in 38 min, where 190 MB was missing (2026-10-27).
         A cut that runs stretches in slices or parks values on the host is kept as it is."""
+        budget_bytes = self.capped(budget_bytes)
         plain = self.parked_partition(budget_bytes, max_arena_bytes, parked_cap_bytes, pool_fit_slack)
         if not plain.fits or len(plain.segments) < 2 or plain.chunks or plain.swapped:
             return plain
@@ -640,6 +673,7 @@ class LayerPartitioner:
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own."""
         self._regions_used = None
+        budget_bytes = self.capped(budget_bytes)
         part = self._greedy_on(self.live_activation_curve(), budget_bytes, max_arena_bytes,
                                peaks=self.op_peak_curve())
         if part.fits or not (self._token_split or self._swap):
@@ -968,13 +1002,19 @@ class LayerPartitioner:
 
     # -- stretches run in slices of a token axis --------------------------
 
-    def _host_moved_bytes(self, plan) -> int:
+    def _stitched(self, ax, plan) -> Set[str]:
+        """The outputs of `plan` a run with `host_outputs` assembles on the host (`chunked_region.stitched_outputs`)."""
+        from neurobrix.triton.prism.chunked_region import stitched_outputs
+        return stitched_outputs(plan, self.ops, ax.graph_outputs)
+
+    def _host_moved_bytes(self, plan, reads: bool = True) -> int:
         """What a stretch whose inputs wait on the host moves through host memory at the request: the inputs it reads in
         slices, cut from their host tensors (`ChunkedPiece._run_pass` take_slice), and its outputs assembled whole
         (put_slice) - the term the slicing adds to such a stretch's time (Apple silicon's diagnosis 4b, 2026-10-28: 2.4-2.9 s of
-        cuts and 0.5-1.3 s of assembly per host-read stretch of mochi's VAE, against 0.1 s on the device)."""
+        cuts and 0.5-1.3 s of assembly per host-read stretch of mochi's VAE, against 0.1 s on the device). `reads`: False for a stretch
+        that takes its inputs whole on the device and only assembles its outputs on the host."""
         from neurobrix.triton.prism.chunked_region import sliced_reads
-        return int(sum(self._bytes_at(t, self._symbol_map) for t in sliced_reads(plan, self.ops))
+        return int(sum(self._bytes_at(t, self._symbol_map) for t in (sliced_reads(plan, self.ops) if reads else ()))
                    + sum(self._bytes_at(t, self._symbol_map) for t in plan.outputs if t in self.tensors))
 
     def _bytes_at(self, tid: str, symbol_map: Dict[str, int]) -> int:
@@ -1075,12 +1115,13 @@ class LayerPartitioner:
         acc = contraction_accumulator_bytes(width)
         return numel * (2 * acc + (acc if acc != width else 0))
 
-    def _region_peak(self, ax, plan, c: int, host: bool = False) -> int:
+    def _region_peak(self, ax, plan, c: int, host: bool = False, host_out: bool = False) -> int:
         """What a stretch run in slices of `c` holds at its worst: everything live before it (held
         until its last pass), its outputs assembled whole, each contraction's accumulator and the
         sum that replaces it (`_accumulator_bytes`, its store included), and the worst pass - its
         slice's activations plus the slices of the inputs it reads that carry the axis (a
-        contiguous copy each, a broadcast's too)."""
+        contiguous copy each, a broadcast's too). `host_out`: its sliced outputs are assembled on the host
+        (`chunked_region.stitched_outputs`), and only their slice, inside the pass, is on the device."""
         sm = self._symbol_map
         if self._swap and self._token_split:
             # the values between pieces wait on the host: before it, the stretch holds the buffers it READS, brought
@@ -1094,7 +1135,8 @@ class LayerPartitioner:
         else:
             curve = self.live_activation_curve()
             before = curve[plan.first - 1] if plan.first > 0 else 0
-        outs = sum(self._bytes_at(t, sm) for t in plan.outputs if t not in plan.contractions)
+        off = self._stitched(ax, plan) if host_out else set()
+        outs = sum(self._bytes_at(t, sm) for t in plan.outputs if t not in plan.contractions and t not in off)
         acc = sum(self._accumulator_bytes(t, sm) for t in plan.contractions)
         # a stretch with a halo runs each slice widened by its margin on both sides (`RegionPlan.margin`, clipped at
         # the axis' ends): what a slice of c holds is what c + 2 * margin holds
@@ -1120,7 +1162,10 @@ class LayerPartitioner:
                         fed += self._bytes_at(t, sliced)
             worst = max(worst, self._pass_peak(cp, plan.symbol, c, cp.chunked, plan.unit) + fed)
         over = max((o for first, last, o in self._refuted if first <= plan.last and plan.first <= last), default=0)
-        return before + outs + acc + worst + over
+        # with the values parked the budget is met unscaled (`_walk_scale`): what the allocator holds over the walk is
+        # measured on work that allocates and frees, which here is one pass's - the whole buffers beside it are not
+        held = int(worst * self._activation_factor) if self._swap else worst
+        return before + outs + acc + held + over
 
     def _chunk_regions(self, budget_bytes: int, max_arena_bytes: Optional[int]
                        ) -> Tuple[Optional[List["_Region"]], str]:
@@ -1149,16 +1194,9 @@ class LayerPartitioner:
                 return regions, ""
             owner = next((r for r in regions if r.first <= h <= r.last), None)
             if owner is not None:
-                c, host = self._fit_slice(owner.axis, owner.plan, target, owner.slice - 1, owner.host_reads,
-                                          host_only=None if self._beyond else False)
-                if c is None:
-                    return None, (f"the stretch {owner.first_op!r}..{owner.last_op!r} peaks at "
-                                  f"{self._region_peak(owner.axis, owner.plan, 1) / _MB:.1f} MB in "
-                                  f"slices of one {owner.symbol}, over the {target / _MB:.1f} MB its "
-                                  f"activations may hold")
-                owner.host_reads = host
-                owner.set_slice(c, self._region_peak(owner.axis, owner.plan, c, host), self._symbol_map)
-                owner.host_moved_bytes = self._host_moved_bytes(owner.plan) if host else 0
+                why = self._slice_finer(owner, target)
+                if why:
+                    return None, why
                 continue
             best: Optional[_Region] = None
             whys: List[str] = []
@@ -1171,8 +1209,9 @@ class LayerPartitioner:
             # the neighbours as walls first; enclosing one only where no stretch fits without it (`_new_region`): the
             # cut that changes the least, as every rung of the ladder is tried after the cheaper ones
             # and a stretch's inputs whole on the device before the host holds them (`_fit_slice`)
-            for absorb, host_ok in ((False, False), (False, True), (True, False), (True, True)):
-                if (absorb or host_ok) and not self._beyond:
+            # and its outputs assembled on the device before the host assembles them (`_out_ok`), the last stage
+            for out, absorb, host_ok in ((o, a, h_) for o in (False, True) for a in (False, True) for h_ in (False, True)):
+                if (absorb or host_ok) and not self._beyond or out and not self._out_ok:
                     continue
                 if host_ok and not (self._swap and self._token_split):
                     continue
@@ -1183,11 +1222,13 @@ class LayerPartitioner:
                             whys.append(f"{sym} in units of {unit}: the request is not a whole number of the units "
                                         f"{ax.units} its graph divides its symbols by")
                         continue
-                    got, why = self._new_region(ax, h, eff, target, regions, absorb=absorb, host_ok=host_ok)
+                    got, why = self._new_region(ax, h, eff, target, regions, absorb=absorb, host_ok=host_ok,
+                                                host_out=out)
                     if got is None:
                         whys.append(f"{sym}{'' if unit == 1 else f' in units of {unit}'}"
                                     f"{', its neighbours enclosed' if absorb else ''}"
-                                    f"{', its slice-only inputs on the host' if host_ok else ''}: {why}")
+                                    f"{', its slice-only inputs on the host' if host_ok else ''}"
+                                    f"{', its outputs assembled on the host' if out else ''}: {why}")
                     elif best is None or (got.count, got.peak_bytes) < (best.count, best.peak_bytes):
                         best = got
                 if best is not None:
@@ -1200,40 +1241,74 @@ class LayerPartitioner:
             regions.append(best)
             regions.sort(key=lambda r: r.first)
 
+    def _slice_finer(self, owner: "_Region", target: int) -> str:
+        """`owner` run in finer slices so that it fits `target`, or why no slice does: its outputs whole on the device
+        first and, where they leave no slice, assembled on the host, from the widest slice again."""
+        ax, plan, upper = owner.axis, owner.plan, owner.slice - 1
+        c, host = self._fit_slice(ax, plan, target, upper, owner.host_reads,
+                                  host_only=None if self._beyond else False, host_out=owner.host_outputs)
+        out = owner.host_outputs
+        if c is None and self._out_ok and not out and self._stitched(ax, plan):
+            upper, out = int(self._symbol_map[owner.symbol]) // plan.unit - 1, True
+            c, host = self._fit_slice(ax, plan, target, upper, owner.host_reads, host_out=True)
+        if c is None:
+            where = f"the stretch {owner.first_op!r}..{owner.last_op!r}"
+            if self._finest(ax, plan) < 1:
+                return f"{where} {_RAN_OUT} {owner.symbol}"
+            return (f"{where} peaks at {self._region_peak(ax, plan, 1) / _MB:.1f} MB in slices of one {owner.symbol}, "
+                    f"over the {target / _MB:.1f} MB its activations may hold")
+        self._size(owner, c, host, out)
+        return ""
+
+    def _size(self, region: "_Region", c: int, host: bool, out: bool) -> None:
+        """`region` run in slices of `c`, its slice-only inputs (`host`) and its outputs (`out`) on the host or not."""
+        region.host_reads, region.host_outputs = host, out
+        region.set_slice(c, self._region_peak(region.axis, region.plan, c, host, out), self._symbol_map)
+        region.host_moved_bytes = self._host_moved_bytes(region.plan, host) if host or out else 0
+
     def _fit_slice(self, ax, plan, target: int, upper: int, host_first: bool = False,
-                   host_only: Optional[bool] = None) -> Tuple[Optional[int], bool]:
+                   host_only: Optional[bool] = None, host_out: bool = False) -> Tuple[Optional[int], bool]:
         """(the largest slice that fits, whether its slice-only inputs stay on the host). With the values between pieces
         parked, a stretch's inputs read only in slices may stay on the host, each pass uploading its slice - taken only
         where no slice fits with them whole on the device: the host copy and the uploads cost time a stretch that fits
         does not need (HAT-S at 2048 px on 16 GB ran 1.7x slower with every stretch reading from the host, 2026-10-22)."""
         if host_only is not None:      # the region search's stage asks one way only
             if host_only:
-                return ((self._largest_slice(ax, plan, target, upper, host=True), True)
+                return ((self._largest_slice(ax, plan, target, upper, True, host_out), True)
                         if self._swap and self._token_split else (None, False))
-            return self._largest_slice(ax, plan, target, upper), False
+            return self._largest_slice(ax, plan, target, upper, False, host_out), False
         if not host_first:
-            c = self._largest_slice(ax, plan, target, upper)
+            c = self._largest_slice(ax, plan, target, upper, False, host_out)
             if c is not None or not (self._swap and self._token_split):
                 return c, False
         if self._swap and self._token_split:
-            return self._largest_slice(ax, plan, target, upper, host=True), True
+            return self._largest_slice(ax, plan, target, upper, True, host_out), True
         return None, False
 
-    def _largest_slice(self, ax, plan, target: int, upper: int, host: bool = False) -> Optional[int]:
-        """The largest slice in [1, upper] whose stretch peak is at most `target`, or None."""
-        if upper < 1 or self._region_peak(ax, plan, 1, host) > target:
+    def _finest(self, ax, plan) -> int:
+        """The largest slice of `plan` strictly finer than every one that ran out of device memory where it runs
+        (`_refused_rows`); 0: one ran out in slices of one. Without a measure, the whole axis."""
+        total = int(self._symbol_map[plan.symbol]) // plan.unit
+        return min((rows // plan.unit for first, last, sym, rows in self._refused_rows
+                    if sym == plan.symbol and first <= plan.last and plan.first <= last), default=total)
+
+    def _largest_slice(self, ax, plan, target: int, upper: int, host: bool = False, host_out: bool = False) -> Optional[int]:
+        """The largest slice in [1, upper] whose stretch peak is at most `target`, or None - finer than every slice the
+        card refused there (`_finest`), whatever its price: a price under the measure is what it ran out at."""
+        upper = min(upper, self._finest(ax, plan))
+        if upper < 1 or self._region_peak(ax, plan, 1, host, host_out) > target:
             return None
         lo, hi = 1, upper
         while lo < hi:
             mid = (lo + hi + 1) // 2
-            if self._region_peak(ax, plan, mid, host) <= target:
+            if self._region_peak(ax, plan, mid, host, host_out) <= target:
                 lo = mid
             else:
                 hi = mid - 1
         return lo
 
     def _new_region(self, ax, h: int, eff: List[int], target: int, regions: Sequence["_Region"],
-                    absorb: bool = True, host_ok: bool = True) -> Tuple[Optional["_Region"], str]:
+                    absorb: bool = True, host_ok: bool = True, host_out: bool = False) -> Tuple[Optional["_Region"], str]:
         """A stretch around op `h` run in slices of `ax.sym`: the ops over the target around it
         (none may mix the axis), widened to the seams where the least is live - before its first op
         and after its last - among the ops that do not mix the axis either."""
@@ -1339,23 +1414,33 @@ class LayerPartitioner:
             if plan is None:
                 why = no
                 continue
-            c, host = self._fit_slice(ax, plan, target, total - 1, host_only=host_ok)
-            if c is None:
-                why = (f"{self.order[L]}..{self.order[R]} peaks at "
-                       f"{self._region_peak(ax, plan, 1, self._swap and self._token_split) / _MB:.1f} MB in slices of one")
-                continue
-            names: Set[str] = set()
-            for uid in self.order[L:R + 1]:
-                names |= self._op_weight_names(uid)
-            reg = _Region(axis=ax, plan=plan, weight_names=names)
-            reg.host_reads = host
-            reg.set_slice(c, self._region_peak(ax, plan, c, host), self._symbol_map)
-            reg.host_moved_bytes = self._host_moved_bytes(reg.plan) if host else 0
-            return reg, ""
+            reg, why = self._sized_region(ax, plan, L, R, target, total - 1, host_ok, host_out)
+            if reg is not None:
+                return reg, ""
         return None, why
+
+    def _sized_region(self, ax, plan, L: int, R: int, target: int, upper: int, host_ok: bool,
+                      host_out: bool) -> Tuple[Optional["_Region"], str]:
+        """The stretch L..R `plan` runs in slices of at most `upper`, in the largest that fits `target`, or why none."""
+        where = f"{self.order[L]}..{self.order[R]}"
+        if host_out and not self._stitched(ax, plan):
+            return None, f"{where} makes no output its slices can assemble on the host"
+        c, host = self._fit_slice(ax, plan, target, upper, host_only=host_ok, host_out=host_out)
+        if c is None and self._finest(ax, plan) < 1:
+            return None, f"{where} {_RAN_OUT} {ax.sym}"
+        if c is None:
+            peak = self._region_peak(ax, plan, 1, self._swap and self._token_split, host_out)
+            return None, f"{where} peaks at {peak / _MB:.1f} MB in slices of one"
+        names: Set[str] = set()
+        for uid in self.order[L:R + 1]:
+            names |= self._op_weight_names(uid)
+        reg = _Region(axis=ax, plan=plan, weight_names=names)
+        self._size(reg, c, host, host_out)
+        return reg, ""
 
 
 _MB = 1024 * 1024
+_RAN_OUT = "ran out of device memory in slices of one"
 
 
 @dataclass
@@ -1370,7 +1455,10 @@ class _Region:
     #: the inputs it reads only in slices stay on the host, each pass uploading its slice (`chunked_region.sliced_reads`)
     #: - chosen only where no slice fits with them whole on the device (`LayerPartitioner._fit_slice`)
     host_reads: bool = False
-    #: with `host_reads`: the bytes its slices cut from host tensors and its outputs assembled (`_host_moved_bytes`)
+    #: its sliced outputs are assembled on the host (`chunked_region.stitched_outputs`) - chosen only where no slice
+    #: fits beside them whole on the device
+    host_outputs: bool = False
+    #: with either: the bytes its slices cut from host tensors and its outputs assembled (`_host_moved_bytes`)
     host_moved_bytes: int = 0
 
     @property
@@ -1401,6 +1489,7 @@ class _Region:
         return {"first_op": self.first_op, "last_op": self.last_op, "symbol": self.symbol,
                 "unit": self.plan.unit, "slice": self.slice, "count": self.count,
                 "passes": len(self.plan.passes), "peak_bytes": self.peak_bytes, "host_reads": self.host_reads,
+                "host_outputs": self.host_outputs,
                 # what each slice recomputes beside the rows it keeps, and the norms read whole once: the time the
                 # slicing adds (`PrismSolver._estimate_times`)
                 "margin": int(self.plan.margin), "cyclic": bool(self.plan.cyclic),

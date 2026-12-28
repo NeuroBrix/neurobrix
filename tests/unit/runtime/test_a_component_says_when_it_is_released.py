@@ -56,7 +56,7 @@ def test_a_load_says_what_it_holds_each_storage_once_and_what_sits_on_the_host()
 
 def test_a_streamed_segment_says_what_the_device_holds_after_it_computed(monkeypatch):
     """After each streamed segment computes, before its release: the device allocator's figures, the compiled
-    branch's from torch, the Triton branch's from its own allocator (no torch there). The Mac, 2026-10-15 01:58:
+    branch's from torch, the Triton branch's from its own allocator (no torch there), the pool's free blocks counted once, as cached. The Mac, 2026-10-15 01:58:
     a 1.3 GB segment computed under a 19 GB wired footprint, and nothing said whether that was live tensors or a cache."""
     from types import SimpleNamespace as NS
     from neurobrix.triton.strategies.layer_streaming import _segment_memory_line
@@ -67,7 +67,7 @@ def test_a_streamed_segment_says_what_the_device_holds_after_it_computed(monkeyp
     monkeypatch.setattr(du, "device_sync", lambda d=None: synced.append(d))   # the line reads after the queue drained
     monkeypatch.setattr(DA, "_cuda_live_bytes", {2: 3 << 30})
     monkeypatch.setattr(DA._POOL, "cached", {2: 1 << 30})
-    assert _segment_memory_line(NS(device="cuda:2", mode="triton")) == "device live 3072 MB, pool cached 1024 MB"
+    assert _segment_memory_line(NS(device="cuda:2", mode="triton")) == "device live 2048 MB, pool cached 1024 MB"
     assert synced == ["cuda:2"], "the device is synchronised before its figures are read"
     assert _compiled_line(NS(device="cpu", mode="compiled")).startswith("no device allocator figures")
 

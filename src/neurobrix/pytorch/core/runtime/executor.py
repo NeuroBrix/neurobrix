@@ -24,6 +24,7 @@ from neurobrix.core.runtime.lm_facts import (
     answers_in_words, defaults_of_the_request, lm_component, reads_rows_at_every_layer,
 )
 from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, not_finer, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
@@ -445,6 +446,7 @@ class RuntimeExecutor:
         # run spends becoming ready (core/runtime/run_timings.py); before the first unit, outside any unit's thread state
         with load_span():
             self.setup()
+        self._plan_on_the_records(kv_session)
         scope = self._request_state().scope(f"{self.mode} request")
         # Each unit runs as this container's work: a census site reads this container's censuses.
         from neurobrix.core.dtype import calibration as _cal
@@ -663,7 +665,8 @@ class RuntimeExecutor:
         if not taken or completed is None:
             return
         for component, census in taken.items():
-            cal.write_measured(identity, component, census, self.mode)
+            if cal.write_measured(identity, component, census, self.mode) is not None:
+                self.__dict__.setdefault("_records_written", set()).add(component)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults: the container's runtime/defaults.json under the user's inputs (red line 23: no
@@ -1198,7 +1201,8 @@ class RuntimeExecutor:
         if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan)}
+        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan),
+                    **({"live_before": live} if (live := self.__dict__.get("_live_left")) else {})}
 
         def asked(**below):
             try:
@@ -1223,6 +1227,10 @@ class RuntimeExecutor:
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
                                f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
+        coarse = not_finer(getattr(self, "strategy", None), self.plan, new_plan, comp_name)
+        if coarse is not None:
+            raise RuntimeError(f"{said}; re-planned with it, Prism runs {coarse}: that asks the card again for what it "
+                               f"refused")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
@@ -1243,8 +1251,17 @@ class RuntimeExecutor:
                 on_card_mb = (float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
                               + float(getattr(alloc, "expert_cache_mb", 0.0) or 0.0))
             return max(0.0, float(demand_mb) - on_card_mb - overhead_mb), True
-        weight_mb = float(getattr(mem, "weight_mb", 0.0) or 0.0)
-        return max(0.0, float(demand_mb) - weight_mb - overhead_mb), False
+        piece = failed_piece(getattr(self, "strategy", None), comp_name)    # in pieces: only these weights were on the card
+        weight_mb = piece["weight_bytes"] / (1024 * 1024) if piece else float(getattr(mem, "weight_mb", 0.0) or 0.0)
+        return max(0.0, float(demand_mb) - weight_mb - overhead_mb), piece is not None
+
+    def _live_on_the_cards(self) -> Dict[str, float]:
+        """{device: MB} this run's tensors still hold on each card its components run on, once every component is
+        released: the finished components' outputs, which the run keeps and the new plan runs beside."""
+        from neurobrix.pytorch.core.device_utils import allocator_figures
+        cards = {str(getattr(e, "device", "")) for e in self.executors.values()}
+        live = {d: allocator_figures(d, d.split(":")[0]).get("allocated_mb", 0.0) for d in sorted(cards) if d}
+        return {d: mb for d, mb in live.items() if mb > 0.0}
 
     def _release_for_a_new_plan(self) -> bool:
         """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
@@ -1261,6 +1278,7 @@ class RuntimeExecutor:
         _release_kept_kv_caches_of(self)
         gc.collect()
         _release_device_memory(self._get_primary_device())
+        self._live_left = self._live_on_the_cards()
         return was_warm
 
     def _take_plan(self, new_plan, changed: list, persistent: bool) -> None:
@@ -1297,6 +1315,15 @@ class RuntimeExecutor:
         from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
         _reload(self, comp_name, normalize_for_container)
 
+    def _plan_on_the_records(self, kv_session: Any) -> None:
+        """The records the last request wrote, read by the plan before this one's first step. Left for a later request
+        while another one runs, or for a turn of a KV session, whose cache was written under the contract in force."""
+        written = self.__dict__.get("_records_written")
+        if written and kv_session is None and not self.has_live_requests:
+            from neurobrix.core.runtime.replan import plan_on_the_records_written
+            from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
+            plan_on_the_records_written(self, written, normalize_for_container, self._persistent_mode)
+
     def cover_the_length_made(self, comp_name: str) -> None:
         from neurobrix.pytorch.prism.flow_bindings import bind_from_shapes
         _cover(self, comp_name, self._connections_index[comp_name], bind_from_shapes, self._persistent_mode)
@@ -1326,15 +1353,19 @@ class RuntimeExecutor:
         extra = self.__dict__.pop("_last_oom_extra", None)
         tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
+        finer = False
         if demand_mb is not None:
-            from neurobrix.core.memory.observed_demand import record_runtime_observed
             obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
+            stretch, finer = failed_stretch(getattr(self, "strategy", None), self.plan, comp_name, in_cfg_split,
+                                            obs_act_mb, self._oom_observed)
             record_runtime_observed(
                 self._oom_observed, comp_name, obs_act_mb=obs_act_mb, demand_mb=demand_mb,
-                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb)
+                is_streamed=is_streamed, in_cfg_split=in_cfg_split, tried_mb=tried_mb, cap_mb=cap_mb, **stretch)
             if self.replan.record_observed is not None and obs_act_mb > 0.0:
-                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split)
-        again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
+                self.replan.record_observed(comp_name, obs_act_mb, split=in_cfg_split, **stretch)
+        # reached only with the user's consent (`_execute_component`); a stretch that failed for the first time in this run
+        # is a new measure, asked at the same strategy: Prism cuts it finer, and a stretch fails once per slice at most
+        again = comp_name in self._replanned
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
@@ -1347,7 +1378,7 @@ class RuntimeExecutor:
         loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
         was_warm = self._release_for_a_new_plan()
         try:
-            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again)
+            new_plan, changed = self._replanned_plan(comp_name, said, held, again=again and not finer)
         except RuntimeError:
             self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
             raise

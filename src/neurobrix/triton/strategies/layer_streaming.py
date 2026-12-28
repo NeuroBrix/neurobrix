@@ -116,7 +116,8 @@ def _device_line(seg_exec) -> str:
     if dev:
         device_sync(dev)
     idx = int(dev.split(":")[1]) if ":" in dev else 0
-    return (f"device live {_nbx_memory.bytes_in_use(idx) / 2**20:.0f} MB, "
+    # the bytes the driver door handed out include the pool's free blocks: they are cached, not live
+    return (f"device live {(_nbx_memory.bytes_in_use(idx) - _nbx_memory.pool_cached_bytes(idx)) / 2**20:.0f} MB, "
             f"pool cached {_nbx_memory.pool_cached_bytes(idx) / 2**20:.0f} MB")
 
 

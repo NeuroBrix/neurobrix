@@ -21,7 +21,7 @@ from neurobrix.core.runtime.lm_facts import (
     answers_in_words, defaults_of_the_request, lm_component, reads_rows_at_every_layer,
 )
 from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, record_runtime_observed
+from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, not_finer, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
@@ -68,36 +68,9 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
             nbx_memory.return_to_driver(idx)
 
 
-#: on a component executor: the KV caches a request that runs alone takes, kept between requests
-#: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
 from neurobrix.core.runtime.held_interceptors import KV_TAKEN
 from neurobrix.core.runtime.replan import cover_the_length_made as _cover, first_in_chain
-KV_MEMO = "_kv_cache_memo"
-_KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
-
-
-def _kv_table(caches, card=None) -> dict:
-    """The device tensors of the paged KV `caches` whose layer runs on `card` (every card when None), as a table
-    `nbxtensor.memory.weight_bytes` reads: each pool as allocated, whatever its pages hold now."""
-    out = {}
-    for n, cache in enumerate(caches):
-        on = list(getattr(cache, "layer_device", None) or ())
-        for kind in _KV_TENSORS:
-            for i, t in enumerate(getattr(cache, kind, None) or ()):
-                if t is not None and (card is None or (i < len(on) and on[i] == card)):
-                    out[f"{n}.{kind}.{i}"] = t
-    return out
-
-
-def _kv_on_card(executor, card) -> dict:
-    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`), its decoder's
-    (`_decoder_kv_interceptor`), and its live requests' own (`private_cache.live_caches`)."""
-    from neurobrix.triton.flow.private_cache import live_caches
-    caches = list(live_caches(executor, getattr(executor, KV_MEMO, None) or {}))
-    dec_cache = getattr(getattr(executor, "_decoder_kv_interceptor", None), "cache", None)
-    if dec_cache is not None and not any(c is dec_cache for c in caches):
-        caches.append(dec_cache)
-    return _kv_table(caches, card)
+from neurobrix.triton.core.runtime.card_memory import KV_MEMO, kv_on_card, live_on_cards, outside_mb as _outside
 
 
 def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
@@ -205,6 +178,7 @@ def _release_kept_kv_caches_of(runtime) -> int:
     if released:
         logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
     return released
+
 
 class RuntimeExecutor:
     """
@@ -443,6 +417,7 @@ class RuntimeExecutor:
         # run spends becoming ready (core/runtime/run_timings.py); before the first unit, outside any unit's thread state
         with load_span():
             self.setup()
+        self._plan_on_the_records(kv_session)
         scope = self._request_state().scope(f"{self.mode} request")
         # Each unit runs as this container's work: a census site reads this container's censuses.
         from neurobrix.core.dtype import calibration as _cal
@@ -679,7 +654,8 @@ class RuntimeExecutor:
         if not taken or completed is None:
             return
         for component, census in taken.items():
-            cal.write_measured(identity, component, census, self.mode)
+            if cal.write_measured(identity, component, census, self.mode) is not None:
+                self.__dict__.setdefault("_records_written", set()).add(component)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults: the container's runtime/defaults.json under the user's inputs (red line 23: no
@@ -1126,6 +1102,7 @@ class RuntimeExecutor:
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
                 demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
+                outside_mb = _outside(exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1135,7 +1112,7 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
-            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb, outside_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
@@ -1160,7 +1137,7 @@ class RuntimeExecutor:
         that failed (the allocator's out-of-memory facts), less the weights the other components loaded on that card
         hold now. Read at the failure, never from a baseline taken at the component's load: a warm daemon reuses an
         early-loaded component after later ones loaded beside it, and their weights are not its demand; nor is the KV
-        cache another component keeps on that card, its weights loaded or not (`_kv_on_card`: its pools as allocated;
+        cache another component keeps on that card, its weights loaded or not (`kv_on_card`: its pools as allocated;
         R30 mirror of the compiled engine's `_kv_tensors`). None where the error states no figures."""
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
@@ -1171,7 +1148,7 @@ class RuntimeExecutor:
         beside = [getattr(e, "_weights", None) or {} for c, e in self.executors.items()
                   if c != comp_name and getattr(e, "_weights_loaded", False)
                   and (card is None or (getattr(e, "_held_window", None) or (None,))[0] == card)]
-        beside += [_kv_on_card(e, card) for c, e in self.executors.items() if c != comp_name]   # outlives its weights
+        beside += [kv_on_card(e, card) for c, e in self.executors.items() if c != comp_name]   # outlives its weights
         return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
@@ -1205,7 +1182,8 @@ class RuntimeExecutor:
         if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan)}
+        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan),
+                    **({"live_before": live} if (live := self.__dict__.get("_live_left")) else {})}
 
         def asked(**below):
             try:
@@ -1230,6 +1208,10 @@ class RuntimeExecutor:
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
                                f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
+        coarse = not_finer(getattr(self, "strategy", None), self.plan, new_plan, comp_name)
+        if coarse is not None:
+            raise RuntimeError(f"{said}; re-planned with it, Prism runs {coarse}: that asks the card again for what it "
+                               f"refused")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
@@ -1269,6 +1251,7 @@ class RuntimeExecutor:
         _release_kept_kv_caches_of(self)
         gc.collect()
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
+        self._live_left = live_on_cards(getattr(e, "device", "") for e in self.executors.values())
         return was_warm
 
     def _take_plan(self, new_plan, changed: list, persistent: bool) -> None:
@@ -1306,6 +1289,15 @@ class RuntimeExecutor:
         from neurobrix.triton import replay as _triton_replay
         _reload(self, comp_name, normalize_for_container, _triton_replay.retire_component_size_cache)
 
+    def _plan_on_the_records(self, kv_session: Any) -> None:
+        """The records the last request wrote, read by the plan before this one's first step. Left for a later request
+        while another one runs, or for a turn of a KV session, whose cache was written under the contract in force."""
+        written = self.__dict__.get("_records_written")
+        if written and kv_session is None and not self.has_live_requests:
+            from neurobrix.core.runtime.replan import plan_on_the_records_written
+            from neurobrix.triton.core.optim.passes.normalize import normalize_for_container
+            plan_on_the_records_written(self, written, normalize_for_container, self._persistent_mode)
+
     def cover_the_length_made(self, comp_name: str) -> None:
         from neurobrix.triton.prism.flow_bindings import bind_from_shapes
         _cover(self, comp_name, self._connections_index[comp_name], bind_from_shapes, self._persistent_mode)
@@ -1338,6 +1330,7 @@ class RuntimeExecutor:
         from neurobrix.triton import replay as _triton_replay
         extra = self.__dict__.pop("_last_oom_extra", None)
         tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
+        outside_mb = extra[3] if extra and extra[0] == comp_name and len(extra) > 3 else None
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         finer = False
         if demand_mb is not None:
@@ -1357,7 +1350,8 @@ class RuntimeExecutor:
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
                 + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device")
-                + (f", the component seen to need {demand_mb:.0f} MB there" if demand_mb is not None else ""))
+                + (f", the component seen to need {demand_mb:.0f} MB there" if demand_mb is not None else "")
+                + (f", {outside_mb:.0f} MB of the card held outside this run's tensors" if outside_mb else ""))
         held = {c: held_state(e, self.plan, c) for c, e in self.executors.items() if held_state(e, self.plan, c)}
         if comp_name in held:
             raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
