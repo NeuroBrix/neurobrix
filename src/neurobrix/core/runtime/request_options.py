@@ -528,7 +528,10 @@ def _reads_flow_shift(m: Model, _given: Mapping[str, Any]) -> bool:
     if p.is_file():
         import json
         cfg = json.loads(p.read_text(encoding="utf-8"))
-        if cfg.get("use_flow_sigmas") or (cfg.get("_class_name") == "FlowMatchEulerDiscreteScheduler" and not cfg.get("use_dynamic_shifting")):
+        if cfg.get("use_flow_sigmas") or (
+            cfg.get("_class_name") == "FlowMatchEulerDiscreteScheduler"
+            and (not cfg.get("use_dynamic_shifting") or cfg.get("time_shift_type") == "linear")
+        ):
             return True
     return False
 
