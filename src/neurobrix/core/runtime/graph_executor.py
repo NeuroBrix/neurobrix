@@ -350,6 +350,7 @@ class GraphExecutor(_GraphReloadMixin):
         # what `load_weights` loaded this component with, None while it holds no whole load: a streamed base is taken
         # over (`_weights_loaded`) and never loaded whole
         self._load_args: Optional[Dict[str, Any]] = None
+        self._constants_placed: bool = False       # the constants of the graph held are in `_weights`
         self._fp32_constants_bound: bool = False   # the Triton constants bound in fp32 (`_bind_fp32_constants`)
 
         # Persistent mode: when True, cleanup() and unload_weights() preserve weights in VRAM.
@@ -1032,7 +1033,9 @@ class GraphExecutor(_GraphReloadMixin):
         # last, those of the components the request never runs included. A graph replaced under weights already held
         # (`reload_from_source_graph`) takes its own at once, no load follows; the base of a streamed component, which
         # its strategy took over without a load, takes none: its pieces hold the constants their ops read.
+        # A graph run without a load (one that carries no weight) places them at its run.
         self._read_graph_constants()
+        self._constants_placed = False
         if self._weights_loaded and self._load_args is not None:
             self._load_constants_from_graph()
 
@@ -1963,8 +1966,12 @@ class GraphExecutor(_GraphReloadMixin):
         self._read_graph_constants()
         # The constants a load decodes (`host_held.decoded_constants_of`, the set Prism prices for a piece), each in
         # its stored form through the branch's own reader and loaders (`stored_constants.place_constants`)
-        place_constants(self, self._weights, decoded_constants_of(self._dag),
+        constants = decoded_constants_of(self._dag)
+        place_constants(self, self._weights, constants,
                         self._triton_side() if self.mode in ("triton", "triton_sequential") else self._torch_side())
+        self._constants_placed = True
+        if constants:       # new entries in the weight dict: the next run binds them
+            self._weights_bound = self._fp32_constants_bound = False
 
     def _read_graph_constants(self) -> None:
         """What the graph's constant records say, no byte read: the specs of the buffers computed at the load, and
@@ -2038,6 +2045,8 @@ class GraphExecutor(_GraphReloadMixin):
             Output tensors
         """
         _save_inputs_if_asked(getattr(self, "_component_name", None) or "?", inputs, getattr(self, "mode", "?"))
+        if not self._constants_placed:      # a graph run without a load holds them from its first run
+            self._load_constants_from_graph()
         inputs = self._with_position_tables(self._take_handed_inputs(inputs))
         self._take_the_component_moe_declaration()
         self._bind_tied_weights()          # every weight under its graph name, a declared tie beside its source
@@ -3010,7 +3019,7 @@ class GraphExecutor(_GraphReloadMixin):
         # an unload: the last run's tensors were cleared above, and every reader checks None.
         self._ctx = None
         self._resolver = None
-        self._weights_loaded = self._weights_bound = self._fp32_constants_bound = False
+        self._weights_loaded = self._weights_bound = self._fp32_constants_bound = self._constants_placed = False
         self._load_args = None
 
     def cleanup(self) -> None:
@@ -3056,7 +3065,7 @@ class GraphExecutor(_GraphReloadMixin):
         # hold into the base's arena before it is freed.
         getattr(self, "strategy_uninstall", lambda: None)()
         MemoryManager.unload_weights(self._weights)
-        self._weights_loaded = False  # Allow re-loading on next use
+        self._weights_loaded = self._constants_placed = False  # Allow re-loading on next use
         self._load_args = None
         # The request's context and the host block go with the weights, as in `unload_weights` (its Step 3): the
         # context holds the weight dict the run was built on, so every weight outlived this cleanup until the NEXT

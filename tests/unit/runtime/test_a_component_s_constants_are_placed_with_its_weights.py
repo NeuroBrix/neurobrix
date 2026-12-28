@@ -6,7 +6,8 @@ the language model ran out of device memory by a few tens of MB. Both engines' l
 
 What each test would do if the code were wrong: a constant placed at the opening, missing after the load, alive after
 the unload, or missing after the graph is replaced under loaded weights (red); a constant with no data accepted at the
-opening (red); a streamed base that places its graph's constants, or gives up the flow's table, when its contract is
+opening (red); a graph run without a load that finds no constant, those of the graph before it, or decodes them again
+at each run (red); a streamed base that places its graph's constants, or gives up the flow's table, when its contract is
 reloaded (red); a component whose graph is only opened taken for a loaded one, and never loaded (red)."""
 from __future__ import annotations
 
@@ -145,3 +146,60 @@ def test_a_component_only_opened_is_not_taken_for_a_loaded_one(mode, door, opene
     unload(strategy, "lm")
     load(strategy, "lm")
     assert (loads, unloads) == ([("container", "lm")], [])
+
+
+@pytest.fixture
+def seen(opened, monkeypatch):
+    """An executor whose engines are stand-ins: each run notes the constant it finds and the two binding flags."""
+    def build(mode):
+        ex, runs = opened(mode), []
+
+        def engine(*a, **k):
+            runs.append((np.asarray(ex._weights["scale"]).tolist(), ex._weights_bound, ex._fp32_constants_bound))
+            ex._weights_bound = ex._fp32_constants_bound = True       # what an engine writes once it bound them
+            return {}
+        if mode == "triton":
+            monkeypatch.setattr(ex, "_run_triton", engine)
+        else:
+            monkeypatch.setattr(ex._torch_side(), "run", engine)
+        return ex, runs
+    return build
+
+
+@MODES
+def test_a_graph_run_without_a_load_holds_its_constants_from_its_first_run(mode, seen, monkeypatch):
+    ex, runs = seen(mode)
+    places, place = [], graph_executor.place_constants
+    monkeypatch.setattr(graph_executor, "place_constants", lambda *a: (places.append(1), place(*a)))
+    ex.run({}), ex.run({})
+    assert runs == [(SCALE.tolist(), False, False), (SCALE.tolist(), True, True)] and len(places) == 1
+
+
+@MODES
+def test_a_loaded_component_runs_on_the_constants_of_its_load(mode, seen, monkeypatch):
+    ex, runs = seen(mode)
+    ex.load_weights("container", "lm")
+    monkeypatch.setattr(graph_executor, "place_constants", lambda *a: pytest.fail("decoded again at the run"))
+    ex.run({})
+    assert runs == [(SCALE.tolist(), False, False)]
+
+
+@MODES
+@pytest.mark.parametrize("release", ["unload_weights", "cleanup"])
+def test_a_run_after_a_release_places_them_again(mode, release, seen):
+    ex, runs = seen(mode)
+    ex.run({})
+    getattr(ex, release)()
+    assert ex._weights == {}
+    ex.run({})
+    assert runs[1] == (SCALE.tolist(), False, False)
+
+
+@MODES
+def test_a_graph_replaced_between_two_runs_without_a_load_takes_its_own(mode, seen):
+    ex, runs = seen(mode)
+    ex.run({})
+    other = np.array([3.0, 4.0], dtype=np.float32)
+    ex.load_graph_from_dict(_dag(constant_inline=base64.b64encode(other.tobytes()).decode()))
+    ex.run({})
+    assert runs[1] == (other.tolist(), False, False)
