@@ -99,7 +99,9 @@ def _install_triton_cpu_harness(monkeypatch):
             m = memo[key] = _HostTensor(host.astype(np.float32), "float32", device_idx)
         return m
 
-    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, contract_half=False):
+    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, contract_half=False,
+              k_pre_transposed=None):
+        assert k_pre_transposed is False  # the cache ordered its keys: the library is told so
         record["sdpa_masks"].append((attn_mask, is_causal))
         rows = q.shape[2]
         if attn_mask is None:

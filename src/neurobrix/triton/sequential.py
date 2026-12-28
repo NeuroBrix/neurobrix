@@ -315,7 +315,7 @@ class TritonSequentialDispatcher:
             scale = kw.get("scale", None)
             output = _nbx_nn_functional.scaled_dot_product_attention(
                 q, k, v, dropout_p=dropout_p, is_causal=is_causal, scale=scale,
-                k_pre_transposed=bool(k_pre_transposed))
+                k_pre_transposed=k_pre_transposed)
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -335,7 +335,7 @@ class TritonSequentialDispatcher:
                 q, k, v, attn_mask=attn_mask,
                 dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
                 is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-                scale=scale, k_pre_transposed=bool(k_pre_transposed))
+                scale=scale, k_pre_transposed=k_pre_transposed)
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
                            device=f"cuda:{self.device_idx}")
@@ -353,7 +353,7 @@ class TritonSequentialDispatcher:
             q, k, v, attn_mask=attn_mask,
             dropout_p=float(dropout_p) if not isinstance(dropout_p, float) else dropout_p,
             is_causal=bool(is_causal) if not isinstance(is_causal, bool) else is_causal,
-            scale=scale, k_pre_transposed=bool(k_pre_transposed))
+            scale=scale, k_pre_transposed=k_pre_transposed)
 
     def _fix_index_dtypes(self, base: str, inputs: List[Any]) -> List[Any]:
         """Cast floating-point index args to int64."""
