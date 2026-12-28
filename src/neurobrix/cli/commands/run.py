@@ -121,7 +121,7 @@ def _served_max_context_for_run(args) -> Optional[int]:
     explicit = getattr(args, "max_context", None)
     if explicit is not None:
         return explicit
-    from neurobrix.cli.commands.vlm_turns import windowless_request_bound
+    from neurobrix.cli.commands.vlm_turns import same_served_model, windowless_request_bound
     bound, request_draws = windowless_request_bound(
         args, _has_windowless_kv_state, request_input_config, request_decode_bound,
     )
@@ -131,7 +131,7 @@ def _served_max_context_for_run(args) -> Optional[int]:
     from neurobrix.serving.client import DaemonClient
     if DaemonClient.is_running():
         st = query_running_daemon()
-        if st.get("model") == args.model:
+        if same_served_model(st.get("model"), args.model):
             cur_mc = st.get("max_context")
             if not request_draws or (cur_mc is not None and int(cur_mc) >= bound):
                 return None

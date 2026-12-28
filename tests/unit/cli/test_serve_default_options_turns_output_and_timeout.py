@@ -664,6 +664,17 @@ def test_windowless_tts_llm_cli_main_serves_text_and_voice_conversion_and_reuses
     assert exc.value.code == 0
     assert calls == [{"model": str(cdir), "max_context": None}]
 
+    # 2b. Same model referenced by name in daemon status vs directory path on CLI -> still reuses (0 reload)
+    monkeypatch.setattr("neurobrix.cli.utils.find_model", lambda name: str(cdir) if name == "chatterbox-fake" else name)
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": "chatterbox-fake", "max_context": 200})
+    calls.clear()
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", *mode_flag, "--model", str(cdir), "--output", str(out_wav), "--audio", str(wav)])
+    with pytest.raises(SystemExit) as exc:
+        cli_mod.main()
+    assert exc.value.code == 0
+    assert calls == [{"model": str(cdir), "max_context": None}]
+
     # 3. Already-running daemon for ANOTHER model: --audio still sends the container default bound
     monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
                         lambda: {"model": "other-model", "max_context": 8192})

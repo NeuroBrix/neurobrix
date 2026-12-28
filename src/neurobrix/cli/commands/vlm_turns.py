@@ -404,3 +404,25 @@ def windowless_request_max_context(args, has_windowless_fn, input_config_fn, dec
     """Compute the served max_context for a windowless KV container using run.request_input_config."""
     bound, _ = windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bound_fn)
     return bound
+
+
+def same_served_model(served_model: Optional[str], asked_model: Optional[str]) -> bool:
+    """True when `served_model` and `asked_model` name the same model (exact match or same resolved cache path)."""
+    if not served_model or not asked_model:
+        return False
+    if served_model == asked_model:
+        return True
+    from neurobrix.cli.utils import find_model
+    from neurobrix.core.paths import PathNotConfigured
+
+    def _resolved(m: str) -> Optional[Path]:
+        p = Path(m)
+        if p.exists():
+            return p.resolve()
+        try:
+            return Path(find_model(m)).resolve()
+        except (PathNotConfigured, FileNotFoundError, OSError):
+            return None
+
+    r_served, r_asked = _resolved(served_model), _resolved(asked_model)
+    return r_served is not None and r_asked is not None and r_served == r_asked
