@@ -594,3 +594,19 @@ def backbone_extent(seq_len: int, use_buckets: bool, max_pos: Optional[int]) -> 
 def backbone_rows(dag, seq_len: int) -> int:
     """`backbone_extent` of the decoder whose graph is `dag`."""
     return backbone_extent(seq_len, is_causal_backbone_dag(dag), causal_backbone_max_positions(dag))
+
+
+def causal_backbone_facts(executor) -> Tuple[bool, Optional[int]]:
+    """Return `(use_buckets, max_pos)` for `executor`, read once per loaded graph from its unrewritten source DAG."""
+    if executor is None:
+        return False, None
+    cur_dag = getattr(executor, "_dag", None)
+    cached = getattr(executor, "_causal_backbone_facts", None)
+    if cached is not None and cached[0] is cur_dag:
+        return cached[1], cached[2]
+    source = getattr(executor, "source_graph", None)
+    dag = source() if callable(source) else cur_dag
+    use_buckets = is_causal_backbone_dag(dag)
+    max_pos = causal_backbone_max_positions(dag) if use_buckets else None
+    setattr(executor, "_causal_backbone_facts", (cur_dag, use_buckets, max_pos))
+    return use_buckets, max_pos
