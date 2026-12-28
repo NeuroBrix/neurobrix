@@ -15,7 +15,6 @@ def lazy_phase_costs(ops: Dict, container, allocations: Dict, mem_of: Dict, dev)
     """
     costs, judged, has_sharded = {}, True, False
     tiling_map, stream_map = ops["tiling"] or {}, ops["stream"] or {}
-    sharded_mb_fn = ops.get("sharded_mb")
     for n, a in allocations.items():
         where = a[0] if isinstance(a, tuple) else str(a)
         shard_map = a[1] if isinstance(a, tuple) and len(a) > 1 and isinstance(a[1], dict) else None
@@ -32,8 +31,8 @@ def lazy_phase_costs(ops: Dict, container, allocations: Dict, mem_of: Dict, dev)
         elif where == f"zero3:{dev.device_string}":
             costs[n] = int(ops["live_act_mb"](mem_of[n]) * 1024 * 1024)
         elif (where.startswith("fgp:") or where.startswith("tp:")) and dev.device_string in where.split(":", 1)[1].split(","):
-            if sharded_mb_fn is not None and shard_map:
-                held = sharded_mb_fn(container, n, mem_of[n], dev, where, shard_map)
+            if shard_map:
+                held = ops["sharded_mb"](container, n, mem_of[n], dev, where, shard_map)
                 costs[n] = int(held * 1024 * 1024)
                 has_sharded = True
             else:

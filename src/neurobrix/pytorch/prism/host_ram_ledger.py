@@ -419,6 +419,44 @@ def zero3_device_peak_mb(
     return best_mb
 
 
+def held_with_grants_mb(ops: Mapping[str, Callable], plan, container, dev, held_mb: Mapping[str, float],
+                        lm: Optional[str], kv_priced: int, kv_planned: int) -> float:
+    """The most `dev` holds at one moment under a settled plan that keeps a zero3 component or an expert store there:
+    the grant's own peak (`zero3_device_costs`, `zero3_device_peak_mb`) read with every grant in place, so a plan the
+    grant fills to its last MB reads as it was granted. Only the component whose pass runs streams a window; the
+    others keep their resident part. `held_mb`: what the plan holds of each component the grant does not size, as
+    placed: the cost of a tiled, streamed or sharded one."""
+    import math
+    from types import SimpleNamespace
+    mib, where = 1024 * 1024, dev.device_string
+    unified = bool(getattr(getattr(dev, "spec", None), "has_unified_memory", False))
+    here = {n: a for n, a in plan.components.items() if where in (a.devices or []) and n in plan.component_memory}
+    # a shard counts on every card that holds a part of it, not on its first alone
+    on_card = SimpleNamespace(strategy=plan.strategy, component_memory={n: plan.component_memory[n] for n in here},
+                              components={n: SimpleNamespace(device=where, strategy=str(a.strategy)) for n, a in here.items()})
+    cut = {n for n, a in here.items() if n in held_mb and (
+        a.shard_map or n in (getattr(plan, "component_tiling", None) or {}) or n in (getattr(plan, "component_stream", None) or {}))}
+    if lm in cut and here[lm].devices[0] != where:      # the grant reads a dealt decoder's cache on its first card
+        lm = None
+    granted, windows = {}, {}
+    for n, a in here.items():
+        if n in held_mb:
+            continue
+        resident = float(a.resident_weight_mb or 0.0)
+        granted[n] = int((resident + float(a.expert_cache_mb or 0.0)) * mib)
+        weight_mb = plan.component_memory[n].weight_mb * dev.get_cost_multiplier(ops["comp_dtype"](container, n))
+        if str(a.strategy) == "zero3" and not unified and resident < weight_mb:
+            windows[n] = _zw_window_mb(ops["zero3_blocks"](container, n), resident)
+    costs = zero3_device_costs(
+        on_card, {where: dev}, dev, None, granted, lm, kv_priced, kv_planned, is_unified=lambda _where, _profile: unified,
+        live_act_mb=ops["live_act_mb"], graph_constants_mb=ops["graph_constants_mb"], container=container,
+    )
+    costs.update({n: int(held_mb[n] * mib) for n in cut})
+    window_bytes = {n: int(math.ceil(w * mib)) for n, w in windows.items()}
+    return max(zero3_device_peak_mb(ops, on_card, container, dev, costs, lm, kv_planned, n, granted_windows=window_bytes,
+                                    self_window_mb=windows.get(n, 0.0)) for n in here)
+
+
 def zero3_device_room(
     ops: Mapping[str, Callable], plan, by_name: Mapping[str, Any], dev, profile, container,
     granted: Mapping[str, int], lm: Optional[str], kv_priced: int, kv_planned: int,

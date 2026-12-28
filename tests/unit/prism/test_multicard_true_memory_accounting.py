@@ -522,7 +522,7 @@ def test_held_as_planned_mb_charges_per_card_kv_share_for_fgp_and_first_card_for
         solver._live_activation_mb = lambda mem, dev=None: non_kv_act_mb * 1.35 + kv_mb
         expected_non_kv = non_kv_act_mb * 1.35
     else:
-        solver._live_activation_mb = lambda mem: non_kv_act_mb + kv_mb
+        solver._live_activation_mb = lambda mem, dev=None: non_kv_act_mb + kv_mb
         expected_non_kv = non_kv_act_mb
 
     # 22 blocks on cuda:2, 22 on cuda:3, 8 on cuda:0, 8 on cuda:1
@@ -737,3 +737,65 @@ def test_on_demand_peak_mb_sums_coresident_phase_components_at_execution_door(br
         component_memory={"model.language_model": lm_mem},
     )
     assert solver._on_demand_peak_mb(plan_single, None, dev) == pytest.approx(13500.0, rel=1e-4)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("shard_mb,accepted", [(15000.0, True), (15400.0, False)])
+def test_lazy_sequential_judges_a_dealt_component_by_its_shard_on_each_card(branch, shard_mb, accepted):
+    """Through `_try_lazy_sequential`: the solver hands the phase check its own shard figure, and one shard over the
+    card's room (15567 MB, less the 256 MB drain floor under Triton) declines the rung."""
+    mod, solver = _make_solver(branch, _gemma31b_blocks(60, 30000.0))
+    mem = mod.ComponentMemory("model.language_model", int(30000.0 * MB), int(500.0 * MB), 0)
+    shard_map = {f"model.language_model.layers.{i}.weight": f"cuda:{i % 2}" for i in range(60)}
+    solver._place_component = lambda *a, **kw: ("fgp:cuda:0,cuda:1", dict(shard_map))
+    solver._expert_store_floor = lambda *a: (0.0, 0.0, 0.0)
+    solver._host_ram_ledger = lambda *a, **kw: SimpleNamespace(fits=True)
+    solver._phase_peak_carried_mb = lambda _c, costs: sum(costs.values()) / MB
+    if branch == "triton":
+        solver._deferred_drain_floor_mb = lambda _d: 256.0
+    asked = []
+
+    def _shard(_c, name, _mem, dev, where, smap):
+        asked.append((name, dev.device_string, where, len(smap)))
+        return shard_mb if dev.device_string == "cuda:1" else 9000.0
+
+    solver._sharded_held_mb = _shard
+    # the compiled engine keeps no drain: its cards are given the budget the Triton ones leave
+    budget = 15567.0 if branch == "triton" else 15567.0 - 256.0
+    devices = [_make_device(mod.DeviceState, f"cuda:{i}", budget, index=i) for i in range(2)]
+    res = solver._try_lazy_sequential([("model.language_model", mem)], {"model.language_model": mem}, devices,
+                                      {"model.language_model": {}}, SimpleNamespace(devices=[]), SimpleNamespace())
+    assert (res is not None) is accepted
+    assert asked == [("model.language_model", f"cuda:{i}", "fgp:cuda:0,cuda:1", 60) for i in range(2)]
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("placer", ["block_scatter", "fgp_sequential"])
+@pytest.mark.parametrize("lm_weight_mb", [float(w) for w in range(70000, 90001, 500)])
+def test_a_tight_decoder_keeps_its_cache_share_free_on_every_card_it_is_dealt_over(branch, placer, lm_weight_mb):
+    """Gemma-4-31B-it's cache and activation on its four cards, the weights up to what the cards take: a placement
+    leaves each card its own blocks' share of the cache beside the activation, and a decoder whose block grid holds
+    every block with its share is placed."""
+    n, kv_mb = 60, 5550.0
+    act_mb = 2341.0 if branch == "triton" else 482.0
+    caps = (("cuda:2", 31917.0, 2), ("cuda:3", 31917.0, 3), ("cuda:0", 15567.0, 0), ("cuda:1", 15567.0, 1))
+    name, blocks = "model.language_model", _gemma31b_blocks(n, lm_weight_mb)
+    mod, solver = _make_solver(branch, blocks)
+    solver._weight_dtype_mult = {name: 1.0}
+    mem = mod.ComponentMemory(name, int(lm_weight_mb * MB), int((kv_mb + act_mb) * MB), 0, kv_bytes=int(kv_mb * MB))
+    devices = [_make_device(mod.DeviceState, d, c, index=i) for d, c, i in caps]
+    if placer == "block_scatter":
+        res = solver._try_block_scatter([(name, mem)], {name: mem}, devices, {name: {}}, SimpleNamespace(topology=None), None)
+        shard_map = res and res[0][name][1]
+    else:
+        fgp_mod = importlib.import_module(f"neurobrix.{branch}.prism.fgp_sequential")
+        res = fgp_mod.place_component_fgp_sequential(name, mem, blocks, devices, "float16", solver._place_block_across_gpus)
+        shard_map = res and res[1]
+    block_mb = lm_weight_mb / n
+    holds = sum(int((c - act_mb) // (block_mb + kv_mb / n)) for _d, c, _i in caps)
+    assert (res is not None) is (holds >= n), (holds, solver._declined)
+    if res is None:
+        return
+    for d, cap, _i in caps:
+        count = sum(1 for where in shard_map.values() if where == d)
+        assert count == 0 or cap - count * (block_mb + kv_mb / n) >= act_mb - 1e-3, (d, count)
