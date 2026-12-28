@@ -22,6 +22,7 @@ import pytest
 import neurobrix.core.paths as paths
 from neurobrix.cli import create_parser
 from neurobrix.cli.commands import run as run_mod
+from neurobrix.cli.commands import vlm_turns
 from neurobrix.cli.commands import serve as serve_mod
 from neurobrix.core import settings
 from neurobrix.serving import request_plan
@@ -159,7 +160,7 @@ def test_warm_turns_llm_resets_session_and_writes_output(tmp_path, capsys):
 
     out_txt = tmp_path / "transcript.txt"
     args = _base_args(model="m", output=str(out_txt), system="Be concise")
-    run_mod._run_warm_turns(FakeClient(), args, ["hello", "again"], "llm", None, {"max_tokens": 32, "system": "Be concise"})
+    vlm_turns.run_warm_turns(FakeClient(), args, ["hello", "again"], "llm", None, {"max_tokens": 32, "system": "Be concise"}, run_mod._empty_answer)
 
     assert calls[0] == ("new_chat",)
     assert calls[1][0] == "chat" and calls[1][1] == "hello" and calls[1][2]["system"] == "Be concise"
@@ -185,7 +186,7 @@ def test_warm_turns_vlm_attaches_images_and_writes_json_output(tmp_path):
 
     out_json = tmp_path / "turns.json"
     args = _base_args(model="vlm-m", input_image=str(img), output=str(out_json))
-    run_mod._run_warm_turns(FakeClient(), args, ["what is this?", "and its color?"], "vlm", "text", {"max_tokens": 64})
+    vlm_turns.run_warm_turns(FakeClient(), args, ["what is this?", "and its color?"], "vlm", "text", {"max_tokens": 64}, run_mod._empty_answer)
 
     assert len(seen_messages) == 2
     first_content = seen_messages[0][0]["content"]

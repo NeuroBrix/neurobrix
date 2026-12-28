@@ -541,11 +541,6 @@ def _dispatch_warm_turns(client, args, turns: list, family: str, mode: Optional[
     return True
 
 
-def _run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], kwargs: dict) -> None:
-    from neurobrix.cli.commands.vlm_turns import run_warm_turns
-    run_warm_turns(client, args, turns, family, mode, kwargs, _empty_answer)
-
-
 def _try_warm_path(args, *, turns=None) -> bool:
     """Attempt warm-path execution via running daemon. Returns True if handled."""
     from neurobrix.serving.client import DaemonClient
