@@ -205,11 +205,12 @@ def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[st
     img2img_ok = _supports_img2img(family, topology, has_vae_enc)
     v2v_ok = _supports_v2v(family, topology, has_vae_enc, root)
     refused = _video_modes_refused(root, topology) if family == "video" else ()
+    mm_strict = bool(modes_cfg.get("multimodal_strict"))
     supported: List[str] = []
     for mode in raw_supported:
         if mode in refused:
             continue
-        if build_refuses_mode(topology, mode):
+        if build_refuses_mode(topology, mode, multimodal_strict=mm_strict):
             continue
         if mode in ("img2img", "inpainting") and not img2img_ok:
             continue

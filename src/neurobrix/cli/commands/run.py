@@ -1269,15 +1269,10 @@ def _check_build_mode_gates(cache_path: Path, model_label: str, family: str, mod
         return
     with open(topo_path, encoding="utf-8") as f:
         topo = json.load(f)
-    refusal = build_refuses_mode(topo, mode)
+    mm_strict = bool(get_family_config(family).get("modes", {}).get("multimodal_strict", False))
+    refusal = build_refuses_mode(topo, mode, multimodal_strict=mm_strict)
     if refusal:
         raise _PlanGateRefusal(f"'{model_label}': {refusal}. Re-import a container built for that mode to use it.")
-    mm_strict = get_family_config(family).get("modes", {}).get("multimodal_strict", False)
-    if mm_strict and mode == "audio" and not topo.get("flow", {}).get("speech"):
-        raise _PlanGateRefusal(
-            f"this '{model_label}' build carries no generative-speech contract (topology.flow.speech). "
-            "--mode audio requires a speech-declaring build (P-OMNI-GEN speech leg)."
-        )
 
 
 def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
