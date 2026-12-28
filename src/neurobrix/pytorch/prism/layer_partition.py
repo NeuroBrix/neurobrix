@@ -242,8 +242,8 @@ def record_partitions(plan, partitions: Dict[str, Partition]) -> None:
     # the request each cut was priced at and the budget it was made under, what a piece that runs out is recorded with
     # (`observed_demand.failed_stretch`)
     plan.layer_stream_sizes = {name: dict(part.sizes) for name, part in partitions.items()}
-    plan.layer_stream_budgets = {name: part.budget_bytes / _MB for name, part in partitions.items() if part.budget_bytes}
-    plan.layer_stream_card_mb = {name: part.card_mb for name, part in partitions.items() if part.card_mb}
+    plan.layer_stream_limits = {name: (part.budget_bytes / _MB, part.card_mb) for name, part in partitions.items()
+                                if part.budget_bytes}
     plan.layer_stream_swapped = sorted(name for name, part in partitions.items() if part.swapped)
     plan.layer_stream_resident = {name: list(part.resident) for name, part in partitions.items() if part.resident}
     depths = {name: int(getattr(part, "prefetch_depth", 1)) for name, part in partitions.items()}
@@ -289,19 +289,7 @@ class LayerPartitioner:
         if int(prefetch_depth) < 1:
             raise ValueError(f"a streamed window holds at least the piece computing, not {prefetch_depth}")
         self._depth = int(prefetch_depth)
-        if intercepted_op_types is None:
-            if cached_keys:
-                from neurobrix.pytorch.prism.chunked_region import SDPA_OP_TYPES
-                self._intercepted_op_types: FrozenSet[str] = SDPA_OP_TYPES
-            else:
-                self._intercepted_op_types = frozenset()
-        else:
-            self._intercepted_op_types = frozenset(intercepted_op_types)
-        if intercepted_op_uids is None:
-            from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
-            self._intercepted_op_uids: FrozenSet[str] = recurrent_intercepted_op_uids(graph)
-        else:
-            self._intercepted_op_uids = frozenset(intercepted_op_uids)
+        self._set_intercepted(graph, intercepted_op_types, intercepted_op_uids, cached_keys)
         # {op uid: bytes} an op holds WHILE it runs beside its inputs and outputs, priced by the solver at the request
         # (`PrismSolver._conv_band_bytes`: a band-streamed conv's largest band - its input buffer and output - beside
         # its whole output): added to that op's figure on the op peak curve, as the activation walk adds it.
@@ -371,6 +359,24 @@ class LayerPartitioner:
         self._refused_rows: List[Tuple[int, int, str, int]] = []
         self._budget_cap: Optional[int] = None
         self._refuted = self._refuted_prices(seen)
+
+    def _set_intercepted(self, graph, op_types: Optional[Iterable[str]], op_uids: Optional[Iterable[str]],
+                         cached_keys: bool) -> None:
+        """The ops an interceptor runs instead of the graph, by type and by uid: those named, or else a cache's
+        attentions and the graph's recurrent ops."""
+        if op_types is None:
+            if cached_keys:
+                from neurobrix.pytorch.prism.chunked_region import SDPA_OP_TYPES
+                self._intercepted_op_types: FrozenSet[str] = SDPA_OP_TYPES
+            else:
+                self._intercepted_op_types = frozenset()
+        else:
+            self._intercepted_op_types = frozenset(op_types)
+        if op_uids is None:
+            from neurobrix.core.state.recurrent_spec import recurrent_intercepted_op_uids
+            self._intercepted_op_uids: FrozenSet[str] = recurrent_intercepted_op_uids(graph)
+        else:
+            self._intercepted_op_uids = frozenset(op_uids)
 
     def _keep_refused(self, one: Dict[str, Any], first: int, last: int) -> None:
         """What a stretch that ran out at these sizes forbids the next cut, whatever its price: the budget it was cut
@@ -1294,24 +1300,9 @@ class LayerPartitioner:
                 return regions, ""
             owner = next((r for r in regions if r.first <= h <= r.last), None)
             if owner is not None:
-                c, host = self._fit_slice(owner.axis, owner.plan, target, owner.slice - 1, owner.host_reads,
-                                          host_only=None if self._beyond else False, host_out=owner.host_outputs)
-                if c is None and self._out_ok and not owner.host_outputs and self._stitched(owner.axis, owner.plan):
-                    # its output whole on the device leaves no slice: the host takes it, from the widest slice again
-                    total = int(self._symbol_map[owner.symbol]) // owner.plan.unit
-                    c, host = self._fit_slice(owner.axis, owner.plan, target, total - 1, owner.host_reads, host_out=True)
-                    owner.host_outputs = c is not None
-                if c is None:
-                    if self._finest(owner.axis, owner.plan) < 1:
-                        return None, f"the stretch {owner.first_op!r}..{owner.last_op!r} {_RAN_OUT} {owner.symbol}"
-                    return None, (f"the stretch {owner.first_op!r}..{owner.last_op!r} peaks at "
-                                  f"{self._region_peak(owner.axis, owner.plan, 1) / _MB:.1f} MB in "
-                                  f"slices of one {owner.symbol}, over the {target / _MB:.1f} MB its "
-                                  f"activations may hold")
-                owner.host_reads = host
-                owner.set_slice(c, self._region_peak(owner.axis, owner.plan, c, host, owner.host_outputs), self._symbol_map)
-                owner.host_moved_bytes = (self._host_moved_bytes(owner.plan, host)
-                                          if host or owner.host_outputs else 0)
+                why = self._slice_finer(owner, target)
+                if why:
+                    return None, why
                 continue
             best: Optional[_Region] = None
             whys: List[str] = []
@@ -1355,6 +1346,31 @@ class LayerPartitioner:
             regions[:] = [r for r in regions if not (best.first <= r.first and r.last <= best.last)]
             regions.append(best)
             regions.sort(key=lambda r: r.first)
+
+    def _slice_finer(self, owner: "_Region", target: int) -> str:
+        """`owner` run in finer slices so that it fits `target`, or why no slice does: its outputs whole on the device
+        first and, where they leave no slice, assembled on the host, from the widest slice again."""
+        ax, plan, upper = owner.axis, owner.plan, owner.slice - 1
+        c, host = self._fit_slice(ax, plan, target, upper, owner.host_reads,
+                                  host_only=None if self._beyond else False, host_out=owner.host_outputs)
+        out = owner.host_outputs
+        if c is None and self._out_ok and not out and self._stitched(ax, plan):
+            upper, out = int(self._symbol_map[owner.symbol]) // plan.unit - 1, True
+            c, host = self._fit_slice(ax, plan, target, upper, owner.host_reads, host_out=True)
+        if c is None:
+            where = f"the stretch {owner.first_op!r}..{owner.last_op!r}"
+            if self._finest(ax, plan) < 1:
+                return f"{where} {_RAN_OUT} {owner.symbol}"
+            return (f"{where} peaks at {self._region_peak(ax, plan, 1) / _MB:.1f} MB in slices of one {owner.symbol}, "
+                    f"over the {target / _MB:.1f} MB its activations may hold")
+        self._size(owner, c, host, out)
+        return ""
+
+    def _size(self, region: "_Region", c: int, host: bool, out: bool) -> None:
+        """`region` run in slices of `c`, its slice-only inputs (`host`) and its outputs (`out`) on the host or not."""
+        region.host_reads, region.host_outputs = host, out
+        region.set_slice(c, self._region_peak(region.axis, region.plan, c, host, out), self._symbol_map)
+        region.host_moved_bytes = self._host_moved_bytes(region.plan, host) if host or out else 0
 
     def _fit_slice(self, ax, plan, target: int, upper: int, host_first: bool = False,
                    host_only: Optional[bool] = None, host_out: bool = False) -> Tuple[Optional[int], bool]:
@@ -1504,26 +1520,29 @@ class LayerPartitioner:
             if plan is None:
                 why = no
                 continue
-            if host_out and not self._stitched(ax, plan):
-                why = f"{self.order[L]}..{self.order[R]} makes no output its slices can assemble on the host"
-                continue
-            c, host = self._fit_slice(ax, plan, target, total - 1, host_only=host_ok, host_out=host_out)
-            if c is None and self._finest(ax, plan) < 1:
-                why = f"{self.order[L]}..{self.order[R]} {_RAN_OUT} {ax.sym}"
-                continue
-            if c is None:
-                why = (f"{self.order[L]}..{self.order[R]} peaks at "
-                       f"{self._region_peak(ax, plan, 1, self._swap and self._token_split, host_out) / _MB:.1f} MB in slices of one")
-                continue
-            names: Set[str] = set()
-            for uid in self.order[L:R + 1]:
-                names |= self._op_weight_names(uid)
-            reg = _Region(axis=ax, plan=plan, weight_names=names)
-            reg.host_reads, reg.host_outputs = host, host_out
-            reg.set_slice(c, self._region_peak(ax, plan, c, host, host_out), self._symbol_map)
-            reg.host_moved_bytes = self._host_moved_bytes(reg.plan, host) if host or host_out else 0
-            return reg, ""
+            reg, why = self._sized_region(ax, plan, L, R, target, total - 1, host_ok, host_out)
+            if reg is not None:
+                return reg, ""
         return None, why
+
+    def _sized_region(self, ax, plan, L: int, R: int, target: int, upper: int, host_ok: bool,
+                      host_out: bool) -> Tuple[Optional["_Region"], str]:
+        """The stretch L..R `plan` runs in slices of at most `upper`, in the largest that fits `target`, or why none."""
+        where = f"{self.order[L]}..{self.order[R]}"
+        if host_out and not self._stitched(ax, plan):
+            return None, f"{where} makes no output its slices can assemble on the host"
+        c, host = self._fit_slice(ax, plan, target, upper, host_only=host_ok, host_out=host_out)
+        if c is None and self._finest(ax, plan) < 1:
+            return None, f"{where} {_RAN_OUT} {ax.sym}"
+        if c is None:
+            peak = self._region_peak(ax, plan, 1, self._swap and self._token_split, host_out)
+            return None, f"{where} peaks at {peak / _MB:.1f} MB in slices of one"
+        names: Set[str] = set()
+        for uid in self.order[L:R + 1]:
+            names |= self._op_weight_names(uid)
+        reg = _Region(axis=ax, plan=plan, weight_names=names)
+        self._size(reg, c, host, host_out)
+        return reg, ""
 
 
 _MB = 1024 * 1024

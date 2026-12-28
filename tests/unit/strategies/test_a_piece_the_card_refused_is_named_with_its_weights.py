@@ -158,6 +158,7 @@ def test_a_slice_leaves_the_card_before_the_next_one_is_fed(monkeypatch):
 
     lay = SimpleNamespace(axis=1)
     piece = object.__new__(chunked_piece.ChunkedPiece)
+    piece._chunk = {}
     piece._plan = SimpleNamespace(margin=0, cyclic=False, layouts={"i": lay, "o": lay}, contractions=())
     piece._tid = lambda n: n
     done = {}
@@ -190,6 +191,7 @@ def test_the_last_slice_has_left_the_card_when_a_sum_is_stored(monkeypatch, kept
     monkeypatch.setattr(chunked_piece, "_axis_slices", SimpleNamespace(
         take_slice=lambda *a: tracked("the fed slice"), accumulate=lambda *a: object(), store=store))
     piece = object.__new__(chunked_piece.ChunkedPiece)
+    piece._chunk = {}
     piece._plan = SimpleNamespace(margin=0, cyclic=False, layouts={"i": SimpleNamespace(axis=1)}, contractions=("o",))
     piece._tid = lambda n: n
     piece._sums = {"o": (chunked_piece.parse_dtype("float32"), chunked_piece.parse_dtype("float16"))}

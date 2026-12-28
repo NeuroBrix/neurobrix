@@ -68,36 +68,9 @@ def _release_device_memory(mode: str, device, component_released: bool = False) 
             nbx_memory.return_to_driver(idx)
 
 
-#: on a component executor: the KV caches a request that runs alone takes, kept between requests
-#: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
 from neurobrix.core.runtime.held_interceptors import KV_TAKEN
 from neurobrix.core.runtime.replan import cover_the_length_made as _cover, first_in_chain
-KV_MEMO = "_kv_cache_memo"
-_KV_TENSORS = ("k_pools", "v_pools", "k_scales", "v_scales", "k_zps", "v_zps")
-
-
-def _kv_table(caches, card=None) -> dict:
-    """The device tensors of the paged KV `caches` whose layer runs on `card` (every card when None), as a table
-    `nbxtensor.memory.weight_bytes` reads: each pool as allocated, whatever its pages hold now."""
-    out = {}
-    for n, cache in enumerate(caches):
-        on = list(getattr(cache, "layer_device", None) or ())
-        for kind in _KV_TENSORS:
-            for i, t in enumerate(getattr(cache, kind, None) or ()):
-                if t is not None and (card is None or (i < len(on) and on[i] == card)):
-                    out[f"{n}.{kind}.{i}"] = t
-    return out
-
-
-def _kv_on_card(executor, card) -> dict:
-    """`_kv_table` of the KV caches `executor` holds: the ones it keeps (`KV_MEMO`), its decoder's
-    (`_decoder_kv_interceptor`), and its live requests' own (`private_cache.live_caches`)."""
-    from neurobrix.triton.flow.private_cache import live_caches
-    caches = list(live_caches(executor, getattr(executor, KV_MEMO, None) or {}))
-    dec_cache = getattr(getattr(executor, "_decoder_kv_interceptor", None), "cache", None)
-    if dec_cache is not None and not any(c is dec_cache for c in caches):
-        caches.append(dec_cache)
-    return _kv_table(caches, card)
+from neurobrix.triton.core.runtime.card_memory import KV_MEMO, kv_on_card, live_on_cards, outside_mb as _outside
 
 
 def _drop_triton_uid_owner(ex, ex_dict: dict, owner, extra_uids=()) -> None:
@@ -205,15 +178,6 @@ def _release_kept_kv_caches_of(runtime) -> int:
     if released:
         logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
     return released
-
-def _outside_mb(exc: BaseException) -> Optional[float]:
-    """The MB of the card nbxtensor's allocator did not hand out when it refused: another process's, and the driver's own
-    for this one. Said with the failure, never counted in what the component needs. None where the error does not say."""
-    oom = first_in_chain(exc, lambda e: getattr(e, "driver_total", None) and getattr(e, "driver_free", None) is not None
-                         and getattr(e, "live", None) is not None)
-    if oom is None:
-        return None
-    return max(0, int(oom.driver_total) - int(oom.driver_free) - int(oom.live)) / (1024 * 1024)
 
 
 class RuntimeExecutor:
@@ -1136,7 +1100,7 @@ class RuntimeExecutor:
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
                 demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
-                outside_mb = _outside_mb(exc)
+                outside_mb = _outside(exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1171,7 +1135,7 @@ class RuntimeExecutor:
         that failed (the allocator's out-of-memory facts), less the weights the other components loaded on that card
         hold now. Read at the failure, never from a baseline taken at the component's load: a warm daemon reuses an
         early-loaded component after later ones loaded beside it, and their weights are not its demand; nor is the KV
-        cache another component keeps on that card, its weights loaded or not (`_kv_on_card`: its pools as allocated;
+        cache another component keeps on that card, its weights loaded or not (`kv_on_card`: its pools as allocated;
         R30 mirror of the compiled engine's `_kv_tensors`). None where the error states no figures."""
         oom = first_in_chain(exc, lambda e: getattr(e, "live", None) is not None
                              and getattr(e, "requested", None) is not None)
@@ -1182,7 +1146,7 @@ class RuntimeExecutor:
         beside = [getattr(e, "_weights", None) or {} for c, e in self.executors.items()
                   if c != comp_name and getattr(e, "_weights_loaded", False)
                   and (card is None or (getattr(e, "_held_window", None) or (None,))[0] == card)]
-        beside += [_kv_on_card(e, card) for c, e in self.executors.items() if c != comp_name]   # outlives its weights
+        beside += [kv_on_card(e, card) for c, e in self.executors.items() if c != comp_name]   # outlives its weights
         return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def hold_components(self, persistent: bool) -> None:
@@ -1270,15 +1234,6 @@ class RuntimeExecutor:
         weight_mb = piece["weight_bytes"] / (1024 * 1024) if piece else float(getattr(mem, "weight_mb", 0.0) or 0.0)
         return max(0.0, float(demand_mb) - weight_mb - overhead_mb), piece is not None
 
-    def _live_on_the_cards(self) -> Dict[str, float]:
-        """{device: MB} this run's tensors still hold on each card its components run on, once every component is
-        released: the finished components' outputs, which the run keeps and the new plan runs beside."""
-        from nbxtensor import memory as nbx_memory
-        cards = {str(getattr(e, "device", "")) for e in self.executors.values()}
-        live = {d: (nbx_memory.bytes_in_use(int(d.split(":")[1])) - nbx_memory.pool_cached_bytes(int(d.split(":")[1])))
-                / (1024 * 1024) for d in sorted(cards) if ":" in d}
-        return {d: mb for d, mb in live.items() if mb > 0.0}
-
     def _release_for_a_new_plan(self) -> bool:
         """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
         Returns the persistence in force before, which a refused plan gives back (`hold_components`)."""
@@ -1294,7 +1249,7 @@ class RuntimeExecutor:
         _release_kept_kv_caches_of(self)
         gc.collect()
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
-        self._live_left = self._live_on_the_cards()
+        self._live_left = live_on_cards(getattr(e, "device", "") for e in self.executors.values())
         return was_warm
 
     def _take_plan(self, new_plan, changed: list, persistent: bool) -> None:

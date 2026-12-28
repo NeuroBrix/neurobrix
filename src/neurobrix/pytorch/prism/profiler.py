@@ -912,6 +912,16 @@ class ActivationProfiler:
         return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]), Hk=kv_heads,
                                      mask=has_mask))
 
+    def add_attention_scratch(self, extra: Dict[str, int], symbol_map, attention_scratch, cached_keys: Optional[int] = None,
+                              key_dtype: Optional[str] = None) -> None:
+        """What each attention of the graph writes while it runs (`_attention_scratch_of`), added to `extra`
+        ({op uid: bytes} an op holds beside its inputs and outputs)."""
+        for uid, op in (self.dag.get("ops") or {}).items():
+            if _is_attention(op.get("op_type")):
+                held = self._attention_scratch_of(uid, op, symbol_map, attention_scratch, cached_keys, key_dtype)
+                if held:
+                    extra[uid] = extra.get(uid, 0) + int(held)
+
     def _cross_attention_uids(self) -> frozenset:
         """The graph's cross-attentions (`lm_facts.cross_attention_uids`), read once: the attentions no cache is read at."""
         if self._cross_attention is None:

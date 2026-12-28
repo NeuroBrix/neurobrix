@@ -61,6 +61,16 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
     return cur
 
 
+def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str, index: Any) -> Dict[str, Any]:
+    """{name: value} of what the piece `index` reads (`_piece_input`), refused by name where nothing before it made one."""
+    feed = {n: _piece_input(values, n) for n in needed}
+    missing = [n for n, v in feed.items() if v is _ABSENT]
+    if missing:
+        raise RuntimeError(f"layer_streaming: segment {index} of '{component_name}' needs {missing[:3]} and "
+                           f"nothing before it produced them")
+    return feed
+
+
 def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str]) -> None:
     """Bring what a piece reads to its device and park every other value on the host, the component's own outputs
     (`final`) excepted."""
@@ -762,13 +772,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 needed = sub.get("segment_input_names") or []
                 if swapped:
                     _place_values(values, seg_exec, needed, final)
-                feed = {n: _piece_input(values, n) for n in needed}
-                missing = [n for n, v in feed.items() if v is _ABSENT]
-                if missing:
-                    raise RuntimeError(
-                        f"layer_streaming: segment {sub.get('segment_index')} "
-                        f"of '{component_name}' needs {missing[:3]} and "
-                        f"nothing before it produced them")
+                feed = _piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
                 # - only where it IS the last reader of the pieces as they run: a stretch run in slices replaces its segment
@@ -790,14 +794,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                                f"{_segment_memory_line(seg_exec)}")
                 except Exception:
-                    # a stretch run in slices: said while the piece still holds its weights - what is live at a refusal
-                    # less these is what it ran
-                    if getattr(seg_exec, "_chunk", None):
-                        on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
-                        self.failed_pieces[component_name] = {
-                            **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
-                                [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()],
-                                seg_exec.device)}
+                    self._keep_failed(component_name, base, pieces, seg_exec, sub)
                     raise
                 finally:
                     # Released before the piece that takes its place in the window loads - a held piece keeps its
@@ -838,6 +835,15 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     del values[n]
 
         return _declared_outputs(component_name, declared, tensors, values)
+
+    def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
+        """The stretch run in slices that failed, said while its piece still holds its weights: what is live at a refusal
+        less these is what it ran."""
+        if getattr(seg_exec, "_chunk", None):
+            on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
+            self.failed_pieces[component_name] = {
+                **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
+                    [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], seg_exec.device)}
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
         """The component is released (`RuntimeExecutor._unload_component_weights`): its held pieces

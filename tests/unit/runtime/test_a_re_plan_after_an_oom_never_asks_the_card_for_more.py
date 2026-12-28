@@ -113,9 +113,25 @@ def test_a_larger_card_keeps_the_need_and_not_the_slice_of_a_smaller_one():
     assert "smaller_card" not in observed[COMP]["stretches"][0]          # said to the cut that asks, never recorded
 
 
+def test_the_same_stretch_refused_by_two_cards_is_two_measures():
+    """What the 16 GB card refused forbids nothing on the 32 GB one: merged, one of the two would answer for both."""
+    small = {**_chunk(8), "sizes": {"s1": 128}, "split": False, "activation_mb": 900.0, "budget_mb": 1000.0,
+             "card_mb": 16151.0}
+    large = {**small, "budget_mb": 2000.0, "card_mb": 32768.0}
+    assert od.merged_stretches([small], [large]) == [small, large]
+
+
+def test_the_triton_memory_line_counts_the_pool_s_free_blocks_once(monkeypatch):
+    """The driver door hands out 5 MB, 2 of them free in the pool: 3 are live."""
+    streaming = branch_door.module("strategies.layer_streaming", mode="triton")
+    monkeypatch.setattr(streaming, "_nbx_memory", SimpleNamespace(bytes_in_use=lambda i: 5 << 20,
+                                                                  pool_cached_bytes=lambda i: 2 << 20))
+    assert streaming._device_line(SimpleNamespace(device="")) == "device live 3 MB, pool cached 2 MB"
+
+
 def test_the_triton_failure_says_the_memory_held_outside_the_run_and_never_counts_it():
     """16 GiB of card, 1 GiB free, 13 GiB live: 2 GiB are not this run's. Said, and absent from the need recorded."""
-    E = branch_door.module("core.runtime.executor", mode="triton")
+    outside_mb = branch_door.module("core.runtime.card_memory", mode="triton").outside_mb
     gib = 1024 ** 3
 
     class Oom(RuntimeError):
@@ -123,5 +139,5 @@ def test_the_triton_failure_says_the_memory_held_outside_the_run_and_never_count
     try:
         raise RuntimeError("Failed at op b::4") from Oom("out of memory")
     except RuntimeError as exc:
-        assert E._outside_mb(exc) == 2048.0
-    assert E._outside_mb(RuntimeError("no figures")) is None
+        assert outside_mb(exc) == 2048.0
+    assert outside_mb(RuntimeError("no figures")) is None

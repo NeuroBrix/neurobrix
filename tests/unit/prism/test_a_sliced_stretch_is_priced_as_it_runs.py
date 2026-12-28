@@ -131,11 +131,21 @@ def test_the_cut_at_the_same_sizes_is_made_under_the_budget_the_card_refused(cut
     assert more == same and more["peak_bytes"] <= BUDGET
 
 
+@BRANCHES
+def test_a_smaller_card_s_refusal_forbids_neither_its_slice_nor_its_budget(cutter):
+    """Marked `smaller_card` (`observed_demand.stretches_of`), under the price: the larger card is cut as if unmeasured."""
+    one = _measure(_only(_cut(cutter)), -MAP // 100, budget_mb=BUDGET / od.MB)
+    more = BUDGET + MAP // 4
+    free = _only(_cut(cutter, more))
+    assert _only(_cut(cutter, more, seen=[{**one, "smaller_card": True}])) == free
+    assert _only(_cut(cutter, more, seen=[one]))["slice"] < free["slice"]
+
+
 def _failed(slice_, activation_mb, budget_mb, observed=None):
     piece = {"first_op": "a::0", "last_op": "b::4", "symbol": "s1", "unit": 1, "slice": slice_, "host_reads": False,
              "weight_bytes": 0}
     plan = SimpleNamespace(layer_stream_sizes={COMPONENT: SIZES},
-                           layer_stream_budgets={COMPONENT: budget_mb} if budget_mb else {})
+                           layer_stream_limits={COMPONENT: (budget_mb, 0.0)} if budget_mb else {})
     return od.failed_stretch(SimpleNamespace(failed_pieces={COMPONENT: piece}), plan, COMPONENT, False, activation_mb,
                              observed or {})
 

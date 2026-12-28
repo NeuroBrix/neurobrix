@@ -98,12 +98,8 @@ def failed_stretch(strategy: Any, plan: Any, name: str, split: bool, activation_
         return {}, False
     one = {**{k: v for k, v in piece.items() if k in _STRETCH_KEYS}, "sizes": dict(sizes), "split": bool(split),
            "activation_mb": float(activation_mb)}
-    budget = (getattr(plan, "layer_stream_budgets", None) or {}).get(name)
-    if budget:
-        one["budget_mb"] = float(budget)
-    card = (getattr(plan, "layer_stream_card_mb", None) or {}).get(name)
-    if card:
-        one["card_mb"] = float(card)
+    limits = (getattr(plan, "layer_stream_limits", None) or {}).get(name) or ()
+    one.update((k, float(mb)) for k, mb in zip(("budget_mb", "card_mb"), limits) if mb)
     return {"stretch": one}, len(merged_stretches(known, [one])) > len(known)
 
 

@@ -6,7 +6,7 @@ Covers both branches (PyTorch compiled and Triton zero-Torch):
 - PyTorch RuntimeExecutor.release_kept_kv_caches and _release_for_a_new_plan release _decoder_kv_wrapper,
   unheld _kv_served_wrapper, _decoder_recurrent_state, _recurrent_state, clear _stream_runtime, and preserve
   active holders.
-- Triton _kv_on_card includes _decoder_kv_interceptor.cache; RuntimeExecutor.release_kept_kv_caches and
+- Triton kv_on_card includes _decoder_kv_interceptor.cache; RuntimeExecutor.release_kept_kv_caches and
   _release_for_a_new_plan release _decoder_kv_interceptor (with replay retirement + op_uid drop), recurrent
   states, clear _stream_runtime, call gc.collect() and _release_device_memory(..., component_released=True),
   and preserve active holders.
@@ -293,7 +293,7 @@ def test_pytorch_release_for_a_new_plan_clears_stream_runtime_and_decoder_kv(mon
 
 
 # =============================================================================
-# 3. Triton zero-Torch RuntimeExecutor & _kv_on_card (runs in both envs)
+# 3. Triton zero-Torch RuntimeExecutor & kv_on_card (runs in both envs)
 # =============================================================================
 
 
@@ -324,7 +324,7 @@ class _TritonInterceptorStub:
 
 def test_triton_kv_on_card_includes_decoder_kv_interceptor(monkeypatch):
     from nbxtensor import memory as nbx_memory
-    from neurobrix.triton.core.runtime.executor import KV_MEMO, _kv_on_card
+    from neurobrix.triton.core.runtime.card_memory import KV_MEMO, kv_on_card
 
     monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(mb for t in tables for _k, mb in t.values()) * _MB)
 
@@ -334,8 +334,8 @@ def test_triton_kv_on_card_includes_decoder_kv_interceptor(monkeypatch):
     ex.__dict__[KV_MEMO] = {("cfg",): memo_cache}
     ex._decoder_kv_interceptor = _TritonInterceptorStub(dec_cache)
 
-    card0 = _kv_on_card(ex, 0)
-    card1 = _kv_on_card(ex, 1)
+    card0 = kv_on_card(ex, 0)
+    card1 = kv_on_card(ex, 1)
     # card 0: memo_cache layer 0 (2*50=100 MB) + dec_cache layers 0,1 (4*100=400 MB) = 500 MB
     assert nbx_memory.weight_bytes(card0) == 500 * _MB
     # card 1: memo_cache layer 1 (2*50=100 MB) + dec_cache layer 2 (2*100=200 MB) = 300 MB
