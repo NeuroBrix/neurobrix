@@ -37,7 +37,7 @@ from neurobrix.pytorch.prism.host_ram_ledger import (
     settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
     apply_zero3_residency, held_with_grants_mb, zero3_device_room, streaming_window_mb,
 )
-from neurobrix.core.flow.decoder_kv import kv_mb_by_block
+from neurobrix.core.runtime.lm_facts import kv_mb_by_block
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (

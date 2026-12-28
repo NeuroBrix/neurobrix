@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.flow import decoder_kv
+from neurobrix.core.runtime import lm_facts
 
 MB = 1024 * 1024
 BRANCHES = ["pytorch", "triton"]
@@ -57,39 +57,39 @@ FAMILY = "model.layers."
 
 
 def test_the_layers_of_the_cache_are_read_from_the_graph_at_the_block_that_asks():
-    assert decoder_kv.kv_layers_by_block(_hybrid_graph()) == {(FAMILY, 1): 1, (FAMILY, 3): 1}
-    assert decoder_kv.kv_layers_by_block(None) == {}
-    assert decoder_kv.kv_layers_by_block({"input_tensor_ids": [], "ops": {}}) == {}
+    assert lm_facts.kv_layers_by_block(_hybrid_graph()) == {(FAMILY, 1): 1, (FAMILY, 3): 1}
+    assert lm_facts.kv_layers_by_block(None) == {}
+    assert lm_facts.kv_layers_by_block({"input_tensor_ids": [], "ops": {}}) == {}
 
 
 def test_an_attention_behind_no_block_weight_is_told_and_not_dropped():
     g = _hybrid_graph()
     g["ops"]["q1"]["input_tensor_ids"] = ["h0", "param::adapter.weight"]
-    assert decoder_kv.kv_layers_by_block(g) == {None: 1, (FAMILY, 3): 1}
+    assert lm_facts.kv_layers_by_block(g) == {None: 1, (FAMILY, 3): 1}
 
 
 def test_two_attentions_of_one_block_hold_two_layers():
     g = _hybrid_graph()
     g["ops"]["a1b"] = _sdpa("q1v", "k1", "v1", "h2b")
-    assert decoder_kv.kv_layers_by_block(g) == {(FAMILY, 1): 2, (FAMILY, 3): 1}
+    assert lm_facts.kv_layers_by_block(g) == {(FAMILY, 1): 2, (FAMILY, 3): 1}
 
 
 def test_the_cache_is_dealt_by_layer():
-    assert decoder_kv.kv_mb_by_block("model", _blocks({0: 1, 5: 3}), 400.0) == {
+    assert lm_facts.kv_mb_by_block("model", _blocks({0: 1, 5: 3}), 400.0) == {
         0: 100.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 300.0, 6: 0.0, 7: 0.0}
-    assert decoder_kv.kv_mb_by_block("model", _blocks({}), 0.0) == dict.fromkeys(range(N), 0.0)
+    assert lm_facts.kv_mb_by_block("model", _blocks({}), 0.0) == dict.fromkeys(range(N), 0.0)
 
 
 @pytest.mark.parametrize("n,kv_mb", [(47, 1556.3), (60, 5550.0), (3, 0.1)])
 def test_one_attention_in_each_block_is_dealt_bit_for_bit_as_before(n, kv_mb):
     blocks = {"blocks": {i: [] for i in range(n)}, "kv_layers": {i: 1 for i in range(n)}}
-    assert decoder_kv.kv_mb_by_block("model", blocks, kv_mb) == {i: kv_mb / n for i in range(n)}
+    assert lm_facts.kv_mb_by_block("model", blocks, kv_mb) == {i: kv_mb / n for i in range(n)}
 
 
 @pytest.mark.parametrize("layers", [{}, {0: 1, None: 1}, {0: 1, 99: 1}])
 def test_a_cache_whose_layers_are_not_placed_is_refused_by_name(layers):
     with pytest.raises(ValueError, match="model.lm keeps 4000 MB of KV cache"):
-        decoder_kv.kv_mb_by_block("model.lm", _blocks(layers), KV_MB)
+        lm_facts.kv_mb_by_block("model.lm", _blocks(layers), KV_MB)
 
 
 @pytest.mark.parametrize("preloaded", [False, True])
@@ -204,7 +204,7 @@ def test_a_split_block_reserves_its_own_cache(branch):
     """A block whose weights are spread over cards reserves its own layers of the cache, none when it is recurrent."""
     mod = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     fgp = importlib.import_module(f"neurobrix.{branch}.prism.fgp_sequential")
-    kv = decoder_kv.kv_mb_by_block("model", _blocks(FIRST_HALF), KV_MB)
+    kv = lm_facts.kv_mb_by_block("model", _blocks(FIRST_HALF), KV_MB)
     for bnum, own in ((0, 1000.0), (7, 0.0)):
         asked, kv_by_dev = [], {"cuda:0": 50.0}
 

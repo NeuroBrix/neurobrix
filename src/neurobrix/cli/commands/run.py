@@ -1061,7 +1061,7 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     return rows
 
 
-def _inputs_carried(args) -> frozenset:
+def inputs_carried(args) -> frozenset:
     """The senses a request speaks to: its images, videos, sounds and voice, beside its prompt or in its turns; and what a
     voice that reads phonemes is asked for, which decides the parts it loads."""
     from neurobrix.core.runtime.prompt_rows import media_asked
@@ -1172,7 +1172,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
         flow=_flow, speculative=getattr(args, "speculative", None), scoring=scoring_request(args),
-        guidance_passes=guidance_passes, mode=_mode, inputs=_inputs_carried(args),
+        guidance_passes=guidance_passes, mode=_mode, inputs=inputs_carried(args),
         vae_scale=vae_scale, num_frames=num_frames, vace_num_refs=vace_num_refs, told_frames=told_frames, temporal_compression=temporal_compression,
         resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )

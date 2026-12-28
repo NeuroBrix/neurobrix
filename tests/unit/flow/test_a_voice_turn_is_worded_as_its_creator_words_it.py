@@ -182,5 +182,5 @@ def test_a_voice_heard_in_a_text_answer_keeps_the_tower_that_hears_it():
 @pytest.mark.parametrize("given,heard", [({"task": "omni", "speaker": "ana"}, True), ({"task": "omni", "reference_audio": "v.wav"}, True),
                                          ({"task": "omni"}, False), ({"speaker": "ana"}, False)])
 def test_the_command_tells_the_plan_a_voice_is_heard(given, heard):
-    from neurobrix.cli.commands.run import _inputs_carried
-    assert ("voice_heard" in _inputs_carried(SimpleNamespace(**given))) is heard
+    from neurobrix.cli.commands.run import inputs_carried
+    assert ("voice_heard" in inputs_carried(SimpleNamespace(**given))) is heard

@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Tuple
 
-from neurobrix.core.flow.decoder_kv import kv_layers_by_block
+from neurobrix.core.runtime.lm_facts import kv_layers_by_block
 
 _ACTIVE_PLAN_MEMO: ContextVar[Optional[Dict[str, Dict[Any, Any]]]] = ContextVar(
     "nbx_triton_prism_plan_memo", default=None

@@ -208,14 +208,14 @@ def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
 def _never_loaded(config: Any, mode: Optional[str]) -> set:
     """The components the request `config` was made for never loads when its answer is a `mode` (None: not known); none for
     the plan of a load, which no request asked for and which prices every component."""
-    from neurobrix.cli.commands.run import _inputs_carried
+    from neurobrix.cli.commands.run import inputs_carried
     from neurobrix.core.flow.base import unloaded_by_request
     flow = config.flow
     if not (flow.messages or flow.seen or flow.heard or flow.voice):
         return set()
     media = dict(flow.seen)                                                # those of its turns too
     said = {name.removeprefix("global."): value for name, value in flow.voice.items()}
-    carried = _inputs_carried(SimpleNamespace(**{**said, "input_image": media.get("image"), "input_video": media.get("video"),
+    carried = inputs_carried(SimpleNamespace(**{**said, "input_image": media.get("image"), "input_video": media.get("video"),
                                                  "audio": next(iter(flow.heard), None)}))
     return unloaded_by_request(flow.topology, mode=mode, inputs=carried)
 

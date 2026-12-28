@@ -11,9 +11,7 @@ one analysis (R30 / R33).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
-
-from neurobrix.nbx.weight_presence import block_key_of
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 _SDPA_TYPES = {
     "aten::scaled_dot_product_attention",
@@ -61,51 +59,6 @@ def attention_kinds(dag: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         kv = (op.get("input_tensor_ids") or [])[1:3]
         (cross_uids if kv and not any(t in from_tokens for t in kv) else self_uids).append(uid)
     return self_uids, cross_uids
-
-
-def _block_of(dag: Mapping[str, Any], makers: Mapping[str, str], tid: str) -> Optional[Tuple[str, int]]:
-    """The numbered block whose weight is the nearest behind tensor `tid`, None when no block weight is behind it."""
-    seen, layer = {tid}, [tid]
-    while layer:
-        behind: List[str] = []
-        for t in layer:
-            block = block_key_of(t) if t.startswith("param::") else None
-            if block is not None:
-                return block
-            for i in (dag["ops"][makers[t]].get("input_tensor_ids") or []) if t in makers else []:
-                if i not in seen:
-                    seen.add(i)
-                    behind.append(i)
-        layer = behind
-    return None
-
-
-def kv_layers_by_block(dag: Optional[Mapping[str, Any]]) -> Dict[Optional[Tuple[str, int]], int]:
-    """How many layers of the KV cache each numbered block of a decoder graph holds: its self-attentions, read from the
-    block that makes their queries (the keys may come from another block, the cache lives where the attention runs).
-    A block with no self-attention (a recurrent one) is absent; an attention behind no block weight counts under None."""
-    self_uids = attention_kinds(dag)[0] if dag else []
-    if not self_uids:
-        return {}
-    makers = {t: uid for uid, op in dag["ops"].items() for t in op.get("output_tensor_ids") or []}
-    layers: Dict[Optional[Tuple[str, int]], int] = {}
-    for uid in self_uids:
-        block = _block_of(dag, makers, dag["ops"][uid]["input_tensor_ids"][0])
-        layers[block] = layers.get(block, 0) + 1
-    return layers
-
-
-def kv_mb_by_block(comp_name: str, blocks: Mapping[str, Any], kv_mb: float) -> Dict[Tuple[str, int], float]:
-    """`kv_mb` of KV cache dealt over the blocks of `comp_name` (Prism's parsed `blocks`) by the layers each one holds
-    (`kv_layers`): nothing for a block without self-attention."""
-    if kv_mb <= 0:
-        return dict.fromkeys(blocks["blocks"], 0.0)
-    layers = blocks["kv_layers"]
-    total = sum(layers.values())
-    if not total or any(b not in blocks["blocks"] for b in layers):
-        raise ValueError(f"ZERO FALLBACK: {comp_name} keeps {kv_mb:.0f} MB of KV cache, and the blocks that hold its "
-                         f"self-attentions are not read from its graph (found: {dict(layers)})")
-    return {b: kv_mb / total * layers.get(b, 0) for b in blocks["blocks"]}
 
 
 def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional, Tuple
 
-from neurobrix.core.flow.decoder_kv import kv_mb_by_block
+from neurobrix.core.runtime.lm_facts import kv_mb_by_block
 
 
 def proportional_pipeline_targets(
