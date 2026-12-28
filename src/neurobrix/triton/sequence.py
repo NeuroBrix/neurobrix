@@ -1601,8 +1601,9 @@ class TritonSequence(SequenceSteps):
         that produce sliced/transposed projections of a weight). Dropping
         the weight before these intermediates are consumed would leave the
         views pointing at freed GPU memory. Calling this primitive before
-        the evict breaks the alias by copying each dependent intermediate
-        into fresh storage via `.contiguous()`, then replacing the slot.
+        the evict breaks the alias by copying each dependent intermediate,
+        contiguous or not, into an allocation of its own, then replacing
+        the slot (`nbxtensor.memory.break_aliases`).
 
         Intended to be called rarely - under a correctly-fused MoE graph
         (see moe_fusion.py Pass 2 output-sweep), dead views never land in
