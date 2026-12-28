@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix import branch_door
+from neurobrix.core.memory import observed_demand as od
 from neurobrix.core.runtime.replan import Replan
 
 COMP, OTHER = "decoder", "encoder"
@@ -29,14 +30,18 @@ def _plan(**slices):
         layer_stream_sizes={c: {"s1": 128} for c in slices})
 
 
-def _asked(mode, before, after, failed=COMP):
+def _asked(mode, before, after, failed=COMP, live=None, asked=None):
+    """`live`: what the release found the run's own tensors still hold, {device: MB}; `asked`: the solve's kwargs."""
     E = branch_door.module("core.runtime.executor", mode=mode).RuntimeExecutor
     rt = E.__new__(E)
     rt.plan, rt.executors = before, {c: SimpleNamespace() for c in before.components}
     piece = before.layer_stream_chunks[failed][0]
     rt.strategy = SimpleNamespace(failed_pieces={failed: {**piece, "weight_bytes": 0}})
     rt._completed, rt._oom_strategies, rt._oom_observed = set(), set(), {}
-    rt.replan = Replan(is_device_oom=lambda e: True, record_growth=lambda: None, solve=lambda **k: after)
+    if live is not None:
+        rt._live_left = live
+    rt.replan = Replan(is_device_oom=lambda e: True, record_growth=lambda: None,
+                       solve=lambda **k: (asked if asked is not None else []).append(k) or after)
     return rt._replanned_plan(failed, f"{failed} ran out of device memory", {})
 
 
@@ -64,3 +69,59 @@ def test_the_rule_is_the_failed_component_s_alone(mode):
     """The encoder failed: its slice falls; the decoder, which refused nothing, may take a coarser one."""
     plan, changed = _asked(mode, _plan(decoder=8, encoder=4), _plan(decoder=9, encoder=3), failed=OTHER)
     assert sorted(changed) == [COMP, OTHER] and plan.layer_stream_chunks[OTHER][0]["slice"] == 3
+
+
+@MODES
+def test_two_names_of_the_same_real_slice_are_the_same_slice(mode):
+    """128 rows in slices of 63 and of 50 both run 3 passes of 43 at most: the second asks the card nothing less."""
+    with pytest.raises(RuntimeError, match=r"slices of 43 s1, no finer than the 43"):
+        _asked(mode, _plan(decoder=63), _plan(decoder=50))
+
+
+@MODES
+def test_a_stretch_drawn_otherwise_over_the_same_ops_is_compared_too(mode):
+    after = _plan(decoder=8)
+    after.layer_stream_chunks[COMP] = [_chunk(8, first="a::1")]
+    after.layer_stream_graph = {COMP: {"execution_order": ["a::0", "a::1", "b::4", "c::0", "c::1"]}}
+    with pytest.raises(RuntimeError, match=r"'a::1'"):
+        _asked(mode, _plan(decoder=8), after)
+    elsewhere = {**_chunk(64, first="c::0"), "last_op": "c::1"}
+    after.layer_stream_chunks[COMP] = [_chunk(7), elsewhere]             # another stretch may run as coarse as it fits
+    assert _asked(mode, _plan(decoder=8), after)[1] == [COMP]
+
+
+@MODES
+def test_another_request_is_another_measure(mode):
+    after = _plan(decoder=9)
+    after.layer_stream_sizes = {COMP: {"s1": 64}}
+    assert _asked(mode, _plan(decoder=8), after)[1] == [COMP]
+
+
+@MODES
+def test_prism_is_told_what_the_run_still_holds_and_only_then(mode):
+    for live, given in (({"cuda:0": 700.0}, {"live_before": {"cuda:0": 700.0}}), ({}, {}), (None, {})):
+        asked = []
+        _asked(mode, _plan(decoder=8), _plan(decoder=7), live=live, asked=asked)
+        assert [{k: v for k, v in kw.items() if k == "live_before"} for kw in asked] == [given]
+
+
+def test_a_larger_card_keeps_the_need_and_not_the_slice_of_a_smaller_one():
+    observed = {COMP: {"stretches": [{**_chunk(8), "sizes": {"s1": 128}, "split": False, "activation_mb": 900.0,
+                                      "budget_mb": 1000.0, "card_mb": 16151.0}]}}
+    marks = lambda card: [bool(s.get("smaller_card")) for s in od.stretches_of(observed, COMP, False, card)]
+    assert marks(32768.0) == [True] and marks(16151.0) == [False] and marks(8192.0) == [False]
+    assert "smaller_card" not in observed[COMP]["stretches"][0]          # said to the cut that asks, never recorded
+
+
+def test_the_triton_failure_says_the_memory_held_outside_the_run_and_never_counts_it():
+    """16 GiB of card, 1 GiB free, 13 GiB live: 2 GiB are not this run's. Said, and absent from the need recorded."""
+    E = branch_door.module("core.runtime.executor", mode="triton")
+    gib = 1024 ** 3
+
+    class Oom(RuntimeError):
+        driver_total, driver_free, live, requested = 16 * gib, 1 * gib, 13 * gib, 4 * gib
+    try:
+        raise RuntimeError("Failed at op b::4") from Oom("out of memory")
+    except RuntimeError as exc:
+        assert E._outside_mb(exc) == 2048.0
+    assert E._outside_mb(RuntimeError("no figures")) is None

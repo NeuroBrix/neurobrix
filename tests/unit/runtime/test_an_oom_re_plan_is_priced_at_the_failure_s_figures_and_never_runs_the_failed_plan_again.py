@@ -42,6 +42,18 @@ def test_the_failed_plan_given_again_is_never_run_again():
     assert "--accept-slow" in str(e.value)        # the descent below it is the user's consent to a slower plan
 
 
+def test_what_the_card_holds_outside_the_run_is_said_and_never_asked_of_prism():
+    class _Shared(_OOMWithFigures):
+        def __init__(self, message):
+            super().__init__(message)
+            self.driver_total, self.driver_free = 32 * _GIB, 3 * _GIB            # 32 - 3 - 26 live: 3 GiB elsewhere
+    asked = []
+    with pytest.raises(RuntimeError, match=r"seen to need 30720 MB there, 3072 MB of the card held outside this run's "
+                                           r"tensors; re-planned"):
+        _run([_plan("single_gpu_lifecycle"), _plan("single_gpu_lifecycle")], {"vae": 1}, error=_Shared, asked=asked)
+    assert asked == [{"observed": {"vae": 30 * 1024.0}}]
+
+
 def test_consented_each_further_out_of_memory_is_asked_below_every_strategy_that_failed_with_its_figures():
     asked = []
     _, _, outputs, _ = _run([_plan("single_gpu_lifecycle"), _plan("lazy_sequential"), _plan("zero3")], {"vae": 2},

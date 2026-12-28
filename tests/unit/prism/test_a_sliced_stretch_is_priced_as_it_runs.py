@@ -241,3 +241,99 @@ def test_the_host_stitch_answers_as_the_whole_run_and_makes_no_whole_output_on_t
     got = strategy.execute_component(COMPONENT, "loop", {"hidden_states": x})["sample"]
     torch.testing.assert_close(got, whole.run({"hidden_states": x})["sample"], rtol=1e-5, atol=1e-5)
     assert not made, f"the whole output made on the pass's device: {made}"
+
+
+@BRANCHES
+def test_a_halo_s_rows_are_priced_in_the_slice_whether_or_not_the_host_takes_the_output(cutter):
+    """conv, silu, upsample, conv, conv: a margin of 2 rows a side. On the host, the price loses the whole output and
+    nothing else: the slice keeps its margin."""
+    from neurobrix.triton.prism import chunked_region as CR
+    from tests.unit.prism import test_a_stretch_of_local_ops_runs_in_slices_with_its_halo as halo
+    graph = halo._graph()
+    p = cutter(graph, {}, symbol_map={"s1": 4096}, compute_dtype_bytes=4, token_split=True, swap_values=True,
+               host_outputs=True)
+    ax = p._axis("s1", 1)
+    plan, why = CR.plan_region(ax, 0, 3)                                 # its output is read by the last conv
+    assert plan is not None and plan.margin == 2, why
+    out = 4 * (2 * 4096) * 16 * 4
+    for c in (1, 8, 64):
+        assert p._region_peak(ax, plan, c) - p._region_peak(ax, plan, c, False, True) == out
+    # one more margin row a side costs what two more rows of the slice cost
+    wide = SimpleNamespace(**{**vars(plan), "margin": plan.margin + 1})
+    assert p._region_peak(ax, wide, 8, False, True) == p._region_peak(ax, plan, 10, False, True) \
+        > p._region_peak(ax, plan, 8, False, True)
+
+
+def test_the_measured_hold_applies_to_one_pass_and_not_to_the_buffers_beside_it():
+    """Triton alone: the factor is what its allocator was measured to hold over what it hands out."""
+    graph = _graph()
+    one, more = (TritonPartitioner(graph, WEIGHTS, symbol_map=dict(SIZES), compute_dtype_bytes=4, token_split=True,
+                                   swap_values=True, activation_factor=f) for f in (1.0, 1.5))
+    from neurobrix.triton.prism.chunked_region import plan_region
+    ax = one._axis("s1", 1)
+    plan, _ = plan_region(ax, 0, 2)
+    small, large = (more._region_peak(ax, plan, c) - one._region_peak(ax, plan, c) for c in (8, 16))
+    assert 0 < small and large == 2 * small                              # half of the pass's work, at each slice
+    assert large < MAP // 10                                             # nothing of the whole buffers
+
+
+def test_a_failed_sliced_piece_is_kept_for_the_re_plan_and_a_whole_one_is_not(monkeypatch):
+    import neurobrix.pytorch.strategies.layer_streaming as LS
+    from tests.unit.prism import test_a_sliced_stretch_reads_its_slice_only_inputs_from_the_host as host
+    monkeypatch.setattr(LS, "_segment_memory_line", lambda seg: "")
+    monkeypatch.setattr(LS, "_reset_segment_peak", lambda seg: None)
+
+    def failed(chunk):
+        piece = host._Piece(0, ["x"], ["z"])
+        piece._chunk, piece._weights, piece._weights_loaded = chunk, {}, True
+
+        def run(*a, **k):
+            raise RuntimeError("out of memory")
+        piece.run = run
+        base = SimpleNamespace(_dag={"tensors": {}, "output_tensor_ids": ["z"]}, _persistent_tensor_ids=set(), _weights={})
+        ctx = SimpleNamespace(component_executors={}, layer_segments={}, layer_graphs={}, layer_moe={}, layer_chunks={},
+                              layer_swapped=frozenset({COMPONENT}))
+        strategy = host._Strategy(ctx, "layer_streaming")
+        with pytest.raises(RuntimeError, match="out of memory"):
+            strategy._run_pieces(COMPONENT, base, [piece], {"x": host._T("x")})
+        return strategy.failed_pieces
+    chunk = {"first_op": "a::0", "last_op": "b::4", "symbol": "s1", "slice": 8, "host_outputs": True}
+    assert failed(chunk) == {COMPONENT: {**chunk, "unit": 1, "host_reads": False, "weight_bytes": 0}}
+    assert failed(None) == {}
+
+
+# ---- where the solver asks for it ---------------------------------------------------------------------------------------
+
+def _solver(monkeypatch, mode, spec):
+    from neurobrix import branch_door
+    from tests.unit.prism import _pinned_machine as pm
+    from neurobrix.nbx import NBXContainer
+    container = NBXContainer.load(str(pm.container_root("TinyLlama-1.1B-Chat-v1.0")))
+    pm.pin_no_calibration(monkeypatch)
+    pm.no_door(monkeypatch)
+    pm.pin_host(monkeypatch, 64000, 48000, "a calm host")
+    pm.pin_dedicated_card(monkeypatch, 16151, 300, "an idle 16 GB card")
+    prism = branch_door.module("prism.solver", mode=mode)
+    loader = branch_door.module("prism.loader", mode=mode)
+    return prism, container, pm.profile(getattr(pm, spec), loader)
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton"])
+@pytest.mark.parametrize("spec, last", [("V100_16GB", True), ("APPLE_M4_PRO", False)], ids=["discrete", "unified"])
+def test_the_host_stitch_is_the_last_rung_and_never_asked_on_unified_memory(monkeypatch, mode, spec, last):
+    prism, container, machine = _solver(monkeypatch, mode, spec)
+    asked = []
+    monkeypatch.setattr(prism.PrismSolver, "_park_values_between_pieces", lambda *a, **k: asked.append(k))
+    prism.PrismSolver().solve_smart(container, machine, prism.InputConfig(batch_size=1), mode=mode)
+    assert asked[:2] == [{}, {"beyond_walls": True}]
+    assert asked[2:3] == ([{"beyond_walls": True, "host_outputs": True}] if last else [])
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton"])
+def test_what_the_run_holds_already_is_taken_from_the_streamed_plan_s_room(monkeypatch, mode):
+    prism, container, machine = _solver(monkeypatch, mode, "V100_16GB")
+    monkeypatch.setenv("NBX_FORCE_STRATEGY", "layer_streaming")
+    ask = lambda **k: prism.PrismSolver().solve_smart(container, machine, prism.InputConfig(batch_size=1), mode=mode, **k)
+    assert ask().strategy == "layer_streaming"
+    with pytest.raises(RuntimeError, match=r"values the run already holds 16000 MB"):
+        ask(live_before={"cuda:0": 16000.0})
