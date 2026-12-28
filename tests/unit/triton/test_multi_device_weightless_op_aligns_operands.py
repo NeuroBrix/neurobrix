@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import neurobrix.triton.sequence as seq_mod
+from nbxtensor import Device
 
 
 class _StubTensor(seq_mod.Tensor):
@@ -57,6 +58,9 @@ class _NoopDeferredFrees:
     def flush(self):
         pass
 
+    def finish(self):
+        pass
+
 
 def _make_seq(ops, arena, *, device_idx: int = 0, num_weights: int = 0, num_inputs: int = 0):
     seq = object.__new__(seq_mod.TritonSequence)
@@ -99,7 +103,7 @@ def _patch_transfers(monkeypatch):
 
 def _compiled_op(op_uid: str, func, args_resolver, kwargs_resolver=None, *,
                  device_idx=None, needs_transfer=True, output_slots=(2,),
-                 weight_input_slots=(), all_input_slots=()):
+                 weight_input_slots=(), all_input_slots=(), device_places=()):
     return SimpleNamespace(
         op_uid=op_uid,
         op_type="aten::add",
@@ -112,6 +116,7 @@ def _compiled_op(op_uid: str, func, args_resolver, kwargs_resolver=None, *,
         kill_slots=(),
         weight_input_slots=tuple(weight_input_slots),
         all_input_slots=tuple(all_input_slots),
+        device_places=tuple(device_places),
     )
 
 
@@ -143,6 +148,7 @@ def test_weightless_op_resolves_target_from_first_device_arg_and_moves_other_car
 
 def test_weightless_op_aligns_nested_list_args_and_kwargs_lists(monkeypatch):
     log = _patch_transfers(monkeypatch)
+    monkeypatch.setattr(seq_mod._nbx_device, "gpu_backend", lambda: "cuda")
     seen = []
 
     def op_fn(pair, *, extra=None, device=None):
@@ -156,12 +162,12 @@ def test_weightless_op_aligns_nested_list_args_and_kwargs_lists(monkeypatch):
         "cat::0", op_fn,
         lambda arena: [[arena[0], arena[1]]],
         lambda arena: {"extra": (arena[2],), "device": "cuda:1"},
-        device_idx=None, needs_transfer=True, output_slots=(3,),
+        device_idx=None, needs_transfer=True, output_slots=(3,), device_places=("device",),
     )
     seq = _make_seq([op], [a0, a1, k1, None], device_idx=1)
     seq._run_multi_device()
 
-    assert seen == [([0, 0], [0], "cuda:0")]
+    assert seen == [([0, 0], [0], Device("cuda", 0))]
     assert ("transfer", "a1", ("cuda", 1), 0) in log
     assert ("transfer", "k1", ("cuda", 1), 0) in log
     assert ("select", 0) in log

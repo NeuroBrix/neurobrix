@@ -26,6 +26,8 @@ from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.core.runtime.host_held import decoded_constant
 from neurobrix.core.runtime.input_extents import refuse_other_extents
+from neurobrix.core.runtime.op_arguments import device_places
+from neurobrix.triton.multi_device_align import tell_card as _tell_card
 from neurobrix.triton.core.runtime.runtime_quant import load_triton_weights_entry, triton_tensor_nbytes
 
 _log = logging.getLogger("neurobrix.core.runtime.graph_executor")
@@ -230,7 +232,7 @@ def _load_weights_triton(self, nbx_path, component, shard_map, only=None):
         # working set) to a 16 GB card while two 32 GB cards sat idle.
         # Persist the choice so constants and downstream loads follow.
         device_idx = _nbx_device.most_free()
-        self.device = f"cuda:{device_idx}"
+        self.device = f"cuda:{device_idx}"          # a placement's text, read for its ordinal; never a tensor's device
         _log.debug(f"   [Triton] CPU-staged '{component}' -> cuda:{device_idx} "
                    f"(most free VRAM)")
     compute_dtype = parse_dtype(self.dtype)
@@ -507,16 +509,13 @@ def _run_triton(self, inputs: Dict[str, Any],
             # as genuine CPU pointers ("Pointer argument ... cannot
             # be accessed from Triton (cpu tensor?)"). Native's
             # `_execute_compiled_graph` entry does `.to(self.device)`
-            # for every torch input - triton must do the same here.
-            src_idx = getattr(value.device, 'index', None)
-            if (isinstance(src_idx, int) and src_idx != device_idx) \
-                    or str(value.device) == "cpu":
-                value = value.to(f"cuda:{device_idx}")
+            # for every torch input: here the library copies it to the
+            # executor's card, whatever the maker (nothing when it is there).
             # through DLPack (nbxtensor.interop): the card, the strides and the producer's lifetime read there.
             # A non-contiguous input (run.py's --input-image `.permute(2,0,1)` view fed to an I2V vae_encoder)
             # was once wrapped as if contiguous - interleaved RGB, a blue-cast video: the library copies it.
             from neurobrix.triton.kernels.torch_interop import torch_to_nbx
-            input_map[tid] = torch_to_nbx(value)
+            input_map[tid] = torch_to_nbx(value).to_device(device_idx)
 
     value = None                    # the loop's last input, held by this frame otherwise
     self._drop_handed_inputs()
@@ -848,13 +847,12 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
         # are positional tensor args). With no weight, the activation stays
         # on the running device (_seq_current_dev). Every positional tensor
         # arg not already on target is moved there via a real D2D memcpy
-        # (NBXTensor.to(device) is a no-op). Inert on single-GPU components
+        # (`transfer_tensor`). Inert on single-GPU components
         # (target == device_idx → needs_move always False → scan only), so
         # the previously-green triton_sequential models are untouched.
         _target_dev = None
         for _a_meta in raw_args:
-            if isinstance(_a_meta, dict) and _a_meta.get("type") in (
-                    "tensor", "tensor_ref"):
+            if isinstance(_a_meta, dict) and _a_meta.get("type") in ("tensor", "tensor_ref"):
                 _atid = _a_meta.get("tensor_id", "") or ""
                 if _atid.startswith("param::") or _atid.startswith("buffer::"):
                     _wt = store.get(_atid)
@@ -875,7 +873,9 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                 resolved_args[_i_a] = type(_a)(_new)
         if _target_dev != _seq_current_dev:
             _nbx_device.select_for_launch(_target_dev)
-            _seq_current_dev = _target_dev
+            # the card an op is told is the card it runs on: the dispatcher reads its own for a keyword
+            dispatcher.device_idx = _seq_current_dev = _target_dev
+        _tell_card([_p for _p in device_places(op_type, attrs) if _p != "device"], _target_dev, resolved_args, {})
 
         # Op_uid interceptor priority (matches CompiledSequence and
         # TritonSequence: op_uid > op_type > native dispatch). Without

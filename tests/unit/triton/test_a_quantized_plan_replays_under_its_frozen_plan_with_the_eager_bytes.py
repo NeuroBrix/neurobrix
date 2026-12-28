@@ -93,7 +93,7 @@ def _sequence(weights):
 
 def _step(seq, weights, x):
     seq.bind_weights(weights)                      # the decode loop binds the same map every token
-    seq.bind_inputs({"input::x": Tensor.from_numpy(x).to("cuda:0")})
+    seq.bind_inputs({"input::x": Tensor.from_numpy(x)})
     seq.run()
     return seq.gather_outputs(["t::y"])["t::y"]
 

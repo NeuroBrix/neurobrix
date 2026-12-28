@@ -16,8 +16,8 @@ pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def test_an_output_carved_from_the_slab_is_replaced_by_a_heap_copy_with_its_bytes():
-    carved = Tensor.from_numpy(np.arange(16, dtype=np.float32)).to("cuda:0")
-    kept = Tensor.from_numpy(np.ones(4, dtype=np.float32)).to("cuda:0")
+    carved = Tensor.from_numpy(np.arange(16, dtype=np.float32))
+    kept = Tensor.from_numpy(np.ones(4, dtype=np.float32))
     slab = SimpleNamespace(base=carved.data_ptr(), size=carved._nbytes)
     seq = SimpleNamespace(dag={"output_tensor_ids": ["out", "other"]}, _tid_to_slot={"out": 0, "other": 1},
                           _arena=[carved, kept])

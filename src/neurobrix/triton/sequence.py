@@ -15,6 +15,7 @@ from .fusion_store import apply_sequence_fusion_passes, apply_sequence_rope_fusi
 
 from neurobrix.core.runtime import symexpr as _symexpr, empty_window as _empty_window
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.op_arguments import device_places, stated_kwargs, told_device
 from neurobrix.core.runtime.fingerprint import hashed_span
 from neurobrix.core.runtime.sequence_steps import SequenceSteps, needs_pretranspose   # the steps both sequences share
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
@@ -32,9 +33,9 @@ from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspe
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 from neurobrix.triton.multi_device_align import (
-    align_slow_op as _align_slow_op,
+    DeviceArg, align_slow_op as _align_slow_op,
     slot_input_needs_transfer as _slot_input_needs_transfer,
-    transfer_kwargs as _transfer_kwargs_impl,
+    tell_card as _tell_card,
 )
 from nbxtensor.device import invalidate_device_cache
 from .deferred_drain import deferred_drain_context, resolve_drain_policy
@@ -174,6 +175,7 @@ class CompiledOp:
     all_input_slots: Tuple[int, ...] = ()
     device_idx: Optional[int] = None
     needs_transfer: bool = False
+    device_places: Tuple[Any, ...] = ()     # where its call holds a device (core/runtime/op_arguments.device_places)
 
 
 # ============================================================================
@@ -1105,7 +1107,7 @@ class TritonSequence(SequenceSteps):
 
         # Compile args → dataclasses
         raw_args = attrs.get("args", [])
-        raw_kwargs = attrs.get("kwargs", {})
+        raw_kwargs = stated_kwargs(op_type, attrs)
         compiled_args = self._compile_args(raw_args, tensors)
         compiled_kwargs = self._compile_kwargs(raw_kwargs, tensors)
 
@@ -1128,12 +1130,10 @@ class TritonSequence(SequenceSteps):
         return CompiledOp(
             op_uid=op_uid, op_type=op_type,
             func=_empty_window.answering(self.dag, op_uid, func, lambda: self._symbol_resolver),
-            args_resolver=args_resolver,
-            kwargs_resolver=kwargs_resolver,
-            output_slots=tuple(output_slots),
-            kill_slots=kill_slots,
-            weight_input_slots=tuple(weight_slots),
-            all_input_slots=tuple(all_slots),
+            args_resolver=args_resolver, kwargs_resolver=kwargs_resolver,
+            output_slots=tuple(output_slots), kill_slots=kill_slots,
+            weight_input_slots=tuple(weight_slots), all_input_slots=tuple(all_slots),
+            device_places=device_places(op_type, attrs),
         )
 
     def _compile_moe_fused_op(self, op_uid: str, op_data: dict,
@@ -1728,7 +1728,7 @@ class TritonSequence(SequenceSteps):
                 return DtypeArg(self._parse_dtype(dtype_str))
 
             if arg_type == "device":
-                return ScalarArg(f"cuda:{self.device_idx}")
+                return DeviceArg(told_device(arg, self.device_idx))
 
             if arg_type == "list":
                 items = arg.get("value", [])
@@ -1842,6 +1842,8 @@ class TritonSequence(SequenceSteps):
         elif isinstance(arg, ScalarArg):
             v = arg.value
             return lambda _arena, v=v: v
+        elif isinstance(arg, DeviceArg):
+            return arg.resolve
         elif isinstance(arg, DtypeArg):
             dt = arg.dtype
             return lambda _arena, dt=dt: dt
@@ -2859,10 +2861,6 @@ class TritonSequence(SequenceSteps):
             args = op.args_resolver(arena)
             kwargs = op.kwargs_resolver(arena)
 
-            # Fix device kwargs for creation ops on the right device
-            if kwargs and 'device' in kwargs and op.device_idx is not None:
-                kwargs['device'] = f"cuda:{op.device_idx}"
-
             # NOP propagation - deactivated MoE expert path returns None.
             if args and args[0] is None:
                 for s in op.output_slots:
@@ -2876,6 +2874,8 @@ class TritonSequence(SequenceSteps):
 
             # FAST PATH: no transfer needed
             if not op.needs_transfer:
+                if op.device_places:                # the card it is told is the card it runs on
+                    _tell_card(op.device_places, op.device_idx, args, kwargs)
                 if op.device_idx is not None and op.device_idx != _current_dev:
                     # _current_dev only gates WHEN this pair fires; the
                     # C2 device cache in nbx_tensor stays coherent by
@@ -2898,8 +2898,8 @@ class TritonSequence(SequenceSteps):
             else:
                 # SLOW PATH: transfer inputs to target device
                 target, args, kwargs = _align_slow_op(
-                    op.device_idx, args, kwargs, needs_move_fn=needs_move,
-                    transfer_fn=transfer_tensor, transfer_kwargs_fn=self._transfer_kwargs)
+                    op.device_idx, args, kwargs, needs_move_fn=needs_move, transfer_fn=transfer_tensor,
+                    device_places=op.device_places)
                 if target is not None and target != _current_dev:
                     _nbx_device.select(target)
                     _nbx_device.select_for_launch(target)
@@ -2970,9 +2970,6 @@ class TritonSequence(SequenceSteps):
             _log.debug(f"[NBX_DEFERRED_DRAIN] multi-dev totals: "
                        f"{_drain_stats[0]} drains "
                        f"({_drain_stats[1]} cliff/count, {_drain_stats[2]} pressure)")
-
-    def _transfer_kwargs(self, kwargs, target_dev: int):
-        return _transfer_kwargs_impl(kwargs, target_dev, needs_move_fn=needs_move, transfer_fn=transfer_tensor)
 
     def gather_outputs(self, output_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         """Read output tensors from arena."""

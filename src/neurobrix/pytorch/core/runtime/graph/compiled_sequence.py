@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX
+from neurobrix.core.runtime.op_arguments import device_places, put_card, stated_kwargs, told_device
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 import os
@@ -281,6 +282,7 @@ class CompiledOp:
     all_input_slots: Tuple[int, ...] = ()    # ALL input slots (weights + activations) for cross-device detection
     device: Optional[torch.device] = None     # torch.device derived from weight placement (set by compute_op_devices)
     needs_transfer: bool = False              # True only for ops at GPU boundary (set by compute_op_devices)
+    device_places: Tuple[Any, ...] = ()       # where its call holds a device (core/runtime/op_arguments.device_places)
     arg_specs: Optional[Tuple[Any, ...]] = None              # the compiled args the resolvers were built from (None:
     kwarg_specs: Optional[Tuple[Tuple[str, Any], ...]] = None  # an op with resolvers of its own, the fused MoE)
 
@@ -1415,7 +1417,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
         # Pre-compile args and kwargs to typed objects
         compiled_args = self._compile_args(attrs.get("args", []), tensors)
-        compiled_kwargs = self._compile_kwargs(attrs.get("kwargs", {}), tensors)
+        compiled_kwargs = self._compile_kwargs(stated_kwargs(op_type, attrs), tensors)
 
         # Extract input slots for device derivation and cross-device detection
         all_input_slots = self._extract_input_slots_from_dag(op_data)
@@ -1426,16 +1428,14 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 weight_slots.append(slot_idx)
 
         return CompiledOp(
-            op_uid=op_uid,
-            op_type=op_type,
+            op_uid=op_uid, op_type=op_type,
             func=_empty_window.answering(self.dag, op_uid, func, lambda: self._shape_resolver),
             # closure resolvers (KEY INNOVATION)
             args_resolver=self._make_args_resolver(compiled_args),
             kwargs_resolver=self._make_kwargs_resolver(compiled_kwargs),
-            output_slots=tuple(output_slots),
-            kill_slots=kill_slots,
-            weight_input_slots=tuple(weight_slots),
-            all_input_slots=tuple(all_input_slots),
+            output_slots=tuple(output_slots), kill_slots=kill_slots,
+            weight_input_slots=tuple(weight_slots), all_input_slots=tuple(all_input_slots),
+            device_places=device_places(op_type, attrs),
             arg_specs=compiled_args,
             kwarg_specs=tuple(compiled_kwargs.items()),
         )
@@ -1979,7 +1979,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 return DtypeArg(self._parse_dtype(dtype_str))
 
             if arg_type == "device":
-                return ScalarArg(self.device)
+                return ScalarArg(told_device(arg, self.device))
 
             if arg_type == "list":
                 items = arg.get("value", [])
@@ -2525,7 +2525,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         weighted op. For zero3 that inheritance is WRONG: the weighted
         op is on CPU (weights CPU-offloaded) while the actual compute
         must happen on the GPU execution device. Tensor-creation ops
-        then allocate on CPU (via kwargs['device'] = op.device patched
+        then allocate on CPU (op.device written at the op's `device_places`
         in _run_inner_multi_device) and downstream SDPA crashes with
         "attn_bias on cpu".
 
@@ -3296,12 +3296,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             args = op.args_resolver(arena)
             kwargs = op.kwargs_resolver(arena)
 
-            # Fix device kwargs for multi-device execution.
-            # _compile_arg bakes in self.device for ALL device kwargs, but in
-            # FGP mode tensor-creation ops (arange, scalar_tensor, full) must
-            # create tensors on op.device (from compute_op_devices placement).
-            if kwargs and 'device' in kwargs and op.device is not None:
-                kwargs['device'] = op.device
+            # The card an op is told is the card it runs on: _compile_arg bakes
+            # in self.device, but in FGP mode a tensor-creation op (arange,
+            # scalar_tensor, full) and a conversion that names a device, by
+            # keyword or by position, answer on op.device (compute_op_devices).
+            if op.device_places and op.device is not None:
+                put_card(op.device_places, args, kwargs, op.device)
 
             # NOP propagation for deactivated MoE expert paths
             if args and args[0] is None:

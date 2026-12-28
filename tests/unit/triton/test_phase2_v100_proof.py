@@ -73,8 +73,8 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         seq_off = TritonSequence(dag_off, device_idx=0, compute_dtype=DType.float16, stores_fp64=True)
         seq_off.compile()
         seq_off.bind_inputs({
-            "a": nbxtensor.from_numpy(a_np).to("cuda"),
-            "w": nbxtensor.from_numpy(w_np).to("cuda"),
+            "a": nbxtensor.from_numpy(a_np),
+            "w": nbxtensor.from_numpy(w_np),
         })
         seq_off.run()
         out_off = seq_off._arena[seq_off._tid_to_slot["out"]].numpy().copy()
@@ -88,8 +88,8 @@ def test_v100_unary_epilogue_byte_parity(monkeypatch):
         seq_on.compile()
         assert dag_on["ops"]["mm"]["op_type"] == "custom::mm_epilogue"
         seq_on.bind_inputs({
-            "a": nbxtensor.from_numpy(a_np).to("cuda"),
-            "w": nbxtensor.from_numpy(w_np).to("cuda"),
+            "a": nbxtensor.from_numpy(a_np),
+            "w": nbxtensor.from_numpy(w_np),
         })
         seq_on.run()
         out_on = seq_on._arena[seq_on._tid_to_slot["out"]].numpy().copy()

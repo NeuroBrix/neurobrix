@@ -28,7 +28,7 @@ def _accelerator():
 
 
 def _dev(a):
-    return Tensor.from_numpy(np.ascontiguousarray(a)).to(device="cuda:0")
+    return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
 class _Graph:

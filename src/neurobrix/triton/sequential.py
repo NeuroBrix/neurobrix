@@ -19,7 +19,8 @@ from nbxtensor.nn import functional as _nbx_nn_functional
 
 from .symbols import SymbolResolver
 from neurobrix.core.runtime import symexpr as _symexpr
-from neurobrix.core.runtime.op_arguments import stated_argument
+from neurobrix.core.runtime.op_arguments import stated_argument, told_device
+from neurobrix.triton.multi_device_align import card as _card
 from .dtype import STORE_WIDTH_OPS, TritonDtypeEngine, with_store_width
 
 
@@ -138,7 +139,7 @@ class TritonSequentialDispatcher:
             return value
 
         if atype == "device":
-            return f"cuda:{self.device_idx}"
+            return None if told_device(attr, self.device_idx) is None else _card(self.device_idx)
 
         if atype in ("int", "float", "bool", "str"):
             return value
@@ -318,7 +319,7 @@ class TritonSequentialDispatcher:
                 k_pre_transposed=k_pre_transposed)
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
-                           device=f"cuda:{self.device_idx}")
+                           device=_card(self.device_idx))
             return output, lse
 
         if base in ("_scaled_dot_product_efficient_attention",
@@ -338,7 +339,7 @@ class TritonSequentialDispatcher:
                 scale=scale, k_pre_transposed=k_pre_transposed)
             lse = nt.zeros((q.shape[0], q.shape[1], q.shape[2]),
                            dtype=DType.float32,
-                           device=f"cuda:{self.device_idx}")
+                           device=_card(self.device_idx))
             seed = 0
             offset = 0
             return output, lse, seed, offset

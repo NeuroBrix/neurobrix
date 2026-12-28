@@ -97,7 +97,7 @@ def _declare_profile():
 def test_on_a_card_the_compiled_sequence_equals_the_reference_index(form, out_int32, right, compute_dtype):
     import nbxtensor
     from neurobrix.triton.sequence import TritonSequence
-    inputs = {"x": nbxtensor.from_numpy(X).to("cuda"), "b": nbxtensor.from_numpy(BOUNDARIES).to("cuda")}
+    inputs = {"x": nbxtensor.from_numpy(X), "b": nbxtensor.from_numpy(BOUNDARIES)}
     _declare_profile()
     seq = TritonSequence(_dag(_attrs(form, out_int32, right), out_int32), device_idx=0,
                          compute_dtype=compute_dtype, stores_fp64=False)

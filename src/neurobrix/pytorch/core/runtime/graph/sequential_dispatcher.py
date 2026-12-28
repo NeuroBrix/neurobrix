@@ -5,15 +5,18 @@ from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 
 def placement_device(value) -> "torch.device":
     """The device a graph attribute stands for, on THIS process's card:
-    `cuda:<any>` is the current CUDA device, `cpu` is the cpu; a
-    `torch.device` is treated by its type. The index in the graph is never
-    used - it is the builder's, and placement belongs to Prism."""
-    kind = value.type if isinstance(value, torch.device) else str(value or "cpu").split(":")[0]
-    if kind == "cuda":
-        return torch.device("cuda", torch.cuda.current_device())
-    return torch.device(kind)
+    `accelerator` (or `cuda:<any>`, an older container's word) is the
+    current card, `cpu` is the cpu; a `torch.device` is treated by its type.
+    The index in the graph is never used - it is the builder's, and
+    placement belongs to Prism."""
+    if isinstance(value, torch.device):
+        on_host = value.type == "cpu"
+    else:
+        on_host = graph_device_kind(value or "cpu") == "cpu"
+    return torch.device("cpu") if on_host else current_torch_card()
 import torch.nn.functional as F
 
+from neurobrix.pytorch.device import current_torch_card
 from neurobrix.pytorch.core.runtime.graph.device_attention import scaled_dot_product_attention as _device_sdpa
 from neurobrix.pytorch.core.runtime.graph.compiled_ops import (
     cast_attn_mask,
@@ -27,7 +30,7 @@ from typing import List, Any, Dict, Optional
 from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
-from neurobrix.core.runtime.op_arguments import gated_delta_facts, stated_argument
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, graph_device_kind, stated_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 logger = logging.getLogger(__name__)
@@ -120,8 +123,8 @@ class NativeATenDispatcher:
             # a card: the index it carries is the builder's GPU, and placement
             # is Prism's. Prism's device when the dispatcher was given one;
             # otherwise the kind on the current card - exactly what the
-            # compiled (`ScalarArg(self.device)`) and Triton
-            # (`cuda:{device_idx}`) paths do. Taking the build's index
+            # compiled (`ScalarArg(self.device)`) and Triton (its
+            # `DeviceArg`) paths do. Taking the build's index
             # literally refused chatterbox's sequential oracle under a pinned
             # card (`cuda:1` in its build, one card visible: "invalid device
             # ordinal", 2026-09-06; 48 of the zoo's containers carry such an

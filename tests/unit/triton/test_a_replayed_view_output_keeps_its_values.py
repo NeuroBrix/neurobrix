@@ -20,7 +20,7 @@ pytestmark = pytest.mark.usefixtures("needs_device")
 
 
 def _view():
-    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)).to("cuda:0")
+    base = Tensor.from_numpy(np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4))
     v = base.permute(1, 0, 2)                       # [3, 2, 4], not contiguous
     assert not v.is_contiguous()
     return base, v
