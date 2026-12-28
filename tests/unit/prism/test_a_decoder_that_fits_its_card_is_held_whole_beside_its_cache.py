@@ -51,7 +51,7 @@ def test_a_plan_states_the_band_it_kept(cls):
     assert band in (799, 800) and "not measured" in why
     s._runtime_growth_fact = lambda spec: (300.0, "measured")
     assert s._stated_margin("single_gpu", spec) == (None, ""), "the measured growth is off the budget already"
-    assert s._stated_margin("op_level_tiling", spec)[0] == s._margin_mb(10000)
+    assert s._stated_margin("operation_split", spec)[0] == s._margin_mb(10000)
 
 
 @pytest.mark.parametrize("cls", [PrismSolver, TritonPrismSolver])

@@ -6,7 +6,7 @@ its message. They were then discarded into an f-string, so a caller that wanted 
 RESHAPE the work rather than give up had to parse them back out of English.
 
 Those four numbers are the input the adaptive-memory controller needs to re-enter
-the placement cascade at the op-level tiling rung with the free figure at the
+the placement cascade at the operation split rung with the free figure at the
 moment of failure, instead of the estimate made before the run began
 (`docs/reference/adaptive-memory-a-runtime-controller.md`, addition 3). A
 controller built on a regex over this message would break the first time the

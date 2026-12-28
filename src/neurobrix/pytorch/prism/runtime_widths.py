@@ -11,7 +11,7 @@ crash held 15 360 MB of activations in three buffers against the plan's 6 144 MB
 whole VAE: the plan was accepted and ran out of memory.
 
 What it does. Given a component DAG, the compute dtype C, the engine, the hardware's
-`has_native_bf16`, the component's precision contract and (when known) the op-level tiling
+`has_native_bf16`, the component's precision contract and (when known) the operation split
 plan, `runtime_dtypes` walks the execution order with THE ENGINE'S rules and returns the
 dtype every tensor holds at runtime; `runtime_widths` returns the same as bytes per element.
 Non-floating tensors keep their built dtype.
@@ -31,7 +31,7 @@ compares the mirrored ATen sets with the engine's own (drift door).
 
 What it does NOT know, and the choice made each time (never a narrower width):
   * which upsample->conv pairs the runtime fuses and which ops it tiles standalone: the
-    op-level tiling plan is computed AFTER placement (`PrismSolver._detect_op_level_tiling_pairs`,
+    operation split plan is computed AFTER placement (`PrismSolver._detect_operation_split_pairs`,
     on its own built-dtype estimate). Without a plan, every structurally eligible pair / op is
     priced at the WIDER of its tiled and untiled width.
   * S5 residual chains write their result in place into the chain's base tensor
@@ -323,9 +323,9 @@ def binding_signature(shape) -> Tuple:
 
 @dataclass(frozen=True)
 class TilingView:
-    """The op-level tiling plan as far as the widths care. `fusion_convs` maps each fused
+    """The operation split plan as far as the widths care. `fusion_convs` maps each fused
     conv uid to its upsample uid; `tiled_ops` are the standalone tiled op uids. Built from
-    an `OpLevelTilingPlan` by `from_plan`. Absent (None) = the plan is not known yet."""
+    an `OperationSplitPlan` by `from_plan`. Absent (None) = the plan is not known yet."""
     fusion_convs: Mapping[str, str]
     tiled_ops: FrozenSet[str]
 
@@ -551,7 +551,7 @@ class _Rules:
         self.tensors = dag.get("tensors") or {}
         self.ops = dag.get("ops") or {}
         # Structural fusion candidates: an upsample whose ONLY consumer is a conv - the
-        # eligibility test of `_detect_op_level_tiling_pairs` minus its size gate
+        # eligibility test of `_detect_operation_split_pairs` minus its size gate
         # (solver.py:1644-1660), used only when no plan is known.
         consumers: Dict[str, List[str]] = {}
         for u, op in self.ops.items():

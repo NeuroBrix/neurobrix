@@ -1,7 +1,7 @@
 """Decoder KV caches, unheld served wrappers, and recurrent states are released before a re-plan and at unload.
 
 Covers both branches (PyTorch compiled and Triton zero-Torch):
-- GraphExecutor.drop_op_uid_interceptors removes target op_uids, preserves OpLevelTilingEngine _op_uid_planned,
+- GraphExecutor.drop_op_uid_interceptors removes target op_uids, preserves OperationSplitter _op_uid_planned,
   and invalidates _compiled_seq / _triton_seq so no CompiledOp.func closure or SequenceGraph retains old pools.
 - PyTorch RuntimeExecutor.release_kept_kv_caches and _release_for_a_new_plan release _decoder_kv_wrapper,
   unheld _kv_served_wrapper, _decoder_recurrent_state, _recurrent_state, clear _stream_runtime, and preserve
@@ -528,7 +528,7 @@ def _run_live_decode_with_oom(oom_at, monkeypatch, oom_comp="dec"):
     ctx.mode = "compiled"
     rt = object.__new__(RuntimeExecutor)
     rt.executors = {"dec": ex, "other": SimpleNamespace(device="cpu")}
-    rt.plan = SimpleNamespace(runtime_op_tiling={}, cfg_split_components=(), strategy="s")
+    rt.plan = SimpleNamespace(operation_split={}, cfg_split_components=(), strategy="s")
     rt._persistent_mode = True
     rt._stream_runtime = {}
     rt._completed, rt._replanned, rt._oom_observed, rt._oom_strategies = set(), set(), {}, set()
@@ -869,7 +869,7 @@ def test_layer_streaming_triton_forwards_drop_op_uid_interceptors_to_pieces_and_
     cp._sym = "T"
     cp._holder = holder
 
-    LayerStreamingStrategy._forward_op_level_tiling("dec", base, [p0, p1, cp])
+    LayerStreamingStrategy._forward_operation_split("dec", base, [p0, p1, cp])
     base.register_op_uid_interceptors({"conv::plan": lambda: "tile"}, planned=("conv::plan",))
     base.register_op_uid_interceptors({"sdpa::0": lambda: "kv0", "sdpa::1": lambda: "kv1", "out::0": lambda: "kv2"})
     assert set(p0._op_uid_interceptors.keys()) == {"conv::plan", "sdpa::0"}
@@ -903,7 +903,7 @@ def test_layer_streaming_pytorch_forwards_drop_op_uid_interceptors_to_pieces_and
     cp._sym = "T"
     cp._holder = holder
 
-    LayerStreamingStrategy._forward_op_level_tiling("dec", base, [p0, p1, cp])
+    LayerStreamingStrategy._forward_operation_split("dec", base, [p0, p1, cp])
     base.register_op_uid_interceptors({"conv::plan": lambda: "tile"}, planned=("conv::plan",))
     base.register_op_uid_interceptors({"sdpa::0": lambda: "kv0", "sdpa::1": lambda: "kv1", "out::0": lambda: "kv2"})
     assert set(p0._op_uid_interceptors.keys()) == {"conv::plan", "sdpa::0"}

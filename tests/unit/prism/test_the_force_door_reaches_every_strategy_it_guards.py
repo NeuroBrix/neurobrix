@@ -8,7 +8,7 @@ the cascade it guards:
     'component_placement', 'component_placement_lazy', 'cpu_execution', 'lazy_sequential',
     'pipeline_parallel', 'single_gpu', 'single_gpu_lifecycle', 'weight_sharding', 'zero3']
 
-`layer_streaming`, `op_level_tiling` and `cpu_streaming` are all rungs of the cascade and all
+`layer_streaming`, `operation_split` and `cpu_streaming` are all rungs of the cascade and all
 three were rejected. So the instrument for validating strategies could not reach three of the
 strategies it validates - and the last of those, `cpu_streaming`, is the rung that exists so
 a model always runs rather than being refused.
@@ -75,7 +75,7 @@ def test_the_door_does_not_carry_its_own_copy_of_the_strategy_names():
     window = src[i:i + 2500]
     assert "STRATEGY_REGISTRY" in window or "for n, _ in strategies" in window, (
         f"{name}: the valid set is not derived from the registry or the cascade - it is a copy, "
-        "and a copy is what let layer_streaming, op_level_tiling and cpu_streaming be rejected")
+        "and a copy is what let layer_streaming, operation_split and cpu_streaming be rejected")
     # Any literal of strategy NAMES inside the door's block is a copy, whatever its formatting:
     # a set, list or tuple whose elements are all strings and at least two of them registry
     # names. The block is the window above, in file lines (the method's other literals - a
@@ -98,7 +98,7 @@ def test_every_registry_strategy_is_an_accepted_name():
     """The registry is the set of names Prism can emit; the door must accept all of them."""
     names = sorted(STRATEGY_REGISTRY.keys())
     assert names, "the registry is empty - this cell would pass vacuously"
-    for missing in ("layer_streaming", "op_level_tiling", "cpu_streaming"):
+    for missing in ("layer_streaming", "operation_split", "cpu_streaming"):
         assert missing in names, (
             f"{missing} is not in the registry; if the cascade emits it, "
             f"test_solver_registry_parity.py should already be red")
@@ -113,4 +113,4 @@ def test_the_three_that_were_rejected_are_the_newer_rungs():
         "zero3", "cpu_execution",
     }
     drifted = set(STRATEGY_REGISTRY.keys()) - old_literal
-    assert drifted == {"layer_streaming", "op_level_tiling", "cpu_streaming"}, drifted
+    assert drifted == {"layer_streaming", "operation_split", "cpu_streaming"}, drifted

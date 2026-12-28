@@ -4,7 +4,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
-from neurobrix.pytorch.core.module.tiling_engine import (
+from neurobrix.pytorch.core.module.operation_splitter import (
     make_conv_interceptor,
     make_tiled_conv,
     make_tiled_rms,

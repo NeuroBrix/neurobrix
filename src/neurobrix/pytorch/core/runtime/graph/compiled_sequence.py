@@ -347,7 +347,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_deferred_at',  # {op index: [(tid, provider)]}: parked inputs bound right before their first reader
         '_config_constants',  # profile.json architectural ints, protected from value-matched shape rewrites
         '_op_interceptors',  # Op interceptors for KV cache (maps op_type -> interceptor)
-        '_op_uid_interceptors',  # Fine-grained per-op_uid interceptors for op-level tiling
+        '_op_uid_interceptors',  # Fine-grained per-op_uid interceptors for operation split
         '_sdpa_kv_layout',  # op_uid -> (k_pre_transposed, v_pre_transposed), read from the graph at compile
         '_pretranspose_weights',  # Weight tensor IDs that need .t().contiguous() at bind time
         '_op_blocks_cache',  # Cache for get_op_blocks() - immutable post-compile
@@ -477,7 +477,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
         # Op interceptors for KV cache injection (maps op_type -> interceptor callable)
         self._op_interceptors: Dict[str, Callable] = {}
-        # Fine-grained per-op_uid interceptors (op-level tiling: targets a single
+        # Fine-grained per-op_uid interceptors (operation split: targets a single
         # op instance, e.g. only aten.convolution::62 for Sana 4Kpx fusion).
         # Checked BEFORE op_type interceptors so a per-uid hook wins.
         self._op_uid_interceptors: Dict[str, Callable] = {}
@@ -1376,7 +1376,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         if op_type == "custom::moe_fused":
             return self._compile_moe_fused_op(op_uid, op_data, kill_slots)
 
-        # Interceptor priority: op_uid (fine-grained, op-level tiling) > op_type
+        # Interceptor priority: op_uid (fine-grained, operation split) > op_type
         # (broad, KV cache) > native op resolver. The per-uid hook wins so a
         # specific instance can be tiled while siblings of the same op_type
         # keep the native path.

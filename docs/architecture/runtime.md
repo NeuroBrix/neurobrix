@@ -90,7 +90,7 @@ weights**. The best plan of the first non-empty rank wins:
 |---|---|---|
 | 1. Resident, one device | `single_gpu`, `single_gpu_lifecycle` | nothing moves |
 | 2. Resident, spread over devices | `component_placement`, `block_scatter`, `pipeline_parallel`, `weight_sharding` | activations cross the link |
-| 3. Resident, the overflowing ops cut into tiles | `op_level_tiling` | tile edges and extra launches |
+| 3. Resident, the overflowing ops cut into tiles | `operation_split` | tile edges and extra launches |
 | 4. Weights moved through the card per use or per phase | `zero3`, `component_placement_lazy`, `lazy_sequential`, `layer_streaming` | bytes over the host link |
 | 5. Host compute | `cpu_execution`, `cpu_streaming` | the host's speed |
 
@@ -108,7 +108,7 @@ plan, every candidate and why each one was refused.
 | `pipeline_parallel` | Layers filled in order across devices |
 | `block_scatter` | Blocks distributed across devices by best fit |
 | `weight_sharding` | Weight files spread across devices |
-| `op_level_tiling` | Ops that overflow the device are cut into tiles |
+| `operation_split` | Ops that overflow the device are cut into tiles |
 | `component_placement_lazy` | Component placement with weights swapped in when needed |
 | `lazy_sequential` | Components streamed through limited memory, one per phase |
 | `layer_streaming` | Layers streamed through the device |
@@ -279,7 +279,7 @@ src/neurobrix/
       dtype/                DtypeEngine (mixed precision and calibration)
       flow/                 PyTorch flow handlers
       io/                   weight and constants loading
-      module/               TilingEngine, OpLevelTilingEngine, vendor tiling, schedulers
+      module/               TilingEngine, OperationSplitter, vendor tiling, schedulers
       runtime/              RuntimeExecutor, CompiledSequence, NativeATenDispatcher, SequenceGraph, runtime quantization (runtime_quant.py), paged KV cache (graph/paged_kv_cache.py)
       state/                MPS release fence (mps_fence.py)
     kernels/                PyTorch fused op wrappers

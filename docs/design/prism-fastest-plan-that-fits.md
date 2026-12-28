@@ -43,7 +43,7 @@ budget it becomes the measured allocator slack of the vendor file. Janus on the 
 |---|---|---|
 | 1 resident, one device | `single_gpu`, `single_gpu_lifecycle` | nothing moves |
 | 2 resident, spread over a fast link | `component_placement`, `block_scatter`, `pipeline_parallel`, `weight_sharding` | activations (or partial sums) cross the link per use |
-| 3 resident but the overflowing ops cut | `op_level_tiling` | the tile's halo and launches; the TilingEngine cuts ONLY what overflows (the owner, 10-21 and 10-23) |
+| 3 resident but the overflowing ops cut | `operation_split` | the tile's halo and launches; the TilingEngine cuts ONLY what overflows (the owner, 10-21 and 10-23) |
 | 4 weights streamed through the card per use | `zero3`, `expert_store` (component) | bytes / host link per use |
 | 5 weights re-read per phase or per token | `component_placement_lazy`, `lazy_sequential`, `layer_streaming` | bytes / host link per phase or per layer per token |
 | 6 host compute | `cpu_execution`, `cpu_streaming` | the host roofline |
@@ -51,7 +51,7 @@ budget it becomes the measured allocator slack of the vendor file. Janus on the 
 The winner is the best candidate of the FIRST non-empty rank. Inside a rank the time estimate decides when the
 profile carries measured facts (the estimate ranks, it no longer only says); without facts today's penalties
 decide inside the rank only. The KV check stays where it is (a candidate that cannot hold its state is not a
-candidate). Measured today: rank 3 is never chosen (0 of 294 plans) because `_try_op_level_tiling` asks the
+candidate). Measured today: rank 3 is never chosen (0 of 294 plans) because `_try_operation_split` asks the
 detector only for upsample→conv pairs - Sana 4K (weights 11.4 GB, activations 23 GB) goes to streaming on every
 profile; the detector must offer every op the runtime's tiling can intercept exactly (`tiling_exactness`).
 
@@ -63,7 +63,7 @@ the estimate by name (`MissingFact`). On this rack: 4 cards full mesh at 300 GB/
 
 **(d) Tests seen red first.** T1 a unified profile fixture: the plan is identical under free readings of
 17 236, 16 902 and 15 000 MB (the door refuses the last at execution, the plan does not move). T2 a synthetic
-component whose activation alone overflows and whose overflowing op the tiling can cut: `op_level_tiling` beats
+component whose activation alone overflows and whose overflowing op the tiling can cut: `operation_split` beats
 `zero3`, `lazy_sequential`, `layer_streaming`. T3 the c4140 profile and a synthetic 60 GB routed LM: a spread
 resident plan beats `lazy_sequential` (today Qwen3-Omni 65 GB, Wan2.2-I2V-A14B 66 GB and mochi 43 GB take
 `lazy_sequential` on four cards whose memory holds them). T4 two spread plans over NVLink and over the PCIe fallback

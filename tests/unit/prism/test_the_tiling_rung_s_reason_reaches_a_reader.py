@@ -99,27 +99,27 @@ def test_the_solver_still_spells_the_attribute_the_way_solve_reads_it():
 
 
 def test_the_plan_says_WHAT_it_tiles_not_merely_that_it_does():
-    """`op-level tiling model` was the whole line, for any plan at all.
+    """`operation split model` was the whole line, for any plan at all.
 
     A plan that tiled two ops and one that tiled two hundred rendered the same
     four words. When `real-esrgan-x8` died at `aten.convolution::350` with
-    `op-level tiling model` on its plan, the plan could not say whether that conv
+    `operation split model` on its plan, the plan could not say whether that conv
     was in it -- it was, tiled in 64 bands, and finding that out needed a code
     edit. A rendering that cannot separate the working case from the broken one
     is the same silence as no rendering.
 
     SEEN RED: with the per-plan loop reverted to
-    `", ".join(sorted(plan.runtime_op_tiling))`, this fails on every assertion
+    `", ".join(sorted(plan.operation_split))`, this fails on every assertion
     below except the component name.
     """
-    from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
+    from neurobrix.core.module.operation_splitter import OperationSplitPlan
 
-    p = OpLevelTilingPlan("model")
+    p = OperationSplitPlan("model")
     p.add_upsample_conv_fusion("aten.upsample_nearest2d::2", "aten.convolution::349", 64)
     p.add_tiled_op("aten.convolution::350", "aten::convolution", 64)
     p.inplace_unary.append(("aten.leaky_relu::278", "aten::leaky_relu"))
 
-    text = explain_plan(_plan(runtime_op_tiling={"model": p}))
+    text = explain_plan(_plan(operation_split={"model": p}))
     assert "1 fused upsample+conv" in text
     assert "1 tiled ops" in text
     assert "1 in-place activations" in text

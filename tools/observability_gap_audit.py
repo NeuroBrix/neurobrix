@@ -18,7 +18,7 @@ This is the THIRD time in this repository, in three different dresses:
    x9.7 of throughput while staying byte-correct (`feedback_a_replaced_call_site_blinds_every_watcher`);
 2. a harness metric read a key its brick never emitted, so an image gate could
    never pass (`tools/harness_metric_key_audit.py`);
-3. and here: Prism's op-level tiling fuses an upsample with its conv, the
+3. and here: Prism's operation split fuses an upsample with its conv, the
    upsample interceptor returns a `FusionUpsampleProxy` that computes nothing,
    and the per-op recorder drops it on `if not isinstance(tensor, torch.Tensor):
    return` - the SAME guard that legitimately skips a tuple-returning op. Two of

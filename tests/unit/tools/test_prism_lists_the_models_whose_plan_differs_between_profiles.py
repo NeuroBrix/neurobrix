@@ -27,7 +27,7 @@ import regression_matrix as RM  # noqa: E402
 def _plan(strategy="lazy_sequential", store=None, mb=1000, tiling=None):
     return {"strategy": strategy, "loading_mode": "lazy", "planned_memory_mb": mb,
             "components": [{"name": "transformer", "devices": ["cuda:0"], "dtype": "float16", "expert_store": store}],
-            "op_level_tiling": tiling, "conv3d_chunks": None, "component_tiling": None, "kv_cache": None}
+            "operation_split": tiling, "conv3d_chunks": None, "component_tiling": None, "kv_cache": None}
 
 
 def test_the_signature_reads_the_plan_not_its_figures():

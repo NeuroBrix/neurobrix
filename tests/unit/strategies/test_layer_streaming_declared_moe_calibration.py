@@ -420,7 +420,7 @@ def test_missing_drop_op_uid_interceptors_raises_explicit_error(branch):
     base._compiled_seq = None
     base._triton_seq = None
 
-    ls_mod.LayerStreamingStrategy._forward_op_level_tiling("dec", base, [_NoDropPiece()])
+    ls_mod.LayerStreamingStrategy._forward_operation_split("dec", base, [_NoDropPiece()])
     base.register_op_uid_interceptors({"sdpa::0": lambda: None})
     with pytest.raises(RuntimeError, match="_NoDropPiece.*drop_op_uid_interceptors"):
         base.drop_op_uid_interceptors(["sdpa::0"])

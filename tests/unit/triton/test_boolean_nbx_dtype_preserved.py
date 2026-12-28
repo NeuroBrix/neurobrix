@@ -422,9 +422,9 @@ def test_triton_cfg_engine_preserves_bool_nbx_dtype_for_masks_and_hidden(
 def test_triton_chain_sentinel_preserves_logical_nbx_dtype(monkeypatch, np_dt, expected):
     """ChainSentinel returned by a Triton residual-chain intermediate must carry t.nbx_dtype
     (DType.bool_ for booleans, never Triton storage dtype uint8)."""
-    from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+    from neurobrix.triton.core.module.operation_splitter import OperationSplitter, OperationSplitPlan
 
-    plan = OpLevelTilingPlan("vae")
+    plan = OperationSplitPlan("vae")
     plan.inplace_adds = []
     plan.inplace_unary = []
     plan.add_residual_chain({
@@ -436,7 +436,7 @@ def test_triton_chain_sentinel_preserves_logical_nbx_dtype(monkeypatch, np_dt, e
         "halo": 1,
         "shape": [1, 2, 4, 4],
     })
-    eng = OpLevelTilingEngine(plan)
+    eng = OperationSplitter(plan)
     ex = SimpleNamespace(mode="triton", _dag={"ops": {}, "tensors": {}, "execution_order": []}, _weights={}, _op_uid_interceptors={})
     ex.register_op_uid_interceptors = lambda m, **_kw: ex._op_uid_interceptors.update(m)
     eng.register_into_graph_executor(ex)

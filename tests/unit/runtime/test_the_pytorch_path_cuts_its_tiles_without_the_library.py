@@ -29,12 +29,12 @@ LIBRARY_TILING = ("nbxtensor.ops.tiling_sizes", "nbxtensor.ops.tiling_policy", "
 
 #: the PyTorch path's files that size tiles, attention chunks or KV pages
 PYTORCH_PATH = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/prism/solver.py",
-                "pytorch/prism/profiler.py", "pytorch/prism/attention_scratch.py", "core/module/tiling_engine.py",
-                "pytorch/core/module/tiling_engine.py", "pytorch/core/runtime/graph/device_attention.py",
+                "pytorch/prism/profiler.py", "pytorch/prism/attention_scratch.py", "core/module/operation_splitter.py",
+                "pytorch/core/module/tiling_engine.py", "pytorch/core/module/operation_splitter.py", "pytorch/operation_split_sizes.py", "pytorch/core/runtime/graph/device_attention.py",
                 "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
 #: those that only a PyTorch run reaches: they import their own side directly, never the other one nor the door
-COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/core/module/tiling_engine.py",
+COMPILED_ONLY = ("pytorch/tiling_sizes.py", "pytorch/kv_pages.py", "pytorch/core/module/tiling_engine.py", "pytorch/core/module/operation_splitter.py", "pytorch/operation_split_sizes.py",
                  "pytorch/core/runtime/graph/device_attention.py",
                  "pytorch/core/module/cache/factory.py", "pytorch/core/runtime/graph/paged_kv_cache.py")
 
@@ -76,7 +76,7 @@ def test_a_compiled_only_file_imports_its_own_side_only():
 def test_the_tiling_engine_imports_no_library_at_its_top():
     """The TilingEngine serves both branches: at its top it imports neither the library nor a side (it asks the
     branch door for the tiling sizes of the branch the process runs)."""
-    tree = ast.parse((ENGINE / "core/module/tiling_engine.py").read_text())
+    tree = ast.parse((ENGINE / "core/module/operation_splitter.py").read_text())
     top = []
     for n in tree.body:
         if isinstance(n, ast.Import):
@@ -105,14 +105,14 @@ _CHILD = textwrap.dedent("""
     assert branch_door.choose("compiled") == "pytorch"
 
     # the PyTorch engine's TilingEngine: its overlap, the chunked conv3d, the residual chain and in-place thresholds
-    from neurobrix.pytorch.core.module import tiling_engine as te
+    from neurobrix.pytorch.core.module import operation_splitter as ops, tiling_engine as te
     tsz = branch_door.module("tiling_sizes")
     assert tsz.__name__ == "neurobrix.pytorch.tiling_sizes", tsz.__name__
     x, w = torch.randn(1, 2, 5, 4, 4, dtype=torch.float64), torch.randn(3, 2, 3, 3, 3, dtype=torch.float64)
     ref = torch.nn.functional.conv3d(x, w, None, 1, 1, 1)
-    got = te.conv3d_chunked(x, w, None, [1, 1, 1], [1, 1, 1], [1, 1, 1], False, [0, 0, 0], 1)
+    got = ops.conv3d_chunked(x, w, None, [1, 1, 1], [1, 1, 1], [1, 1, 1], False, [0, 0, 0], 1)
     assert torch.equal(got, ref)
-    assert te.OpLevelTilingEngine._detect_residual_chains(SimpleNamespace(_dag=None)) == []
+    assert ops.OperationSplitter._detect_residual_chains(SimpleNamespace(_dag=None)) == []
     graph = {"input_tensor_ids": ["x"], "output_tensor_ids": ["y"],
              "tensors": {"x": {"shape": [1, 3, 64, 64]}, "y": {"shape": [1, 3, 256, 256]}}}
     engine = te.TilingEngine.from_graph(graph, {"config": {"upscale": 4, "window_size": None}})

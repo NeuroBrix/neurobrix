@@ -86,9 +86,9 @@ from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, param_weight_name, read_by_the_flow
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
-from nbxtensor import tuning as _tuning
+from nbxtensor import memory as _nbx_memory, tuning as _tuning
 _ts = _tuning.tiling_sizes()
-from nbxtensor import memory as _nbx_memory
+from neurobrix.triton import operation_split_sizes as _op_split_sizes
 
 if TYPE_CHECKING:
     from nbx import NBXContainer, ComponentData
@@ -598,12 +598,12 @@ class ExecutionPlan:
     # host-held component's pieces stays pageable. Priced as steady host bytes (`host_footprint`). Empty: none held.
     layer_stream_host_held: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     disk_stream_tensors: Dict[str, Dict[str, Dict[str, Any]]] = field(default_factory=dict)
-    # Op-level tiling - per-component plan emitted when a single op's
+    # Operation split - per-component plan emitted when a single op's
     # output+workspace exceeds the assigned GPU's safe VRAM budget. Picked
     # up by RuntimeExecutor to wire op_uid interceptors on the component's
-    # GraphExecutor. Empty dict when no op-level tiling is required.
-    runtime_op_tiling: Dict = field(default_factory=dict)
-    #: Why the op-level tiling RUNG declined, in words, or None when it did not
+    # GraphExecutor. Empty dict when no operation split is required.
+    operation_split: Dict = field(default_factory=dict)
+    #: Why the operation split RUNG declined, in words, or None when it did not
     #: decline. It rides on the plan because `explain_plan` never sees the
     #: solver - the solver's own `_op_tiling_declined` was assigned in three
     #: places and read in none, so the reason existed only for someone who
@@ -799,7 +799,7 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
 STRATEGY_RANK = {
     "single_gpu": 1, "single_gpu_lifecycle": 1,                                   # resident, one device
     "component_placement": 2, "block_scatter": 2, "pipeline_parallel": 2, "weight_sharding": 2,   # resident, spread
-    "op_level_tiling": 3,                                                          # resident, the overflowing ops cut
+    "operation_split": 3,                                                          # resident, the overflowing ops cut
     # the weights cross the host link again - zero3 streams blocks per use, lazy_sequential loads a component per phase
     # (its routed component as an expert store: Qwen3-30B's 48 x 128 experts on the host, dense 2.3 GB resident, the
     # gate's 174 s), layer_streaming re-reads per layer per token: ONE rank, the measured time decides (the estimate:
@@ -826,7 +826,7 @@ def order_candidates(candidates, estimates):
 
 
 def untiled_reason(blocking, components) -> str:
-    """Why the op-level tiling rung cannot claim these components: the TilingEngine bands convolutions and rms_norm
+    """Why the operation split rung cannot claim these components: the TilingEngine bands convolutions and rms_norm
     only, and the op at each component's activation peak is named - never a silent decline."""
     kinds = []
     for n, m in blocking:
@@ -931,7 +931,7 @@ class PrismSolver:
         """(MB, words) of the band the plan of `strategy` keeps back on the device `spec` describes, the one its checks
         applied: `_margin_mb` for a tiled plan, the share of the card that stands for an unmeasured growth for any other
         (`_part_of_rung_mb`), none where that growth is measured and already off the budget."""
-        if strategy == "op_level_tiling":
+        if strategy == "operation_split":
             band = self._margin_mb(spec.memory_mb)
             return band, f"{band} MB, the allocator's reserve"
         if strategy == "weight_sharding" and engine_of(getattr(self, "_mode", "compiled")) != "triton":
@@ -1254,7 +1254,7 @@ class PrismSolver:
         """True when a plan of `strat_name` loads a component when the flow reaches it and lets the
         flow release it - `_build_plan`'s `loading_mode == "lazy"` for every strategy it decides by
         NAME: one that is not eager, the two streaming rungs, a serve session degraded to cold. A
-        name that is no AllocationStrategy member (`op_level_tiling`) is decided there from the
+        name that is no AllocationStrategy member (`operation_split`) is decided there from the
         plan's totals, which this check does not have: it is held to the SUM here, the bound that
         holds either way. (An eager plan preloads nothing either - executors are built without
         weights - but nothing it loads is released, so the SUM is what it ends up holding.)"""
@@ -2626,14 +2626,14 @@ class PrismSolver:
                 input_config.vae_scale, _declared)
             input_config.vae_scale = int(_declared)
 
-        # Step 0a: Detect op-level tiling needs per component (fused
+        # Step 0a: Detect operation split needs per component (fused
         # upsample→conv pairs whose intermediate tensor would OOM). Done
         # AFTER strategies are tried - only if the cascade can't place the
         # component otherwise. For Sana 4Kpx VAE: upsample::3→conv::55 and
         # upsample::4→conv::62 (16 GB intermediate at 4Kpx).
         # The actual scan happens after _evaluate_all_strategies - see
-        # _detect_op_level_tiling_pairs() below. This comment marks where
-        # the data lives in the plan: plan.runtime_op_tiling.
+        # _detect_operation_split_pairs() below. This comment marks where
+        # the data lives in the plan: plan.operation_split.
 
         # Step 0: the model category and the decode cache, from the container (`_decode_category`)
         manifest = container.get_manifest() or {}
@@ -2714,7 +2714,7 @@ class PrismSolver:
                 # component's OPS keeps it on the accelerator and keeps its
                 # dataflow intact, where layer_streaming cuts the component
                 # itself and cpu_* leaves the accelerator altogether.
-                ("op_level_tiling", self._try_op_level_tiling),
+                ("operation_split", self._try_operation_split),
                 ("layer_streaming", self._try_layer_streaming),
                 ("cpu_execution", self._try_cpu_execution),
                 ("cpu_streaming", self._try_cpu_streaming),
@@ -2733,7 +2733,7 @@ class PrismSolver:
                 # component's OPS keeps it on the accelerator and keeps its
                 # dataflow intact, where layer_streaming cuts the component
                 # itself and cpu_* leaves the accelerator altogether.
-                ("op_level_tiling", self._try_op_level_tiling),
+                ("operation_split", self._try_operation_split),
                 ("layer_streaming", self._try_layer_streaming),
                 ("cpu_execution", self._try_cpu_execution),
                 ("cpu_streaming", self._try_cpu_streaming),
@@ -2754,7 +2754,7 @@ class PrismSolver:
                 # component's OPS keeps it on the accelerator and keeps its
                 # dataflow intact, where layer_streaming cuts the component
                 # itself and cpu_* leaves the accelerator altogether.
-                ("op_level_tiling", self._try_op_level_tiling),
+                ("operation_split", self._try_operation_split),
                 ("layer_streaming", self._try_layer_streaming),
                 ("cpu_execution", self._try_cpu_execution),
                 ("cpu_streaming", self._try_cpu_streaming),
@@ -2767,7 +2767,7 @@ class PrismSolver:
         forced = os.environ.get("NBX_FORCE_STRATEGY", "").strip()
         if forced:
             # DERIVED from the cascade, never a second copy of it. This was a hardcoded
-            # literal and it had drifted: `layer_streaming`, `op_level_tiling` and
+            # literal and it had drifted: `layer_streaming`, `operation_split` and
             # `cpu_streaming` are rungs of the cascade and the door rejected all three -
             #     NBX_FORCE_STRATEGY='layer_streaming' is invalid. Valid values: [...]
             # - so the engine's own "deterministic single-strategy selection for matrix
@@ -2890,7 +2890,7 @@ class PrismSolver:
         # A strategy is scored by its NAME, not by where it actually put the
         # work. Measured on real-esrgan-x8 at 1024x1024 once the estimators
         # agreed: `lazy_sequential` scored 280 and placed the model on **cpu**,
-        # while `op_level_tiling` scored 60 and would have kept it on the card.
+        # while `operation_split` scored 60 and would have kept it on the card.
         # The cascade preferred leaving the accelerator to cutting the ops.
         #
         # This is narrow on purpose. It compares only against the op-level
@@ -2900,7 +2900,7 @@ class PrismSolver:
         # candidate to compare against, is untouched - re-scoring host placement
         # in general changes plans across every model and belongs behind the
         # battery, not in front of it.
-        _tiling = next((c for c in candidates if c[1] == "op_level_tiling"), None)
+        _tiling = next((c for c in candidates if c[1] == "operation_split"), None)
         if _tiling is not None:
             _t_alloc = _tiling[2] or {}
             _on_host = self._allocation_on_host
@@ -2909,7 +2909,7 @@ class PrismSolver:
             _demoted = []
             for i, cand in enumerate(candidates):
                 score, name, alloc, devs = cand
-                if name == "op_level_tiling" or score <= _tiling[0]:
+                if name == "operation_split" or score <= _tiling[0]:
                     continue
                 sent_home = sorted(n for n, a in (alloc or {}).items()
                                    if n in _offloaded and _on_host(a))
@@ -2918,7 +2918,7 @@ class PrismSolver:
                     _demoted.append(f"{name} (sends {', '.join(sent_home)} to the host)")
             if _demoted:
                 logging.getLogger(__name__).debug(
-                    "Prism: op-level tiling keeps %s on the accelerator, so %s "
+                    "Prism: operation split keeps %s on the accelerator, so %s "
                     "no longer outrank it", ", ".join(sorted(_offloaded)),
                     " and ".join(_demoted))
 
@@ -3072,7 +3072,7 @@ class PrismSolver:
         if chosen_strategy == AllocationStrategy.SINGLE_GPU_LIFECYCLE.value:
             plan.transient_components = list(getattr(self, "_lifecycle_transient", []) or [])
 
-        if chosen_strategy == "op_level_tiling":
+        if chosen_strategy == "operation_split":
             # Only when this rung WON. `_op_tiling_plans` is left behind by every
             # attempt, including rejected ones, and carrying a rejected attempt's
             # tiling into another strategy's plan would hand the executor a
@@ -3149,15 +3149,15 @@ class PrismSolver:
         self._assign_drain_cliffs(container, plan, devices)
         self._assign_attention_budgets(plan, profile)
 
-        # Step 7b: Op-level tiling - detect upsample→conv fusion pairs whose
+        # Step 7b: Operation split - detect upsample→conv fusion pairs whose
         # intermediate tensor would OOM the assigned GPU. Decision happens
         # AFTER strategies are picked (allocations known) so we know the per-
-        # component VRAM budget. Plan stored in plan.runtime_op_tiling for
+        # component VRAM budget. Plan stored in plan.operation_split for
         # the runtime executor to wire as op_uid interceptors.
-        plan.runtime_op_tiling = self._detect_op_level_tiling_pairs(
+        plan.operation_split = self._detect_operation_split_pairs(
             container, neural_components, allocations, profile, input_config,
         )
-        # If the op_level_tiling RUNG won, its plans are the reason the component
+        # If the operation_split RUNG won, its plans are the reason the component
         # is on the accelerator at all, and they must survive this second look:
         # the detector above re-derives from the final allocations and would
         # otherwise be free to return nothing for a component whose placement only
@@ -3203,31 +3203,31 @@ class PrismSolver:
                     break
         _from_rung = getattr(self, "_op_tiling_from_rung", None)
         if _from_rung:
-            plan.runtime_op_tiling = {**(plan.runtime_op_tiling or {}), **_from_rung}
+            plan.operation_split = {**(plan.operation_split or {}), **_from_rung}
 
-        # COHERENCE: a component that runs in tiles never carries the op-level tiling read above on its whole input,
+        # COHERENCE: a component that runs in tiles never carries the operation split read above on its whole input,
         # only what its tile's own price asked (`conv3d_chunks.of_tiled_components`).
         if plan.component_tiling:
-            from neurobrix.triton.core.module.tiling_engine import OpLevelTilingPlan
+            from neurobrix.triton.core.module.operation_splitter import OperationSplitPlan
             from neurobrix.triton.prism.conv3d_chunks import of_tiled_components
-            plan.runtime_op_tiling = of_tiled_components(plan.runtime_op_tiling or {}, plan.component_tiling, OpLevelTilingPlan)
+            plan.operation_split = of_tiled_components(plan.operation_split or {}, plan.component_tiling, OperationSplitPlan)
 
         # The same coherence for a stretch the plan runs in slices of a token axis
         # (`layer_stream_chunks`): its ops run on slices, the partitioner budgeted the SLICE peak
         # (`_chunk_regions`), and the overflow analysis above priced them at full extent. Their
-        # op-level tiling is dropped here, at the plan - the runtime refuses an op-level
+        # operation split is dropped here, at the plan - the runtime refuses an op-level
         # interceptor inside a sliced stretch (`ChunkedPiece.register_op_uid_interceptors`): it
         # was proven on the whole graph's liveness, a slice is not the call it was written for.
-        if plan.layer_stream_chunks and plan.runtime_op_tiling:
+        if plan.layer_stream_chunks and plan.operation_split:
             _orders = getattr(self, "_layer_stream_orders", None) or {}
             for _cn, _stretches in plan.layer_stream_chunks.items():
-                _op_plan = plan.runtime_op_tiling.get(_cn)
+                _op_plan = plan.operation_split.get(_cn)
                 if _op_plan is None:
                     continue
                 _order = _orders.get(_cn)
                 if not _order:
                     raise RuntimeError(
-                        f"Prism: '{_cn}' runs sliced stretches and carries op-level tiling, and "
+                        f"Prism: '{_cn}' runs sliced stretches and carries operation split, and "
                         f"the streaming rung recorded no execution order to tell them apart")
                 _at = {u: i for i, u in enumerate(_order)}
                 _inside = set()
@@ -3235,10 +3235,10 @@ class PrismSolver:
                     _inside.update(_order[_at[_c["first_op"]]:_at[_c["last_op"]] + 1])
                 _dropped = _op_plan.drop_ops(_inside)
                 if _dropped:
-                    _log.debug(f"   [OpTiling] {_cn}: dropped op-level tiling of {_dropped} op(s) "
+                    _log.debug(f"   [OpTiling] {_cn}: dropped operation split of {_dropped} op(s) "
                                f"inside its sliced stretches (budgeted per slice)")
                 if _op_plan.is_empty():
-                    del plan.runtime_op_tiling[_cn]
+                    del plan.operation_split[_cn]
 
         # Step 7.9: what this plan holds in host memory on its engine - priced from the plan, per the
         # runtime's own rules (host_footprint.py): what this process holds now (the parsed container
@@ -3313,12 +3313,12 @@ class PrismSolver:
                               getattr(self, "_neural_components", None))
 
     def _standalone_conv_tiles(self, graph, overflow_ops, pair_convs, card_bytes) -> Dict[str, int]:
-        """{conv uid: band factor} of the 2-D convolutions op-level tiling runs band by band on a card of `card_bytes`:
+        """{conv uid: band factor} of the 2-D convolutions operation split runs band by band on a card of `card_bytes`:
         every overflowing conv (`ActivationProfile.overflow_ops`) a fusion pair did not take (`pair_convs`), but a
         depthwise one (the cuDNN workspace estimator overshoots them - tiled, they diverged on 16 GB, per-op bit-diff
         2026-05-13) and one whose input is not rank 4 (the spatial band wrappers tile [B, C, H, W] only: a conv3d or
         a conv1d runs native); the factor `tiling_sizes.conv_band_factor` of its workspace and output. ONE decision for
-        the price (`_compute_memory`) and the plan (`_detect_op_level_tiling_pairs`).
+        the price (`_compute_memory`) and the plan (`_detect_operation_split_pairs`).
         `NBX_S5_SKIP_CONV_TILE=1` (diagnostic) tiles none."""
         import os as _os_skipc
         if _os_skipc.environ.get("NBX_S5_SKIP_CONV_TILE") == "1":
@@ -3333,19 +3333,19 @@ class PrismSolver:
                 continue                                    # depthwise
             if _in_shapes and _in_shapes[0] is not None and len(_in_shapes[0]) != 4:
                 continue                                    # not a 2-D conv
-            out[op_uid] = _ts.conv_band_factor(ws_b + out_b, out_b, card_bytes)
+            out[op_uid] = _op_split_sizes.conv_band_factor(ws_b + out_b, out_b, card_bytes)
         return out
 
-    def _detect_op_level_tiling_pairs(
+    def _detect_operation_split_pairs(
         self, container, components, allocations, profile, input_config,
     ):
         """For each component, scan the DAG for upsample→conv pairs whose
         intermediate tensor exceeds the assigned GPU's safe VRAM budget.
 
-        Returns: Dict[comp_name, OpLevelTilingPlan]. Empty dict if no
-        component needs op-level tiling.
+        Returns: Dict[comp_name, OperationSplitPlan]. Empty dict if no
+        component needs operation split.
         """
-        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingPlan
+        from neurobrix.triton.core.module.operation_splitter import OperationSplitPlan
         from neurobrix.triton.prism.profiler import ActivationProfiler
         from neurobrix.triton.prism.memory_estimator import (
             estimate_op_workspace_bytes,
@@ -3353,7 +3353,7 @@ class PrismSolver:
 
         result = {}
         # Per-GPU capacity in bytes - pick the smallest assigned device for
-        # this component (op-level tiling only fires if the worst-case GPU
+        # this component (operation split only fires if the worst-case GPU
         # can't hold the op).
         device_caps = {dev.get_device_string(): int(dev.memory_mb * 1024 * 1024) for dev in profile.devices}
 
@@ -3382,7 +3382,7 @@ class PrismSolver:
                 dtype_bytes=dtype_bytes,
                 vram_per_gpu_bytes=comp_vram,
                 mode="compiled",
-                safety=_ts.op_budget_fraction(),
+                safety=_op_split_sizes.op_budget_fraction(),
                 # The component's weights sit on this card for the whole of its
                 # execution, so an op's transient has the op budget fraction of
                 # the card MINUS them, not that fraction of the card. Kept in step with the placement
@@ -3407,7 +3407,7 @@ class PrismSolver:
             # fraction of the card minus the component's resident weights, the budget above -
             # streams its temporal output in chunks, registered as its op interceptor.
             _c3_uids = self._conv3d_chunk_uids(comp, profiler, input_config, dtype_bytes,
-                                               _ts.op_budget_bytes(comp_vram, _c3_resident))
+                                               _op_split_sizes.op_budget_bytes(comp_vram, _c3_resident))
             has_chains = bool(
                 self._identify_residual_chain_specs(comp.graph, input_config)
             )
@@ -3427,7 +3427,7 @@ class PrismSolver:
                 _priced_in_place = self._identify_inplace_add_candidates_static(
                     comp.graph, input_config=input_config)
                 if _priced_in_place or _c3_uids:
-                    _iplan = OpLevelTilingPlan(comp.name)
+                    _iplan = OperationSplitPlan(comp.name)
                     _iplan.inplace_adds = []
                     for _uid, _reuse in _priced_in_place:
                         _iplan.add_inplace_add(_uid, _reuse)
@@ -3450,7 +3450,7 @@ class PrismSolver:
                 for tid in op.get("input_tensor_ids", []):
                     consumers.setdefault(tid, []).append((uid, uid_to_step[uid]))
 
-            plan = OpLevelTilingPlan(comp.name)
+            plan = OperationSplitPlan(comp.name)
             # The in-place adds this component is priced with (`_compute_memory`
             # passes the same candidates to the estimate) are installed with the
             # plan, at the request - the runtime refuses a plan without them.
@@ -3493,7 +3493,7 @@ class PrismSolver:
                 up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
                 # Threshold: an upsample output over `op_level.upsample_overflow_card_fraction`
                 # of the card is worth fusing (nbxtensor/ops/tiling.yml).
-                up_overflow = _ts.upsample_overflows(up_out_bytes, comp_vram)
+                up_overflow = _op_split_sizes.upsample_overflows(up_out_bytes, comp_vram)
                 if not (conv_overflow or up_overflow):
                     continue
 
@@ -3526,7 +3526,7 @@ class PrismSolver:
                 )
                 # Per-band budget: the conv band fraction of the card minus the conv
                 # output that stays full-resolution allocated (`tiling_sizes.conv_band_factor`).
-                tile_factor = _ts.conv_band_factor(
+                tile_factor = _op_split_sizes.conv_band_factor(
                     up_out_bytes + cudnn_ws_bytes + conv_out_bytes, conv_out_bytes, comp_vram)
 
                 plan.add_upsample_conv_fusion(uid, conv_uid, tile_factor)
@@ -3562,13 +3562,13 @@ class PrismSolver:
                     out_meta, comp_symbol_map
                 )
                 out_b = profiler._compute_size(out_sh, out_meta)
-                if not _ts.rms_norm_overflows(out_b, comp_vram):
+                if not _op_split_sizes.rms_norm_overflows(out_b, comp_vram):
                     continue
-                plan.add_tiled_op(uid, "custom::rms_norm", _ts.rms_norm_band_factor(out_b, comp_vram))
+                plan.add_tiled_op(uid, "custom::rms_norm", _op_split_sizes.rms_norm_band_factor(out_b, comp_vram))
 
             # P-PRISM-NEVER-REFUSE v2 S5: residual chain detection.
             # Add specs of detected chains to the plan so the runtime's
-            # `OpLevelTilingEngine.register_into_graph_executor` wires
+            # `OperationSplitter.register_into_graph_executor` wires
             # band-streaming interceptors on every chain op. Detection
             # is structural (R34): only models that match the
             # fork→linear-N≥3→merge signature with large intermediates
@@ -3578,7 +3578,7 @@ class PrismSolver:
                 # Tile factor: bands of at most `residual_chain.band_target_bytes`
                 # at runtime, from the bf16 estimate (bytes_fp32 / 2).
                 spec_with_tf = dict(spec)
-                spec_with_tf["tile_factor"] = _ts.residual_chain_band_factor(spec.get("bytes_fp32", 0))
+                spec_with_tf["tile_factor"] = _op_split_sizes.residual_chain_band_factor(spec.get("bytes_fp32", 0))
                 plan.add_residual_chain(spec_with_tf)
 
             for _uid in _c3_uids:
@@ -3596,16 +3596,16 @@ class PrismSolver:
 
     def _identify_residual_chain_specs(self, graph: Dict, input_config=None):
         """Return raw residual-chain specs from a DAG dict. Wrapper around
-        `OpLevelTilingEngine._detect_residual_chains` that accepts a raw
+        `OperationSplitter._detect_residual_chains` that accepts a raw
         graph dict so the solver does not depend on a live GraphExecutor.
         S5 2026-05-13. Sized at `input_config` (`_request_shape_of`)."""
-        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.operation_splitter import OperationSplitter
 
         class _DagWrap:
             def __init__(self, d):
                 self._dag = d
 
-        return OpLevelTilingEngine._detect_residual_chains(
+        return OperationSplitter._detect_residual_chains(
             _DagWrap(graph), shape_of=self._request_shape_of(graph, input_config))
 
     @staticmethod
@@ -3760,13 +3760,13 @@ class PrismSolver:
         Threshold: `tiling_sizes.inplace_min_bytes()` unless stated.
         One list serves both ends: the estimate prices it
         (`_compute_memory`) and the plan installs it
-        (`_detect_op_level_tiling_pairs` -> `OpLevelTilingPlan.inplace_adds`);
+        (`_detect_operation_split_pairs` -> `OperationSplitPlan.inplace_adds`);
         the runtime no longer re-detects (it refuses a plan without the
         decision), so the estimate and the execution cannot diverge.
         P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE 2026-05-11.
         Sized at `input_config` (`_request_shape_of`), never at the build.
         """
-        threshold_bytes = _ts.inplace_min_bytes()
+        threshold_bytes = _op_split_sizes.inplace_min_bytes()
         shape_of = self._request_shape_of(graph, input_config)
         ops = graph.get("ops", {})
         order = graph.get("execution_order", [])
@@ -3822,7 +3822,7 @@ class PrismSolver:
 
     def _identify_residual_chain_proxy_uids(self, graph: Dict, input_config=None):
         """Identify the chain-intermediate op_uids that
-        `OpLevelTilingEngine._detect_residual_chains` will band-stream at
+        `OperationSplitter._detect_residual_chains` will band-stream at
         runtime. Each intermediate writes a band-sized buffer at any
         given moment, not the full-resolution buffer it would otherwise.
         The estimator approximates this by treating the chain
@@ -3838,18 +3838,18 @@ class PrismSolver:
         their full buffer at runtime. The wrapper sees them as
         legitimate live tensors throughout the band loop.
 
-        Routes through `OpLevelTilingEngine._detect_residual_chains`
+        Routes through `OperationSplitter._detect_residual_chains`
         via a lightweight DAG wrapper so the structural signature
         stays in one place (avoids the drift risk noted above for
         `_identify_pixel_shuffle_chain_proxy_uids`).
         """
-        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.operation_splitter import OperationSplitter
 
         class _DagWrap:
             def __init__(self, d):
                 self._dag = d
 
-        chains = OpLevelTilingEngine._detect_residual_chains(
+        chains = OperationSplitter._detect_residual_chains(
             _DagWrap(graph), shape_of=self._request_shape_of(graph, input_config))
         proxy_uids: set = set()
         for c in chains:
@@ -3859,19 +3859,19 @@ class PrismSolver:
 
     def _pixel_shuffle_chain_proxy_uids_of_the_engine(self, graph: Dict) -> set:
         """The expand / clone / view uids of every `expand -> clone -> view -> pixel_shuffle` chain the TilingEngine
-        intercepts (`OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains`, the detector the runtime wires its
+        intercepts (`OperationSplitter._detect_pixel_shuffle_broadcast_chains`, the detector the runtime wires its
         proxies from), never a replica of it."""
         from types import SimpleNamespace
-        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
+        from neurobrix.triton.core.module.operation_splitter import OperationSplitter
         out = set()
-        for spec in OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains(SimpleNamespace(_dag=graph)) or []:
+        for spec in OperationSplitter._detect_pixel_shuffle_broadcast_chains(SimpleNamespace(_dag=graph)) or []:
             out.update(spec[k] for k in ("expand_uid", "clone_uid", "view_uid") if spec.get(k))
         return out
 
     def _identify_pixel_shuffle_chain_proxy_uids(self, graph: Dict):
         """Identify expand/clone/view op_uids that are part of an
         `expand → clone → view → pixel_shuffle` chain that
-        `OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains` will
+        `OperationSplitter._detect_pixel_shuffle_broadcast_chains` will
         intercept at runtime. The expand returns a stride-0 view (no
         allocation), clone returns a `BroadcastClonePyroxy` sentinel,
         and view is a pass-through - none of these materialize a real
@@ -3883,7 +3883,7 @@ class PrismSolver:
         pixel_shuffle uid is NOT in the returned set.
 
         Replicates the detection pattern from
-        `tiling_engine.py:_detect_pixel_shuffle_broadcast_chains:469`
+        `operation_splitter.py:_detect_pixel_shuffle_broadcast_chains:469`
         exactly: same chain structure (single-consumer adjacency
         expand→clone→view→pixel_shuffle), same broadcast-dim detection
         (in_shape[d]==1 → out_shape[d]>1, exactly one such d). Mismatch
@@ -3963,14 +3963,14 @@ class PrismSolver:
         dtype_bytes: int, comp_vram_bytes: int,
     ):
         """Identify upsample op_uids that will be fused with their consumer
-        conv by `_detect_op_level_tiling_pairs` at runtime - replicates the
+        conv by `_detect_operation_split_pairs` at runtime - replicates the
         same eligibility logic exactly (`conv_overflow OR up_overflow`,
         same `tiling_sizes.upsample_overflows` threshold) so the tiling-aware activation
         estimate and the runtime tiling plan agree on which upsamples are
         materialized as `FusionUpsampleProxy` (size=0).
 
         P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE: critical to keep the
-        threshold formula synced with `_detect_op_level_tiling_pairs` (one function now).
+        threshold formula synced with `_detect_operation_split_pairs` (one function now).
         Mismatch → estimator and runtime disagree about which upsamples
         are "free" → estimate says "fits" but runtime won't fuse.
         """
@@ -4005,12 +4005,12 @@ class PrismSolver:
             if "convolution" not in conv_op.get("op_type", ""):
                 continue
             # Eligibility: conv would overflow OR the upsample output overflows
-            # (`tiling_sizes.upsample_overflows`, as in _detect_op_level_tiling_pairs).
+            # (`tiling_sizes.upsample_overflows`, as in _detect_operation_split_pairs).
             conv_overflow = conv_uid in overflow_conv_uids
             up_out_meta = graph["tensors"].get(out_tids[0], {})
             up_out_shape = profiler._resolve_shape(up_out_meta, symbol_map)
             up_out_bytes = profiler._compute_size(up_out_shape, up_out_meta)
-            up_overflow = _ts.upsample_overflows(up_out_bytes, comp_vram_bytes)
+            up_overflow = _op_split_sizes.upsample_overflows(up_out_bytes, comp_vram_bytes)
             if conv_overflow or up_overflow:
                 fusion_uids.add(uid)
         return fusion_uids
@@ -4030,7 +4030,7 @@ class PrismSolver:
            (worst-case budget): identify overflow_ops at the standard
            op-budget threshold (`tiling_sizes.op_budget_fraction()`).
         2. Detect which upsample → conv adjacencies would be intercepted
-           as fusion pairs by `_detect_op_level_tiling_pairs` at runtime.
+           as fusion pairs by `_detect_operation_split_pairs` at runtime.
         3. Second pass with `fusion_upsample_uids` set: re-estimate peak
            with upsample outputs in fusion pairs zeroed (matches runtime
            FusionUpsampleProxy sentinel behavior).
@@ -4217,7 +4217,7 @@ class PrismSolver:
                         # Also zero out F2a pixel_shuffle broadcast-aware
                         # chain ops (expand/clone/view return stride-0
                         # views or sentinel proxies at runtime - see
-                        # tiling_engine.py:_detect_pixel_shuffle_broadcast_chains
+                        # operation_splitter.py:_detect_pixel_shuffle_broadcast_chains
                         # and the BroadcastClonePyroxy interceptor wiring).
                         # The chain's proxies avoid the allocation only where the TilingEngine's interceptor
                         # wraps an NBXTensor (the Triton engines): on a torch tensor (compiled, sequential) its
@@ -4235,9 +4235,9 @@ class PrismSolver:
                             _executed.graph, input_config
                         )
                         zero_uids = fusion_uids | f2a_uids | chain_uids
-                        # The standalone convs op-level tiling runs band by band (the fusion pairs' convs excepted:
+                        # The standalone convs operation split runs band by band (the fusion pairs' convs excepted:
                         # each pair's conv is its upsample's one consumer) - decided HERE, once, and carried to the
-                        # plan (`_detect_op_level_tiling_pairs`); each holds its largest band beside its whole output,
+                        # plan (`_detect_operation_split_pairs`); each holds its largest band beside its whole output,
                         # priced in its in-op figure and in the layer partition's op curve (`_conv_band_bytes`).
                         _cons = {t: u for u, o in (_executed.graph.get("ops") or {}).items()
                                  for t in (o.get("input_tensor_ids") or [])}
@@ -4376,7 +4376,7 @@ class PrismSolver:
             if activation_profiled and _kept is not None and _kept.live_before_op:
                 # What is ALREADY live as each op begins, at its largest, on the profile this figure was kept
                 # from (tiling-aware where it was), scaled as the figure is: an op-level tile cuts an op's own
-                # output and workspace, never what earlier ops hold - the floor `_try_op_level_tiling` reads.
+                # output and workspace, never what earlier ops hold - the floor `_try_operation_split` reads.
                 _op, _live = max(_kept.live_before_op.items(), key=lambda kv: kv[1])
                 self.__dict__.setdefault("_live_floor", {})[comp.name] = (
                     int(self._scale_activations_to_request(comp, _live, input_config)), _op)
@@ -4451,8 +4451,8 @@ class PrismSolver:
           * the precision contract: `plan_time_contract`, the runtime's own functions over
             the container's record (see there for what the plan cannot read and prices
             wider). A container with no cache path has no record to read: conservative;
-          * the op-level tiling plan: NOT KNOWN here - it is detected after placement
-            (`_detect_op_level_tiling_pairs`). `tiling=None`: every structurally eligible
+          * the operation split plan: NOT KNOWN here - it is detected after placement
+            (`_detect_operation_split_pairs`). `tiling=None`: every structurally eligible
             fused / tiled op is priced at the wider of its tiled and untiled width;
           * the request's shapes, for the matmul store's M <= 4 rule: the profiler's own
             resolution under the placement-floored symbol map this estimate uses."""
@@ -6257,7 +6257,7 @@ class PrismSolver:
         if not devices:
             return math.inf
         weights = int(getattr(self.__dict__.get("_cut_basis", {}).get(comp_name), "weight_bytes", 0) or 0)
-        room = _ts.op_budget_bytes(int(min(d.memory_mb for d in devices) * 1024 * 1024), weights)
+        room = _op_split_sizes.op_budget_bytes(int(min(d.memory_mb for d in devices) * 1024 * 1024), weights)
         return room / self._triton_arena_factor() - beside_bytes
 
     def _of_components(self, held: str, names) -> Dict[str, Dict]:
@@ -6520,7 +6520,7 @@ class PrismSolver:
         # (output > input); a downsampler's small encoded tiles cannot fill an
         # upscale-sized accumulator -> runtime shape mismatch (CogVideoX-5b-I2V
         # vae_encoder: 264 vs 4 at the W axis). A downsampler's peak is its
-        # input-resolution conv, owned by op-level tiling, not this path. The
+        # input-resolution conv, owned by operation split, not this path. The
         # encoder also aliases the VAE module, so its ComponentMemory carries the
         # decode-side activation - exactly what would (wrongly) trip the budget
         # test below. Mirror of the TilingEngine.from_component_config guard.
@@ -6551,7 +6551,7 @@ class PrismSolver:
             # first-frame offset) and whose profiled activation overflows
             # the budget. Everything else (4D downsamplers, causal encoders,
             # encoders that fit untiled) keeps the original decline: their
-            # peak is the input-resolution conv owned by op-level tiling,
+            # peak is the input-resolution conv owned by operation split,
             # and causal maps cannot be tiled mid-clip (identical doctrine
             # to the decode-side AFFINE decline).
             return self._encode_component_tiling(
@@ -7745,7 +7745,7 @@ class PrismSolver:
             # loses to every rung that needs no cutting at all: on a card where
             # single_gpu or zero3 is viable this is behind by 940 or 40 points and
             # is never chosen. That ordering is the inertia; there is no gate.
-            "op_level_tiling": 60,
+            "operation_split": 60,
             "layer_streaming": 50,
             "cpu_streaming": 5,
         }
@@ -8095,12 +8095,12 @@ class PrismSolver:
         cost_mult = dev.get_cost_multiplier(self._get_component_dtype(container, comp_name))
         return mem.weight_mb * cost_mult + tiling["tiled_activation_bytes"] / (1024 * 1024)
 
-    def _try_op_level_tiling(
+    def _try_operation_split(
         self, sorted_comps, comp_mem, devices, shard_sizes, profile, container
     ) -> Optional[Tuple[Dict, List[DeviceState]]]:
         """Tile an activation-dominated component's ops so it fits the accelerator.
 
-        The rung this cascade did not have. `runtime_op_tiling` existed, but it was
+        The rung this cascade did not have. `operation_split` existed, but it was
         computed at `solve` AFTER a strategy had been chosen, against the
         allocations that strategy produced - so a component the cascade had already
         sent to the host was looked at with `device_caps.get("cpu") == 0` and
@@ -8114,7 +8114,7 @@ class PrismSolver:
         Neither machine asked whether the work could be cut.
 
         What this rung does NOT do is invent a plan shape. It asks the existing
-        detector - `_detect_op_level_tiling_pairs`, which knows how to find the
+        detector - `_detect_operation_split_pairs`, which knows how to find the
         upsample->conv pairs the runtime can actually intercept - the question it
         was never asked: not "is this GPU-placed component overflowing?" but "would
         this component fit a GPU IF its overflowing ops were tiled?". A rung that
@@ -8127,11 +8127,11 @@ class PrismSolver:
         reaches them), and unless the detector returns a plan.
         """
         if not devices:
-            return self._decline("op_level_tiling", "no device")
+            return self._decline("operation_split", "no device")
         largest = devices[0]
         effective_mb = largest.capacity_mb - self._margin_mb(largest.capacity_mb)
         if effective_mb <= 0:
-            return self._decline("op_level_tiling", f"the card leaves no room after its margin ({largest.capacity_mb:.0f} MB less {self._margin_mb(largest.capacity_mb)} MB)")
+            return self._decline("operation_split", f"the card leaves no room after its margin ({largest.capacity_mb:.0f} MB less {self._margin_mb(largest.capacity_mb)} MB)")
 
         total_weights_mb = sum(m.weight_mb for _, m in sorted_comps)
         # The weights this rung must hold are the ones resident WHILE EACH COMPONENT RUNS - the flow's release
@@ -8155,19 +8155,19 @@ class PrismSolver:
         if held_of(_heaviest) >= effective_mb:
             _with = ("alone" if held_of(_heaviest) == total_weights_mb and len(sorted_comps) == 1 else
                      f"resident while {_heaviest} runs")
-            return self._decline("op_level_tiling", f"the weights {_with} ({held_of(_heaviest):.0f} MB) do not fit the room ({effective_mb:.0f} MB): tiling cuts activations, not weights")
+            return self._decline("operation_split", f"the weights {_with} ({held_of(_heaviest):.0f} MB) do not fit the room ({effective_mb:.0f} MB): tiling cuts activations, not weights")
         arena_refused = [r for r in (self._arena_over_allocation(container, n, m, largest)
                                      for n, m in sorted_comps) if r]
         if arena_refused:
             self._op_tiling_declined = arena_refused[0]
-            return self._decline("op_level_tiling", str(arena_refused[0]))
+            return self._decline("operation_split", str(arena_refused[0]))
 
         def room_of(name: str) -> float:
             return effective_mb - held_of(name)
 
         blocking = [(n, m) for n, m in sorted_comps if m.activation_mb > room_of(n)]
         if not blocking:
-            return self._decline("op_level_tiling", "no component's activation overflows the room it runs in: a whole-component rung serves it")
+            return self._decline("operation_split", "no component's activation overflows the room it runs in: a whole-component rung serves it")
         # A tile cuts an op's own output and workspace; what earlier ops hold when it begins stays whole. Where that
         # alone is over the room, no band count fits the component (`_compute_memory` records it, tiling-aware):
         # HAT-S at 2048 px on 16 GB was claimed with 143 convolutions in bands and 126 787 MB of activations, the
@@ -8180,20 +8180,20 @@ class PrismSolver:
                     f"{_n}: {live / (1024 * 1024):.0f} MB are live before {at} whatever its bands, over the "
                     f"{room_of(_n):.0f} MB the card leaves beside the weights resident while it runs - an op-level "
                     f"tile cuts an op's own output and workspace, never what earlier ops hold")
-                return self._decline("op_level_tiling", str(self._op_tiling_declined))
+                return self._decline("operation_split", str(self._op_tiling_declined))
 
         components = getattr(self, "_neural_components", None)
         input_config = getattr(self, "_input_config", None)
         if not components:
             self._op_tiling_declined = "the solver did not stash the components, so the detector could not be asked"
-            return self._decline("op_level_tiling", str(self._op_tiling_declined))
+            return self._decline("operation_split", str(self._op_tiling_declined))
 
         # The hypothetical placement: every component on the accelerator. This is
         # the question the post-hoc call cannot ask, because by then the answer has
         # already been decided.
         hypothetical = {n: (largest.device_string, {}) for n, _ in sorted_comps}
         try:
-            plans = self._detect_op_level_tiling_pairs(
+            plans = self._detect_operation_split_pairs(
                 container, components, hypothetical, profile, input_config)
         except Exception as e:
             # A bare `except: return None` here is the silent-failure class this
@@ -8204,15 +8204,15 @@ class PrismSolver:
             # looks for DOES exist (3 upsample -> single-consumer-conv pairs, and
             # conv::349 is fed by upsample_nearest2d::2) and the rung still declined.
             self._op_tiling_declined = f"the detector raised {type(e).__name__}: {e}"
-            return self._decline("op_level_tiling", self._op_tiling_declined)
+            return self._decline("operation_split", self._op_tiling_declined)
         if not plans:
             self._op_tiling_declined = untiled_reason(blocking, components)
-            return self._decline("op_level_tiling", self._op_tiling_declined)
+            return self._decline("operation_split", self._op_tiling_declined)
 
         # Only claim the components the detector can actually tile.
         if any(n not in plans for n, _ in blocking):
             self._op_tiling_declined = "the detector found no tileable op in " + ", ".join(n for n, _ in blocking if n not in plans)
-            return self._decline("op_level_tiling", self._op_tiling_declined)
+            return self._decline("operation_split", self._op_tiling_declined)
 
         # The plan the detector offers is PRICED before it is claimed: the component's peak with every fused
         # upsample a proxy, every fused and standalone conv in bands, the chains streamed and the adds in place -
@@ -8230,7 +8230,7 @@ class PrismSolver:
                     f"{n}: tiled as the detector offers ({len(pl.fusion_pairs)} fused pairs, {len(pl.tiled_ops)} tiled ops, "
                     f"{len(pl.residual_chains)} chains), its activations still hold {peak_b / (1024 * 1024):.0f} MB at {at} "
                     f"over the {room:.0f} MB room")
-                return self._decline("op_level_tiling", self._op_tiling_declined)
+                return self._decline("operation_split", self._op_tiling_declined)
             priced[n] = (int(peak_b), str(at))
         self._op_tiling_priced = priced
         self._op_tiling_plans = plans
@@ -8243,7 +8243,7 @@ class PrismSolver:
         return allocations, fresh
 
     def _tiled_peak_bytes(self, container, comp_name: str, tplan, profile, input_config):
-        """A component's activation peak UNDER an op-level tiling plan, at the request: the profiler's figure with
+        """A component's activation peak UNDER an operation split plan, at the request: the profiler's figure with
         the plan's fused upsamples priced as the proxies they become, its fused and standalone convolutions in
         their bands, the TilingEngine's residual chains streamed and the adds it runs in place - the figures the
         runtime holds (`_compute_memory` keeps the same profile for the plan's memory) - under the widths the
@@ -9229,7 +9229,7 @@ class PrismSolver:
         tried = list(self._strategies_tried)
         tried_str = (", ".join(tried) + " - ALL FAILED") if tried else "no strategy was evaluated"
         if getattr(self, "_op_tiling_declined", None):
-            tried_str += f"\n  op_level_tiling declined: {self._op_tiling_declined}"
+            tried_str += f"\n  operation_split declined: {self._op_tiling_declined}"
         if self._layer_streaming_declined:
             tried_str += f"\n  layer_streaming declined: {self._layer_streaming_declined}"
         # the rungs after the first pass put the solver's state back when they decline: their own reasons, kept
@@ -9417,13 +9417,13 @@ def plan_record(plan: "ExecutionPlan") -> dict:
            "planned_memory_mb": float(plan.total_memory_mb), "cpu_ram_mb": int(plan.cpu_ram_mb or 0),
            "device_window_mb": (float(plan.device_window_mb) if plan.device_window_mb is not None else None),
            "deferred_drain_cliffs": dict(getattr(plan, "deferred_drain_cliffs", None) or {}),
-           "components": comps, "op_level_tiling": sorted(plan.runtime_op_tiling or []),
+           "components": comps, "operation_split": sorted(plan.operation_split or []),
            "conv3d_chunks": {c: list(getattr(p, "conv3d_chunks", []) or [])
-                             for c, p in (plan.runtime_op_tiling or {}).items()
+                             for c, p in (plan.operation_split or {}).items()
                              if getattr(p, "conv3d_chunks", None)},
-           # Which ops each component's op-level tiling cuts - the plan's own decision, which the
+           # Which ops each component's operation split cuts - the plan's own decision, which the
            # executor wires as interceptors and the widths pass reads (`TilingView`).
-           "op_level_tiling_ops": {
+           "operation_split_ops": {
                cn: {"fusion_pairs": sorted([str(u), str(c), int(tf)] for u, c, tf in getattr(tp, "fusion_pairs", []) or []),
                     "tiled_ops": sorted([str(u), int(tf)] for u, _t, tf in getattr(tp, "tiled_ops", []) or []),
                     # a band-streamed residual chain: its ops, the bands' count, the halo rows and the axis's extent -
@@ -9431,7 +9431,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
                     "residual_chains": sorted([[str(u) for u in sp.get("chain_uids", [])], int(sp.get("tile_factor", 1)),
                                                int(sp.get("halo", 0)), int((sp.get("shape") or [0, 0, 0, 0])[int(sp.get("spatial_axis", 2))])]
                                               for sp in getattr(tp, "residual_chains", []) or [])}
-               for cn, tp in (plan.runtime_op_tiling or {}).items()},
+               for cn, tp in (plan.operation_split or {}).items()},
            "component_tiling": {k: (v if isinstance(v, (dict, list, str, int, float)) else str(v))
                                 for k, v in (plan.component_tiling or {}).items()},
            **{name: {k: dict(v) for k, v in (getattr(plan, name, None) or {}).items()}
@@ -9457,7 +9457,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     return rec
 
 
-#: what a component's op-level tiling cuts, as `explain_plan` says it: its words, the list of `OpLevelTilingPlan`
+#: what a component's operation split cuts, as `explain_plan` says it: its words, the list of `OperationSplitPlan`
 _OP_TILING_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", "tiled_ops"), ("in-place adds", "inplace_adds"),
                    ("in-place activations", "inplace_unary"), ("residual chains", "residual_chains"),
                    ("3-D convolutions in chunks of frames", "conv3d_chunks"))
@@ -9543,18 +9543,18 @@ def explain_plan(plan: "ExecutionPlan") -> str:
     if plan.margin_mb:
         lines.append(f"margin          {plan.margin_mb} MB held back per card"
                      + (f"  ({plan.margin_reason})" if plan.margin_reason else ""))
-    if plan.runtime_op_tiling:
+    if plan.operation_split:
         # WHAT it tiles, not merely THAT it does. This line named the component
         # and stopped, so a plan that tiled two ops and a plan that tiled two
         # hundred printed the same four words -- and when `real-esrgan-x8` died
-        # at `aten.convolution::350` with `op-level tiling model` on the plan,
+        # at `aten.convolution::350` with `operation split model` on the plan,
         # the plan could not say whether that conv was in it. A rendering that
         # cannot distinguish the working case from the broken one is the same
         # silence as no rendering.
-        for _cname in sorted(plan.runtime_op_tiling):
-            _p = plan.runtime_op_tiling[_cname]
+        for _cname in sorted(plan.operation_split):
+            _p = plan.operation_split[_cname]
             _parts = [f"{len(cut)} {said}" for said, name in _OP_TILING_SAID if (cut := getattr(_p, name, None))]
-            lines.append(f"op-level tiling {_cname}: "
+            lines.append(f"operation split {_cname}: "
                          + (", ".join(_parts) if _parts else "nothing planned"))
             for _u, _c, _f in (getattr(_p, "fusion_pairs", None) or [])[:6]:
                 lines.append(f"                  fuse {_u} -> {_c} in {_f} tiles")
@@ -9569,7 +9569,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                      + (" parked on the host between chunks" if spec.get("park_states") else ""))
     for name, why in (getattr(plan, "stream_declined", None) or {}).items():
         lines.append(f"temporal stream {name}: not run - {why}")
-    if not plan.runtime_op_tiling and not plan.component_tiling:
+    if not plan.operation_split and not plan.component_tiling:
         lines.append("tiling          none planned")
         # WHY, not just "none". `_op_tiling_declined` was assigned in three
         # places and read in NONE, so the rung's reason existed only for

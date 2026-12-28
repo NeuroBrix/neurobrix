@@ -3,7 +3,7 @@ the memory free at an instant (the supervisor's decision 2, 2026-09-29).
 
 The triton wrapper read the driver's free bytes to decide; a key a live run formed then depended on
 that instant and no census or derivation could form it. Prism now lists the rank-5 convolutions
-whose one-shot peak exceeds the op budget (`OpLevelTilingPlan.conv3d_chunks`) and registers the
+whose one-shot peak exceeds the op budget (`OperationSplitPlan.conv3d_chunks`) and registers the
 chunked path as their interceptor.
 
 What each test would do if the fix were wrong: the wrapper test fails while `_conv3d_via_conv2d`
@@ -66,7 +66,7 @@ def test_the_torch_chunked_path_equals_one_shot_conv3d(monkeypatch):
     torch = pytest.importorskip("torch")
     import torch.nn.functional as F
     from neurobrix import branch_door
-    from neurobrix.pytorch.core.module.tiling_engine import conv3d_chunked
+    from neurobrix.pytorch.core.module.operation_splitter import conv3d_chunked
     monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])        # a torch tensor runs on the PyTorch branch
     monkeypatch.setattr(C3, "conv3d_chunk_bytes", lambda: 1)          # one output frame per chunk: every seam tested
     g = torch.Generator().manual_seed(0)

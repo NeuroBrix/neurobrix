@@ -15,7 +15,7 @@ pytest.importorskip("nbxtensor")
 from nbxtensor.shape import contiguous_strides  # noqa: E402
 from nbxtensor.tuning import OperandSpec, conv3d_chunked_cost, conv3d_cost, tiling_sizes  # noqa: E402
 
-from neurobrix.triton.core.module.tiling_engine import OpLevelTilingPlan  # noqa: E402
+from neurobrix.triton.core.module.operation_splitter import OperationSplitPlan  # noqa: E402
 from neurobrix.triton.prism import conv3d_chunks as C3  # noqa: E402
 from tests.unit.tiling.test_a_vendor_tiles_the_requests_it_says_and_runs_its_tail_once import (  # noqa: E402
     ABOVE, MB, RAMP, _solver, _sym, _write)
@@ -111,13 +111,13 @@ def test_a_whole_component_cuts_the_convolutions_over_its_budget():
 
 
 def test_a_component_in_tiles_keeps_only_what_its_tile_asked():
-    whole = {"vae": OpLevelTilingPlan("vae"), "upscaler": OpLevelTilingPlan("upscaler")}
+    whole = {"vae": OperationSplitPlan("vae"), "upscaler": OperationSplitPlan("upscaler")}
     whole["vae"].add_tiled_op("norm", "custom::rms_norm", 8)
-    kept = C3.of_tiled_components(whole, {"vae": {"vendor": "ramp_crop", "conv3d_chunks": ["b", "a"]}}, OpLevelTilingPlan)
+    kept = C3.of_tiled_components(whole, {"vae": {"vendor": "ramp_crop", "conv3d_chunks": ["b", "a"]}}, OperationSplitPlan)
     assert kept["upscaler"] is whole["upscaler"] and kept["vae"].component_name == "vae"
     assert kept["vae"].conv3d_chunks == ["b", "a"] and kept["vae"].tiled_ops == [] and kept["vae"].inplace_adds == []
     for spec in ({"vendor": "ramp_crop"}, "a tile"):
-        assert set(C3.of_tiled_components(whole, {"vae": spec}, OpLevelTilingPlan)) == {"upscaler"}
+        assert set(C3.of_tiled_components(whole, {"vae": spec}, OperationSplitPlan)) == {"upscaler"}
 
 
 def _convolution(channels):
@@ -186,7 +186,7 @@ def test_a_component_tiled_op_by_op_is_priced_with_its_convolutions_as_they_run(
     s._container_of_the_test.cache_path = tmp_path
     s._neural_components = [SimpleNamespace(name="vae", graph=_convolution(2048), weights_index=None)]
     asked = InputConfig(batch_size=1, height=480, width=720, num_frames=1601, vae_scale=8, temporal_compression=4)
-    whole, cut = OpLevelTilingPlan("vae"), OpLevelTilingPlan("vae")
+    whole, cut = OperationSplitPlan("vae"), OperationSplitPlan("vae")
     cut.add_conv3d_chunk("conv")
     held = [s._tiled_peak_bytes(s._container_of_the_test, "vae", plan, s._profile, asked)[0] for plan in (whole, cut)]
     assert held[1] < held[0]
@@ -223,7 +223,7 @@ def test_the_solved_plan_hands_the_run_the_convolutions_of_the_tile(tmp_path, mo
     plan = solver.solve_smart(NBXContainer.load(str(root)), profile(V100_32GB), request, mode="triton")
     assert solver._unmeasured == {"vae"}                         # fp16, and no record of its magnitudes
     assert plan.component_tiling["vae"]["conv3d_chunks"] == ["conv"]
-    assert plan.runtime_op_tiling["vae"].conv3d_chunks == ["conv"]
+    assert plan.operation_split["vae"].conv3d_chunks == ["conv"]
     assert "1 3-D convolutions in chunks of frames" in explain_plan(plan)
     assert plan_record(plan)["component_tiling"]["vae"]["conv3d_chunks"] == ["conv"]
 

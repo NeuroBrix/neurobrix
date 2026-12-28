@@ -6,7 +6,7 @@ slice per expert whose bounds are the build's routing - frozen by design, since 
 walk read the container's graph and evaluated those slices at the request: at one decode token the last expert's rows
 (the routed rows less the build's start) are negative, and the compiled plan refused the model; the Triton plan priced
 them at their build sizes. Both now walk the graph the solver fused (`_graph_as_executed`) - the activation walk, the
-op-level tiling check and the tiled peak - and price the fused op's own intermediates as each branch's executor holds
+operation split check and the tiled peak - and price the fused op's own intermediates as each branch's executor holds
 them (`expert_residency.fused_op_transient_bytes` with each profiler's `fused_moe_live_bytes`: the PyTorch expert loop,
 the library's grouped passes and their sum over top_k), at the experts' width (`runtime_widths`, `experts_dtype`), with
 the hidden state's cast to the experts' dtype priced as the op's operand copy when it reaches the op at another dtype.
@@ -359,10 +359,10 @@ def _planned(branch, mode, monkeypatch):
 
 
 @pytest.mark.parametrize("branch, mode", BRANCHES)
-def test_the_op_level_tiling_check_walks_the_fused_graph(branch, mode, monkeypatch):
+def test_the_operation_split_check_walks_the_fused_graph(branch, mode, monkeypatch):
     s, comp, walked, one_token, profile = _planned(branch, mode, monkeypatch)
     device = profile.devices[0].get_device_string()
-    s._detect_op_level_tiling_pairs(_Container(), [comp], {"model": SimpleNamespace(device=device, memory_mb=64)},
+    s._detect_operation_split_pairs(_Container(), [comp], {"model": SimpleNamespace(device=device, memory_mb=64)},
                                     profile, one_token)
     assert walked and not any(REGION & set(order) for order in walked), "an unrolled expert op was walked"
 

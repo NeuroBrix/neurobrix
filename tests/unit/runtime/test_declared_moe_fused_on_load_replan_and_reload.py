@@ -436,7 +436,7 @@ def test_reload_from_source_graph_and_reload_component_contract_preserve_fusion(
     rt = SimpleNamespace(
         executors={DECODER: ex},
         replan=SimpleNamespace(solve=lambda: replan_called.append(True)),
-        plan=SimpleNamespace(layer_stream_graph={DECODER: planned_fp}, runtime_op_tiling={}),
+        plan=SimpleNamespace(layer_stream_graph={DECODER: planned_fp}, operation_split={}),
         mode=mode,
         family="multimodal",
         pkg=pkg,

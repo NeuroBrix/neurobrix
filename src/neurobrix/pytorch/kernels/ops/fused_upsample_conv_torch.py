@@ -1,7 +1,7 @@
 """Fused upsample_nearest2d + convolution, the spatially tiled convolution and the tiled RMS norm: the PyTorch branch's
 versions, on torch (the Triton branch has its own), with the proxy an intercepted upsample answers.
 
-Used by the PyTorch engine's op-level tiling (neurobrix/pytorch/core/module/tiling_engine.py), which wires these as op_uid
+Used by the PyTorch engine's operation splitter (neurobrix/pytorch/core/module/operation_splitter.py), which wires these as op_uid
 interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
 """
 import math

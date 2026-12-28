@@ -83,7 +83,7 @@ def test_replan_after_oom_persists_zero3_activation_floor_and_retires_replay_cac
         strategy="lazy_sequential",
         components={"model.language_model": SimpleNamespace(strategy="zero3", resident_weight_mb=23160.0, expert_cache_mb=0.0)},
         component_memory={"model.language_model": _FakeMem(weight_bytes=62337 * od.MB, activation_bytes=1780 * od.MB, overhead_bytes=100 * od.MB)},
-        runtime_op_tiling={},
+        operation_split={},
     )
     rt.strategy = SimpleNamespace(
         _ratchet={

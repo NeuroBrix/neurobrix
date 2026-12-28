@@ -275,7 +275,7 @@ def settle_candidate_host_budget(
     import dataclasses as _dc
 
     cand_mem = component_memory
-    if strat_name == "op_level_tiling" and op_tiling_priced:
+    if strat_name == "operation_split" and op_tiling_priced:
         cand_mem = {
             n: (_dc.replace(m, activation_bytes=op_tiling_priced[n][0], peak_op_uid=op_tiling_priced[n][1])
                 if n in op_tiling_priced else m)

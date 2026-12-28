@@ -19,7 +19,7 @@ produce a uniformly broken image; it produces one whose tile INTERIORS are wrong
 seams are clean, which reads as a GRID.
 
 Measured 2026-09-22, CogVideoX-2b on a 32 GB card, `[OpTiling] vae: dropped full-extent
-op-level tiling (component-level tiling active)`: the artefact is a flat orange vertical
+operation split (component-level tiling active)`: the artefact is a flat orange vertical
 gradient with a visible grid of darker lines at roughly 8 by 6, in both the first and the
 last frame. The run exited rc=0, wrote a valid 159 KB mp4 with correct dimensions and frame
 count, and logged no error, no warning and no refusal.

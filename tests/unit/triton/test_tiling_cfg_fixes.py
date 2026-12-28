@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from nbxtensor import Tensor
-from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
+from neurobrix.triton.core.module.operation_splitter import OperationSplitter
 from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 
 
@@ -69,7 +69,7 @@ def test_tiling_engine_residual_chains_all_supported_modes(mode):
             "chain_uids": [],
         }],
     )
-    eng = OpLevelTilingEngine(plan)
+    eng = OperationSplitter(plan)
     registered = {}
     graph_executor = SimpleNamespace(
         mode=mode,

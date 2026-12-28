@@ -72,11 +72,11 @@ def test_another_op_is_not_told_a_weight_dtype():
 
 
 def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
-    """The op-level tiling interceptor of rms_norm (Triton branch: a Tensor input) reaches the library's rms_norm
+    """The operation split interceptor of rms_norm (Triton branch: a Tensor input) reaches the library's rms_norm
     with the declared dtype the wrap gave it."""
     import nbxtensor.nn.functional as F
     from nbxtensor import Tensor
-    from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
+    from neurobrix.triton.kernels.ops.fused_upsample_conv import tiled_rms_norm_spatial
     seen = {}
     monkeypatch.setattr(F, "rms_norm", lambda x, ns, w, eps, **kw: seen.update(kw) or x)
     x = Tensor.__new__(Tensor); x._device = "cuda"; x._device_idx = 0; x._shape = (1, 4, 4, 8)

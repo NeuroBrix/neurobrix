@@ -80,7 +80,7 @@ def test_the_sites_are_given_the_flow_and_the_defaults_of_the_request(monkeypatc
 
     args = types.SimpleNamespace(mode=mode, prompt="a", input_image="seen.png" if mode == "text" else None)
     monkeypatch.setattr(D, "CACHE", tmp_path)
-    monkeypatch.setattr(D, "plan_record", lambda *_a: {**PLAN, "op_level_tiling_ops": {}})
+    monkeypatch.setattr(D, "plan_record", lambda *_a: {**PLAN, "operation_split_ops": {}})
     monkeypatch.setattr(D, "settled_args", lambda *_a: args)
     monkeypatch.setattr(D, "prompt_tokens", lambda *_a: 7)
     monkeypatch.setattr(D, "vlm_contract", lambda *_a: None)

@@ -1,7 +1,7 @@
 """A served component whose activations overflow the room it runs in, even tiled, is never planned whole by a resident
 rung - at the daemon's load nor at its re-plan after a device out-of-memory (Triton Prism).
 
-Why: a served image model at 4096x4096 on one V100-32GB (triton, 2026-12-14). At load the op-level tiling rung read its
+Why: a served image model at 4096x4096 on one V100-32GB (triton, 2026-12-14). At load the operation split rung read its
 decoder's tiled activations over the room the daemon leaves (every component's weights held warm), yet
 single_gpu_lifecycle accepted the plan, priced as if the text encoder were released before the decoder ran - a warm
 daemon releases nothing. The decoder met the 13.5 GB the daemon still held and ran out of device memory; the re-plan was
@@ -43,7 +43,7 @@ def _solver(serve: bool, observed=None) -> tuple:
     s._neural_components = [SimpleNamespace(name=n) for n in _FIGURES]
     s._input_config = SimpleNamespace(height=4096, width=4096)
     tiled = SimpleNamespace(fusion_pairs=[1, 2, 3], tiled_ops=[1] * 23, residual_chains=[1] * 9)
-    s._detect_op_level_tiling_pairs = lambda *_a: {"decoder": tiled}
+    s._detect_operation_split_pairs = lambda *_a: {"decoder": tiled}
     # the chain's peak under the detector's tiling: its pixel shuffle's output stays whole whatever the bands
     s._tiled_peak_bytes = lambda _c, _n, _p, _pr, _ic: (20480 * _MB, "aten.pixel_shuffle::4")
     s._oom_observed = dict(observed or {})
@@ -59,7 +59,7 @@ def _verdicts(serve: bool, observed=None):
     s, mem, container = _solver(serve, observed)
     comps = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
     profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
-    tiling = s._try_op_level_tiling(comps, mem, [_CARD], {}, profile, container)
+    tiling = s._try_operation_split(comps, mem, [_CARD], {}, profile, container)
     lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
     return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
 

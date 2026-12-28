@@ -52,7 +52,7 @@ def _solver(serve: bool, observed=None, cold_fallback: bool = False):
     s._neural_components = [SimpleNamespace(name=n) for n in _FIGURES]
     s._input_config = SimpleNamespace(height=4096, width=4096)
     tiled = SimpleNamespace(fusion_pairs=[1, 2, 3], tiled_ops=[1] * 23, residual_chains=[1] * 9)
-    s._detect_op_level_tiling_pairs = lambda *_a: {"decoder": tiled}
+    s._detect_operation_split_pairs = lambda *_a: {"decoder": tiled}
     s._tiled_peak_bytes = lambda _c, _n, _p, _pr, _ic: (20480 * _MB, "aten.pixel_shuffle::4")
     s._oom_observed = dict(observed or {})
     mem = {n: ComponentMemory(n, weight_bytes=w * _MB, activation_bytes=a * _MB, overhead_bytes=0)
@@ -67,7 +67,7 @@ def _verdicts(serve: bool, observed=None):
     s, mem, container = _solver(serve, observed)
     comps = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
     profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
-    tiling = s._try_op_level_tiling(comps, mem, [_CARD], {}, profile, container)
+    tiling = s._try_operation_split(comps, mem, [_CARD], {}, profile, container)
     lifecycle = s._try_single_gpu_lifecycle(comps, mem, [_CARD], {}, profile, container)
     return tiling, lifecycle, getattr(s, "_op_tiling_declined", None)
 

@@ -431,7 +431,7 @@ def test_reload_component_contract_uses_component_family_on_real_runtime_executo
     )
     rt.executors = {"transformer": fake_exec}
     rt.mode = "compiled" if branch == "pytorch" else "triton"
-    rt.plan = SimpleNamespace(layer_stream_graph={"transformer": "fp-same"}, runtime_op_tiling={})
+    rt.plan = SimpleNamespace(layer_stream_graph={"transformer": "fp-same"}, operation_split={})
     rt.replan = SimpleNamespace(solve=lambda: (_ for _ in ()).throw(AssertionError("Prism must not re-run")))
     rt.refresh_component_tiling = lambda comp: seen.append(("tiling", comp))
 

@@ -262,7 +262,7 @@ class TritonSequence(SequenceSteps):
 
         # Op interceptors: op_type → callable (for KV cache injection)
         self._op_interceptors: Dict[str, Callable] = {}
-        # Per-op_uid interceptors (op-level tiling). Checked BEFORE op_type
+        # Per-op_uid interceptors (operation split). Checked BEFORE op_type
         # interceptors so a per-uid hook (e.g. only aten.convolution::62)
         # overrides any op_type-wide interceptor.
         self._op_uid_interceptors: Dict[str, Callable] = {}
@@ -331,7 +331,7 @@ class TritonSequence(SequenceSteps):
         """Register a fine-grained interceptor for one specific op instance.
 
         Targets a single op_uid rather than every op of a given type - used
-        by op-level tiling to intercept exactly the ops Prism flagged as
+        by operation split to intercept exactly the ops Prism flagged as
         VRAM overflows while leaving sibling ops on the native Triton path.
         Op_uid hooks take priority over op_type hooks at compile time.
         """
@@ -1052,7 +1052,7 @@ class TritonSequence(SequenceSteps):
         if op_type == "custom::moe_fused":
             return self._compile_moe_fused_op(op_uid, op_data, kill_slots)
 
-        # Op_uid match (op-level tiling) wins over op_type match (KV cache).
+        # Op_uid match (operation split) wins over op_type match (KV cache).
         # Phase 1 - interceptors are wrapped by DtypeEngine UNLESS they
         # declare `self_manages_dtype = True` on the callable (opt-in
         # cleanup, replaces the previous implicit bypass). Documented
@@ -1060,7 +1060,7 @@ class TritonSequence(SequenceSteps):
         #   - TritonAttentionInterceptor.intercept (kv_cache.py):
         #     Flash Attention works in fp16/bf16, casts internally
         #   - fused_upsample_conv2d / tiled_conv2d_spatial (nbxtensor tiled_conv2d,
-        #     op-level tiling): delegate to
+        #     operation split): delegate to
         #     conv2d_wrapper which is itself self-managed
         if op_uid in self._op_uid_interceptors:
             func = self._op_uid_interceptors[op_uid]

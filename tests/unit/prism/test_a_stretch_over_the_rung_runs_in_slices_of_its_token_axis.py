@@ -183,7 +183,7 @@ class _Holder:
 
 
 def test_a_planned_band_inside_a_sliced_stretch_is_refused_and_one_outside_reaches_the_holder():
-    """Prism drops a sliced stretch's op-level tiling (`OpLevelTilingPlan.drop_ops`): a planned band
+    """Prism drops a sliced stretch's operation split (`OperationSplitPlan.drop_ops`): a planned band
     inside it reaching the piece is a plan the budget was not accepted under. An unplanned
     interceptor inside (an in-place reuse proven on the whole graph) is not run on the passes; one
     outside the stretch goes to the piece's own executor.
@@ -203,8 +203,8 @@ def test_a_planned_band_inside_a_sliced_stretch_is_refused_and_one_outside_reach
 def test_drop_ops_removes_every_planned_entry_touching_the_stretch():
     """Injection (seen red, then restored green, 2026-10-05): residual chains kept whole -> the
     chain through the stretch's op survives."""
-    from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
-    p = OpLevelTilingPlan("c")
+    from neurobrix.core.module.operation_splitter import OperationSplitPlan
+    p = OperationSplitPlan("c")
     p.fusion_pairs = [("a", "b", {}), ("c", "d", {})]
     p.tiled_ops = [("b", {}), ("e", {})]
     p.residual_chains = [{"fork_uid": "f", "merge_uid": "g", "chain_uids": ["b"]},

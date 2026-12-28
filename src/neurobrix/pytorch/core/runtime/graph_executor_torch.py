@@ -224,7 +224,7 @@ def compile_execution_sequence(self) -> None:
     # Register any op interceptors BEFORE compilation (Phase 2.2: KV cache support)
     for op_type, interceptor in self._op_interceptors.items():
         self._compiled_seq.register_op_interceptor(op_type, interceptor)
-    # Register fine-grained per-op_uid interceptors (op-level tiling)
+    # Register fine-grained per-op_uid interceptors (operation split)
     if hasattr(self, '_op_uid_interceptors'):
         for op_uid, interceptor in self._op_uid_interceptors.items():
             self._compiled_seq.register_op_uid_interceptor(op_uid, interceptor)
@@ -465,7 +465,7 @@ def _dispatched(self, op_uid: str, op_data: Dict[str, Any], op_type: str, attrs:
     """The op's result: through its interceptor when one is registered, else the dtype engine's `_to_copy`, else
     the sequential dispatcher.
 
-    Priority order matches CompiledSequence and TritonSequence: op_uid (fine-grained, op-level tiling Prism)
+    Priority order matches CompiledSequence and TritonSequence: op_uid (fine-grained, operation split Prism)
     > op_type (broad, KV cache SDPA) > native op resolver. Without the op_uid branch, sequential mode silently
     bypasses Prism's `register_op_uid_interceptors` plumbing - Sana 4Kpx VAE conv::54 then arrives at cuDNN with
     its raw 36 GiB request and OOMs on a 32 GB V100, while compiled mode (which DOES consume the op_uid

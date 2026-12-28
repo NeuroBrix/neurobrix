@@ -5,7 +5,7 @@ pieces run the ops and hold the weights: a node that kept reading the component 
 ("Residual-chain weight resolution failed for chain 'vae::aten.add::66->aten.add::69'": Sana 4K served on a 16 GB
 card, 2026-12-26). Each piece now takes the node bound to itself, and a node keeps no weight of its own.
 
-Both branches run the real executor, the real `OpLevelTilingEngine` and the real `LayerStreamingStrategy` on a small
+Both branches run the real executor, the real `OperationSplitter` and the real `LayerStreamingStrategy` on a small
 graph (one residual block, then a scale), on the CPU. In the Triton branch the library's kernels alone, which need a
 card, are computed on the host (the banded one by the PyTorch branch's copy of it): what the nodes read is the real
 path.
@@ -191,15 +191,15 @@ def _executor(mode, dtype="float32"):
 
 def _register_chain(ex):
     if ex.mode == "triton":
-        from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+        from neurobrix.triton.core.module.operation_splitter import OperationSplitter, OperationSplitPlan
         ex.register_triton_interceptors({"aten::add": _host_op(torch.add), "aten::mul": _host_op(torch.mul)})
     else:
-        from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
-    plan = OpLevelTilingPlan(COMPONENT)
+        from neurobrix.pytorch.core.module.operation_splitter import OperationSplitter, OperationSplitPlan
+    plan = OperationSplitPlan(COMPONENT)
     plan.inplace_adds = []
     plan.add_residual_chain({"fork_uid": FORK, "merge_uid": MERGE, "chain_uids": CHAIN, "tile_factor": 4,
                              "spatial_axis": 2, "halo": 2, "shape": [N, C, H, W]})
-    OpLevelTilingEngine(plan).register_into_graph_executor(ex)
+    OperationSplitter(plan).register_into_graph_executor(ex)
     return ex
 
 
@@ -408,14 +408,14 @@ def test_a_chain_in_the_second_piece_reads_piece1_weights(branch, monkeypatch):
 def test_pytorch_chain_node_bound_to_preserves_reuse_index_inplace_add():
     """Anti-mutant (4074 QA b): _ChainNode.bound_to(piece) must preserve reuse_index so the fork's
     broadcast add reuses the dying input tensor buffer in place (same data_ptr())."""
-    from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+    from neurobrix.pytorch.core.module.operation_splitter import OperationSplitter, OperationSplitPlan
 
     base, strategy = _streamed("compiled")
-    plan = OpLevelTilingPlan(COMPONENT)
+    plan = OperationSplitPlan(COMPONENT)
     plan.inplace_adds = [(FORK, 0)]
     plan.add_residual_chain({"fork_uid": FORK, "merge_uid": MERGE, "chain_uids": CHAIN, "tile_factor": 4,
                              "spatial_axis": 2, "halo": 2, "shape": [N, C, H, W]})
-    OpLevelTilingEngine(plan).register_into_graph_executor(base)
+    OperationSplitter(plan).register_into_graph_executor(base)
 
     piece = strategy._installed_pieces[COMPONENT][0]
     node = piece._op_uid_interceptors[FORK]
