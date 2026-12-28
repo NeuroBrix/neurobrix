@@ -1283,10 +1283,6 @@ class RuntimeExecutor:
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))
 
-    @property
-    def family(self) -> str:
-        return self._family
-
     def adopt_component_plan(self, new_plan, comp_name: str) -> None:
         persist = self.replan.persistent(new_plan) if (self.replan and self.replan.persistent is not None) else self._persistent_mode
         self._take_plan(new_plan, [comp_name], persist)
