@@ -634,8 +634,8 @@ def test_m1_run_missing_local_shards_keeps_main_behavior_while_predownload_plan_
             "blocks": {}, "block_sizes": {}, "non_block_keys": [], "non_block_mb": 0
         }
         mat_blocks = solver._parse_blocks(mat_container, "model")
-        assert 0 in mat_blocks["blocks"]
-        assert mat_blocks["block_sizes"][0] > 0
+        assert ("layers.", 0) in mat_blocks["blocks"]
+        assert mat_blocks["block_sizes"][("layers.", 0)] > 0
 
 
 def test_symlinked_cache_root_loads_weights_and_rejects_escape(tmp_path, monkeypatch):

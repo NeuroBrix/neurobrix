@@ -78,3 +78,9 @@ def test_the_phase_check_of_a_whole_plan_reads_every_phase_as_before(branch, mon
     assert s._phase_peak_carried_mb(object(), dict(COSTS)) == 9000 + 300 + 70
     # a component no phase names is held through all of them: every phase counts
     assert s._phase_peak_carried_mb(object(), {**COSTS, "loose": 5 * MIB}, holding="loose") == 9005 + 300 + 70
+
+
+@BRANCHES
+def test_a_component_run_in_two_phases_hands_its_outputs_on_once(branch, monkeypatch):
+    s = _solver(branch, monkeypatch, phases=[{"vision"}, {"vision", "lm"}, {"decode"}])
+    assert s._phase_peak_carried_mb(object(), dict(COSTS)) == 9000 + 300 + 70

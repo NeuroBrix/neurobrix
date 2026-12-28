@@ -35,8 +35,9 @@ def _graph():
 def test_blocks_are_indexed_by_execution_position():
     view = SequentialWeightView(*_graph())
     blocks = view.get_op_blocks()
-    assert blocks[0] == {"first_op": 1, "last_op": 2,
-                         "weight_tensor_ids": ["param::model.layers.0.q.weight"]}
+    assert blocks[0] == {"first_op": 1, "last_op": 2, "op_indices": [1, 2],
+                         "weight_tensor_ids": ["param::model.layers.0.q.weight"],
+                         "block_key": ("model.layers.", 0)}
     assert blocks[1]["first_op"] == 3 and blocks[-1]["last_op"] == 4
 
 

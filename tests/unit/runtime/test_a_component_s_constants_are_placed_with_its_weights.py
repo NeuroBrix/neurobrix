@@ -6,9 +6,10 @@ the language model ran out of device memory by a few tens of MB. Both engines' l
 
 What each test would do if the code were wrong: a constant placed at the opening, missing after the load, alive after
 the unload, or missing after the graph is replaced under loaded weights (red); a constant with no data accepted at the
-opening (red); a graph run without a load that finds no constant, those of the graph before it, or decodes them again
-at each run (red); a streamed base that places its graph's constants, or gives up the flow's table, when its contract is
-reloaded (red); a component whose graph is only opened taken for a loaded one, and never loaded (red)."""
+opening, or a computable buffer refused for the data it does not need, its spec lost (red); a graph run without a load
+that finds no constant, those of the graph before it, or decodes them again at each run (red); a streamed base that
+places its graph's constants, or gives up the flow's table, when its contract is reloaded (red); a component whose
+graph is only opened taken for a loaded one, and never loaded (red)."""
 from __future__ import annotations
 
 import base64
@@ -86,6 +87,13 @@ def test_a_graph_replaced_under_loaded_weights_takes_its_constants_at_once(mode,
     del ex._weights["scale"]
     ex.load_graph_from_dict(_dag(**INLINE))
     assert "scale" in ex._weights
+
+
+@MODES
+def test_a_computable_buffer_needs_no_data_and_keeps_its_spec(mode, opened):
+    spec = {"kind": "sincos_2d_pos_embed"}
+    ex = opened(mode, is_computable=True, computation_spec=spec)
+    assert ex._computable_specs == {"scale": spec} and ex._weights == {}
 
 
 @MODES

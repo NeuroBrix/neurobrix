@@ -386,7 +386,7 @@ class SequentialWeightView:
 
     def __init__(self, execution_order: List[str], ops: Dict[str, Any]):
         from neurobrix.core.runtime import liveness as _liveness
-        from neurobrix.nbx.weight_presence import BLOCK_RE
+        from neurobrix.nbx.weight_presence import block_key_of
         self.store: Dict[str, Any] = {}
         self._op_weights: List[List[str]] = []
         for uid in execution_order:
@@ -396,7 +396,7 @@ class SequentialWeightView:
                 if t.startswith("param::") or t.startswith("buffer::")])
         self._tid_to_slot: Dict[str, str] = {
             t: t for tids in self._op_weights for t in tids}
-        self._block_re = BLOCK_RE
+        self._block_key_of = block_key_of
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
     def bind_store(self, store: Dict[str, Any]) -> None:
@@ -410,22 +410,27 @@ class SequentialWeightView:
         if self._op_blocks_cache is not None:
             return self._op_blocks_cache
         blocks: Dict[int, Dict[str, Any]] = {}
+        key_to_ord: Dict[Any, int] = {}
         last_assigned = -1
         for op_idx, tids in enumerate(self._op_weights):
-            block_idx = None
+            bk = None
             if tids:
-                name = tids[0].split("::", 1)[1]
-                m = self._block_re.search(name)
-                block_idx = int(m.group(1)) if m else -1
-            if block_idx is None:
+                for tid in tids:
+                    bk = self._block_key_of(tid)
+                    if bk is not None:
+                        break
+                block_idx = key_to_ord.setdefault(bk, len(key_to_ord)) if bk is not None else -1
+            else:
                 block_idx = last_assigned
             last_assigned = block_idx
             entry = blocks.get(block_idx)
             if entry is None:
                 entry = blocks[block_idx] = {
-                    'first_op': op_idx, 'last_op': op_idx, 'weight_tensor_ids': []}
+                    'first_op': op_idx, 'last_op': op_idx, 'op_indices': [op_idx],
+                    'weight_tensor_ids': [], 'block_key': bk if block_idx >= 0 else None}
             else:
                 entry['last_op'] = op_idx
+                entry['op_indices'].append(op_idx)
             entry['weight_tensor_ids'].extend(tids)
         for entry in blocks.values():
             entry['weight_tensor_ids'] = list(dict.fromkeys(entry['weight_tensor_ids']))

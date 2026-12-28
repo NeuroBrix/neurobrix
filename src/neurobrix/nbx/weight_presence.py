@@ -29,12 +29,32 @@ BLOCK_RE = re.compile(
 )
 
 
+def block_key_of(key: str) -> Optional[Tuple[str, int]]:
+    """The `(family_prefix, block_num)` of a weight belonging to a numbered block, else `None`.
+
+    Strips any leading `param::` or `buffer::` graph prefix, searches with `BLOCK_RE`,
+    and returns `(name[:m.start(1)], int(m.group(1)))` so two block families that share
+    a number (e.g. `resblock.1.` vs `source_resblock.1.`, `blocks.1.` vs `vace_blocks.1.`)
+    never collide. The ONE definition shared by loaders, Prism block parsing, and both
+    engines sequence introspection."""
+    if key.startswith("param::"):
+        name = key[7:]
+    elif key.startswith("buffer::"):
+        name = key[8:]
+    else:
+        name = key
+    m = BLOCK_RE.search(name)
+    if m is None:
+        return None
+    return (name[:m.start(1)], int(m.group(1)))
+
+
 def is_block_key(key: str) -> bool:
     """Whether a weight belongs to a numbered block. Its complement - the token
     embedding, a head, the norms, the embedders - is what a flow may read by name
     outside the graph; the ONE definition loaders, sequence introspection, and Prism
     all read."""
-    return bool(BLOCK_RE.search(key))
+    return block_key_of(key) is not None
 
 
 def read_safetensors_header_from(f) -> Tuple[dict, int]:

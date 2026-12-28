@@ -83,7 +83,7 @@ def test_both_paths_state_the_same_stored_dtype_per_weight(tmp_path, branch):
     assert shards["key_dtypes"] == want
     assert idx["key_dtypes"] == want
     assert shards["key_sizes"] == idx["key_sizes"] == {"layers.0.w": 64, "layers.1.w": 32, "embed.weight": 64}
-    assert shards["blocks"] == idx["blocks"] == {0: ["layers.0.w"], 1: ["layers.1.w"]}
+    assert shards["blocks"] == idx["blocks"] == {("layers.", 0): ["layers.0.w"], ("layers.", 1): ["layers.1.w"]}
     assert shards["non_block_keys"] == idx["non_block_keys"] == ["embed.weight"]
 
 

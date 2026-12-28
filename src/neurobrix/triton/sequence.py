@@ -49,7 +49,7 @@ _log = logging.getLogger(__name__)
 # Same pattern as pytorch/core/runtime/graph/compiled_sequence.BLOCK_RE and
 # triton/weight_loader.BLOCK_RE (single definition in nbx.weight_presence).
 # Used by TritonSequence.get_op_blocks to partition ops by transformer layer.
-from neurobrix.nbx.weight_presence import BLOCK_RE
+from neurobrix.nbx.weight_presence import BLOCK_RE, block_key_of
 
 
 # ============================================================================
@@ -1639,26 +1639,22 @@ class TritonSequence(SequenceSteps):
             slot: tid for tid, slot in self._tid_to_slot.items()}
 
         blocks: Dict[int, Dict[str, Any]] = {}
+        key_to_ord: Dict[Tuple[str, int], int] = {}
         last_assigned: int = -1
         for op_idx, op in enumerate(self._ops):
-            block_idx: Optional[int] = None
             op_weight_tids: List[str] = []
+            bk: Optional[Tuple[str, int]] = None
             for ws in op.weight_input_slots:
                 tid = slot_to_tid.get(ws)
                 if not tid:
                     continue
                 op_weight_tids.append(tid)
-                if block_idx is None:
-                    if tid.startswith("param::"):
-                        name = tid[7:]
-                    elif tid.startswith("buffer::"):
-                        name = tid[8:]
-                    else:
-                        name = tid
-                    m = BLOCK_RE.search(name)
-                    block_idx = int(m.group(1)) if m else -1
+                if bk is None:
+                    bk = block_key_of(tid)
 
-            if block_idx is None:
+            if op_weight_tids:
+                block_idx = key_to_ord.setdefault(bk, len(key_to_ord)) if bk is not None else -1
+            else:
                 block_idx = last_assigned
 
             last_assigned = block_idx
@@ -1667,11 +1663,14 @@ class TritonSequence(SequenceSteps):
                 entry = {
                     'first_op': op_idx,
                     'last_op': op_idx,
+                    'op_indices': [op_idx],
                     'weight_tensor_ids': [],
+                    'block_key': bk if block_idx >= 0 else None,
                 }
                 blocks[block_idx] = entry
             else:
                 entry['last_op'] = op_idx
+                entry['op_indices'].append(op_idx)
             if op_weight_tids:
                 entry['weight_tensor_ids'].extend(op_weight_tids)
 

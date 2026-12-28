@@ -109,7 +109,7 @@ _ACCUMULATOR_OPS = frozenset({
 # are classified as block_idx = -1 by get_op_blocks().
 # Single source of truth lives in neurobrix.nbx.weight_presence.
 # ============================================================================
-from neurobrix.nbx.weight_presence import BLOCK_RE
+from neurobrix.nbx.weight_presence import BLOCK_RE, block_key_of
 
 
 def _has_none_arg(args: tuple) -> bool:
@@ -2573,27 +2573,22 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             return self._op_blocks_cache
 
         blocks: Dict[int, Dict[str, Any]] = {}
+        key_to_ord: Dict[Tuple[str, int], int] = {}
         last_assigned: int = -1
         for op_idx, op in enumerate(self._ops):
-            block_idx: Optional[int] = None
             op_weight_tids: List[str] = []
+            bk: Optional[Tuple[str, int]] = None
             for ws in op.weight_input_slots:
                 tid = self._slot_to_tensor_id.get(ws)
                 if not tid:
                     continue
                 op_weight_tids.append(tid)
-                if block_idx is None:
-                    # Strip "param::"/"buffer::" prefix before regex match.
-                    if tid.startswith("param::"):
-                        name = tid[7:]
-                    elif tid.startswith("buffer::"):
-                        name = tid[8:]
-                    else:
-                        name = tid
-                    m = BLOCK_RE.search(name)
-                    block_idx = int(m.group(1)) if m else -1
+                if bk is None:
+                    bk = block_key_of(tid)
 
-            if block_idx is None:
+            if op_weight_tids:
+                block_idx = key_to_ord.setdefault(bk, len(key_to_ord)) if bk is not None else -1
+            else:
                 # Weightless op - inherit predecessor's block.
                 block_idx = last_assigned
 
@@ -2603,11 +2598,14 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 entry = {
                     'first_op': op_idx,
                     'last_op': op_idx,
+                    'op_indices': [op_idx],
                     'weight_tensor_ids': [],
+                    'block_key': bk if block_idx >= 0 else None,
                 }
                 blocks[block_idx] = entry
             else:
                 entry['last_op'] = op_idx
+                entry['op_indices'].append(op_idx)
             if op_weight_tids:
                 entry['weight_tensor_ids'].extend(op_weight_tids)
 
