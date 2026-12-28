@@ -53,7 +53,8 @@ def _make_solver(branch: str, *, defaults: dict, window: int = 131072,
 
 
 def _card(name: str = "cuda:0", unified: bool = False):
-    return SimpleNamespace(device_string=name, spec=SimpleNamespace(has_unified_memory=unified))
+    return SimpleNamespace(device_string=name, spec=SimpleNamespace(has_unified_memory=unified),
+                           get_cost_multiplier=lambda dtype: 1.0)
 
 
 def _mem(mb: float):
