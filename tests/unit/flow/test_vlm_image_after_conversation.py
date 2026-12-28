@@ -302,8 +302,22 @@ def _build_session(branch: str, tmp_path, monkeypatch, *, translate_prompt: bool
     monkeypatch.setattr(vlm_mod, "align_to_device", lambda t, ref: t)
     monkeypatch.setattr(nb_mem, "keys_seq_major", lambda q, k, k_pre_transposed=None: k)
 
-    def _cpu_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=True, scale=None, contract_half=False):
-        return _CpuTritonTensor(_np_causal_sdpa(q._a, k._a, v._a, is_causal=is_causal), q.nbx_dtype)
+    def _cpu_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=True, scale=None,
+                  enable_gqa=False, k_pre_transposed=None, *, contract_half=False):
+        k_arr = k._a
+        if k_arr.ndim == 4 and q._a.ndim == 4:
+            if k_pre_transposed is not None:
+                if k_pre_transposed:
+                    k_arr = np.swapaxes(k_arr, 2, 3)
+            elif (k_arr.shape[2] == q._a.shape[3] and k_arr.shape[3] == q._a.shape[2]
+                    and k_arr.shape[2] == q._a.shape[2]):
+                raise RuntimeError(
+                    f"scaled_dot_product_attention: K is square {tuple(k_arr.shape)} "
+                    "with seq_len == head_dim, and no k_pre_transposed was passed"
+                )
+            elif k_arr.shape[2] == q._a.shape[3] and k_arr.shape[3] == q._a.shape[2]:
+                k_arr = np.swapaxes(k_arr, 2, 3)
+        return _CpuTritonTensor(_np_causal_sdpa(q._a, k_arr, v._a, is_causal=is_causal), q.nbx_dtype)
 
     monkeypatch.setattr(nb_nnf, "scaled_dot_product_attention", _cpu_sdpa)
 
@@ -334,7 +348,7 @@ def _build_session(branch: str, tmp_path, monkeypatch, *, translate_prompt: bool
             else:
                 attn = hook(q, k, v, is_causal=True, layer_idx=0)
         else:
-            attn = _cpu_sdpa(q, k, v, is_causal=True)
+            attn = _cpu_sdpa(q, k, v, is_causal=True, k_pre_transposed=False)
         last_out[0] = _CpuTritonTensor(np.transpose(attn._a, (0, 2, 1, 3)).reshape(1, x.shape[1], H))
 
     ctx = SimpleNamespace(
