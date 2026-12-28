@@ -738,7 +738,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
                                    f"normal={nor[:8].tolist()}")
             return True
         state.replay(seq._arena)
-        _advance_what_the_recording_moved(state, owners if getattr(seq, "_replay_advances", True) else ())   # a head segment: none
+        _advance_what_the_recording_moved(state, owners)
         n_r = seq.__dict__.setdefault("_replay_count", {})
         n_r[sig] = n_r.get(sig, 0) + 1
         if n_r[sig] % 50 == 1:
