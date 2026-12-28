@@ -40,8 +40,8 @@ from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
-    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_max_positions, cfm_steps,
-    cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
+    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_facts, cfm_steps,
+    cfm_time_grid, dump_leg, encoder_trim, graph_input_names, log, require, speaker_key,
     speech_contract, start_noise, watermarked,
 )
 from neurobrix.core.runtime.speech_model import spoken_samples
@@ -182,10 +182,7 @@ class SpeechCFMLeg(FlowLeg):
         codes: List[int] = []
         dtype = self.ctx.compute_dtype(c_bb)   # the context is the backbone's input
         context = prefix.to(dtype)
-        bb_exec = self.ctx.executors.get(c_bb)
-        bb_dag = getattr(bb_exec, "_dag", None) if bb_exec is not None else None
-        use_buckets = is_causal_backbone_dag(bb_dag)
-        max_pos = causal_backbone_max_positions(bb_dag) if use_buckets else None
+        use_buckets, max_pos = causal_backbone_facts(self.ctx.executors.get(c_bb))
         pos_cache: Dict[int, torch.Tensor] = {}
         log.debug(
             f"   [speech_cfm] codec AR start (max {max_new}, "

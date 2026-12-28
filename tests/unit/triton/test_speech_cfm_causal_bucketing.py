@@ -2,10 +2,14 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from neurobrix.core.flow.speech_cfm import (
     CAUSAL_AR_MIN_BUCKET,
+    backbone_extent,
+    backbone_rows,
     causal_ar_bucket,
+    causal_backbone_facts,
     causal_backbone_max_positions,
     is_causal_backbone_dag,
 )
@@ -322,3 +326,185 @@ def test_causal_backbone_max_positions_bounds_learned_position_embedding():
         },
     })
     assert causal_backbone_max_positions(dag_unknown) == 0
+
+
+def _fused_backbone_dag() -> dict:
+    return _causal_softmax_dag({
+        "swiglu::0": {"op_type": "custom::swiglu_fused", "input_tensor_ids": ["a", "b"], "output_tensor_ids": ["c"]},
+        "rope::0": {"op_type": "custom::rope_fused", "input_tensor_ids": ["q", "k"], "output_tensor_ids": ["qr"]},
+        "mm::0": {"op_type": "custom::matmul_bias_epilogue", "input_tensor_ids": ["x", "w"], "output_tensor_ids": ["y"]},
+    })
+
+
+def _non_causal_sdpa_dag() -> dict:
+    return {
+        "ops": {
+            "sdpa::0": {
+                "op_type": "aten::scaled_dot_product_attention",
+                "input_tensor_ids": ["q", "k", "v"],
+                "output_tensor_ids": ["out"],
+                "attributes": {"kwargs": {"is_causal": False}},
+            }
+        }
+    }
+
+
+def test_causal_backbone_facts_reads_source_graph_once_and_invalidates_on_reload():
+    fused = _fused_backbone_dag()
+    assert is_causal_backbone_dag(fused) is False
+
+    src_causal = _causal_softmax_dag()
+    src_learned = _causal_softmax_dag({
+        "pos_emb::0": {
+            "op_type": "aten::embedding",
+            "input_tensor_ids": ["param::pos.weight", "input::position_ids"],
+            "output_tensor_ids": ["pos_h"],
+            "attributes": {},
+        },
+    })
+    src_learned["tensors"] = {"param::pos.weight": {"shape": [40, 64]}}
+
+    calls = []
+    current_source = [src_causal]
+
+    class _FakeExec:
+        def __init__(self, dag):
+            self._dag = dag
+
+        def source_graph(self):
+            calls.append(1)
+            return current_source[0]
+
+    assert causal_backbone_facts(None) == (False, None)
+
+    ex = _FakeExec(fused)
+    assert causal_backbone_facts(ex) == (True, None)
+    assert causal_backbone_facts(ex) == (True, None)
+    assert causal_backbone_facts(ex) == (True, None)
+    assert len(calls) == 1
+
+    # Reload with a new _dag dict invalidates the cached facts and re-reads source_graph()
+    current_source[0] = src_learned
+    ex._dag = dict(fused)
+    assert causal_backbone_facts(ex) == (True, 40)
+    assert causal_backbone_facts(ex) == (True, 40)
+    assert len(calls) == 2
+
+    # Non-causal source_graph is refused even if _dag itself looks causal
+    current_source[0] = _non_causal_sdpa_dag()
+    ex._dag = dict(src_causal)
+    assert causal_backbone_facts(ex) == (False, None)
+    assert len(calls) == 3
+
+    # Plan count (backbone_rows) and runtime facts agree on the same source graph
+    for src in (src_causal, src_learned, _non_causal_sdpa_dag()):
+        ex_pair = _FakeExec(fused)
+        current_source[0] = src
+        facts = causal_backbone_facts(ex_pair)
+        for n in (10, 32, 33, 40, 65):
+            assert backbone_rows(src, n) == backbone_extent(n, facts[0], facts[1])
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_fused_dag_with_causal_source_graph_buckets_100_lengths_both_branches(branch, monkeypatch):
+    fused = _fused_backbone_dag()
+    src_causal = _causal_softmax_dag()
+    src_non_causal = _non_causal_sdpa_dag()
+    assert is_causal_backbone_dag(fused) is False
+
+    class _FakeExec:
+        def __init__(self, dag, src):
+            self._dag = dag
+            self._src = src
+            self.source_calls = 0
+
+        def source_graph(self):
+            self.source_calls += 1
+            return self._src
+
+    def _run_100(exec_obj, n_steps):
+        seen_lens = []
+        if branch == "triton":
+            import neurobrix.triton.flow.speech_cfm as mod
+
+            class _FakeTensor:
+                def __init__(self, arr):
+                    self._arr = np.asarray(arr)
+                    self.shape = self._arr.shape
+                    self.dtype = self._arr.dtype
+
+                def __getitem__(self, item):
+                    return _FakeTensor(self._arr[item])
+
+                def contiguous(self):
+                    return self
+
+                def to(self, dtype=None):
+                    return self
+
+                def numpy(self):
+                    return self._arr
+
+            monkeypatch.setattr(mod.Tensor, "from_numpy", staticmethod(lambda arr, device=None: _FakeTensor(arr)))
+            monkeypatch.setattr(mod.nbxtensor, "zeros", lambda shape, dtype=None, device=None: _FakeTensor(np.zeros(shape, dtype=np.float32)))
+            monkeypatch.setattr(mod.nbxtensor, "cat", lambda ts, dim=0: _FakeTensor(np.concatenate([t._arr for t in ts], axis=dim)))
+
+            class _Leg(mod.SpeechCFMLeg):
+                def _run(self, comp, **inputs):
+                    if comp == "bb":
+                        seen_lens.append(int(inputs["inputs_embeds"].shape[1]))
+                        return _FakeTensor(inputs["inputs_embeds"]._arr.copy())
+                    if comp == "head":
+                        logits = np.full((1, 1, 8), -10.0, dtype=np.float32)
+                        logits[0, 0, 3] = 10.0
+                        return _FakeTensor(logits)
+                    if comp == "cemb":
+                        return _FakeTensor(np.ones((1, 1, 4), dtype=np.float32))
+                    raise AssertionError(comp)
+
+            ctx = SimpleNamespace(executors={"bb": exec_obj}, compute_dtype={"bb": mod.DType.float32}.__getitem__,
+                                  variable_resolver=SimpleNamespace(resolved={}))
+            leg = _Leg(SimpleNamespace(ctx=ctx, _ensure_weights_loaded=lambda name: None))
+            leg._dev = 0
+            prefix = _FakeTensor(np.ones((1, 10, 4), dtype=np.float32))
+            leg._drawn_tokens({"backbone": "bb", "codec_head": "head", "codec_embedding": "cemb"}, prefix, lambda z, c: 3, end=7, max_new=n_steps)
+        else:
+            torch = pytest.importorskip("torch")
+            from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
+
+            class _Leg(SpeechCFMLeg):
+                def _run(self, comp, **inputs):
+                    if comp == "bb":
+                        seen_lens.append(int(inputs["inputs_embeds"].shape[1]))
+                        return inputs["inputs_embeds"].clone()
+                    if comp == "head":
+                        logits = torch.full((1, 1, 8), -10.0, dtype=torch.float32)
+                        logits[0, 0, 3] = 10.0
+                        return logits
+                    if comp == "cemb":
+                        return torch.ones((1, 1, 4), dtype=torch.float32)
+                    raise AssertionError(comp)
+
+            leg = object.__new__(_Leg)
+            leg.ctx = SimpleNamespace(executors={"bb": exec_obj}, compute_dtype={"bb": torch.float32}.__getitem__)
+            prefix = torch.ones((1, 10, 4), dtype=torch.float32)
+            leg._drawn_tokens({"backbone": "bb", "codec_head": "head", "codec_embedding": "cemb"}, prefix, lambda z, c: 3, end=7, max_new=n_steps, device=torch.device("cpu"))
+        return seen_lens
+
+    # 1. Fused _dag + causal source_graph: 100 steps (lengths 10..109) -> only power-of-two buckets {32, 64, 128}
+    ex_causal = _FakeExec(fused, src_causal)
+    seen_causal = _run_100(ex_causal, 100)
+    assert len(seen_causal) == 100
+    assert set(seen_causal) == {32, 64, 128}
+    assert ex_causal.source_calls == 1
+
+    # Second sentence on the same executor reuses cached facts without re-reading source_graph()
+    seen_again = _run_100(ex_causal, 5)
+    assert set(seen_again) == {32}
+    assert ex_causal.source_calls == 1
+
+    # 2. Non-causal source_graph (even with causal _dag): never buckets
+    ex_non_causal = _FakeExec(src_causal, src_non_causal)
+    seen_nc = _run_100(ex_non_causal, 4)
+    assert seen_nc == [10, 11, 12, 13]
+    assert ex_non_causal.source_calls == 1

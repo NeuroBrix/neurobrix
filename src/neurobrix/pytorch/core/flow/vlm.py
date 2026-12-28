@@ -687,6 +687,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     def _translate_image_gen_turn(self, vlm, defaults, request, counts, lm_name, _embed, logits_of, eos_ids, hidden_size, _zero_stub, device, turn):
         from neurobrix.core.flow.image_gen import prompt_translation_spec, translate_messages_text
+        from neurobrix.pytorch.core.runtime.executor import release_decoder_kv_on_executor
+        release_decoder_kv_on_executor(self.ctx.executors.get(lm_name))
         resolved = self.ctx.variable_resolver.resolved
         spec = prompt_translation_spec(defaults)
         def _translate_one(tr_prompt: str) -> str:
@@ -724,6 +726,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         _scales = [int(s) for s in _ig_req(ig_c, "img_gen_scales", "condition layout")]
         _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_n}_token_id", where=LM_CONFIG, kind=int) for _n in ("", "_start", "_end"))
         _qtp = str(_ig_req(ig_c, "query_tokens_constant", "query tokens"))
+        from neurobrix.pytorch.core.runtime.executor import release_decoder_kv_on_executor
+        release_decoder_kv_on_executor(self.ctx.executors.get(lm_name))
         if resolved.get("global.translate_prompt"):
             turn = self._translate_image_gen_turn(vlm, defaults, request, counts, lm_name, _embed, logits_of, eos_ids, hidden_size, _zero_stub, device, turn)
         _gen_ids, _gen_pos, _segments = build_image_gen_spans(turn.ids, turn, _scales, _ptok, _stok, _etok)
