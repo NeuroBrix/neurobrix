@@ -45,7 +45,7 @@ def test_the_recurrent_state_holds_the_numbers_of_its_op():
 
 
 def test_a_norm_in_bands_uses_the_stated_epsilon():
-    from neurobrix.pytorch.core.module.tiling_engine import make_tiled_rms
+    from neurobrix.pytorch.core.module.operation_splitter import make_tiled_rms
     x, w = _operands()
     assert torch.allclose(make_tiled_rms(2)(x, w, epsilon=0.5), _norm(x, w, 0.5), atol=1e-6)
     with pytest.raises(TypeError, match="epsilon"):
@@ -53,8 +53,8 @@ def test_a_norm_in_bands_uses_the_stated_epsilon():
 
 
 def test_a_norm_in_bands_hands_the_stated_epsilon_to_the_library(monkeypatch):
-    from neurobrix.triton.core.module.tiling_engine import make_tiled_rms
-    bands = importlib.import_module("neurobrix.triton.kernels.ops.fused_upsample_conv_torch")
+    from neurobrix.triton.core.module.operation_splitter import make_tiled_rms
+    bands = importlib.import_module("neurobrix.triton.kernels.ops.fused_upsample_conv")
     seen = {}
     monkeypatch.setattr(bands, "tiled_rms_norm_spatial", lambda x, w, eps, **kw: seen.update(eps=eps, **kw))
     make_tiled_rms(2)("x", "w", epsilon=0.5, weight_dtype="d")

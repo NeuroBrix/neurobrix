@@ -2,7 +2,7 @@
 
 nbxtensor runs a 3-D convolution whole (`conv3d`) or its output frames in chunks (`conv3d_chunked`), the same numbers
 either way, and declares what each holds (`nbxtensor.tuning.conv3d_cost`, `conv3d_chunked_cost`). The plan names the
-ones that run in chunks (`OpLevelTilingPlan.conv3d_chunks`): over the whole input of a component (`over_the_op_budget`),
+ones that run in chunks (`OperationSplitPlan.conv3d_chunks`): over the whole input of a component (`over_the_op_budget`),
 or over one of the tiles its vendor cuts it in (`of_a_tile`)."""
 from __future__ import annotations
 
@@ -71,9 +71,8 @@ def of_a_tile(peak_of: Callable[[FrozenSet[str]], Tuple[int, str, Any]], budget_
 
 def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes: int, budget_bytes: int) -> List[str]:
     """The rank-5 convolutions of `graph` whose ONE-SHOT peak at this request exceeds the op budget - the ones that
-    stream their temporal output in chunks (`tiling_sizes.conv3d_need`)."""
-    from nbxtensor import tuning
-    conv3d_need = tuning.tiling_sizes().conv3d_need
+    stream their temporal output in chunks (`operation_split_sizes.conv3d_need`)."""
+    from neurobrix.triton.operation_split_sizes import conv3d_need
     ops, tensors, out = graph.get("ops", {}), graph.get("tensors", {}), []
     for uid in graph.get("execution_order", []):
         op = ops.get(uid, {})
@@ -92,7 +91,7 @@ def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes:
 
 
 def of_tiled_components(op_plans: Mapping[str, Any], tilings: Mapping[str, Any], new_plan) -> Dict[str, Any]:
-    """`op_plans` ({component: its op-level tiling}) without the components `tilings` runs in tiles: theirs were read on
+    """`op_plans` ({component: its operation split}) without the components `tilings` runs in tiles: theirs were read on
     the whole input and a tile is a fraction of it (a residual chain cut in bands inside a spatial tile left seams).
     What a tile needs is what its own price asked: the convolutions its tiling names (`conv3d_chunks`)."""
     kept = {name: plan for name, plan in op_plans.items() if name not in tilings}

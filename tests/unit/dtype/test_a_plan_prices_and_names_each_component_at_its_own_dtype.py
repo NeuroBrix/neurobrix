@@ -211,7 +211,7 @@ def test_an_operation_s_transient_is_sized_at_its_component_s_dtype(branch, monk
     comps = [SimpleNamespace(name=n, graph=graph) for n in ("vae", "lm")]
     alloc = SimpleNamespace(device="cuda:0", memory_mb=1, shard_map={})
     profile = SimpleNamespace(devices=[SimpleNamespace(memory_mb=16000, get_device_string=lambda: "cuda:0")])
-    solver._detect_op_level_tiling_pairs(None, comps, {"vae": alloc, "lm": alloc}, profile, profiler.InputConfig(batch_size=1))
+    solver._detect_operation_split_pairs(None, comps, {"vae": alloc, "lm": alloc}, profile, profiler.InputConfig(batch_size=1))
     assert asked == [4, 2]
 
 

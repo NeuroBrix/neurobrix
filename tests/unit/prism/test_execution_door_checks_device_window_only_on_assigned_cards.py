@@ -128,7 +128,7 @@ def _run_hetero_solve(
         "_try_lazy_sequential",
         "_try_component_placement_lazy",
         "_try_zero3",
-        "_try_op_level_tiling",
+        "_try_operation_split",
         "_try_cpu_execution",
         "_try_cpu_streaming",
     ):
@@ -136,7 +136,7 @@ def _run_hetero_solve(
             monkeypatch.setattr(solver, _strat, lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_try_layer_streaming", _fake_layer_streaming)
     monkeypatch.setattr(solver, "_estimate_times", lambda *a, **kw: {})
-    monkeypatch.setattr(solver, "_detect_op_level_tiling_pairs", lambda *a, **kw: {})
+    monkeypatch.setattr(solver, "_detect_operation_split_pairs", lambda *a, **kw: {})
     monkeypatch.setattr(solver, "_flow_topology", lambda *a, **kw: {})
     monkeypatch.setattr(solver, "_declared_vae_scale", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_read_lm_config", lambda *a, **kw: None)

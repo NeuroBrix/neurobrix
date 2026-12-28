@@ -375,16 +375,16 @@ class LayerStreamingStrategy(TritonStrategy):
                                and f"input::{n}" in (sub.get("input_tensor_ids") or ()))
             executors.append(self._piece_executor(base, sub, component_name, base, consumed_inputs=handed))
         pieces = self._slice_stretches(component_name, base, dag, bounds, executors)
-        self._forward_op_level_tiling(component_name, base, pieces)
+        self._forward_operation_split(component_name, base, pieces)
         return pieces
 
     @staticmethod
-    def _forward_op_level_tiling(component_name: str, base: Any, pieces: List[Any]) -> None:
-        """The plan's op-level tiling (`runtime_op_tiling`: banded convolutions, fused
+    def _forward_operation_split(component_name: str, base: Any, pieces: List[Any]) -> None:
+        """The plan's operation split (`operation_split`: banded convolutions, fused
         upsample->conv pairs, residual chains) runs in the PIECES, which run every op of a
         streamed component - never in the base, whose `run` walks them.
 
-        The runtime registers it on the base (`OpLevelTilingEngine.register_into_graph_executor`);
+        The runtime registers it on the base (`OperationSplitter.register_into_graph_executor`);
         nothing carried it further, so a streamed component ran every planned band whole.
         Measured 2026-10-05 on SANA-Video_2B_720p, 16 GB V100, triton certified-only: the plan
         banded `aten.convolution::3` of each transformer block, the census keyed the bands
@@ -408,7 +408,7 @@ class LayerStreamingStrategy(TritonStrategy):
                 where = sorted(i for i, ops in enumerate(held) if any(u in ops for u in g))
                 if len(where) > 1:
                     raise RuntimeError(
-                        f"layer_streaming: '{component_name}'s op-level tiling group {list(g)} "
+                        f"layer_streaming: '{component_name}'s operation split group {list(g)} "
                         f"is split across pieces {where} of the plan; its interceptors hand "
                         f"each other a proxy that cannot cross a seam")
             nowhere = sorted(u for u in planned if u in interceptors

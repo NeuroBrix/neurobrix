@@ -4,7 +4,7 @@ real-esrgan-x8 compiled died at `aten.leaky_relu::0`: `'Tensor' object has
 no attribute '_device_idx'`. The interceptor's size test came FIRST, so a
 torch tensor below the 1 GB threshold fell to `return _fn(x, ...)` and handed
 the NBX/triton wrapper (`wrappers.leaky_relu`) a torch tensor, whose
-`Tensor.empty_like` reads `_device_idx`. The op-level tiling engine runs
+`Tensor.empty_like` reads `_device_idx`. The operation split engine runs
 in compiled and sequential modes, where tensors are torch - so a small
 activation on the tiled path crashed.
 
@@ -22,12 +22,12 @@ import pytest
 torch = pytest.importorskip("torch")
 
 # the PyTorch engine's own tiling for the torch tensors; the NBX case below asks the shared one the Triton engine uses
-from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine  # noqa: E402
+from neurobrix.pytorch.core.module.operation_splitter import OperationSplitter  # noqa: E402
 
 GB = 1024 * 1024 * 1024
 
 
-def _interceptor(min_bytes=GB, engine=OpLevelTilingEngine):
+def _interceptor(min_bytes=GB, engine=OperationSplitter):
     return engine.build_inplace_unary_interceptor(
         "aten::leaky_relu", min_bytes)
 
@@ -73,7 +73,7 @@ def test_the_nbx_path_is_unchanged_below_and_above():
     if DeviceAllocator.device_count() <= 0:
         pytest.skip("the NBX branch needs a device the wrapper can launch on")
     import numpy as np
-    from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine as SharedEngine
+    from neurobrix.triton.core.module.operation_splitter import OperationSplitter as SharedEngine
     x = Tensor.from_numpy(np.random.randn(8, 16).astype(np.float32))
     fn_small = _interceptor(min_bytes=GB, engine=SharedEngine)
     out = fn_small(x, 0.01)                       # below threshold: out-of-place

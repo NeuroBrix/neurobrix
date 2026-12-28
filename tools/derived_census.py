@@ -111,7 +111,7 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
                      sides=None):
     """[(op uid, kernel qual, key tuple)] for one component at one symbol binding (`out_dtypes`, when given, filled
     with every tensor's runtime dtype at that binding). `tiling` is
-    the plan's `TilingView` for the component (its op-level tiling, empty when it has none).
+    the plan's `TilingView` for the component (its operation split, empty when it has none).
     `pins`: ops a sliced pass runs at the accumulator's width (`sliced_bindings`), launched as a
     contract island - their own operands only, the widths downstream unchanged.
 
@@ -1744,7 +1744,7 @@ def launched_whole_or_sliced(launches, comp: str, comp_v: str, b: dict, sliced: 
         yield from (one for one in launches(comp, b_, frozenset(u for u, p in ops_.items() if p)) if one[0] in ops_)
 
 
-#: the tile factor of a 3-D convolution the plan runs in chunks of output frames (`OpLevelTilingPlan.conv3d_chunks`)
+#: the tile factor of a 3-D convolution the plan runs in chunks of output frames (`OperationSplitPlan.conv3d_chunks`)
 IN_CHUNKS = ("frames",)
 
 
@@ -1752,7 +1752,7 @@ def plan_tiling(plan: dict, comp: str):
     """(TilingView, {tiled op uid: tile factor}) of a component - the plan's op-level cut as the
     width pass and the tiled launches read it (empty when the component has none)."""
     from neurobrix.triton.prism import runtime_widths as RW_
-    ot = (plan.get("op_level_tiling_ops") or {}).get(comp) or {}
+    ot = (plan.get("operation_split_ops") or {}).get(comp) or {}
     fus = ot.get("fusion_pairs", [])
     til = ot.get("tiled_ops", [])
     view = RW_.TilingView(fusion_convs={f[1]: f[0] for f in fus},
@@ -2822,7 +2822,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
             keys, outs = set(), None
             told = unhandled if sides is None else collections.Counter()
             for comp, feed in chain(n):
-                # a stream's chunk graphs run on piece executors, which carry no op-level tiling
+                # a stream's chunk graphs run on piece executors, which carry no operation split
                 view, tiled_tf = plan_tiling({} if VARIANT in comp else plan, comp)
                 dtype = dtypes[component_file(comp)[0]]
                 if isinstance(feed, dict) and "__decode__" in feed:
@@ -2905,7 +2905,7 @@ def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled
     (`kv_cache._prefill_over_pages`): its Q, K and V are not aligned to the cache's dtype as a one-pass prefill's are,
     and the attention answers in Q's dtype, so the ops downstream read what the graph wrote - derived with no cache
     dtype named (`_cache_reads`), never the one-pass prefill's keys at the same rows."""
-    # no op-level tiling, as the one-pass site passes it: a session's language model has no tiled op (convolutions)
+    # no operation split, as the one-pass site passes it: a session's language model has no tiled op (convolutions)
     launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
                                 decode_kv={"prefill": True})
     return frozenset(launches)
@@ -3142,8 +3142,8 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.connections import lengths_fed
     from neurobrix.triton.prism.profiler import ActivationProfiler
-    if "op_level_tiling_ops" not in plan:
-        raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
+    if "operation_split_ops" not in plan:
+        raise SystemExit("the plan record names no per-op tiling (`operation_split_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")
     ic = request_input_config(args, manifest, manifest.get("family"), CACHE / a.model)
     segment = longest_segment(topo, CACHE / a.model)
@@ -3219,7 +3219,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             sid: int(v) for sid, v in ActivationProfiler(g).build_symbol_map(
                 _dc.replace(ic, seq_len=n), placement_floor=False).items() if sid in sids})
         for comp_v, b in cut_bindings(a.model, comp, g, syms, plan):
-            # A temporal stream's chunks run on piece executors that carry no op-level tiling (the plan's op-level
+            # A temporal stream's chunks run on piece executors that carry no operation split (the plan's op-level
             # cut was sized on the clip's whole extent; the chunk is priced and run untiled): derived untiled too.
             view, tiled_tf = plan_tiling({} if VARIANT in comp_v else plan, comp)
 

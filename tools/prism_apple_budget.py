@@ -171,14 +171,14 @@ def main() -> int:
             # tiling, which cuts what is actually resident. Without these two
             # fields "resident_mb exceeds the budget" is not a finding, it is
             # an unread plan -- the solver carries them for exactly this case.
-            rec["runtime_op_tiling"] = {
+            rec["operation_split"] = {
                 k: (list(v)[:6] if isinstance(v, (list, dict)) else str(v)[:120])
-                for k, v in (plan.runtime_op_tiling or {}).items()}
+                for k, v in (plan.operation_split or {}).items()}
             rec["component_tiling"] = {
                 k: {kk: vv for kk, vv in v.items()} if isinstance(v, dict) else str(v)[:120]
                 for k, v in (plan.component_tiling or {}).items()}
             rec["tiled_components"] = sorted(
-                set(rec["runtime_op_tiling"]) | set(rec["component_tiling"]))
+                set(rec["operation_split"]) | set(rec["component_tiling"]))
             rec["status"] = "planned"
         except Exception as e:
             rec["status"] = "raised"

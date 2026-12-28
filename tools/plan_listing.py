@@ -36,10 +36,10 @@ import regression_matrix as RM  # noqa: E402
 PYTHON = os.environ.get("NEUROBRIX_PYTHON", sys.executable)
 
 #: What of an explained plan decides "the same plan": the strategy, the loading mode, each
-#: component's placement (device count, dtype, expert store), the op-level tiling, the conv3d chunks,
+#: component's placement (device count, dtype, expert store), the operation split, the conv3d chunks,
 #: the component tiling and the KV cache. The figures (planned MB) are not compared: two rungs of one
 #: strategy are one plan for the cell.
-SIGNATURE_KEYS = ("strategy", "loading_mode", "op_level_tiling", "conv3d_chunks", "component_tiling", "kv_cache")
+SIGNATURE_KEYS = ("strategy", "loading_mode", "operation_split", "conv3d_chunks", "component_tiling", "kv_cache")
 
 
 def signature(plan: Dict[str, Any]) -> str:

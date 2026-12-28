@@ -19,7 +19,7 @@ UNTYPED_OOM_KEY = "compiled_untyped_oom_message"
 _ALLOCATION = ("devices", "dtype", "sharded", "shard_map", "strategy", "resident_weight_mb", "deferred_drain_cliff_bytes",
                "attention_scores_budget_bytes", "captured_phases", "expert_cache_mb", "expert_files", "expert_cards",
                "expert_host_pinned_mb", "expert_host_homes", "expert_frequency")
-_PER_COMPONENT = ("component_tiling", "component_stream", "runtime_op_tiling", "batch_split_components",
+_PER_COMPONENT = ("component_tiling", "component_stream", "operation_split", "batch_split_components",
                   "layer_stream_plan", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
                   "layer_stream_resident", "layer_stream_host_held", "layer_stream_prefetch")
 _MEMBERSHIP = ("transient_components", "layer_stream_swapped", "cfg_split_components")
@@ -94,7 +94,7 @@ def held_state(executor, plan, component: str) -> list:
     """The interceptor registries holding state on `component`'s executor between its calls - a call that failed part
     way through them cannot be run again, nor the executor rebuilt; the plan's own op tiling holds none."""
     g = getattr(executor, "graph_executor", None) or executor
-    own = "_op_uid_interceptors" if (getattr(plan, "runtime_op_tiling", None) or {}).get(component) else None
+    own = "_op_uid_interceptors" if (getattr(plan, "operation_split", None) or {}).get(component) else None
     return [k for k in _HELD if k != own and getattr(g, k, None)]
 
 
@@ -111,7 +111,7 @@ def _cut_on_another_graph(runtime_exec: Any, comp_name: str, normalize_fn: Calla
 def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any],
                               retire_cache_fn: Optional[Callable[[str], None]] = None) -> None:
     """Reload `comp_name` from its source graph under the current precision contract. Replans `comp_name`
-    alone when its planned normalized graph (`layer_stream_graph`) or `runtime_op_tiling` differs and
+    alone when its planned normalized graph (`layer_stream_graph`) or `operation_split` differs and
     `runtime_exec.replan` is armed; otherwise reloads in place keeping weights in VRAM."""
     executor = runtime_exec.executors.get(comp_name)
     if executor is None:
@@ -121,7 +121,7 @@ def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: C
         planned_graphs = getattr(runtime_exec.plan, "layer_stream_graph", None) or {}
         if comp_name in planned_graphs:
             needs_replan = _cut_on_another_graph(runtime_exec, comp_name, normalize_fn)
-        elif comp_name in (getattr(runtime_exec.plan, "runtime_op_tiling", None) or {}):
+        elif comp_name in (getattr(runtime_exec.plan, "operation_split", None) or {}):
             needs_replan = True
     if needs_replan and runtime_exec.replan is not None:
         import gc

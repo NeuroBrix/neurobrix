@@ -118,7 +118,7 @@ def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
         component_name="text_encoder", weight_bytes=5 * GB, activation_bytes=GB, overhead_bytes=0)})
     for _strat in ("_try_single_gpu", "_try_single_gpu_lifecycle", "_try_component_placement",
                    "_try_pipeline_parallel", "_try_block_scatter", "_try_weight_sharding", "_try_lazy_sequential",
-                   "_try_component_placement_lazy", "_try_zero3", "_try_op_level_tiling", "_try_cpu_execution",
+                   "_try_component_placement_lazy", "_try_zero3", "_try_operation_split", "_try_cpu_execution",
                    "_try_cpu_streaming"):
         if hasattr(solver, _strat):
             monkeypatch.setattr(solver, _strat, lambda *a, **kw: None)
@@ -126,7 +126,7 @@ def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
     # the estimate of a streamed candidate with no reload rate: not estimated, said by name (`time_estimate.reload_bps`)
     monkeypatch.setattr(solver, "_estimate_times", lambda group, *a, **kw: {
         n: "not estimated: host: no measured `weight_reload_gbps`" for _s, n, _a, _d in group})
-    monkeypatch.setattr(solver, "_detect_op_level_tiling_pairs", lambda *a, **kw: {})
+    monkeypatch.setattr(solver, "_detect_operation_split_pairs", lambda *a, **kw: {})
     monkeypatch.setattr(solver, "_flow_topology", lambda *a, **kw: {})
     monkeypatch.setattr(solver, "_declared_vae_scale", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_read_lm_config", lambda *a, **kw: None)

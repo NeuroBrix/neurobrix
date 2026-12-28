@@ -2,10 +2,10 @@
 
 `PrismSolver._compute_memory` prices a component's large residual adds IN PLACE whenever it has
 candidates (`_identify_inplace_add_candidates_static`), including when no op overflows - and the
-strategy gates compare that figure. `_detect_op_level_tiling_pairs` installed nothing for a
+strategy gates compare that figure. `_detect_operation_split_pairs` installed nothing for a
 component with no overflowing op, so the runtime ran those adds out of place: a third buffer the
 gate never saw. Measured on the Mac, 2026-09-28: Sana_1600M_4Kpx_BF16 triton at 3072x4096 placed
-single_gpu on a 6 144 MB tiled activation, no `[OpLevelTiling]` line in the log, aten.add::86 run
+single_gpu on a 6 144 MB tiled activation, no `[OperationSplitter]` line in the log, aten.add::86 run
 full size (3 x 3.2 GB), an 18 157 MB footprint and an out-of-memory in the decode.
 
 What each test would do if the code were wrong: without the installation the first test finds no
@@ -58,7 +58,7 @@ def _detect(graph: dict, card_mb: int = 32768):
     dev = SimpleNamespace(memory_mb=card_mb, get_device_string=lambda: "cuda:0")
     profile = SimpleNamespace(devices=[dev])
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
-    return solver._detect_op_level_tiling_pairs(
+    return solver._detect_operation_split_pairs(
         container=None, components=[comp], allocations={"vae": alloc}, profile=profile,
         input_config=InputConfig(batch_size=1, height=1024, width=1024))
 
@@ -108,13 +108,13 @@ def test_an_add_is_sized_at_the_request_not_at_the_build():
     comp = SimpleNamespace(name="vae", graph=g)
     dev = SimpleNamespace(memory_mb=32768, get_device_string=lambda: "cuda:0")
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
-    plans = solver._detect_op_level_tiling_pairs(
+    plans = solver._detect_operation_split_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
         profile=SimpleNamespace(devices=[dev]), input_config=request)
     assert "vae" in plans and plans["vae"].inplace_adds == priced, plans
 
 
-# THE RUNTIME SITE (2026-10-12). `OpLevelTilingEngine.register_into_graph_executor` re-detected the
+# THE RUNTIME SITE (2026-10-12). `OperationSplitter.register_into_graph_executor` re-detected the
 # in-place adds from the DAG whenever a plan carried none - at the BUILD's `output_shapes`, the
 # same class the two tests above hold at the plan. Prism now hands its request-sized decision over
 # with EVERY plan it emits (also the overflow / residual-chain branch, which handed nothing over),
@@ -134,7 +134,7 @@ def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch
     comp = SimpleNamespace(name="vae", graph=g)
     dev = SimpleNamespace(memory_mb=32768, get_device_string=lambda: "cuda:0")
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
-    plans = solver._detect_op_level_tiling_pairs(
+    plans = solver._detect_operation_split_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
         profile=SimpleNamespace(devices=[dev]), input_config=request)
     assert "vae" in plans and plans["vae"].residual_chains, plans       # the chain branch ran
@@ -143,7 +143,7 @@ def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch
 
 def test_the_runtime_refuses_a_plan_without_the_in_place_decision_by_name():
     import pytest
-    from neurobrix.pytorch.core.module.tiling_engine import OpLevelTilingEngine, OpLevelTilingPlan
+    from neurobrix.pytorch.core.module.operation_splitter import OperationSplitter, OperationSplitPlan
     g = _graph(4096, 4096)                 # an add the build extents alone would put in place
 
     class _Exec:
@@ -155,10 +155,10 @@ def test_the_runtime_refuses_a_plan_without_the_in_place_decision_by_name():
             self.registered = dict(interceptors)
             return len(interceptors)
 
-    plan = OpLevelTilingPlan("vae")
+    plan = OperationSplitPlan("vae")
     plan.add_tiled_op("aten.relu::0", "aten::convolution", 2)   # a non-empty plan, no add decision
     assert plan.inplace_adds is None
     ex = _Exec()
     with pytest.raises(RuntimeError, match=r"'vae': the plan carries no in-place-add decision"):
-        OpLevelTilingEngine(plan).register_into_graph_executor(ex)
+        OperationSplitter(plan).register_into_graph_executor(ex)
     assert plan.inplace_adds is None and not hasattr(ex, "registered")

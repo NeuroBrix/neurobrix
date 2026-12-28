@@ -433,7 +433,7 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
         monkeypatch.setattr(s, "_kv_declared", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_read_lm_config", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_estimate_times", lambda *a, **kw: {})
-        monkeypatch.setattr(s, "_detect_op_level_tiling_pairs", lambda *a, **kw: {})
+        monkeypatch.setattr(s, "_detect_operation_split_pairs", lambda *a, **kw: {})
         monkeypatch.setattr(s, "_weight_sizes_by_component", lambda *a, **kw: {
             "aux": {"w": 6_000 * MB}, "lm": {"w": WEIGHT_MB * MB},
         })
@@ -442,7 +442,7 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
         monkeypatch.setattr(s, "_assign_attention_budgets", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_price_host_footprint", lambda *a, **kw: None)
         for name in ("_try_single_gpu", "_try_single_gpu_lifecycle", "_try_lazy_sequential",
-                     "_try_op_level_tiling", "_try_cpu_execution", "_try_cpu_streaming"):
+                     "_try_operation_split", "_try_cpu_execution", "_try_cpu_streaming"):
             monkeypatch.setattr(s, name, lambda *a, **kw: None)
         if allow_stream:
             def _stream(*a, **kw):

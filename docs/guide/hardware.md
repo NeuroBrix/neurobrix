@@ -74,13 +74,13 @@ The package also ships `a10-24g`, `a100-40g`, `a100-80g`, `h100-80g`, `l40s-48g`
 Prism tries a set of strategies, from the ones that keep every weight on the GPU to the ones that stream weights or run on the host. On a machine with several GPUs the list is:
 
 ```
-single_gpu → single_gpu_lifecycle → component_placement → pipeline_parallel → block_scatter → weight_sharding → component_placement_lazy → lazy_sequential → zero3 → op_level_tiling → layer_streaming → cpu_execution → cpu_streaming
+single_gpu → single_gpu_lifecycle → component_placement → pipeline_parallel → block_scatter → weight_sharding → component_placement_lazy → lazy_sequential → zero3 → operation_split → layer_streaming → cpu_execution → cpu_streaming
 ```
 
 1. **Single GPU**: everything fits on one GPU.
 2. **Single GPU with lifecycle**: components used once (a vision encoder, for example) are loaded and released.
 3. **Component placement**, **pipeline parallel**, **block scatter**, **weight sharding**: the model stays in GPU memory, spread across several GPUs.
-4. **Op-level tiling**: the model stays on the GPU; the operations that overflow are cut.
+4. **Operation split**: the model stays on the GPU; the operations that overflow are cut.
 5. **Zero3**, **lazy sequential**, **layer streaming**: weights cross from host memory to the GPU as they are needed.
 6. **CPU execution** and **CPU streaming**: the host computes.
 

@@ -1,6 +1,6 @@
 """A zero-allocation proxy holds its source until the proxy's consumer runs.
 
-The tiling-aware estimate prices the op-level tiling proxies at zero: the
+The tiling-aware estimate prices the operation split proxies at zero: the
 fused-upsample `FusionUpsampleProxy` (kernels/ops/fused_upsample_conv.py:34-45)
 and the pixel-shuffle broadcast chain (expand -> stride-0 view, clone ->
 `BroadcastClonePyroxy`, view -> pass-through, :131-155). Zero is right for the

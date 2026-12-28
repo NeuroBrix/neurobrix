@@ -33,7 +33,7 @@ def _every_field_plan():
     return NS(components={"c": alloc}, component_memory={"c": mem}, strategy="single_gpu", loading_mode="eager",
               target_dtype="float16", selection_reason="r", candidates=[("single_gpu", 1.0)],
               rejected=[("zero3", 0.5, "w")], total_memory_mb=1.0, cpu_ram_mb=1, device_window_mb=1.0,
-              deferred_drain_cliffs={"cuda:0": 1}, runtime_op_tiling={}, component_tiling={}, kv_cache_plan=kv,
+              deferred_drain_cliffs={"cuda:0": 1}, operation_split={}, component_tiling={}, kv_cache_plan=kv,
               cfg_split_components=["c"], layer_stream_chunks={"c": [{"a": 1}]}, host_footprint={"total_bytes": 1},
               unified_rungs_tried=[(1, 2)], expert_working_set={"c": 1},
               refused_devices=[{"model": "g", "pci_id": "8086:9a49", "refused": "why"}])

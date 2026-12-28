@@ -19,10 +19,10 @@ SHAPE = [1, 128, 4096, 4096]          # 8 GiB in fp32: over both detectors' thre
 def _engine(branch):
     if branch == "pytorch":
         pytest.importorskip("torch")
-        from neurobrix.pytorch.core.module import tiling_engine
+        from neurobrix.pytorch.core.module import operation_splitter as tiling_engine
         from neurobrix.pytorch.prism.solver import PrismSolver
     else:
-        from neurobrix.triton.core.module import tiling_engine
+        from neurobrix.triton.core.module import operation_splitter as tiling_engine
         from neurobrix.triton.prism.solver import PrismSolver
     return tiling_engine, PrismSolver
 
@@ -44,7 +44,7 @@ def library_add(monkeypatch):
 @pytest.mark.parametrize("dies", [None, 0, 1])
 @pytest.mark.parametrize("stated", ["by name", "by position"])
 def test_a_triton_chain_node_adds_with_its_scale(library_add, alpha, dies, stated):
-    from neurobrix.triton.core.module.tiling_engine import _natural_add
+    from neurobrix.triton.core.module.operation_splitter import _natural_add
     args, kwargs = ((A, B), {"alpha": alpha}) if stated == "by name" else ((A, B, alpha), {})
     assert _natural_add(args, kwargs, dies) == A + alpha * B
 
@@ -55,7 +55,7 @@ def test_a_triton_chain_node_writes_in_place_a_plain_add_only(library_add, monke
     """`add_inplace` knows no scale: a scaled add reaches the library's add, whichever operand dies."""
     import nbxtensor
     import nbxtensor.nn.functional as functional
-    from neurobrix.triton.core.module.tiling_engine import _natural_add
+    from neurobrix.triton.core.module.operation_splitter import _natural_add
     into = []
     monkeypatch.setattr(nbxtensor, "Tensor", float)
     monkeypatch.setattr(functional, "add_inplace", lambda t, o: into.append(t) or t + o, raising=False)
@@ -68,7 +68,7 @@ def test_a_triton_chain_node_writes_in_place_a_plain_add_only(library_add, monke
 @pytest.mark.parametrize("stated", ["by name", "by position"])
 def test_a_torch_chain_node_adds_with_its_scale(alpha, dies, stated):
     torch = pytest.importorskip("torch")
-    from neurobrix.pytorch.core.module import tiling_engine
+    from neurobrix.pytorch.core.module import operation_splitter as tiling_engine
     (node,) = [c for c in vars(tiling_engine).values() if isinstance(c, type) and "_natural_add" in vars(c)]
     a, b = torch.full((2, 2), A), torch.full((2, 2), B)
     want = torch.add(a, b, alpha=alpha)
@@ -83,12 +83,12 @@ def test_a_torch_chain_node_adds_with_its_scale(alpha, dies, stated):
 @pytest.mark.parametrize("dies", [0, 1])
 def test_a_triton_in_place_add_keeps_its_operands_in_order(library_add, monkeypatch, alpha, dies):
     import nbxtensor
-    from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine
+    from neurobrix.triton.core.module.operation_splitter import OperationSplitter
     monkeypatch.setattr(nbxtensor, "Tensor", float)
     plan = SimpleNamespace(component_name="vae", tiled_ops={}, fusion_pairs=[], inplace_adds=[("add", dies)],
                            inplace_unary={}, broadcast_clone_chains=[], residual_chains=[])
     taken = {}
-    OpLevelTilingEngine(plan).register_into_graph_executor(SimpleNamespace(
+    OperationSplitter(plan).register_into_graph_executor(SimpleNamespace(
         mode="triton", graph=SimpleNamespace(nodes=[]),
         register_op_uid_interceptors=lambda interceptors, **kw: taken.update(interceptors)))
     assert taken["add"](A, B, alpha=alpha) == A + alpha * B
@@ -98,7 +98,7 @@ def test_a_triton_in_place_add_keeps_its_operands_in_order(library_add, monkeypa
 @pytest.mark.parametrize("dies", [0, 1])
 def test_a_torch_in_place_add_is_torchs(alpha, dies):
     torch = pytest.importorskip("torch")
-    from neurobrix.pytorch.core.module.tiling_engine import _inplace_add_interceptor
+    from neurobrix.pytorch.core.module.operation_splitter import _inplace_add_interceptor
     a, b = torch.full((2, 2), A), torch.full((2, 2), B)
     want = torch.add(a, b, alpha=alpha)
     assert torch.equal(_inplace_add_interceptor(dies)(a.clone(), b.clone(), alpha=alpha), want)
@@ -133,7 +133,7 @@ def test_the_plan_offers_the_second_inputs_buffer_to_a_plain_add_only(branch, al
 @POSITION
 @pytest.mark.parametrize("merge, inner, chains", [(1, 1, 1), (2, 1, 0), (1, 2, 0)])
 def test_a_scaled_add_is_in_no_residual_chain(branch, merge, inner, chains, position):
-    detect = _engine(branch)[0].OpLevelTilingEngine._detect_residual_chains
+    detect = _engine(branch)[0].OperationSplitter._detect_residual_chains
     graph = _graph(_op("fork", "aten::relu", ["x"], "t"), _op("c1", "aten::silu", ["t"], "c1"),
                    _op("c2", "aten::add", ["c1", "param::shift"], "c2", inner, position), _op("c3", "aten::silu", ["c2"], "c3"),
                    _op("merge", "aten::add", ["t", "c3"], "o", merge, position), out="o")

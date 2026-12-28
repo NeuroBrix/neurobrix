@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pytest
 
-from neurobrix.triton.core.module.tiling_engine import OpLevelTilingEngine   # library tensors: the Triton branch's engine
+from neurobrix.triton.core.module.operation_splitter import OperationSplitter   # library tensors: the Triton branch's engine
 
 BIG = [1, 64, 8192, 8192]      # 8,589,934,592 bytes at fp16 -- the real shape
 SMALL = [1, 8, 16, 16]         # under any sane threshold
@@ -65,7 +65,7 @@ def _dag(*, consumers_of_conv=("act",), conv_is_graph_output=False,
 
 
 def _detect(dag):
-    return OpLevelTilingEngine._detect_inplace_unary_candidates(_Executor(dag))
+    return OperationSplitter._detect_inplace_unary_candidates(_Executor(dag))
 
 
 def test_the_esrgan_case_is_admitted():
@@ -96,7 +96,7 @@ def test_an_op_outside_the_safe_map_is_not_admitted():
     the map is consulted rather than the op merely having one input.
     """
     assert _detect(_dag(act_type="aten::softmax")) == []
-    assert "aten::softmax" not in OpLevelTilingEngine.INPLACE_SAFE_UNARY
+    assert "aten::softmax" not in OperationSplitter.INPLACE_SAFE_UNARY
 
 
 def test_size_is_deliberately_not_decided_here():
@@ -128,10 +128,10 @@ class _CapturingExecutor(_Executor):
 
 
 def _interceptor_for(dag, op_uid="act"):
-    from neurobrix.core.module.tiling_engine import OpLevelTilingPlan
-    plan = OpLevelTilingPlan("model")
+    from neurobrix.core.module.operation_splitter import OperationSplitPlan
+    plan = OperationSplitPlan("model")
     plan.inplace_adds = []  # Prism's decision: none at this request
-    engine = OpLevelTilingEngine(plan)
+    engine = OperationSplitter(plan)
     ex = _CapturingExecutor(dag)
     engine.register_into_graph_executor(ex)
     return ex.captured.get(op_uid), plan
@@ -183,7 +183,7 @@ def test_every_op_in_the_map_names_a_real_wrapper():
     """A map entry pointing at nothing would raise only when the op is met."""
     from nbxtensor import tuning
     import inspect
-    for op_type, fn_name in OpLevelTilingEngine.INPLACE_SAFE_UNARY.items():
+    for op_type, fn_name in OperationSplitter.INPLACE_SAFE_UNARY.items():
         fn = tuning.resolve_op(fn_name)
         assert fn is not None, f"{op_type} -> tuning.resolve_op({fn_name!r}) returned None"
         assert "out" in inspect.signature(fn).parameters, (

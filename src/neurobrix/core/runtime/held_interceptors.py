@@ -91,7 +91,7 @@ def follow_registrations(graph_executor: Any, key: str, *, op_uid=None, op_uid_d
 
 
 def drop_uid_interceptors(graph_executor: Any, op_uids) -> int:
-    """Remove per-op_uid interceptors (preserving OpLevelTilingEngine's `_op_uid_planned`) from
+    """Remove per-op_uid interceptors (preserving OperationSplitter's `_op_uid_planned`) from
     `_op_uid_interceptors` and `_pending_triton_uid_interceptors`, invalidate any compiled or
     Triton sequence that held them so no `CompiledOp.func` closure or `SequenceGraph` retains the
     released interceptor or its device pools, and notify `_op_uid_drop_followers`."""

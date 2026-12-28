@@ -272,17 +272,17 @@ def zero3_device_costs(
 def settle_candidate_host_budget(
     build_plan: Callable, settle_zero3: Callable, host_ledger: Callable, solver_state: Dict[str, Any],
     container, strat_name: str, strat_allocs, strat_devices,
-    component_memory, component_dtypes, kv_cache_plan, profile, op_tiling_priced,
+    component_memory, component_dtypes, kv_cache_plan, profile, operation_split_priced,
 ):
     """Build and settle `plan` for a candidate strategy, declining if settled host RAM exceeds `_host_budget_mb`."""
     import copy as _copy
     import dataclasses as _dc
 
     cand_mem = component_memory
-    if strat_name == "op_level_tiling" and op_tiling_priced:
+    if strat_name == "operation_split" and operation_split_priced:
         cand_mem = {
-            n: (_dc.replace(m, activation_bytes=op_tiling_priced[n][0], peak_op_uid=op_tiling_priced[n][1])
-                if n in op_tiling_priced else m)
+            n: (_dc.replace(m, activation_bytes=operation_split_priced[n][0], peak_op_uid=operation_split_priced[n][1])
+                if n in operation_split_priced else m)
             for n, m in component_memory.items()
         }
     plan = build_plan(strat_allocs, cand_mem, strat_devices, component_dtypes, profile, strat_name)

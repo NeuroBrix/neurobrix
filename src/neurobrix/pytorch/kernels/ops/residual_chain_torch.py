@@ -1,7 +1,7 @@
 """Band-streamed residual chain - the PyTorch engine's, on torch (the Triton engine has its own): the sentinel a chain
 intermediate answers, the chain weights read from the DAG and the executor's weights, and the band-streamed compute.
 
-The chain pattern (detected by `OpLevelTilingEngine._detect_residual_chains`, validated on Sana 4Kpx VAE DC-AE blocks):
+The chain pattern (detected by `OperationSplitter._detect_residual_chains`, validated on Sana 4Kpx VAE DC-AE blocks):
 
     T_base (fork output)
       |

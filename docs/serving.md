@@ -211,7 +211,7 @@ In the table, "cold" means cold unless the flow holds every component together (
 | `block_scatter` | 2 | eager | warm |
 | `pipeline_parallel` | 2 | eager | warm |
 | `weight_sharding` | 2 | eager | warm |
-| `op_level_tiling` | 3 | eager when the plan's memory is at most 90% of the summed capacity of the plan's CUDA devices, otherwise lazy (so lazy on a device that is not CUDA) | warm or cold |
+| `operation_split` | 3 | eager when the plan's memory is at most 90% of the summed capacity of the plan's CUDA devices, otherwise lazy (so lazy on a device that is not CUDA) | warm or cold |
 | `zero3` | 4 | lazy | cold |
 | `component_placement_lazy` | 4 | lazy | cold |
 | `lazy_sequential` | 4 | lazy | cold |

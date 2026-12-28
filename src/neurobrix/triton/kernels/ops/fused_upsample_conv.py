@@ -2,7 +2,7 @@
 dispatchers, which hand the library's tensors to the library (nbxtensor.nn.functional) and refuse any other kind by
 name. The torch versions are the PyTorch branch's copy of this file.
 
-Mode-agnostic: used by the op-level tiling engine (core/module/tiling_engine.py), which wires these as op_uid
+Used by the Triton operation splitter (triton/core/module/operation_splitter.py), which wires these as op_uid
 interceptors on aten.convolution::N when the preceding aten.upsample_nearest2d::M was tagged for fusion by Prism.
 Split from kernels/ops/fused_upsample_conv.py when that file entered nbxtensor (M1, 2026-10-29), unchanged.
 """

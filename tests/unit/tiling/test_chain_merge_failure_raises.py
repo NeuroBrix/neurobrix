@@ -1,7 +1,7 @@
 """P-ZERO-FALLBACK-SWEEP - band-streamed chain merge failure must RAISE.
 
 Pins the CRITICAL finding of engine audit #2 (2026-07-05): a failed
-band-streamed residual-chain merge in the op-level tiling engine was
+band-streamed residual-chain merge in the operation split engine was
 caught, WARNED, and the UN-MERGED base tensor was substituted as the
 chain result - the run continued to a silently wrong final output.
 
@@ -9,7 +9,7 @@ Doctrine (ZERO FALLBACK): the merge failure is a crash with an
 actionable message naming the chain and the op, never a substitution.
 
 The test drives the real unified node interceptor built by
-`OpLevelTilingEngine.register_into_graph_executor` on a minimal fake
+`OperationSplitter.register_into_graph_executor` on a minimal fake
 GraphExecutor (compiled mode, CPU torch tensors only - no GPU), with the
 chain wrapper monkeypatched to fail, and asserts:
   - the interceptor raises RuntimeError naming the chain,
@@ -28,9 +28,9 @@ import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime impo
 # module is what intercepts them - patching another one would silently patch nothing, which is the failure mode this
 # file exists to prevent.
 import neurobrix.pytorch.kernels.ops.residual_chain_torch as _rc_torch
-from neurobrix.pytorch.core.module.tiling_engine import (
-    OpLevelTilingEngine,
-    OpLevelTilingPlan,
+from neurobrix.pytorch.core.module.operation_splitter import (
+    OperationSplitter,
+    OperationSplitPlan,
 )
 
 
@@ -54,7 +54,7 @@ class _FakeGraphExecutor:
 
 
 def _make_engine_with_chain():
-    plan = OpLevelTilingPlan("test_component")
+    plan = OperationSplitPlan("test_component")
     plan.inplace_adds = []  # Prism's decision: none at this request
     plan.add_residual_chain({
         "fork_uid": FORK_UID,
@@ -65,7 +65,7 @@ def _make_engine_with_chain():
         "halo": 2,
         "shape": [1, 3, 8, 8],
     })
-    return OpLevelTilingEngine(plan)
+    return OperationSplitter(plan)
 
 
 def test_failed_chain_merge_raises_and_does_not_substitute(monkeypatch):

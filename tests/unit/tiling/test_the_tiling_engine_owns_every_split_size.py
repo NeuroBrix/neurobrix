@@ -213,7 +213,7 @@ def _op_level_plan(monkeypatch, card_mb, resident_mb, chain_bytes_fp32):
     comp = SimpleNamespace(name="vae", graph=_op_level_graph())
     dev = SimpleNamespace(memory_mb=card_mb, get_device_string=lambda: "cuda:0")
     alloc = SimpleNamespace(device="cuda:0", memory_mb=resident_mb, shard_map={})
-    plans = s._detect_op_level_tiling_pairs(
+    plans = s._detect_operation_split_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
         profile=SimpleNamespace(devices=[dev]), input_config=None)
     return plans["vae"], seen["safety"]

@@ -60,7 +60,7 @@ def _dummy_plan(kv_plan):
         host_footprint={},
         unified_rungs_tried=[],
         tiling_plans={},
-        op_tiling_plans={},
+        operation_split_plans={},
         conv3d_chunks={},
     )
 

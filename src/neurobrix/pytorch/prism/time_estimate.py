@@ -28,7 +28,7 @@ LOAD_PER_PHASE = frozenset({"component_placement_lazy", "lazy_sequential", "sing
 STORAGE_EVERY_USE = frozenset({"cpu_streaming"})
 #: strategies that hold every weight of a component on the accelerators: no expert store, no per-use expert traffic
 RESIDENT_STRATEGIES = frozenset({"single_gpu", "single_gpu_lifecycle", "component_placement", "block_scatter",
-                                 "pipeline_parallel", "weight_sharding", "op_level_tiling"})
+                                 "pipeline_parallel", "weight_sharding", "operation_split"})
 
 
 @dataclass(frozen=True)

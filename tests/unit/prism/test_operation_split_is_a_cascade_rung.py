@@ -1,6 +1,6 @@
-"""Op-level tiling is a rung of the cascade, not a decoration applied after it.
+"""Operation split is a rung of the cascade, not a decoration applied after it.
 
-`runtime_op_tiling` has existed for a long time, and it was computed in `solve`
+`operation_split` has existed for a long time, and it was computed in `solve`
 AFTER a strategy had been chosen, against the allocations that strategy produced.
 So a component the cascade had already sent to the host was examined with
 `device_caps.get("cpu") == 0` and skipped. Tiling could decorate a component that
@@ -55,18 +55,18 @@ def test_it_is_in_every_cascade_and_above_the_rungs_that_give_up_more():
     lists = _cascade_lists()
     assert len(lists) >= 3, f"expected the three cascades, found {len(lists)}"
     for names in lists:
-        assert "op_level_tiling" in names, names
-        i = names.index("op_level_tiling")
+        assert "operation_split" in names, names
+        i = names.index("operation_split")
         # Above the rungs that cut MORE than the overflowing ops.
         for lower in ("layer_streaming", "cpu_execution", "cpu_streaming"):
             if lower in names:
                 assert i < names.index(lower), (
-                    f"op_level_tiling must be tried before {lower}: {names}")
+                    f"operation_split must be tried before {lower}: {names}")
         # Below every rung that keeps the component whole on the accelerator.
         for higher in ("single_gpu", "lazy_sequential", "zero3"):
             if higher in names:
                 assert i > names.index(higher), (
-                    f"op_level_tiling must be tried after {higher}: {names}")
+                    f"operation_split must be tried after {higher}: {names}")
 
 
 def test_the_score_places_it_between_zero3_and_layer_streaming():
@@ -90,9 +90,9 @@ def test_the_score_places_it_between_zero3_and_layer_streaming():
                     and isinstance(v.value, (int, float))):
                 scores[k.value] = v.value
         break
-    for name in ("zero3", "op_level_tiling", "layer_streaming", "cpu_streaming"):
+    for name in ("zero3", "operation_split", "layer_streaming", "cpu_streaming"):
         assert name in scores, f"{name} has no score: {sorted(scores)}"
-    assert (scores["zero3"] > scores["op_level_tiling"]
+    assert (scores["zero3"] > scores["operation_split"]
             > scores["layer_streaming"] > scores["cpu_streaming"]), scores
 
 
@@ -127,14 +127,14 @@ def test_it_declines_when_nothing_overflows():
     """A rung that fires when it is not needed would take work off a card that
     was holding it perfectly well."""
     s = _solver()
-    out = s._try_op_level_tiling([("m", _Mem(100, 200))], {}, [_Dev(16384)], {}, None, None)
+    out = s._try_operation_split([("m", _Mem(100, 200))], {}, [_Dev(16384)], {}, None, None)
     assert out is None
 
 
 def test_it_declines_when_the_weights_alone_exceed_the_card():
     """The coarse case: nothing to reshape because nothing fits."""
     s = _solver()
-    out = s._try_op_level_tiling([("m", _Mem(20000, 500))], {}, [_Dev(16384)], {}, None, None)
+    out = s._try_operation_split([("m", _Mem(20000, 500))], {}, [_Dev(16384)], {}, None, None)
     assert out is None
 
 
@@ -150,17 +150,17 @@ def test_weights_that_fit_reach_the_detector_whatever_their_share():
         seen["called"] = True
         return {}
 
-    s._detect_op_level_tiling_pairs = _detector
+    s._detect_operation_split_pairs = _detector
     s._neural_components = [object()]
     s._input_config = None
-    s._try_op_level_tiling([("m", _Mem(8000, 9000))], {}, [_Dev(16384)], {}, None, None)
+    s._try_operation_split([("m", _Mem(8000, 9000))], {}, [_Dev(16384)], {}, None, None)
     assert seen.get("called"), "a component whose weights fit was refused before the detector"
 
 
 def test_it_declines_when_the_detector_can_tile_nothing():
     """It does not invent a plan shape.
 
-    The rung asks `_detect_op_level_tiling_pairs` - which knows which ops the
+    The rung asks `_detect_operation_split_pairs` - which knows which ops the
     runtime can actually intercept - rather than promising a reshaping of its own
     devising. A rung that claimed a tiling the runtime cannot execute would be
     worse than the refusal it replaced.
@@ -168,7 +168,7 @@ def test_it_declines_when_the_detector_can_tile_nothing():
     s = _solver()
     s._neural_components = []          # nothing for the detector to work on
     s._input_config = None
-    out = s._try_op_level_tiling([("m", _Mem(32, 16000))], {}, [_Dev(16384)], {}, None, None)
+    out = s._try_operation_split([("m", _Mem(32, 16000))], {}, [_Dev(16384)], {}, None, None)
     assert out is None
 
 
@@ -186,10 +186,10 @@ def test_the_apple_shape_reaches_the_detector_rather_than_being_screened_out():
         seen["allocations"] = allocations
         return {}
 
-    s._detect_op_level_tiling_pairs = _detector
+    s._detect_operation_split_pairs = _detector
     s._neural_components = [object()]
     s._input_config = None
-    s._try_op_level_tiling([("m", _Mem(32, 16400))], {}, [_Dev(16384)], {}, None, None)
+    s._try_operation_split([("m", _Mem(32, 16400))], {}, [_Dev(16384)], {}, None, None)
 
     assert "allocations" in seen, "the rung screened the Apple shape out before asking"
     # And it asks about a GPU placement - the question the post-hoc call cannot ask,

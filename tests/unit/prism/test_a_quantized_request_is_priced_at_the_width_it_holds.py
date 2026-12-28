@@ -1,6 +1,6 @@
 """A request that quantizes its weights is planned at the width the run holds them in.
 
-Seen on the rack (2026-12-15, serve on one V100 16 GB, `--quantize-weights int8`): Prism declined op-level tiling
+Seen on the rack (2026-12-15, serve on one V100 16 GB, `--quantize-weights int8`): Prism declined operation split
 because "the weights resident while model runs (14974 MB) do not fit the room (12773 MB)", planned zero3 /
 lazy_sequential, and only afterwards RuntimeQuant cast 196 tensors and saved 6 217.7 MB: the model then held 7 268 MB
 and its head 520 MB, 7 788 MB that fit the card whole. Prism priced the fp16 bytes; the request's quantization never

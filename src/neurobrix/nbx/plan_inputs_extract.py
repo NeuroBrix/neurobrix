@@ -36,7 +36,7 @@ PLANNED_MANIFEST_KEYS = frozenset({
 })
 #: graph-shaped files (graph.json, stream_first.json, stream_next.json): the keys Prism, its profiler and the
 #: plan-time graph passes read (`pytorch|triton/prism/{solver,profiler,layer_partition}.py`,
-#: `core/optim/passes/normalize.py`, `core/module/tiling_engine.py`)
+#: `core/optim/passes/normalize.py`, `core/module/operation_splitter.py`)
 PLANNED_GRAPH_KEYS = frozenset({
     "format", "version", "component_name", "torch_dtype", "input_tensor_ids", "output_tensor_ids",
     "execution_order", "forks", "ops", "tensors", "symbolic_context",

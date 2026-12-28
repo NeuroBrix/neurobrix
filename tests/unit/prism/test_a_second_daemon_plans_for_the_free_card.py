@@ -142,11 +142,11 @@ def _served_solver(branch, monkeypatch, raw_free_mb=RAW_FREE_MB):
     monkeypatch.setattr(solver, "_classify_lifecycle", lambda _c: ({"model", "lm_head"}, set()))
     monkeypatch.setattr(solver, "_get_component_dtype", lambda *a, **kw: "float16")
     monkeypatch.setattr(solver, "_try_layer_streaming", lambda *a, **kw: None)
-    monkeypatch.setattr(solver, "_try_op_level_tiling", lambda *a, **kw: None)
+    monkeypatch.setattr(solver, "_try_operation_split", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_spatial_component_tiling", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_estimate_times", lambda group, *a, **kw: {
         n: "not estimated: no measured facts here" for _s, n, _a, _d in group})
-    monkeypatch.setattr(solver, "_detect_op_level_tiling_pairs", lambda *a, **kw: {})
+    monkeypatch.setattr(solver, "_detect_operation_split_pairs", lambda *a, **kw: {})
     monkeypatch.setattr(solver, "_declared_vae_scale", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_read_lm_config", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_weight_sizes_by_component", lambda *a, **kw: {

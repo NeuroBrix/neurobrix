@@ -342,7 +342,7 @@
     202,
     5
    ],
-   "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
+   "src/neurobrix/pytorch/prism/solver.py::PrismSolver._detect_operation_split_pairs": [
     150,
     4
    ],
@@ -398,7 +398,7 @@
     93,
     3
    ],
-   "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_op_level_tiling": [
+   "src/neurobrix/pytorch/prism/solver.py::PrismSolver._try_operation_split": [
     77,
     2
    ],
@@ -446,23 +446,23 @@
     125,
     4
    ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_pixel_shuffle_broadcast_chains": [
+   "src/neurobrix/triton/core/module/operation_splitter.py::OperationSplitter._detect_pixel_shuffle_broadcast_chains": [
     98,
     4
    ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine._detect_residual_chains": [
+   "src/neurobrix/triton/core/module/operation_splitter.py::OperationSplitter._detect_residual_chains": [
     139,
     4
    ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor": [
+   "src/neurobrix/triton/core/module/operation_splitter.py::OperationSplitter.register_into_graph_executor": [
     244,
     2
    ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor": [
+   "src/neurobrix/triton/core/module/operation_splitter.py::OperationSplitter.register_into_graph_executor.make_unified_node_interceptor": [
     77,
     0
    ],
-   "src/neurobrix/triton/core/module/tiling_engine.py::OpLevelTilingEngine.register_into_graph_executor.make_unified_node_interceptor._node": [
+   "src/neurobrix/triton/core/module/operation_splitter.py::OperationSplitter.register_into_graph_executor.make_unified_node_interceptor._node": [
     71,
     4
    ],
@@ -630,7 +630,7 @@
     218,
     5
    ],
-   "src/neurobrix/triton/prism/solver.py::PrismSolver._detect_op_level_tiling_pairs": [
+   "src/neurobrix/triton/prism/solver.py::PrismSolver._detect_operation_split_pairs": [
     150,
     4
    ],
@@ -686,7 +686,7 @@
     113,
     3
    ],
-   "src/neurobrix/triton/prism/solver.py::PrismSolver._try_op_level_tiling": [
+   "src/neurobrix/triton/prism/solver.py::PrismSolver._try_operation_split": [
     82,
     2
    ],
@@ -799,6 +799,7 @@
    "src/neurobrix/triton/core/module/__init__.py": "src/neurobrix/pytorch/core/module/__init__.py",
    "src/neurobrix/triton/core/module/audio/__init__.py": "src/neurobrix/pytorch/core/module/audio/__init__.py",
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
+   "src/neurobrix/triton/core/module/operation_splitter.py": "src/neurobrix/pytorch/core/module/operation_splitter.py",
    "src/neurobrix/triton/core/module/temporal_stream_runner.py": "src/neurobrix/pytorch/core/module/temporal_stream_runner.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",
    "src/neurobrix/triton/core/module/text/processor.py": "src/neurobrix/pytorch/core/module/text/processor.py",
@@ -822,8 +823,9 @@
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
    "src/neurobrix/triton/kernels/__init__.py": "src/neurobrix/pytorch/kernels/__init__.py",
    "src/neurobrix/triton/kernels/ops/__init__.py": "src/neurobrix/pytorch/kernels/ops/__init__.py",
-   "src/neurobrix/triton/kernels/ops/fused_upsample_conv_torch.py": "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py",
+   "src/neurobrix/triton/kernels/ops/fused_upsample_conv.py": "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py",
    "src/neurobrix/triton/neurotax/__init__.py": "src/neurobrix/pytorch/neurotax/__init__.py",
+   "src/neurobrix/triton/operation_split_sizes.py": "src/neurobrix/pytorch/operation_split_sizes.py",
    "src/neurobrix/triton/prism/__init__.py": "src/neurobrix/pytorch/prism/__init__.py",
    "src/neurobrix/triton/prism/arena_probe.py": "src/neurobrix/pytorch/prism/arena_probe.py",
    "src/neurobrix/triton/prism/attention_scratch.py": "src/neurobrix/pytorch/prism/attention_scratch.py",

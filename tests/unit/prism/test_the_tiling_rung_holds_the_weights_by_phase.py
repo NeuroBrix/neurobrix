@@ -1,7 +1,7 @@
-"""The op-level tiling rung holds the weights resident WHILE EACH COMPONENT RUNS - the flow's release schedule -
+"""The operation split rung holds the weights resident WHILE EACH COMPONENT RUNS - the flow's release schedule -
 not every component's weights at once.
 
-The Mac, 2026-10-25 17:56 / 18:06, Sana_1600M_4Kpx_BF16 native at the gate request on the M4 Pro: op_level_tiling
+The Mac, 2026-10-25 17:56 / 18:06, Sana_1600M_4Kpx_BF16 native at the gate request on the M4 Pro: operation_split
 declined "the weights alone (11 411 MB) do not fit the room (11 021 MB): tiling cuts activations, not weights", and
 the plan fell to lazy_sequential / layer_streaming - while the VAE, the one component whose activations overflow,
 runs with 303 MB of weights beside nothing (the text encoder is released after its run, the transformer before the
@@ -48,10 +48,10 @@ def test_sana_4k_on_the_pinned_mac_the_tiling_rung_holds_the_weights_by_phase_an
     p = s.solve_smart(c, profile(APPLE_M4_PRO), _request(c), mode=mode)
     refused = {r[0]: r for r in (p.rejected or [])}
     assert all("tiling cuts activations, not weights" not in str(r) for r in (p.rejected or [])), refused
-    if p.strategy == "op_level_tiling":
-        assert "vae" in (p.runtime_op_tiling or {}), sorted(p.runtime_op_tiling or {})
+    if p.strategy == "operation_split":
+        assert "vae" in (p.operation_split or {}), sorted(p.operation_split or {})
         fp = p.host_footprint or {}
         assert (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0))) / 2**20 <= s._unified_host_pool_mb(profile(APPLE_M4_PRO)), fp
     else:
-        why = str(refused.get("op_level_tiling"))      # the floor before the detector, or the priced plan after it
+        why = str(refused.get("operation_split"))      # the floor before the detector, or the priced plan after it
         assert ("still hold" in why or "are live before" in why) and " MB" in why and "::" in why, (p.strategy, why)

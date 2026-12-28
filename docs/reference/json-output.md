@@ -29,7 +29,7 @@ parse or lacks its schema (seen red on an injected stray print).
 | `doctor --json` | `ok`, `problems[]` - the diagnosis itself stays on stderr |
 | `autotune status --json` | `profile`, `directory`, `enabled`, `files`, `shapes`, `served_by_memory_class_gb{"16":n,"32":n}`, `proven_on_unknown_card`, `this_card_class_gb`, `would_be_served_here` |
 | `autotune check --json` | `directory`, `files[{path,ok,shapes?,problems?}]`, `refused` |
-| `run --model M … --explain-plan --json` | `model`, `strategy`, `loading_mode`, `dtype`, `why`, `candidates[{strategy,score}]`, `refused[{strategy,score,why}]`, `planned_memory_mb`, `cpu_ram_mb`, `components[{name,devices[],dtype,sharded,weight_bytes,activation_bytes,overhead_bytes,peak_op_uid,activation_profiled}]`, `op_level_tiling[]`, `component_tiling{}`, `kv_cache{max_cache_len,memory_bytes,dtype}?` (among further keys) - read from the plan, never recomputed: what is printed is what will run |
+| `run --model M … --explain-plan --json` | `model`, `strategy`, `loading_mode`, `dtype`, `why`, `candidates[{strategy,score}]`, `refused[{strategy,score,why}]`, `planned_memory_mb`, `cpu_ram_mb`, `components[{name,devices[],dtype,sharded,weight_bytes,activation_bytes,overhead_bytes,peak_op_uid,activation_profiled}]`, `operation_split[]`, `component_tiling{}`, `kv_cache{max_cache_len,memory_bytes,dtype}?` (among further keys) - read from the plan, never recomputed: what is printed is what will run |
 | `validate … --json` | the validation results (pre-existing) |
 
 ### `neurobrix.info/2` (contract break)

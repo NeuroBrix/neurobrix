@@ -22,5 +22,5 @@ def _env_reads(path: Path):
 
 
 def test_neither_tiling_brick_reads_the_environment():
-    hits = [h for f in ("tiling_engine.py", "vendor_tiling.py") for h in _env_reads(ROOT / f)]
+    hits = [h for f in ("operation_splitter.py", "vendor_tiling.py") for h in _env_reads(ROOT / f)]
     assert not hits, f"a tiling brick reads the environment: {hits}"

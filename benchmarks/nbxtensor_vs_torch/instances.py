@@ -220,7 +220,7 @@ def instances_of(model: str, ops_wanted: set, has_native_bf16: bool, hardware: s
                 continue
             in_slices = set().union(*(set(o) for o, _b in sliced)) if sliced else set()
             for uid in sorted(set(tiled_tf) & ops_wanted):
-                skipped[f"{comp_v}/{uid}"] = ("the plan runs this op in tiles (op_level_tiling_ops): its launches are "
+                skipped[f"{comp_v}/{uid}"] = ("the plan runs this op in tiles (operation_split_ops): its launches are "
                                               "the tiles' shapes, not instanced")
             passes = [(b, None, frozenset(set(tiled_tf) | in_slices), frozenset())]
             passes += [(b_, frozenset(o) - frozenset(tiled_tf), frozenset(),

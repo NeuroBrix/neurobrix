@@ -586,7 +586,7 @@ def test_streamed_pieces_follow_contract_pytorch(tmp_path: Path, monkeypatch, ar
     for b in ("pytorch", "triton"):
         rec.save(cal.store_path("demo_model", comp, b))
 
-    plan = SimpleNamespace(layer_stream_graph={comp: planned}, runtime_op_tiling={}, components={})
+    plan = SimpleNamespace(layer_stream_graph={comp: planned}, operation_split={}, components={})
     tiling_calls: List[str] = []
     rt = SimpleNamespace(
         executors={comp: base}, plan=plan, mode="compiled", family="diffusion", pkg=pkg,
@@ -659,7 +659,7 @@ def test_streamed_pieces_follow_contract_triton(tmp_path: Path, monkeypatch, arm
     )
     rec.save(cal.store_path("demo_model", comp, "triton"))
 
-    plan = SimpleNamespace(layer_stream_graph={comp: planned}, runtime_op_tiling={}, components={})
+    plan = SimpleNamespace(layer_stream_graph={comp: planned}, operation_split={}, components={})
     tiling_calls: List[str] = []
     rt = SimpleNamespace(
         executors={comp: base}, plan=plan, mode="triton", family="diffusion", pkg=pkg,
@@ -686,9 +686,9 @@ def test_streamed_pieces_follow_contract_triton(tmp_path: Path, monkeypatch, arm
     assert pieces[0]._triton_seq is None and len(dropped_seq) == 2
 
 
-@pytest.mark.parametrize("trigger", ["layer_stream_graph", "runtime_op_tiling"])
+@pytest.mark.parametrize("trigger", ["layer_stream_graph", "operation_split"])
 def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: Path, monkeypatch, trigger: str):
-    """When planned graph or runtime_op_tiling requires a replan, old streamed pieces are unloaded
+    """When planned graph or operation_split requires a replan, old streamed pieces are unloaded
     BEFORE replan.solve() runs, cache is retired, and adopt_component_plan is called."""
     from neurobrix import branch_door
     from neurobrix.core.runtime.replan import Replan, reload_component_contract
@@ -721,7 +721,7 @@ def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: 
     events: List[Any] = []
     new_plan = SimpleNamespace(
         strategy="single_gpu", loading_mode="standard", kv_cache_plan=None,
-        layer_stream_graph={}, runtime_op_tiling={}, components={},
+        layer_stream_graph={}, operation_split={}, components={},
     )
 
     def fake_solve():
@@ -731,7 +731,7 @@ def test_reload_component_contract_replan_unloads_pieces_before_solve(tmp_path: 
     old_plan = SimpleNamespace(
         strategy="layer_streaming", loading_mode="standard", kv_cache_plan=None,
         layer_stream_graph={comp: "stale_fingerprint"} if trigger == "layer_stream_graph" else {},
-        runtime_op_tiling={comp: {"op": 1}} if trigger == "runtime_op_tiling" else {},
+        operation_split={comp: {"op": 1}} if trigger == "operation_split" else {},
         components={},
     )
     reloaded_in_place = []

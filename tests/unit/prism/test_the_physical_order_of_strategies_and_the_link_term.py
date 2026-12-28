@@ -2,7 +2,7 @@
 
 (b) The ORDER is physical: a resident plan beats a tiled one beats a plan that streams its weights through the card
 beats one that re-reads them per layer per token beats host compute - whatever the penalties inside a rank say.
-Seen red before `STRATEGY_RANK`: `zero3` (base 100) and `op_level_tiling` (60) ranked under `lazy_sequential` (300)
+Seen red before `STRATEGY_RANK`: `zero3` (base 100) and `operation_split` (60) ranked under `lazy_sequential` (300)
 and `component_placement_lazy` (400), and `layer_streaming` (50) under both; a zero3 penalty of 200 took it under
 `cpu_execution`'s neighbourhood.
 (c) The link term prices a device boundary by the profile's bandwidth, never by a PCIe literal: two spread plans over
@@ -35,7 +35,7 @@ def _score(name, devices=("cuda:0",)):
 
 
 def test_the_ranks_never_cross_whatever_the_penalties():
-    order = ["single_gpu", "component_placement", "op_level_tiling", "zero3", "cpu_execution"]
+    order = ["single_gpu", "component_placement", "operation_split", "zero3", "cpu_execution"]
     scores = [_score(n) for n in order]
     assert scores == sorted(scores, reverse=True), dict(zip(order, scores))
     # the host-link rank: zero3's PCIe penalty (200 on a profile whose reference bandwidth is PCIe) stays inside the
@@ -49,8 +49,8 @@ def test_the_ranks_never_cross_whatever_the_penalties():
     assert S.STRATEGY_RANK["zero3"] == S.STRATEGY_RANK["lazy_sequential"] == S.STRATEGY_RANK["layer_streaming"]
     assert _score("lazy_sequential") > _score("cpu_execution") and _score("layer_streaming") > _score("cpu_execution")
     # D3: Sana_1600M_4Kpx_BF16 (weights 11.4 GB, activation 23 GB) took layer_streaming / lazy_sequential over tiling
-    assert _score("op_level_tiling") > _score("lazy_sequential") and _score("op_level_tiling") > _score("layer_streaming")
-    assert _score("op_level_tiling") > _score("zero3")
+    assert _score("operation_split") > _score("lazy_sequential") and _score("operation_split") > _score("layer_streaming")
+    assert _score("operation_split") > _score("zero3")
     # a zero3 penalty never takes it under the lazy rank
     assert _score("zero3") >= S.RANK_BASE[4] - S.RANK_FLOOR_SPAN > S.RANK_BASE[5] + S.RANK_FLOOR_SPAN
 
@@ -153,8 +153,8 @@ def test_the_uses_follow_the_flow_s_names():
 
 def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
     """D3 (the supervisor, 16:02 / 16:53), from the table: Sana_1600M_4Kpx_BF16 on a V100-16GB, weights 11.7 GB,
-    the VAE's activations 23.7 GB. The rung declined in silence (op_level_tiling absent from the candidates, nothing in
-    refused). Now every exit of `_try_op_level_tiling` records its reason: here the VAE holds 15 808 MB live before
+    the VAE's activations 23.7 GB. The rung declined in silence (operation_split absent from the candidates, nothing in
+    refused). Now every exit of `_try_operation_split` records its reason: here the VAE holds 15 808 MB live before
     `aten.view::95` whatever its bands - an op-level tile cuts an op's own output, never what earlier ops hold - over
     the 11 885 MB the card leaves beside the weights. The next step is the region cut (activation architecture, step
     C), named, not pretended."""
@@ -171,16 +171,16 @@ def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):
     tr = ComponentMemory("transformer", 6121 * MB, 979 * MB, 355 * MB, activation_profiled=True)
     te = ComponentMemory("text_encoder", 4986 * MB, 166 * MB, 258 * MB, activation_profiled=True)
     devs = [DeviceState(device_string="cuda:0", capacity_mb=15564.0)]
-    out = s._try_op_level_tiling([("vae", vae), ("transformer", tr), ("text_encoder", te)], None, devs, {}, None, None)
+    out = s._try_operation_split([("vae", vae), ("transformer", tr), ("text_encoder", te)], None, devs, {}, None, None)
     assert out is None
-    why = s._declined["op_level_tiling"]
+    why = s._declined["operation_split"]
     assert "15808 MB are live before aten.view::95" in why and "never what earlier ops hold" in why, why
     # and on a 32 GB card nothing overflows the room a component runs in: a whole-component rung serves it
     s2 = S.PrismSolver.__new__(S.PrismSolver); s2.oom_reserve_mb = 3072; s2._live_floor = {}; s2._neural_components = []
     monkeypatch.setattr(s2, "_flow_topology", lambda c: {})
-    assert s2._try_op_level_tiling([("vae", vae), ("transformer", tr), ("text_encoder", te)], None,
+    assert s2._try_operation_split([("vae", vae), ("transformer", tr), ("text_encoder", te)], None,
                                    [DeviceState(device_string="cuda:0", capacity_mb=31130.0)], {}, None, None) is None
-    assert "no component's activation overflows" in s2._declined["op_level_tiling"]
+    assert "no component's activation overflows" in s2._declined["operation_split"]
 
 
 def test_an_expert_store_s_per_token_traffic_is_priced_on_the_host_link():

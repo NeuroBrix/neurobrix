@@ -1,9 +1,9 @@
-"""A streamed component runs the plan's op-level tiling in its pieces.
+"""A streamed component runs the plan's operation split in its pieces.
 
 MEASURED 2026-10-05, SANA-Video_2B_720p on a 16 GB V100, triton certified-only: the plan streamed
-the transformer AND banded its `aten.convolution::3` (`runtime_op_tiling`); the census keyed the
+the transformer AND banded its `aten.convolution::3` (`operation_split`); the census keyed the
 bands, the piece launched the whole conv (11, 6720, 21, 42) - a refused key. The runtime
-registers op-level tiling on the component's executor, whose `run` the streaming strategy
+registers operation split on the component's executor, whose `run` the streaming strategy
 replaces with a walk over its pieces; nothing carried the interceptors to the pieces.
 
 On the CPU, real `GraphExecutor` + real `LayerStreamingStrategy` (the graph of
@@ -13,7 +13,7 @@ test_a_streamed_component_returns_what_it_would_whole), compiled and sequential:
   * one registered AFTER the install reaches the piece too;
   * a proxy-handing group split across two pieces is refused by name.
 
-Injection (seen red, then restored green): `_forward_op_level_tiling` not called -> the
+Injection (seen red, then restored green): `_forward_operation_split` not called -> the
 interceptor never ran in either engine - RED.
 """
 from __future__ import annotations
@@ -105,7 +105,7 @@ def test_the_forward_is_the_executor_s_hook_not_a_replaced_method(mode):
     Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2026-10-05):
       A. the follower loop removed from `register_op_uid_interceptors` -> red here and in
          test_a_band_registered_after_the_install_reaches_its_piece;
-      B. the instance assignment put back in `_forward_op_level_tiling` -> red here."""
+      B. the instance assignment put back in `_forward_operation_split` -> red here."""
     base = _streamed_base(mode)
     assert not {"register_op_uid_interceptors", "register_triton_interceptors"} & set(vars(base))
     assert "layer_streaming:" + W.COMPONENT in base._op_uid_followers

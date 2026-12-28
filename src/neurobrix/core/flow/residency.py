@@ -1,12 +1,12 @@
 """Which components' weights are on the device while a component runs - the flow's release schedule, read by the flow
-that releases (`core/flow/iterative_process`) and by Prism that prices (`PrismSolver._try_op_level_tiling`): one rule.
+that releases (`core/flow/iterative_process`) and by Prism that prices (`PrismSolver._try_operation_split`): one rule.
 
 An iterative flow outside serve mode runs its stages in order and releases as it goes: each pre-loop component is
 released once it has run (forced, even eager: it runs once per request), every loop and pre-loop component is released
 before the post-loop stage, and the post-loop components stay until the request ends. So while a component runs, the
 resident others are: none for a pre-loop one; the other loop components for a loop one; the post-loop components before
 it for a post-loop one. Measured (Allegro, compiled, 2026-10-21): text encoder loaded -> released -> transformer loaded
--> released -> VAE loaded; Prism priced the three as one resident set, and refused Sana 4K's VAE an op-level tiling
+-> released -> VAE loaded; Prism priced the three as one resident set, and refused Sana 4K's VAE an operation split
 against the room the text encoder's and transformer's weights would have left, which they never take.
 
 Serve mode (`persistent_mode`) releases nothing, and a flow with no stated schedule is not known to release: None, the

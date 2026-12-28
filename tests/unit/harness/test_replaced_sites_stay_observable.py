@@ -15,7 +15,7 @@ Three times, in three dresses:
    of throughput while staying byte-correct;
 2. a harness metric read a key its brick never emitted, so an image gate could
    never pass (`test_harness_metric_keys.py`);
-3. Prism's op-level tiling fused an upsample with its conv; the interceptor
+3. Prism's operation split fused an upsample with its conv; the interceptor
    returns a `FusionUpsampleProxy` that computes nothing, and the per-op recorder
    dropped it on `if not isinstance(tensor, torch.Tensor): return` - the SAME
    guard that legitimately skips a tuple-returning op. Two of the three spatial

@@ -1057,7 +1057,7 @@ class ActivationProfiler:
         `held_peak_bytes` is what the allocator holds at its peak - the live set, the queued dead, and the free blocks
         its segments keep pinned. An op's own transients are freed when it returns, never queued.
 
-        `tiled_convs`: {conv uid: band factor} - the 2-D convolutions the plan runs band by band (op-level tiling,
+        `tiled_convs`: {conv uid: band factor} - the 2-D convolutions the plan runs band by band (operation split,
         `PrismSolver._standalone_conv_tiles`): while such a conv runs it holds, beside its input and its whole output,
         its largest band's input rows copied into one buffer and the band's output (`tiling_sizes.
         tiled_conv2d_band_bytes`, both engines), added to its in-op figure.
@@ -1085,7 +1085,7 @@ class ActivationProfiler:
             dtype_bytes: Bytes per element of the dtype the component computes in (the plan's); never defaulted
             safety: the fraction of the card an op's footprint is measured against; None
                 is the TilingEngine's op budget (`tiling_sizes.op_budget_fraction()`), the
-                figure the op-level tiling detector uses.
+                figure the operation split detector uses.
             widths: {tensor_id: bytes per element} the runtime EXECUTES each tensor at
                 (`triton.prism.runtime_widths.runtime_widths`). When given, every op output
                 the simulation allocates is sized at its runtime width - a tensor the
@@ -1095,8 +1095,8 @@ class ActivationProfiler:
                 back to a plain add: wrappers.py add_inplace_nbx, tiling_engine.py
                 `_inplace_add`), so it is not aliased. None: the built dtype of each
                 tensor (the per-request and detector callers). The overflow scan below
-                keeps sizing at the built dtype either way - the op-level tiling
-                detector (`PrismSolver._detect_op_level_tiling_pairs`) derives the same
+                keeps sizing at the built dtype either way - the operation split
+                detector (`PrismSolver._detect_operation_split_pairs`) derives the same
                 set from the same scan, and the two must agree on which ops overflow.
             source_holding_uids: zero-alloc op_uids whose output is a proxy or view
                 CARRYING its first input (the fused-upsample proxy, the
@@ -1104,7 +1104,7 @@ class ActivationProfiler:
                 output is aliased to that input's buffer, so the buffer lives
                 until the proxy's consumer runs. Members are zero-allocated.
             zero_alloc_uids: Set of op_uids whose outputs are NOT allocated at
-                runtime because an `OpLevelTilingEngine` interceptor returns a
+                runtime because an `OperationSplitter` interceptor returns a
                 sentinel proxy (`FusionUpsampleProxy`, `BroadcastClonePyroxy`)
                 or a stride-0 view sharing data with the input. When provided,
                 the simulation substitutes their output size with 0 to mirror

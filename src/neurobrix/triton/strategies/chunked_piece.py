@@ -183,7 +183,7 @@ class ChunkedPiece:
                                      planned=()) -> None:
         """Op-level interceptors for ops of the stretch, which runs in PASSES over slices.
 
-        An op the PLAN tiles is refused by name: Prism drops the op-level tiling of a sliced
+        An op the PLAN tiles is refused by name: Prism drops the operation split of a sliced
         stretch (its ops are budgeted per slice), so one reaching here is a plan the budget was
         not accepted under. The interceptors the tiling engine derives from the whole graph
         itself - an in-place reuse proven on the whole graph's liveness, a proxy chain - are
@@ -196,7 +196,7 @@ class ChunkedPiece:
             raise RuntimeError(
                 f"chunked piece: the plan tiles {hit[:4]}{'...' if len(hit) > 4 else ''} "
                 f"inside the stretch {self._chunk['first_op']}..{self._chunk['last_op']}, which "
-                f"runs in slices of {self._sym}; Prism drops a sliced stretch's op-level tiling, "
+                f"runs in slices of {self._sym}; Prism drops a sliced stretch's operation split, "
                 f"so this plan is not the one the budget was accepted under")
         outside = {u: f for u, f in interceptors.items() if u not in inside}
         if outside:

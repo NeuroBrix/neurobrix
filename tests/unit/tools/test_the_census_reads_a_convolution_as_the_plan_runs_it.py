@@ -18,7 +18,7 @@ X, W, THREE = [1, 256, 131, 258, 258], [256, 256, 3, 3, 3], [1, 1, 1]
 
 
 def test_the_plan_s_chunks_reach_the_launches(monkeypatch):
-    _view, factors = D.plan_tiling({"op_level_tiling_ops": {"vae": {"conv3d_chunks": ["conv"]}}}, "vae")
+    _view, factors = D.plan_tiling({"operation_split_ops": {"vae": {"conv3d_chunks": ["conv"]}}}, "vae")
     assert factors == {"conv": D.IN_CHUNKS}
     asked = []
     monkeypatch.setattr(LK, "conv_launches", lambda *a, chunked, **k: asked.append(chunked) or [])

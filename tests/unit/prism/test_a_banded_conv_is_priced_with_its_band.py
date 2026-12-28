@@ -1,4 +1,4 @@
-"""A 2-D conv op-level tiling runs band by band holds, beside its input and its whole output, its largest band's input
+"""A 2-D conv operation split runs band by band holds, beside its input and its whole output, its largest band's input
 copied into one buffer and the band's output (`kernels/ops/fused_upsample_conv._tiled_conv2d_spatial_*`, both
 engines). Prism prices it (`tiling_sizes.tiled_conv2d_band_bytes`): in the activation walk's in-op figure
 (`estimate_peak_memory(tiled_convs=...)`) and on the layer partition's op curves (`LayerPartitioner(op_extra=...)`),

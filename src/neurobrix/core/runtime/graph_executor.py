@@ -429,7 +429,7 @@ class GraphExecutor(_GraphReloadMixin):
         and triton sequences (R30: native + triton + triton_sequential).
 
         Targets specific op INSTANCES (e.g. only "aten.convolution::62") rather
-        than every op of a given type. Used by the op-level tiling engine to
+        than every op of a given type. Used by the operation split engine to
         intercept exactly the ops Prism flagged as VRAM overflows while
         leaving sibling ops of the same type on the native path.
 
@@ -2180,7 +2180,7 @@ class GraphExecutor(_GraphReloadMixin):
         return self._triton_side().ensure_triton_compiled(self, device_idx)
 
     def _bind_triton_uid_interceptors(self) -> None:
-        """Every per-op_uid interceptor the executor holds (op-level tiling, a decoder's KV cache) bound on the Triton
+        """Every per-op_uid interceptor the executor holds (operation split, a decoder's KV cache) bound on the Triton
         sequence just compiled, as the compiled sequence's rebuild does: a Triton sequence dropped and compiled again (a
         served model's weights reloaded) kept only the PENDING ones and lost the KV interceptor registered on its first
         build - Ming-Lite-Omni served by Triton prefilled request 2 into no cache and decoded garbage ("AADADA",
