@@ -257,3 +257,37 @@ def said(input_config: Any) -> str:
     """The axes of `input_config`, for a log line or a refusal: `height 240, width 360, frames 49, batch 2`."""
     return ", ".join(f"{name} {getattr(input_config, field)}" for field, name in AXES.items()
                      if getattr(input_config, field) is not None)
+
+
+def parse_set_overrides(items) -> dict:
+    """Parse `--set key=value` overrides into typed values (JSON list/object, bool, int, float, or str)."""
+    import json
+    import logging
+    log = logging.getLogger(__name__)
+    out = {}
+    for item in items or ():
+        if "=" not in str(item):
+            log.warning(f"Warning: --set {item} ignored: expected key=value")
+            continue
+        key, value = str(item).split("=", 1)
+        stripped = value.strip()
+        if stripped[:1] in ("[", "{"):
+            try:
+                value = json.loads(stripped)
+            except ValueError as exc:
+                raise SystemExit(
+                    f"--set {key}: value starts with {stripped[:1]!r} so it "
+                    f"is read as JSON, and it does not parse ({exc}). "
+                    f"Quote it differently rather than have it silently "
+                    f"become a string.")
+        elif value.lower() in ("true", "false"):
+            value = value.lower() == "true"
+        elif value.isdigit():
+            value = int(value)
+        else:
+            try:
+                value = float(value)
+            except ValueError:
+                pass
+        out[key] = value
+    return out

@@ -211,20 +211,171 @@ def test_warm_text_output_writes_file_for_all_text_families_and_not_on_empty(tmp
     assert not empty_out.exists()
 
 
-def test_windowless_kv_passes_request_decode_bound_to_ensure_serving(tmp_path, monkeypatch):
+def _write_windowless_tts_llm_container(root: Path, *, max_tokens=1000) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "manifest.json").write_text(json.dumps({
+        "model_name": "chatterbox-fake",
+        "family": "tts",
+        "modules": {"tokenizer": {"type": "tokenizer"}},
+    }), encoding="utf-8")
+    (root / "topology.json").write_text(json.dumps({
+        "flow": {
+            "type": "tts_llm",
+            "generation": {"type": "autoregressive", "lm_component": "t3_cfg", "head_component": None},
+            "stages": [
+                {"component": "cond_enc", "role": "conditioning"},
+                {"component": "t3_cfg", "role": "speech_lm", "execution": "autoregressive"},
+            ],
+        },
+        "components": {
+            "cond_enc": {"type": "encoder"},
+            "t3_cfg": {"type": "lm"},
+        },
+        "state": {
+            "t3_cfg": [{"kind": "kv", "layers": 2, "kv_heads": 2, "k_dim": 64, "v_dim": 64, "window": None}],
+        },
+    }), encoding="utf-8")
+    (root / "components" / "cond_enc").mkdir(parents=True, exist_ok=True)
+    (root / "components" / "cond_enc" / "graph.json").write_text(json.dumps({
+        "output_tensor_ids": ["out"],
+        "tensors": {"out": {"shape": [1, 34, 128]}},
+    }), encoding="utf-8")
+    (root / "components" / "t3_cfg").mkdir(parents=True, exist_ok=True)
+    (root / "components" / "t3_cfg" / "graph.json").write_text(json.dumps({
+        "inputs": [], "outputs": [], "tensors": {}, "nodes": [],
+    }), encoding="utf-8")
+    (root / "modules" / "tokenizer").mkdir(parents=True, exist_ok=True)
+    (root / "modules" / "tokenizer" / "tokenizer_config.json").write_text(json.dumps({
+        "text_rules": {
+            "empty_text": ".",
+            "capitalize_first": True,
+            "collapse_whitespace": True,
+            "replacements": [],
+            "sentence_enders": [".", "!", "?"],
+            "final_mark": ".",
+        },
+    }), encoding="utf-8")
+    (root / "runtime").mkdir(parents=True, exist_ok=True)
+    defaults = {
+        "start_text_token": 255,
+        "stop_text_token": 0,
+        "text_space_marker": " ",
+        "speech_start_positions": [0],
+    }
+    if max_tokens is not None:
+        defaults["max_tokens"] = max_tokens
+    (root / "runtime" / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    return root
+
+
+def _write_windowless_flow_container(root: Path, *, family: str, flow_type: str, max_tokens=448) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "manifest.json").write_text(json.dumps({
+        "model_name": f"fake-{flow_type}",
+        "family": family,
+        "modules": {},
+    }), encoding="utf-8")
+    (root / "topology.json").write_text(json.dumps({
+        "flow": {"type": flow_type, "generation": {"type": "autoregressive", "lm_component": "lm", "head_component": None}},
+        "components": {"lm": {"type": "lm"}},
+        "state": {
+            "lm": [{"kind": "kv", "layers": 2, "kv_heads": 2, "k_dim": 64, "v_dim": 64, "window": None}],
+        },
+    }), encoding="utf-8")
+    (root / "components" / "lm").mkdir(parents=True, exist_ok=True)
+    (root / "components" / "lm" / "graph.json").write_text(json.dumps({
+        "inputs": [], "outputs": [], "tensors": {}, "nodes": [],
+    }), encoding="utf-8")
+    (root / "runtime").mkdir(parents=True, exist_ok=True)
+    defaults = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    if flow_type == "audio_llm" and max_tokens is not None:
+        defaults["conversation"] = {"max_tokens": max_tokens}
+        defaults["transcription"] = {"max_tokens": max_tokens}
+    (root / "runtime" / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    return root
+
+
+def test_windowless_kv_tts_llm_counts_voice_text_and_max_tokens_and_reuses_daemon(tmp_path, monkeypatch):
+    from neurobrix.core.state.price import kv_cache_size
     for env in ("NBX_CENSUS", "NBX_EPHEMERAL", "NBX_AUTOTUNE_CERTIFIED_ONLY"):
         monkeypatch.delenv(env, raising=False)
+    cdir = _write_windowless_tts_llm_container(tmp_path / "chatterbox", max_tokens=1000)
+
+    class _FakeTok:
+        def encode(self, text, padding=False, add_special_tokens=False):
+            return [10, 11, 12, 13, 14, 15]
+
+    monkeypatch.setattr("neurobrix.core.module.tokenizer.sp_tokenizer.load_tokenizer_from_path",
+                        lambda folder, label: _FakeTok())
     captured = {}
-    monkeypatch.setattr(run_mod, "_windowless_request_max_context", lambda a: 1536)
     monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: False))
     monkeypatch.setattr("neurobrix.cli.commands.serve.ensure_serving",
                         lambda model, **kw: captured.update({"model": model, **kw}))
     monkeypatch.setattr(run_mod, "_try_warm_path", lambda a, turns=None: True)
 
+    args = _base_args(model=str(cdir), prompt="Hello world")
     with pytest.raises(SystemExit) as exc:
-        run_mod._dispatch_served_or_guard_ephemeral(_base_args(model="windowless-m"), turns=None)
+        run_mod._dispatch_served_or_guard_ephemeral(args, turns=None)
     assert exc.value.code == 0
-    assert captured["max_context"] == 1536
+    # 34 voice rows + (1 start + 6 text + 1 stop) + 1 speech_start_position + 1000 max_tokens = 1043
+    assert captured["max_context"] == 1043
+    priced = kv_cache_size({"window": None}, token_bytes=1024, max_tokens=1000, prompt_margin=0,
+                           serve=True, remaining_bytes=100_000_000, max_context=captured["max_context"])
+    assert priced["max_cache_len"] == 1043
+
+    # Reuse: running daemon already holds >= bound -> _served_max_context_for_run returns None (no reload)
+    monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: True))
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": str(cdir), "max_context": 2048})
+    assert run_mod._served_max_context_for_run(args) is None
+
+    # Smaller running daemon (< bound) -> returns bound so ensure_serving reloads to fit
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": str(cdir), "max_context": 512})
+    assert run_mod._served_max_context_for_run(args) == 1043
+
+
+def test_windowless_kv_audio_llm_and_messages_count_full_prompt_rows_and_refuse_unbounded(tmp_path, monkeypatch):
+    # 1. audio_llm (canary-like): audio + prompt rows counted via request_input_config, not max_tokens alone
+    audio_dir = _write_windowless_flow_container(tmp_path / "canary", family="audio_llm", flow_type="audio_llm", max_tokens=448)
+    wav = tmp_path / "clip.wav"
+    wav.write_bytes(b"RIFF")
+
+    class _FakeFlow:
+        def __init__(self, topology, cache_path, model_name, **kw):
+            self.topology = topology
+            self.flow = topology["flow"]
+            self.voice = kw.get("voice") or {}
+            self.messages = kw.get("messages")
+            self.sound_path = kw.get("sound_path")
+
+        def graph(self, comp):
+            return {"inputs": [], "outputs": [], "tensors": {}, "nodes": []}
+
+        def prompt_rows(self, asked):
+            if self.sound_path:
+                return 120
+            if self.messages:
+                return 85
+            return 0
+
+    monkeypatch.setattr("neurobrix.pytorch.prism.flow_bindings.FlowBindings", _FakeFlow)
+    monkeypatch.setattr("neurobrix.triton.prism.flow_bindings.FlowBindings", _FakeFlow)
+
+    bound_audio = run_mod._windowless_request_max_context(_base_args(model=str(audio_dir), audio=str(wav), prompt="transcribe"))
+    assert bound_audio == 120 + 448
+
+    # 2. --messages on a windowless VLM container counts message rows + max_tokens
+    vlm_dir = _write_windowless_flow_container(tmp_path / "win_vlm", family="vlm", flow_type="vlm", max_tokens=128)
+    msgs_file = tmp_path / "msgs.json"
+    msgs_file.write_text(json.dumps([{"role": "user", "content": "hi"}]), encoding="utf-8")
+    bound_msgs = run_mod._windowless_request_max_context(_base_args(model=str(vlm_dir), messages=str(msgs_file)))
+    assert bound_msgs == 85 + 128
+
+    # 3. Unbounded windowless container (no max_tokens in defaults or CLI) raises ZERO FALLBACK (never silent None)
+    unbounded_dir = _write_windowless_flow_container(tmp_path / "unbounded", family="vlm", flow_type="vlm", max_tokens=None)
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+        run_mod._windowless_request_max_context(_base_args(model=str(unbounded_dir), messages=str(msgs_file)))
 
 
 def test_idle_timeout_s_config_set_read_by_serve_and_run_and_refuses_invalid(tmp_path, monkeypatch):
@@ -312,7 +463,6 @@ def test_two_images_same_vision_model_reuses_daemon_without_reload(tmp_path, mon
     monkeypatch.setattr("neurobrix.core.runtime.engines.gpu_in_sight", lambda: True)
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
     monkeypatch.setattr(run_mod, "_settle_before_any_work", lambda a: None)
-    monkeypatch.setattr(run_mod, "_windowless_request_max_context", lambda a: None)
 
     for img in (img1, img2):
         with pytest.raises(SystemExit) as exc:
@@ -323,3 +473,109 @@ def test_two_images_same_vision_model_reuses_daemon_without_reload(tmp_path, mon
     assert state["stops"] == 0
     assert state["mode"] == expected_mode
     assert state["seen_images"] == [str(img1.resolve()), str(img2.resolve())]
+
+
+def test_serve_timeout_flag_overrides_configured_idle_timeout_s(tmp_path, monkeypatch):
+    from neurobrix.cli.commands import serve as serve_mod
+    cfg = tmp_path / "paths.json"
+    monkeypatch.setattr(paths, "CONFIG_FILE", cfg)
+    assert settings.put("idle_timeout_s", "900") == 900
+    assert serve_mod._resolve_serve_timeout(SimpleNamespace(timeout=120)) == 120
+    assert serve_mod._resolve_serve_timeout(SimpleNamespace(timeout=None)) == 900
+
+
+def test_engine_decode_inputs_forwards_min_p_and_chat_preserves_system(monkeypatch):
+    from neurobrix.serving.engine import InferenceEngine
+    eng = InferenceEngine.__new__(InferenceEngine)
+    decoded = eng._decode_inputs({"min_p": 0.05, "top_p": 0.9})
+    assert decoded["global.min_p"] == 0.05
+    assert decoded["global.top_p"] == 0.9
+
+    # Exercise real InferenceEngine.chat system prompt initialization on a fresh session
+    eng._loaded = True
+    eng._family = "llm"
+    eng._pkg = SimpleNamespace(
+        topology={"flow": {"type": "autoregressive_generation"}},
+        defaults={"max_tokens": 32, "context": {"keeps": True}},
+        cache_path=Path("."),
+    )
+    eng._plan = SimpleNamespace(kv_cache_plan={"max_cache_len": 256})
+    eng._session = None
+    eng._last_chat_notes = []
+    eng._executor = SimpleNamespace(modules={"tokenizer": SimpleNamespace(apply_chat_template=lambda *a, **k: "")}, kv_tier=None)
+    eng._reach_for = lambda rf=None: (256, "test")
+    eng._settle_request = lambda req: (req, [])
+    eng._decode_inputs = lambda kw: {"global.max_tokens": 32}
+
+    seen_session = {}
+
+    def _fake_play_turn(session, message, max_tokens, generate):
+        seen_session["messages"] = list(session.messages)
+        return {"text": "ok"}
+
+    monkeypatch.setattr("neurobrix.serving.engine.play_turn", _fake_play_turn)
+    monkeypatch.setattr("neurobrix.serving.session.session_ceiling", lambda kv: (256, "test"))
+    monkeypatch.setattr("neurobrix.serving.session.compaction_policy", lambda d, f: None)
+    out = eng.chat("hello", system="Be terse.", max_tokens=32)
+    assert out == "ok"
+    assert seen_session["messages"] == [{"role": "system", "content": "Be terse."}]
+
+
+def test_warm_turns_forwards_accept_slow_and_vlm_clear_thinking_and_aligns_header(tmp_path, capsys):
+    # 1. LLM DaemonsChat receives accept_slow
+    assert "accept_slow" in vlm_turns._DAEMON_CHAT_KEYS
+    sent_llm = []
+
+    class FakeLLMClient:
+        def new_chat(self):
+            pass
+
+        def chat(self, message, **kw):
+            sent_llm.append(kw)
+            return {"text": "hi", "tokens": 2}
+
+        def close(self):
+            pass
+
+    vlm_turns.run_warm_turns(
+        FakeLLMClient(),
+        _base_args(model="llm-m", accept_slow=True),
+        ["turn 1"],
+        "llm",
+        None,
+        {"max_tokens": 32, "accept_slow": True},
+        run_mod._empty_answer,
+    )
+    assert sent_llm[0].get("accept_slow") is True
+    out_text = capsys.readouterr().out
+    assert "[Turns] 1 turns, one session" in out_text
+
+    # 2. VLM KeptChat receives clear_thinking, documents, controls in chat_template_kwargs
+    sent_vlm = []
+
+    class FakeVLMClient:
+        def generate(self, prompt, **kw):
+            sent_vlm.append(kw)
+            return {"text": "vlm ok", "tokens": 2}
+
+        def close(self):
+            pass
+
+    vlm_turns.run_warm_turns(
+        FakeVLMClient(),
+        _base_args(model="vlm-m", clear_thinking=True),
+        ["turn 1"],
+        "vlm",
+        "text",
+        {"max_tokens": 32, "documents": [{"title": "d", "text": "t"}], "controls": {"k": "v"}},
+        run_mod._empty_answer,
+    )
+    ctk = sent_vlm[0].get("chat_template_kwargs") or {}
+    assert ctk.get("clear_thinking") is True
+    assert ctk.get("documents") == [{"title": "d", "text": "t"}]
+    assert ctk.get("controls") == {"k": "v"}
+
+
+def test_serving_engine_does_not_import_parse_set_overrides_from_cli():
+    eng_src = Path("src/neurobrix/serving/engine.py").read_text(encoding="utf-8")
+    assert "neurobrix.cli.commands.vlm_turns" not in eng_src

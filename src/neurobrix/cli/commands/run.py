@@ -113,7 +113,7 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
 
 def _windowless_request_max_context(args) -> Optional[int]:
     from neurobrix.cli.commands.vlm_turns import windowless_request_max_context
-    return windowless_request_max_context(args, _has_windowless_kv_state, request_decode_bound)
+    return windowless_request_max_context(args, _has_windowless_kv_state, request_input_config)
 
 
 def _served_max_context_for_run(args) -> Optional[int]:
@@ -782,7 +782,7 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     bounds what is drawn (the solver's floor then holds the prompt alone), or when the flow caches no prompt of its own."""
     asked, defaults = getattr(args, 'max_tokens', None), cached_defaults
     runs, read = getattr(flow, 'flow', None) or {}, prompt_positions or 0
-    if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion'):
+    if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion', 'tts_llm'):
         return None
     if runs['type'] == 'next_token_diffusion':
         from neurobrix.core.flow.audio_utils import most_spoken_steps

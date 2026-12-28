@@ -229,41 +229,11 @@ def turn_max_tokens(args, defaults: dict, ceiling: int) -> int:
 _DAEMON_CHAT_KEYS = (
     "max_tokens", "temperature", "repetition_penalty", "presence_penalty",
     "top_k", "top_p", "min_p", "seed", "enable_thinking", "rope_factor",
-    "chat_template_kwargs", "system", "set",
+    "chat_template_kwargs", "system", "set", "accept_slow",
 )
 
 
-def parse_set_overrides(items) -> dict:
-    """Parse `--set key=value` overrides into typed values (JSON list/object, bool, int, float, or str)."""
-    import logging
-    log = logging.getLogger(__name__)
-    out = {}
-    for item in items or ():
-        if "=" not in str(item):
-            log.warning(f"Warning: --set {item} ignored: expected key=value")
-            continue
-        key, value = str(item).split("=", 1)
-        stripped = value.strip()
-        if stripped[:1] in ("[", "{"):
-            try:
-                value = json.loads(stripped)
-            except ValueError as exc:
-                raise SystemExit(
-                    f"--set {key}: value starts with {stripped[:1]!r} so it "
-                    f"is read as JSON, and it does not parse ({exc}). "
-                    f"Quote it differently rather than have it silently "
-                    f"become a string.")
-        elif value.lower() in ("true", "false"):
-            value = value.lower() == "true"
-        elif value.isdigit():
-            value = int(value)
-        else:
-            try:
-                value = float(value)
-            except ValueError:
-                pass
-        out[key] = value
-    return out
+from neurobrix.serving.request_plan import parse_set_overrides  # noqa: F401
 
 
 def resolve_warm_messages(raw):
@@ -332,6 +302,8 @@ def _build_warm_chat_session(client, args, family: str, mode: Optional[str], kwa
     elif isinstance(chat_session, KeptChat):
         kept_kw = {k: v for k, v in kwargs.items()
                    if k not in ("image_path", "input_video", "audio_path", "system", "messages")}
+        if "chat_template_kwargs" in chat_gen_kwargs:
+            kept_kw["chat_template_kwargs"] = dict(chat_gen_kwargs["chat_template_kwargs"])
         if mode is not None and "mode" not in kept_kw:
             kept_kw["mode"] = mode
         chat_session.configure(kept_kw, system=getattr(args, "system", None), media=cli_media_parts(args))
@@ -344,7 +316,7 @@ def run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], 
     log = logging.getLogger(__name__)
     out_path = validate_turns_output(args, family, mode)
     chat_session = _build_warm_chat_session(client, args, family, mode, kwargs)
-    print(f"\n[Turns] {len(turns)} turns, one served session")
+    print(f"\n[Turns] {len(turns)} turns, one session")
     records = []
     for i, message in enumerate(turns, 1):
         t0 = time.time()
@@ -374,40 +346,34 @@ def run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], 
         write_turns_output(out_path, records)
 
 
-def windowless_request_max_context(args, has_windowless_fn, decode_bound_fn) -> Optional[int]:
-    """Compute the decode bound for a container whose KV state declares no `window`."""
+def windowless_request_max_context(args, has_windowless_fn, input_config_fn) -> Optional[int]:
+    """Compute the served `max_context` for a windowless KV container using `run.request_input_config`."""
     model_arg = getattr(args, "model", None)
     if getattr(args, "max_context", None) is not None or not has_windowless_fn(model_arg):
         return None
     from neurobrix.cli.utils import find_model
-    from neurobrix.core.paths import PathNotConfigured
-    from neurobrix.core.runtime.output_dispatch import resolve_mode
     from neurobrix.nbx.cache import ensure_extracted
-    try:
-        target = Path(model_arg)
-        if not target.exists():
-            target = Path(find_model(model_arg))
-        cache_dir = target if target.is_dir() else Path(ensure_extracted(str(target)))
-        topo_file = cache_dir / "topology.json"
-        if not topo_file.is_file():
-            return None
-        topology = json.loads(topo_file.read_text(encoding="utf-8"))
-        manifest_file = cache_dir / "manifest.json"
-        manifest = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else {}
-        defaults_file = cache_dir / "runtime" / "defaults.json"
-        defaults = json.loads(defaults_file.read_text(encoding="utf-8")) if defaults_file.is_file() else {}
-        family = manifest.get("family")
-        mode = resolve_mode(family, args) if family else getattr(args, "mode", None)
-        prompt_positions = 0
-        if getattr(args, "prompt", None):
-            try:
-                from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-                prompt_positions = int(run_prompt_tokens(
-                    cache_dir, args.prompt, defaults, getattr(args, "max_tokens", None), check_window=False
-                ) or 0)
-            except Exception:
-                prompt_positions = 0
-        bound = decode_bound_fn(args, defaults, SimpleNamespace(flow=topology.get("flow") or {}), mode, prompt_positions)
-        return int(bound) if bound and int(bound) > 0 else None
-    except (PathNotConfigured, FileNotFoundError, OSError, ValueError, KeyError):
-        return None
+    target = Path(model_arg)
+    if not target.exists():
+        target = Path(find_model(model_arg))
+    cache_dir = target if target.is_dir() else Path(ensure_extracted(str(target)))
+    manifest_file = cache_dir / "manifest.json"
+    if not manifest_file.is_file():
+        raise RuntimeError(
+            f"ZERO FALLBACK: windowless KV container {model_arg!r} has no manifest.json in {cache_dir}; "
+            f"pass --max-context <N> explicitly."
+        )
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    ic_args = args
+    raw_msgs = getattr(args, "messages", None)
+    if isinstance(raw_msgs, (str, Path)):
+        ic_args = SimpleNamespace(**{**vars(args), "messages": resolve_warm_messages(raw_msgs)})
+    input_config = input_config_fn(ic_args, manifest, manifest.get("family"), cache_dir)
+    bound = getattr(input_config, "max_tokens", None)
+    if bound is None or int(bound) <= 0:
+        raise RuntimeError(
+            f"ZERO FALLBACK: container {model_arg!r} declares no KV window and no decode bound could be "
+            f"derived for this request (request_input_config.max_tokens={bound!r}); "
+            f"pass --max-context <N> or --max-tokens <N>."
+        )
+    return int(bound)

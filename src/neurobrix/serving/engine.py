@@ -590,7 +590,7 @@ class InferenceEngine:
             inputs[REQUEST_FLAG] = False
         set_items = kwargs.pop("set", None)
         if set_items:
-            from neurobrix.cli.commands.vlm_turns import parse_set_overrides
+            from neurobrix.serving.request_plan import parse_set_overrides
             inputs.update(parse_set_overrides(set_items))
 
     def _plan_for(self, params: Dict[str, Any]) -> None:
@@ -1188,7 +1188,7 @@ class InferenceEngine:
         set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
         if set_items:
-            from neurobrix.cli.commands.vlm_turns import parse_set_overrides
+            from neurobrix.serving.request_plan import parse_set_overrides
             decode.update(parse_set_overrides(set_items))
 
         _had_history = self._session is not None and bool(getattr(self._session, "messages", None))
