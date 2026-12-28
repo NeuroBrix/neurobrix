@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-from neurobrix.nbx.weight_presence import block_key_of
 
 
 def lm_config_of(defaults: Optional[Mapping[str, Any]], lm_name: Optional[str]) -> Dict[str, Any]:
@@ -395,6 +394,7 @@ def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
 
 def _block_of(dag: Mapping[str, Any], makers: Mapping[str, str], tid: str) -> Optional[Tuple[str, int]]:
     """The numbered block whose weight is the nearest behind tensor `tid`, None when no block weight is behind it."""
+    from neurobrix.nbx.weight_presence import block_key_of     # the nbx package opens the user's home at its import
     seen, layer = {tid}, [tid]
     while layer:
         behind: List[str] = []
