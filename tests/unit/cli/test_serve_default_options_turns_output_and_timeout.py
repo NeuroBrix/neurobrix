@@ -681,3 +681,63 @@ def test_windowless_tts_llm_cli_main_serves_text_and_voice_conversion_and_reuses
         run_mod._windowless_request_max_context(_base_args(model=str(unbounded_vc), audio=str(wav)))
     msg = str(exc_info.value)
     assert "ZERO FALLBACK" in msg and "--max-context" in msg and "--max-tokens" not in msg
+
+
+def test_plan_for_rebuilds_kv_after_non_decoding_voice_conversion_request(tmp_path, monkeypatch):
+    from neurobrix.serving.engine import InferenceEngine
+    from neurobrix.serving import request_plan
+
+    cdir = _write_windowless_tts_llm_container(tmp_path / "chatterbox-fake", max_tokens=1000)
+    topo = json.loads((cdir / "topology.json").read_text(encoding="utf-8"))
+    vc_topo = {**topo, "flow": {**topo["flow"], "type": "voice_conversion"}}
+
+    class _Flow:
+        def __init__(self, t):
+            self.topology = t
+            self.flow = t["flow"]
+            self.graph = lambda c: {"inputs": [], "outputs": [], "tensors": {}, "nodes": []}
+
+    planned_vc = SimpleNamespace(batch_size=1, guidance_passes=None, seq_len=34, decode_tokens=None, height=None, width=None, num_frames=None,
+                                 flow=_Flow(vc_topo))
+    asked_tts = SimpleNamespace(batch_size=1, guidance_passes=None, seq_len=34, decode_tokens=1000, height=None, width=None, num_frames=None,
+                                flow=_Flow(topo))
+    seen = {}
+
+    def _fake_input_config_of(params, planned, defaults, topology, cache_path, decode_session, max_cache_len=None):
+        seen["decode_session"] = decode_session
+        return asked_tts if decode_session else None
+
+    monkeypatch.setattr(request_plan, "input_config_of", _fake_input_config_of)
+    monkeypatch.setattr("neurobrix.pytorch.prism.loop_state.refuse_a_state_the_loop_cannot_keep", lambda *a, **k: None)
+    monkeypatch.setattr("neurobrix.triton.prism.loop_state.refuse_a_state_the_loop_cannot_keep", lambda *a, **k: None)
+
+    eng = object.__new__(InferenceEngine)
+    eng.model_name = "chatterbox-fake"
+    eng._container = SimpleNamespace(_cache_path=cdir)
+    eng._pkg = SimpleNamespace(topology=topo, defaults={"max_tokens": 1000})
+    eng._plan = SimpleNamespace(kv_cache_plan=None)   # after a voice_conversion replan
+    eng._input_config = planned_vc
+    eng._hw_profile = SimpleNamespace()
+    eng._topo_path = cdir / "topology.json"
+    eng._session = None
+    eng._agent_kv = None
+    eng._agent_folds = []
+    eng._resolve_warm_serving = lambda plan, tp: True
+    eng._adopt_plan = lambda plan: setattr(eng, "_plan", plan)
+    rebuilt_plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(max_cache_len=1128))
+    eng._plan_asked = lambda hw, asked, params: (rebuilt_plan, asked)
+
+    class _Exec:
+        plan = eng._plan
+        def release_kept_kv_caches(self):
+            seen["released"] = True
+        def replan_between_requests(self, solve_fn, persistent=None):
+            self.plan = solve_fn()
+            seen["replanned"] = True
+            return []
+
+    eng._executor = _Exec()
+    eng._plan_for({"prompt": "Second sentence"})
+    assert seen.get("decode_session") is True
+    assert seen.get("replanned") is True
+    assert eng._plan.kv_cache_plan is not None

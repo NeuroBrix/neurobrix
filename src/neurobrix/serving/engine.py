@@ -598,8 +598,9 @@ class InferenceEngine:
         one the served planner gives at the request's (`serving/request_plan`), or its refusal by name. Such a request
         runs alone (`batchable`), so no other one reads the plan it replaces."""
         from neurobrix.serving import request_plan
+        from neurobrix.core.runtime.lm_facts import decode_lm_component
         cache_path, topology = self._container._cache_path, self._pkg.topology
-        decodes = self.holds_decode_session()
+        decodes = self.holds_decode_session() or decode_lm_component(topology) is not None
         kv_plan = getattr(self._plan, "kv_cache_plan", None) if self._plan is not None else None
         raw_mcl = getattr(kv_plan, "max_cache_len", None)
         max_cache_len = int(raw_mcl) if raw_mcl is not None else None
