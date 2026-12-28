@@ -8,16 +8,11 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import struct
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
-_BLOCK_PATTERNS = [
-    r'^blocks?\.(\d+)\.', r'^layers?\.(\d+)\.',
-    r'\.blocks?\.(\d+)\.', r'\.layers?\.(\d+)\.',
-    r'^\w+_blocks?\.(\d+)\.', r'^\w+_layers?\.(\d+)\.',
-]
+from neurobrix.nbx.weight_presence import block_key_of
 
 
 def _empty() -> Dict[str, Any]:
@@ -32,12 +27,11 @@ def _read_safetensors_header(path: Path) -> Dict[str, Any]:
 
 
 def _tally_block_keys(key_sizes: Dict[str, int], key_dtypes: Dict[str, str]) -> Dict[str, Any]:
-    blocks: Dict[int, List[str]] = {}
+    blocks: Dict[Tuple[str, int], List[str]] = {}
     non_block_keys: List[str] = []
     for key in key_sizes:
-        # the first block pattern the key matches names its block; none: a weight outside every block
-        m = next(filter(None, (re.search(pattern, key) for pattern in _BLOCK_PATTERNS)), None)
-        (blocks.setdefault(int(m.group(1)), []) if m else non_block_keys).append(key)
+        bk = block_key_of(key)
+        (blocks.setdefault(bk, []) if bk is not None else non_block_keys).append(key)
     block_sizes = {n: sum(key_sizes[k] for k in keys) / 1024**2 for n, keys in blocks.items()}
     non_block_mb = sum(key_sizes[k] for k in non_block_keys) / 1024**2
     return {

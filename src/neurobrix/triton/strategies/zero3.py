@@ -384,12 +384,32 @@ class Zero3Strategy(TritonStrategy):
     def _build_op_to_block(
         self, blocks: Dict[int, Dict[str, Any]]
     ) -> Dict[int, int]:
-        """Invert get_op_blocks() output into op_idx → block_idx."""
+        """Invert get_op_blocks() output into op_idx -> block_idx using exact op_indices."""
         op_to_block: Dict[int, int] = {}
         for bidx, entry in blocks.items():
-            for op_idx in range(entry['first_op'], entry['last_op'] + 1):
-                op_to_block[op_idx] = bidx
+            indices = entry.get('op_indices')
+            if indices is not None:
+                for op_idx in indices:
+                    op_to_block[op_idx] = bidx
+            else:
+                for op_idx in range(entry['first_op'], entry['last_op'] + 1):
+                    op_to_block[op_idx] = bidx
         return op_to_block
+
+    @staticmethod
+    def _build_streamed_runs(
+        op_to_block: Dict[int, int], resident: Set[int]
+    ) -> List[Tuple[int, int]]:
+        """Compressed execution-order `(first_op, bidx)` transitions for streamed blocks."""
+        runs: List[Tuple[int, int]] = []
+        last_b: Optional[int] = None
+        for oidx in sorted(op_to_block):
+            b = op_to_block[oidx]
+            if b != last_b:
+                last_b = b
+                if b not in resident:
+                    runs.append((oidx, b))
+        return runs
 
     def _weight_slot_ids_for_block(
         self, seq: Any, bidx: int, blocks: Dict[int, Dict[str, Any]]
@@ -672,8 +692,7 @@ class Zero3Strategy(TritonStrategy):
             'resident': resident,
             'resident_bytes': int(resident_bytes),
             'window_bytes': _two_largest_streamed_bytes(real_blocks, resident, cpu_originals),
-            'streamed': [b for b in sorted(real_blocks) if b not in resident],
-            'fresh_pass': False,
+            'streamed': [b for b in sorted(real_blocks) if b not in resident], 'streamed_runs': self._build_streamed_runs(op_to_block, resident), 'fresh_pass': False,
         }
         self._ratchet[component_name] = state
         if -1 in resident:
@@ -784,6 +803,7 @@ class Zero3Strategy(TritonStrategy):
             'executor': executor,
             'resident': set(),
             'streamed': [],
+            'streamed_runs': [],
             'fresh_pass': False,
         }
         self._ratchet[component_name] = state
@@ -863,7 +883,17 @@ class Zero3Strategy(TritonStrategy):
         # block is already on the card). Capped at 1 block ahead because zero3_window_mb
         # (triton/prism/zero3_window.py) prices a 2-block GPU window (current + 1 prefetched).
         prefetcher = state.get('prefetcher')
-        if prefetcher is not None:
+        streamed_runs = state.get('streamed_runs')
+        if streamed_runs is not None:
+            if prefetcher is not None:
+                upcoming = prefetcher.next_keys_after(streamed_runs, op_idx)
+            else:
+                nxt = next((b for oidx, b in streamed_runs if oidx > op_idx), None)
+                upcoming = [nxt] if nxt is not None else []
+            for next_bidx in upcoming:
+                if next_bidx not in state['gpu_cache']:
+                    self._prefetch_block(state, next_bidx, is_triton)
+        elif prefetcher is not None:
             for next_bidx in prefetcher.next_keys(state['streamed'], bidx):
                 if next_bidx not in state['gpu_cache']:
                     self._prefetch_block(state, next_bidx, is_triton)
