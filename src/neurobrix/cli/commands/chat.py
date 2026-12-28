@@ -145,6 +145,14 @@ class _KeptChat:
     def new(self) -> None:
         self._turns, self._media = [], []
 
+    def configure(self, asked: dict, system: Optional[str] = None, media: Optional[list] = None) -> None:
+        """Configure request kwargs, optional system prompt, and turn-1 media paths for a fresh session."""
+        self._asked = dict(asked)
+        if system:
+            self._turns = [{"role": "system", "content": system}]
+        for part in media or ():
+            self._media.append({"type": part["type"], "path": str(Path(part["path"]).expanduser().resolve())})
+
     def add(self, sense: str, path: str) -> str:
         file = Path(path).expanduser().resolve()
         if not path or not file.is_file():
@@ -258,3 +266,8 @@ def cmd_chat(args):
     finally:
         client.close()
         log.debug("[Chat] Disconnected")
+
+
+DaemonsChat = _DaemonsChat
+KeptChat = _KeptChat
+chat_with = _chat_with

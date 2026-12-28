@@ -99,7 +99,7 @@ def _send_socket_shutdown() -> bool:
         return False
 
 
-def _query_running_daemon() -> dict:
+def query_running_daemon() -> dict:
     """Return status dict of the running serving daemon, or empty dict on error."""
     from neurobrix.serving.client import DaemonClient
 
@@ -111,6 +111,25 @@ def _query_running_daemon() -> dict:
         return st if isinstance(st, dict) else {}
     except Exception:
         return {}
+
+
+_query_running_daemon = query_running_daemon
+
+
+def _resolve_serve_timeout(args) -> int:
+    """Resolve `serve` idle timeout: explicit `--timeout` (positive int), else configured `idle_timeout_s`."""
+    from neurobrix.core import settings as _settings
+    raw_timeout = getattr(args, 'timeout', None)
+    if raw_timeout is not None:
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int) or raw_timeout <= 0:
+            log.error(f"Error: --timeout must be a positive integer (seconds), got {raw_timeout!r}")
+            sys.exit(1)
+        return raw_timeout
+    try:
+        return _settings.get("idle_timeout_s")
+    except _settings.SettingRefused as exc:
+        log.error(f"Error: {exc}")
+        sys.exit(1)
 
 
 def _start_with_slow_consent(build_daemon, start_daemon, *, accept_slow: bool) -> None:
@@ -142,19 +161,7 @@ def cmd_serve(args):
 
     mode = _resolve_serve_mode(args)
 
-    from neurobrix.core import settings as _settings
-    raw_timeout = getattr(args, 'timeout', None)
-    if raw_timeout is not None:
-        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int) or raw_timeout <= 0:
-            log.error(f"Error: --timeout must be a positive integer (seconds), got {raw_timeout!r}")
-            sys.exit(1)
-        timeout = raw_timeout
-    else:
-        try:
-            timeout = _settings.get("idle_timeout_s")
-        except _settings.SettingRefused as exc:
-            log.error(f"Error: {exc}")
-            sys.exit(1)
+    timeout = _resolve_serve_timeout(args)
     foreground = getattr(args, 'foreground', False)
     from neurobrix.core.state.price import validate_max_context
     try:

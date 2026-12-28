@@ -169,6 +169,16 @@ class StoppedWhileLoading(BaseException):
         super().__init__(f"stopped by {signal.Signals(self.signum).name} while loading the model")
 
 
+def _resolve_idle_timeout(idle_timeout: Optional[float]) -> float:
+    """Resolve daemon idle timeout: configured `idle_timeout_s` when omitted, else a positive number of seconds."""
+    if idle_timeout is None:
+        from neurobrix.core.settings import get as _get_setting
+        return float(_get_setting("idle_timeout_s"))
+    if isinstance(idle_timeout, bool) or not isinstance(idle_timeout, (int, float)) or idle_timeout <= 0:
+        raise ValueError(f"idle_timeout must be a positive number of seconds, got {idle_timeout!r}")
+    return float(idle_timeout)
+
+
 class ServingDaemon:
     """
     Long-running process that holds InferenceEngine with weights in VRAM.
@@ -225,12 +235,7 @@ class ServingDaemon:
         # an Intel GPU refused at run time (pytorch/prism/intel_refusal.py): the daemon reloads once on the CPU plan - only
         # when it resolved the machine's profile itself (an explicit --hardware is the user's: it is not replaced)
         self._auto_hardware, self._intel_refused = not hardware_id, False
-        if idle_timeout is None:
-            from neurobrix.core.settings import get as _get_setting
-            idle_timeout = float(_get_setting("idle_timeout_s"))
-        elif isinstance(idle_timeout, bool) or not isinstance(idle_timeout, (int, float)) or idle_timeout <= 0:
-            raise ValueError(f"idle_timeout must be a positive number of seconds, got {idle_timeout!r}")
-        self._idle_timeout = float(idle_timeout)
+        self._idle_timeout = _resolve_idle_timeout(idle_timeout)
         self._running = False
         # The SIGTERM / SIGINT received, once one is (`_handle_signal`): a stop is never lost, whatever the daemon was
         # doing; while `_loading` (the main thread waits on the load) the handler raises StoppedWhileLoading there.

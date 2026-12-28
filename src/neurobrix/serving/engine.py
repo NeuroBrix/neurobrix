@@ -575,6 +575,12 @@ class InferenceEngine:
                                      inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path, reference_images=_ref_imgs)
         if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
             inputs["global.mask_path"] = mask_path
+        self._apply_request_extras(inputs, kwargs, cache_path, detail)
+        kwargs.refuse_unread(also_read=("prompt",))
+        return inputs, _upscale_orig_hw
+
+    def _apply_request_extras(self, inputs: dict, kwargs, cache_path, detail) -> None:
+        """Apply VLM video inputs, `--no-resolution-binning`, and `--set` overrides onto executor inputs."""
         if kwargs.get("input_video") and (self._pkg.topology.get("flow") or {}).get("vlm"):
             from neurobrix.core.module.vision.input_processor import prepare_video_inputs
             inputs.update(prepare_video_inputs(
@@ -584,10 +590,8 @@ class InferenceEngine:
             inputs[REQUEST_FLAG] = False
         set_items = kwargs.pop("set", None)
         if set_items:
-            from neurobrix.cli.commands.run import parse_set_overrides
+            from neurobrix.cli.commands.vlm_turns import parse_set_overrides
             inputs.update(parse_set_overrides(set_items))
-        kwargs.refuse_unread(also_read=("prompt",))
-        return inputs, _upscale_orig_hw
 
     def _plan_for(self, params: Dict[str, Any]) -> None:
         """The plan of a request, before its first step: the one in force when the request's axes are its own, else the
@@ -1184,7 +1188,7 @@ class InferenceEngine:
         set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
         if set_items:
-            from neurobrix.cli.commands.run import parse_set_overrides
+            from neurobrix.cli.commands.vlm_turns import parse_set_overrides
             decode.update(parse_set_overrides(set_items))
 
         _had_history = self._session is not None and bool(getattr(self._session, "messages", None))
