@@ -1345,6 +1345,26 @@ def sliced_reads(plan: "RegionPlan", ops: Dict[str, Any]) -> Set[str]:
     return {t for t in plan.inputs if t in plan.layouts and t not in outs and t not in whole}
 
 
+def stitched_outputs(plan: "RegionPlan", ops: Dict[str, Any], declared: Iterable[str]) -> Set[str]:
+    """The stretch's whole outputs that can be assembled on the HOST, slice by slice: made along the axis (a layout) by
+    a pass that runs in slices, read by no other pass of the stretch, no contraction (its sum stays on the device) and
+    not `declared` by the component (the caller gets those on the device). With the values between pieces parked on the
+    host, the next piece takes them from there. One rule for the price (`LayerPartitioner._region_peak`) and for the
+    run (`ChunkedPiece._run_pass`)."""
+    made: Set[str] = set()
+    read: Set[str] = set()
+    for cp in plan.passes:
+        if cp.chunked:
+            made.update(cp.targets)
+        inside: Set[str] = set()
+        for uid in cp.ops:
+            op = ops.get(uid) or {}
+            read.update(t for t in op.get("input_tensor_ids") or [] if t not in inside)
+            inside.update(op.get("output_tensor_ids") or [])
+    kept = read | set(declared) | set(plan.contractions)
+    return {t for t in plan.outputs if t in made and t in plan.layouts and t not in kept}
+
+
 def dim_source(info: Any) -> Optional[Tuple[str, int]]:
     """(input, dimension) a symbol binds from, or None (an input's value, or a length an op of the graph makes)."""
     src = source_of(info)

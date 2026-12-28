@@ -33,7 +33,9 @@ import torch
 
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
+from neurobrix.core.memory.observed_demand import stretch_bounds
 from neurobrix.core.runtime.graph_executor import output_key
+from neurobrix.pytorch.core.device_utils import tensor_bytes_on
 from neurobrix.pytorch.strategies.base import ExecutionStrategy
 import logging
 _log = logging.getLogger(__name__)
@@ -316,6 +318,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         self._read_by_the_flow: Optional[frozenset] = None      # `_flow_read`
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
+        #: component -> the stretch of its last run that failed (`observed_demand.failed_piece`)
+        self.failed_pieces: Dict[str, Dict[str, Any]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
         self._disk_shard_maps = None
         self._wired_disk_specs: Dict[str, Dict[str, Dict[str, Any]]] = {}   # component -> its streamed tensors' specs
@@ -741,6 +745,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         last_read = self._last_read[component_name]
         final = {output_key(tensors.get(t), t) for t in declared} | set(declared)
 
+        self.failed_pieces.pop(component_name, None)
         capture: Dict[str, Any] = {}
         base._pieces_capture = capture        # rebuilt every run: a decode step reads its own
         values: Dict[str, Any] = dict(inputs or {})
@@ -784,6 +789,16 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     capture.update(seg_exec.tensors_of_last_run(kept & produced))
                     _log.debug(f"   [{component_name}] segment {sub.get('segment_index')} computed: "
                                f"{_segment_memory_line(seg_exec)}")
+                except Exception:
+                    # a stretch run in slices: said while the piece still holds its weights - what is live at a refusal
+                    # less these is what it ran
+                    if getattr(seg_exec, "_chunk", None):
+                        on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
+                        self.failed_pieces[component_name] = {
+                            **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
+                                [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()],
+                                seg_exec.device)}
+                    raise
                 finally:
                     # Released before the piece that takes its place in the window loads - a held piece keeps its
                     # weights (`_piece_window`). This is the residency the plan was budgeted against.

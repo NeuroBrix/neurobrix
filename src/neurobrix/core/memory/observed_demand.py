@@ -14,8 +14,9 @@ still exceeds the card).
 
 A piece of a streamed component that ran out of device memory is recorded on its own under `stretches`: its first and
 last op, the slice it ran in (`symbol`, `unit`, `slice`; absent for a piece run whole), the request `sizes` it was
-priced at, its origin (`split`) and the activations it was seen to need. The partitioner prices the same stretch with it
-(`LayerPartitioner._refuted_prices`): a component's one figure cannot say which piece failed.
+priced at, its origin (`split`), the activations it was seen to need and the budget the refused cut was made under
+(`budget_mb`). The partitioner prices the same stretch with it (`LayerPartitioner._refuted_prices`), cuts it finer than
+the slice that failed and never cuts under a larger budget: a component's one figure cannot say which piece failed.
 
 Plain arithmetic and stdlib JSON: both branches' Prism price with it.
 """
@@ -33,24 +34,37 @@ OBSERVED_METHOD = "oom-component-activation-floor-v2"
 
 
 #: what names one measured stretch: two measures that differ in any of these are two stretches
-_STRETCH_KEYS = ("first_op", "last_op", "symbol", "unit", "slice", "host_reads", "sizes", "split")
+_STRETCH_KEYS = ("first_op", "last_op", "symbol", "unit", "slice", "host_reads", "host_outputs", "sizes", "split",
+                 "card_mb")
 
 
 def merged_stretches(*lists: Any) -> List[Dict[str, Any]]:
-    """The measured stretches of every list, one record per stretch, at the largest activation it was seen to need."""
+    """The measured stretches of every list, one record per stretch, at the largest activation it was seen to need
+    and the smallest budget a cut of it was refused under."""
     kept: Dict[str, Dict[str, Any]] = {}
     for one in (s for stretches in lists for s in stretches or ()):
         key = json.dumps([one.get(k) for k in _STRETCH_KEYS], sort_keys=True)
-        if key not in kept or float(one["activation_mb"]) > float(kept[key]["activation_mb"]):
+        prev = kept.get(key)
+        if prev is None:
             kept[key] = dict(one)
+            continue
+        prev["activation_mb"] = max(float(prev["activation_mb"]), float(one["activation_mb"]))
+        budgets = [float(m["budget_mb"]) for m in (prev, one) if m.get("budget_mb")]
+        if budgets:
+            prev["budget_mb"] = min(budgets)
     return [kept[k] for k in sorted(kept)]
 
 
-def stretches_of(observed: Optional[Mapping[str, Any]], name: str, split: bool) -> List[Dict[str, Any]]:
-    """The measured stretches of `name` made under the same guidance state as the cut that asks (`split`)."""
+def stretches_of(observed: Optional[Mapping[str, Any]], name: str, split: bool,
+                 card_mb: Optional[float] = None) -> List[Dict[str, Any]]:
+    """The measured stretches of `name` made under the same guidance state as the cut that asks (`split`). On a card
+    of `card_mb`, those measured on a smaller one of the same chip are marked `smaller_card`: what they were seen to
+    need holds there too, the slice and the budget that failed do not."""
     entry = (observed or {}).get(name)
     listed = entry.get("stretches") if isinstance(entry, Mapping) else None
-    return [s for s in listed or () if bool(s.get("split")) == bool(split)]
+    kept = [s for s in listed or () if bool(s.get("split")) == bool(split)]
+    return [{**s, "smaller_card": True} if card_mb and s.get("card_mb") and float(s["card_mb"]) < float(card_mb) else s
+            for s in kept]
 
 
 def stretch_bounds(chunk: Optional[Mapping[str, Any]], dag: Mapping[str, Any]) -> Dict[str, Any]:
@@ -59,8 +73,12 @@ def stretch_bounds(chunk: Optional[Mapping[str, Any]], dag: Mapping[str, Any]) -
     if not chunk:
         order = dag.get("execution_order")
         return {"first_op": order[0], "last_op": order[-1]} if order else {}
-    return {"first_op": chunk["first_op"], "last_op": chunk["last_op"], "symbol": chunk["symbol"],
-            "unit": int(chunk.get("unit", 1)), "slice": int(chunk["slice"]), "host_reads": bool(chunk.get("host_reads"))}
+    bounds = {"first_op": chunk["first_op"], "last_op": chunk["last_op"], "symbol": chunk["symbol"],
+              "unit": int(chunk.get("unit", 1)), "slice": int(chunk["slice"]),
+              "host_reads": bool(chunk.get("host_reads"))}
+    if chunk.get("host_outputs"):
+        bounds["host_outputs"] = True
+    return bounds
 
 
 def failed_piece(strategy: Any, name: str) -> Optional[Mapping[str, Any]]:
@@ -80,7 +98,45 @@ def failed_stretch(strategy: Any, plan: Any, name: str, split: bool, activation_
         return {}, False
     one = {**{k: v for k, v in piece.items() if k in _STRETCH_KEYS}, "sizes": dict(sizes), "split": bool(split),
            "activation_mb": float(activation_mb)}
+    budget = (getattr(plan, "layer_stream_budgets", None) or {}).get(name)
+    if budget:
+        one["budget_mb"] = float(budget)
+    card = (getattr(plan, "layer_stream_card_mb", None) or {}).get(name)
+    if card:
+        one["card_mb"] = float(card)
     return {"stretch": one}, len(merged_stretches(known, [one])) > len(known)
+
+
+def not_finer(strategy: Any, plan: Any, new_plan: Any, name: str) -> Optional[str]:
+    """What `new_plan` asks again of the card that refused `name`'s piece (`failed_piece`), named; None where every
+    stretch it runs over those ops takes fewer rows of the axis at once. Compared at the same request sizes and the
+    same guidance state only: another request is another measure. The rows are those a slice really runs, its axis
+    shared out as evenly as whole slices allow, not the slice asked."""
+    piece = failed_piece(strategy, name) or {}
+    sizes = [dict((getattr(p, "layer_stream_sizes", None) or {}).get(name) or {}) for p in (plan, new_plan)]
+    split = [name in (getattr(p, "cfg_split_components", None) or ()) for p in (plan, new_plan)]
+    symbol = piece.get("symbol")
+    if piece.get("slice") is None or symbol not in sizes[0] or sizes[0] != sizes[1] or split[0] != split[1]:
+        return None
+    graph = (getattr(new_plan, "layer_stream_graph", None) or {}).get(name) or {}
+    at = {uid: i for i, uid in enumerate(graph.get("execution_order") or ())}
+
+    def rows(one) -> int:
+        unit = int(one.get("unit", 1))
+        total = int(sizes[0][symbol]) // unit
+        return -(-total // -(-total // int(one["slice"]))) * unit
+
+    def over_it(one) -> bool:
+        ends = [at.get(one["first_op"]), at.get(one["last_op"]), at.get(piece["first_op"]), at.get(piece["last_op"])]
+        if None in ends:
+            return one["first_op"] == piece["first_op"]
+        return ends[0] <= ends[3] and ends[2] <= ends[1]
+
+    for one in (getattr(new_plan, "layer_stream_chunks", None) or {}).get(name) or ():
+        if one["symbol"] == symbol and over_it(one) and rows(one) >= rows(piece):
+            return (f"the stretch {one['first_op']!r}..{one['last_op']!r} in slices of {rows(one)} {symbol}, no finer "
+                    f"than the {rows(piece)} it ran out in")
+    return None
 
 
 def path(model: str, engine: str) -> Path:

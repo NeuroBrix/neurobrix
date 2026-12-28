@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
+from nbxtensor import Tensor
 from nbxtensor.dtype import parse_dtype
 from nbxtensor.tuning import axis_slices as _axis_slices
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
@@ -250,6 +251,15 @@ class ChunkedPiece:
         tids = _chunked_region.sliced_reads(self._plan, self._axis.ops)
         return {n for n in (self._dag.get("segment_input_names") or []) if self._tid(n) in tids}
 
+    def _host_made(self) -> Set[str]:
+        """The outputs of this stretch assembled on the host, slice by slice (`chunked_region.stitched_outputs`), where
+        the plan says so (`host_outputs`): the next piece takes them from there, and the card holds one slice of each.
+        Never one the component itself gives back."""
+        if not self._chunk.get("host_outputs"):
+            return set()
+        return (_chunked_region.stitched_outputs(self._plan, self._axis.ops, self._axis.graph_outputs)
+                - set(self._protected))
+
     def tensors_of_last_run(self, tids: Sequence[str]) -> Dict[str, Any]:
         return {t: self._last_run[t] for t in tids if t in self._last_run}
 
@@ -436,6 +446,7 @@ class ChunkedPiece:
         targets written into `done`."""
         plan = self._plan
         m = plan.margin if cp.chunked else 0
+        on_host = self._host_made()
         for start, length, in_start, in_len in reads:
             sub_feed = {}
             for n in names:
@@ -468,7 +479,9 @@ class ChunkedPiece:
                     if m:      # keep the slice's own rows: the margin's rows read padding, not the image
                         part = _axis_slices.take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
                     if start == 0:
-                        done[tid] = part.new_empty(_axis_slices.whole_shape(part.shape, lay.axis, total, length))
+                        whole = _axis_slices.whole_shape(part.shape, lay.axis, total, length)
+                        done[tid] = (Tensor.empty_host(whole, part.dtype, pinned=True) if tid in on_host
+                                     else part.new_empty(whole))
                     _axis_slices.put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:
                     done[tid] = _axis_slices.own(part)

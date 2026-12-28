@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
+import torch
+
 from neurobrix.pytorch.strategies.utils.axis_slices import (
     accumulate,
     own,
@@ -229,6 +231,15 @@ class ChunkedPiece:
         tids = _chunked_region.sliced_reads(self._plan, self._axis.ops)
         return {n for n in (self._dag.get("segment_input_names") or []) if self._tid(n) in tids}
 
+    def _host_made(self) -> Set[str]:
+        """The outputs of this stretch assembled on the host, slice by slice (`chunked_region.stitched_outputs`), where
+        the plan says so (`host_outputs`): the next piece takes them from there, and the card holds one slice of each.
+        Never one the component itself gives back."""
+        if not self._chunk.get("host_outputs"):
+            return set()
+        return (_chunked_region.stitched_outputs(self._plan, self._axis.ops, self._axis.graph_outputs)
+                - set(self._protected))
+
     def tensors_of_last_run(self, tids: Sequence[str]) -> Dict[str, Any]:
         return {t: self._last_run[t] for t in tids if t in self._last_run}
 
@@ -412,6 +423,7 @@ class ChunkedPiece:
         targets written into `done`."""
         plan = self._plan
         m = plan.margin if cp.chunked else 0
+        on_host = self._host_made()
         for start, length, in_start, in_len in reads:
             sub_feed = {}
             for n in names:
@@ -444,10 +456,13 @@ class ChunkedPiece:
                     if m:      # keep the slice's own rows: the margin's rows read padding, not the image
                         part = take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
                     if start == 0:
-                        done[tid] = part.new_empty(whole_shape(part.shape, lay.axis, total, length))
+                        whole = whole_shape(part.shape, lay.axis, total, length)
+                        done[tid] = (torch.empty(whole, dtype=part.dtype, device="cpu") if tid in on_host
+                                     else part.new_empty(whole))
                     put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:
                     done[tid] = own(part)
+            sub_feed = v = out = part = None      # a slice leaves the card before the next one is fed
         for tid in cp.targets:
             if tid in plan.contractions and cp.chunked:
                 done[tid] = store(done[tid], self._sums[tid][1])

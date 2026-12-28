@@ -21,7 +21,7 @@ from neurobrix.core.runtime.lm_facts import (
     answers_in_words, defaults_of_the_request, lm_component, reads_rows_at_every_layer,
 )
 from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, record_runtime_observed
+from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, not_finer, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
@@ -205,6 +205,16 @@ def _release_kept_kv_caches_of(runtime) -> int:
     if released:
         logger.info(f"[KV] released {released / 2 ** 20:.0f} MB of KV cache kept between requests")
     return released
+
+def _outside_mb(exc: BaseException) -> Optional[float]:
+    """The MB of the card nbxtensor's allocator did not hand out when it refused: another process's, and the driver's own
+    for this one. Said with the failure, never counted in what the component needs. None where the error does not say."""
+    oom = first_in_chain(exc, lambda e: getattr(e, "driver_total", None) and getattr(e, "driver_free", None) is not None
+                         and getattr(e, "live", None) is not None)
+    if oom is None:
+        return None
+    return max(0, int(oom.driver_total) - int(oom.driver_free) - int(oom.live)) / (1024 * 1024)
+
 
 class RuntimeExecutor:
     """
@@ -1126,6 +1136,7 @@ class RuntimeExecutor:
                     raise
                 failure = (str(exc).splitlines() or [type(exc).__name__])[0]
                 demand_mb, tried_mb, cap_mb = self._observed_oom_figures_mb(comp_name, exc)
+                outside_mb = _outside_mb(exc)
                 # with the user's consent to a slow plan the run descends again, below every plan that failed it: the
                 # ladder is finite (each re-plan declines one more strategy), its end the CPU
                 if comp_name in self._replanned and not self._slow_consented():
@@ -1135,7 +1146,7 @@ class RuntimeExecutor:
                         f"re-planned once, never in a loop{DESCENT_NEEDS_CONSENT}") from exc
             # out of the except block: the failed call's frames and their tensors are gone before anything is released
             self.release_host_tiers()      # the plan's host-held pieces: the re-plan reads the RAM free without them
-            self._last_oom_extra = (comp_name, tried_mb, cap_mb)
+            self._last_oom_extra = (comp_name, tried_mb, cap_mb, outside_mb)
             self._replan_after_oom(comp_name, failure, demand_mb)
             if still is not None and not still():
                 from neurobrix.core.runtime.replan import Restaged
@@ -1205,7 +1216,8 @@ class RuntimeExecutor:
         if plan_cfg_split:
             self._oom_strategies.add(f"{self.plan.strategy}:cfg_split")
         left = [c for c in self.executors if c == comp_name or c not in self._completed]
-        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan)}
+        observed = {**({"observed": dict(self._oom_observed)} if self._oom_observed else {}), **lengths_covered(self.plan),
+                    **({"live_before": live} if (live := self.__dict__.get("_live_left")) else {})}
 
         def asked(**below):
             try:
@@ -1230,6 +1242,10 @@ class RuntimeExecutor:
         if any(c in held for c in changed):
             raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
                                f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
+        coarse = not_finer(getattr(self, "strategy", None), self.plan, new_plan, comp_name)
+        if coarse is not None:
+            raise RuntimeError(f"{said}; re-planned with it, Prism runs {coarse}: that asks the card again for what it "
+                               f"refused")
         if self.replan.consent is not None:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
@@ -1254,6 +1270,15 @@ class RuntimeExecutor:
         weight_mb = piece["weight_bytes"] / (1024 * 1024) if piece else float(getattr(mem, "weight_mb", 0.0) or 0.0)
         return max(0.0, float(demand_mb) - weight_mb - overhead_mb), piece is not None
 
+    def _live_on_the_cards(self) -> Dict[str, float]:
+        """{device: MB} this run's tensors still hold on each card its components run on, once every component is
+        released: the finished components' outputs, which the run keeps and the new plan runs beside."""
+        from nbxtensor import memory as nbx_memory
+        cards = {str(getattr(e, "device", "")) for e in self.executors.values()}
+        live = {d: (nbx_memory.bytes_in_use(int(d.split(":")[1])) - nbx_memory.pool_cached_bytes(int(d.split(":")[1])))
+                / (1024 * 1024) for d in sorted(cards) if ":" in d}
+        return {d: mb for d, mb in live.items() if mb > 0.0}
+
     def _release_for_a_new_plan(self) -> bool:
         """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
         Returns the persistence in force before, which a refused plan gives back (`hold_components`)."""
@@ -1269,6 +1294,7 @@ class RuntimeExecutor:
         _release_kept_kv_caches_of(self)
         gc.collect()
         _release_device_memory(self.mode, self._get_primary_device(), component_released=True)
+        self._live_left = self._live_on_the_cards()
         return was_warm
 
     def _take_plan(self, new_plan, changed: list, persistent: bool) -> None:
@@ -1338,6 +1364,7 @@ class RuntimeExecutor:
         from neurobrix.triton import replay as _triton_replay
         extra = self.__dict__.pop("_last_oom_extra", None)
         tried_mb, cap_mb = (extra[1], extra[2]) if (extra and extra[0] == comp_name) else (None, None)
+        outside_mb = extra[3] if extra and extra[0] == comp_name and len(extra) > 3 else None
         in_cfg_split = comp_name in (getattr(self.plan, "cfg_split_components", None) or ())
         finer = False
         if demand_mb is not None:
@@ -1357,7 +1384,8 @@ class RuntimeExecutor:
         grown = self.replan.record_growth()
         said = (f"{comp_name} ran out of device memory ({failure}); the growth this run measured "
                 + (f"({grown:.0f} MB) is recorded" if grown is not None else "is not measured on this engine and device")
-                + (f", the component seen to need {demand_mb:.0f} MB there" if demand_mb is not None else ""))
+                + (f", the component seen to need {demand_mb:.0f} MB there" if demand_mb is not None else "")
+                + (f", {outside_mb:.0f} MB of the card held outside this run's tensors" if outside_mb else ""))
         held = {c: held_state(e, self.plan, c) for c, e in self.executors.items() if held_state(e, self.plan, c)}
         if comp_name in held:
             raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
