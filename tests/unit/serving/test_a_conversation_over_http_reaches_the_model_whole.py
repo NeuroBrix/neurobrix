@@ -471,6 +471,31 @@ def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):
     assert grows({"time": 3}, {}) and grows({"time": 3}, {"time": 2}) and not grows({"time": 3}, {"time": 3, "other": 1})
 
 
+def test_a_refused_request_names_the_component_axis_that_outgrew_the_plan(monkeypatch):
+    """An image met by a plan solved for a text: its tower's axis is said, not the batch, which did not move."""
+    from neurobrix.serving import request_plan
+    monkeypatch.setattr(request_plan._branch_door, "names", lambda *a: (lambda graph: SimpleNamespace(
+        build_symbol_map=lambda asked, placement_floor: asked.axes),))
+    graph = {"symbolic_context": {"symbols": {"s1": {"name": "seq_len"}}}}
+    asked = lambda **axes: SimpleNamespace(axes=axes, flow=SimpleNamespace(graph=lambda comp: graph))   # noqa: E731
+    said = lambda now, held: request_plan.said_beyond(asked(**now), asked(**held), {"components": {"eye": {}}})   # noqa: E731
+    assert said({"s1": 2304, "s2": 9}, {"s1": 135}) == "; eye seq_len 2304 (planned 135); eye s2 9 (planned 0)"
+    assert said({"s1": 135}, {"s1": 135}) == ""
+
+    # Graph without symbolic_context never raises KeyError
+    bare = SimpleNamespace(axes={"s1": 512}, flow=SimpleNamespace(graph=lambda comp: {}))
+    prev = SimpleNamespace(axes={"s1": 128}, flow=SimpleNamespace(graph=lambda comp: {}))
+    assert request_plan.said_beyond(bare, prev, {"components": {"eye": {}}}) == "; eye s1 512 (planned 128)"
+
+    # KV growth (grew_kv) names seq_len / decode_tokens even when asked.flow is planned.flow
+    shared_flow = SimpleNamespace(graph=lambda comp: {})
+    kv_planned = SimpleNamespace(seq_len=1024, decode_tokens=256, flow=shared_flow)
+    kv_asked = SimpleNamespace(seq_len=4096, decode_tokens=1024, flow=shared_flow)
+    assert request_plan.said_beyond(kv_asked, kv_planned, {"components": {"lm": {}}}) == (
+        "; seq_len 4096 (planned 1024); decode_tokens 1024 (planned 256)"
+    )
+
+
 def test_a_video_is_heard_with_its_own_sound_over_http(make, films, tmp_path, monkeypatch):   # noqa: F811
     seen = []
     _reads_as(monkeypatch, lambda root, sense, path, detail=None, beside_a_video=False: seen.append((sense, detail)))

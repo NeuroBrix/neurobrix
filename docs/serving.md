@@ -32,7 +32,7 @@ neurobrix serve --model <name> [--hardware <profile>] [--timeout <seconds>] [--f
 |---|---|---|
 | `--model` | the model name (as `neurobrix list` shows it); required | - |
 | `--hardware` | hardware profile ID | the machine's hardware profile: created once on the first launch on a machine that has none, read on every later launch |
-| `--timeout` | idle timeout in seconds (see [Lifecycle](#lifecycle)) | 1800 |
+| `--timeout` | idle timeout in seconds for this launch (overrides `idle_timeout_s`; see [Lifecycle](#lifecycle)) | `idle_timeout_s` (`1800` in `config/system.yml`) |
 | `--foreground` | serve in this process and block the terminal | off: the daemon goes to the background |
 | `--compiled` | PyTorch engine, fused graph | the default where PyTorch is installed |
 | `--sequential` | PyTorch engine, one operation at a time (debugging) | - |
@@ -151,8 +151,16 @@ Unset, the default instance is used. See [Where the daemon listens](reference/wi
    running operation, waits up to `serving.drain_timeout_s` for their replies to be delivered, closes the connections and
    removes its socket, pid and port files. On a `shutdown` request it also unloads the weights.
 
-**Idle timeout.** The accept loop waits for a new connection for `--timeout` seconds. When that wait elapses and no
-connection is open, the daemon exits; while any connection is open (a `chat` session, a running request) it does not.
+**Serve by default, `--ephemeral` to unload.** `neurobrix run` keeps the model weights loaded through the serving daemon
+for all models and all inputs until you run `neurobrix stop` or the idle timeout elapses. `--ephemeral` (or
+`NBX_EPHEMERAL=1`) is the only flag that runs one request and unloads immediately.
+
+**Idle timeout.** As a safety net so an idle model does not hold VRAM indefinitely, the daemon exits after
+`idle_timeout_s` seconds without a request or open connection (default `1800` seconds / 30 minutes, shipped in
+`config/system.yml` under `serving.idle_timeout_s`). Change the machine setting persistently with
+`neurobrix config set idle_timeout_s <seconds>` (read it with `neurobrix config get idle_timeout_s`), or override it for
+a single launch with `neurobrix serve --timeout <seconds>`. While any connection is open (a `chat` session, a running
+request), the daemon does not exit.
 
 **Load failure.** The daemon reports `failed` with the error, and exits; the launching `serve` prints the error and
 exits 1. The log file keeps the daemon's output.

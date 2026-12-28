@@ -19,6 +19,7 @@ hub. Run `neurobrix run --help` for the full flag list, or read the
 | `--seed <int>` | Seeds the sampler and any random initialisation |
 | `--compiled` / `--sequential` / `--triton` / `--triton-sequential` | Execution mode. No flag: `--compiled` where PyTorch is installed, `--triton` where it is not; the launch line says which |
 | `--explain-plan` | Print the placement plan - strategy, why it won and what it beat, every component with its device and memory - and exit without loading anything |
+| `--ephemeral` | Run one request in-process and unload weights on exit. By default `neurobrix run` serves the model through the daemon and keeps weights in VRAM until `neurobrix stop` or the idle timeout (`idle_timeout_s`, default 1800s; change with `neurobrix config set idle_timeout_s <seconds>`) |
 
 A flag the model, or the mode it runs in, does not read is ignored, and one line says so
 (`--steps is not read by TinyLlama-1.1B-Chat-v1.0 in mode text: ignored`). An input the model cannot run

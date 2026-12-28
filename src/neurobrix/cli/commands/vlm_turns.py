@@ -158,6 +158,8 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         drop_keys.add(vlm_cfg["image_variable"])
     turn_base = {k: v for k, v in inputs.items() if k not in drop_keys}
     history = [{"role": "system", "content": args.system}] if getattr(args, "system", None) else []
+    from neurobrix.cli.commands.run import _validate_turns_output, _write_turns_output
+    out_path = _validate_turns_output(args, pkg.manifest.get("family", ""), mode)
     first_msg = _first_turn_message(args, pkg, turns[0], mode, cache_dir)
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
@@ -165,6 +167,7 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         return _execute_vlm_turn(args, executor, pkg, execution_plan, turn_base, cache_dir, tokenizer, mode,
                                  ceiling, source, max_tokens, messages, drain, replan_turn, empty_answer_fn)
 
+    records = []
     for i, message in enumerate(turns, 1):
         drain()
         t0 = time.time()
@@ -183,6 +186,9 @@ def play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *,
         print(run_timings.format_line(run_timings.measured()), flush=True)
         print(f"[User {i}] {message}")
         print(f"[Assistant {i}] {result['content']}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": result["content"]})
+    if out_path:
+        _write_turns_output(out_path, records)
     return 0
 
 

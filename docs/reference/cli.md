@@ -364,6 +364,7 @@ neurobrix config [options] action key [value]
 ```text
 Settings:
   keep_archive  (bool, default false): keep the downloaded .nbx in the store after `import` installs the model (default: removed, one copy per model)
+  idle_timeout_s  (int, default 1800): idle timeout in seconds before the serving daemon unloads weights and exits (default from config/system.yml serving.idle_timeout_s)
 
 Examples:
   neurobrix config get keep_archive
@@ -410,7 +411,7 @@ neurobrix serve [options]
 |---|---|---|
 | `--model` `MODEL` | required | Model name |
 | `--hardware` `HARDWARE` | - | Hardware profile ID. Auto-detected if omitted. |
-| `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
+| `--timeout` `TIMEOUT` | - | Idle timeout in seconds (overrides configured idle_timeout_s for this launch) |
 | `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
 | `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |

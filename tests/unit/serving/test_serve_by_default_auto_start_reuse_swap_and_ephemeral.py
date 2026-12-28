@@ -281,15 +281,15 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
     assert run_mod._should_use_ephemeral(_args(ephemeral=True)) is True
     assert run_mod._should_use_ephemeral(_args(explain_plan=True)) is True
     assert run_mod._should_use_ephemeral(_args(certified_only=True)) is True
-    assert run_mod._should_use_ephemeral(_args(input_image="img.png")) is True
-    assert run_mod._should_use_ephemeral(_args(input_video="vid.mp4")) is True
-    assert run_mod._should_use_ephemeral(_args(mask_image="mask.png")) is True
-    assert run_mod._should_use_ephemeral(_args(video="in.mp4")) is True
-    assert run_mod._should_use_ephemeral(_args(fps=24)) is True
-    assert run_mod._should_use_ephemeral(_args(num_frames=16)) is True
+    assert run_mod._should_use_ephemeral(_args(input_image="img.png")) is False
+    assert run_mod._should_use_ephemeral(_args(input_video="vid.mp4")) is False
+    assert run_mod._should_use_ephemeral(_args(mask_image="mask.png")) is False
+    assert run_mod._should_use_ephemeral(_args(video="in.mp4")) is False
+    assert run_mod._should_use_ephemeral(_args(fps=24)) is False
+    assert run_mod._should_use_ephemeral(_args(num_frames=16)) is False
     assert run_mod._should_use_ephemeral(_args(system="You are helpful.")) is False      # the daemon reads it too
-    assert run_mod._should_use_ephemeral(_args(set=["global.cfg=7.5"])) is True
-    assert run_mod._should_use_ephemeral(_args(no_resolution_binning=True)) is True
+    assert run_mod._should_use_ephemeral(_args(set=["global.cfg=7.5"])) is False
+    assert run_mod._should_use_ephemeral(_args(no_resolution_binning=True)) is False
 
     monkeypatch.setenv("NBX_CENSUS", "1")
     assert run_mod._should_use_ephemeral(_args()) is True
@@ -313,12 +313,12 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
     assert ("start", "TinyLlama-1.1B-Chat-v1.0", "triton", False, False) in st.events
     assert warm_calls == ["TinyLlama-1.1B-Chat-v1.0"]
 
-    # 3. End-to-end cmd_run --ephemeral and non-warm flags: NEVER call ensure_serving or _try_warm_path
+    # 3. End-to-end cmd_run --ephemeral and diagnostic flags: NEVER call ensure_serving or _try_warm_path
     for extra_kw in (
         {"ephemeral": True},
-        {"input_image": "img.png"},
-        {"num_frames": 16},
-        {"set": ["global.cfg=7.5"]},
+        {"certified_only": True},
+        {"profile_kernels": ""},
+        {"proof_card": "0"},
     ):
         st2 = _FakeDaemonState(initial_model=None).install(monkeypatch)
         ensure_called = []

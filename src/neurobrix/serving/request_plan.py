@@ -52,6 +52,8 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
                            video_frames=params.get("video_frames"), mask_image=params.get("mask_path"),
                            reference_image=params.get("reference_images") or params.get("reference_image"),
                            mode=params.get("mode"), input_video=params.get("input_video"),
+                           set=params.get("set"),
+                           no_resolution_binning=bool(params.get("no_resolution_binning", False)),
                            **{name: params.get(name) for name in _copied})
 
 
@@ -202,16 +204,46 @@ def _warm_flow_bindings(config: Any, topology: Mapping[str, Any]) -> None:
         profiler(flow.graph(comp)).build_symbol_map(config, placement_floor=True)
 
 
-def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
-    """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
+def _outgrown(asked: Any, planned: Any, topology: Mapping[str, Any]) -> list:
+    """[(component, symbol, what the plan priced, what the request hands it)] of every axis a component is handed more
+    of by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
+    beyond = []
     for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
-        if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
-            _warm_flow_bindings(asked, topology)
-            return True
-    return False
+        beyond += [(comp, symbol, held.get(symbol, 0), extent) for symbol, extent in now.items()
+                   if extent > held.get(symbol, 0)]
+    return beyond
+
+
+def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
+    """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
+    if not _outgrown(asked, planned, topology):
+        return False
+    _warm_flow_bindings(asked, topology)
+    return True
+
+
+def said_beyond(asked: Any, planned: Any, topology: Mapping[str, Any]) -> str:
+    """The component axes that sent a request back to the planner, for its refusal: "; model.vision_tower seq_len 2304
+    (planned 135)". Also names `seq_len` or `decode_tokens` when a KV request outgrew the planned cache."""
+    parts = []
+    for field in ("seq_len", "decode_tokens"):
+        now = int(getattr(asked, field, None) or 0)
+        held = int(getattr(planned, field, None) or 0)
+        if now > held:
+            parts.append(f"; {field} {now} (planned {held})")
+    if asked.flow is not planned.flow and asked.flow is not None and planned.flow is not None:
+        def name(comp, symbol):
+            graph = asked.flow.graph(comp) or {}
+            symbols = ((graph.get("symbolic_context") or {}).get("symbols") or {})
+            return (symbols.get(symbol) or {}).get("name") or symbol
+        parts.extend(
+            f"; {comp} {name(comp, symbol)} {now} (planned {held})"
+            for comp, symbol, held, now in _outgrown(asked, planned, topology)
+        )
+    return "".join(parts)
 
 
 def waits_for_a_request(input_config: Any, cache_path: Any) -> bool:

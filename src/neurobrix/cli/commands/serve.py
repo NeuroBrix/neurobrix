@@ -142,7 +142,19 @@ def cmd_serve(args):
 
     mode = _resolve_serve_mode(args)
 
-    timeout = getattr(args, 'timeout', 1800) or 1800
+    from neurobrix.core import settings as _settings
+    raw_timeout = getattr(args, 'timeout', None)
+    if raw_timeout is not None:
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int) or raw_timeout <= 0:
+            log.error(f"Error: --timeout must be a positive integer (seconds), got {raw_timeout!r}")
+            sys.exit(1)
+        timeout = raw_timeout
+    else:
+        try:
+            timeout = _settings.get("idle_timeout_s")
+        except _settings.SettingRefused as exc:
+            log.error(f"Error: {exc}")
+            sys.exit(1)
     foreground = getattr(args, 'foreground', False)
     from neurobrix.core.state.price import validate_max_context
     try:

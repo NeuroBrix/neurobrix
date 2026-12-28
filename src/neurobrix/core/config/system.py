@@ -133,3 +133,16 @@ def memory_class_gb(memory_mb) -> Optional[int]:
     if mb > 0:
         return int(round(mb / 1024))
     return None
+
+
+def default_idle_timeout_s() -> int:
+    """Default serving daemon idle timeout in seconds, read from config/system.yml `serving.idle_timeout_s`."""
+    import yaml
+    from neurobrix.core.workspace import SYSTEM_YML
+    cfg = (yaml.safe_load(SYSTEM_YML.read_text(encoding="utf-8")) or {}).get("serving") or {}
+    val = cfg.get("idle_timeout_s")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise RuntimeError(
+            f"ZERO FALLBACK: config/system.yml needs `serving.idle_timeout_s` (a positive integer), got {val!r}."
+        )
+    return val

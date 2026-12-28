@@ -98,45 +98,89 @@ def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
 
 def _should_use_ephemeral(args, *, turns=None) -> bool:
     """True when `run` must execute in-process rather than through the serving daemon."""
+    del turns
     return bool(
         getattr(args, "ephemeral", False)
         or getattr(args, "explain_plan", False)
         or getattr(args, "certified_only", False)
-        or turns is not None
         or getattr(args, "profile_kernels", None) is not None
         or getattr(args, "proof_card", None) is not None
-        or getattr(args, "input_image", None) is not None
-        or getattr(args, "messages", None) is not None
-        or getattr(args, "last_image", None) is not None
-        or getattr(args, "image_cfg", None) is not None
-        or getattr(args, "input_video", None) is not None
-        or getattr(args, "mask_image", None) is not None
-        or getattr(args, "video", None) is not None
-        or getattr(args, "fps", None) is not None
-        or getattr(args, "num_frames", None) is not None
-        or bool(getattr(args, "set", None))
-        or bool(getattr(args, "no_resolution_binning", False))
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
         or _os_dbg.environ.get("NBX_EPHEMERAL") == "1"
         or _os_dbg.environ.get("NBX_AUTOTUNE_CERTIFIED_ONLY") == "1"
-        or (
-            getattr(args, "max_context", None) is None
-            and _has_windowless_kv_state(getattr(args, "model", None))
-        )
     )
+
+
+def _windowless_request_max_context(args) -> Optional[int]:
+    """For a container whose KV state declares no `window` and a request with no `--max-context`,
+    compute the decode bound (`request_decode_bound`) so the serving daemon loads with a bound
+    instead of falling back to ephemeral execution."""
+    model_arg = getattr(args, "model", None)
+    if getattr(args, "max_context", None) is not None or not _has_windowless_kv_state(model_arg):
+        return None
+    from types import SimpleNamespace
+    from neurobrix.core.paths import PathNotConfigured
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
+    from neurobrix.nbx.cache import ensure_extracted
+    try:
+        target = Path(model_arg)
+        if not target.exists():
+            target = Path(find_model(model_arg))
+        cache_dir = target if target.is_dir() else Path(ensure_extracted(str(target)))
+        topo_file = cache_dir / "topology.json"
+        if not topo_file.is_file():
+            return None
+        topology = json.loads(topo_file.read_text(encoding="utf-8"))
+        manifest_file = cache_dir / "manifest.json"
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else {}
+        defaults_file = cache_dir / "runtime" / "defaults.json"
+        defaults = json.loads(defaults_file.read_text(encoding="utf-8")) if defaults_file.is_file() else {}
+        family = manifest.get("family")
+        mode = resolve_mode(family, args) if family else getattr(args, "mode", None)
+        prompt_positions = 0
+        if getattr(args, "prompt", None):
+            try:
+                from neurobrix.core.runtime.prompt_length import run_prompt_tokens
+                prompt_positions = int(run_prompt_tokens(
+                    cache_dir, args.prompt, defaults, getattr(args, "max_tokens", None), check_window=False
+                ) or 0)
+            except Exception:
+                prompt_positions = 0
+        bound = request_decode_bound(
+            args, defaults, SimpleNamespace(flow=topology.get("flow") or {}), mode, prompt_positions
+        )
+        return int(bound) if bound and int(bound) > 0 else None
+    except (PathNotConfigured, FileNotFoundError, OSError, ValueError, KeyError):
+        return None
 
 
 def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
     """Route through the serving daemon by default, or guard an ephemeral in-process run."""
-    from neurobrix.cli.commands.serve import accel_runtime_kwargs_from, ensure_serving, kv_runtime_kwargs_from
+    from neurobrix.cli.commands.serve import (
+        _query_running_daemon, accel_runtime_kwargs_from, ensure_serving, kv_runtime_kwargs_from,
+    )
+    from neurobrix.serving.client import DaemonClient
     accel_kw = accel_runtime_kwargs_from(args)
     if not _should_use_ephemeral(args, turns=turns):
+        served_max_context = getattr(args, "max_context", None)
+        if served_max_context is None:
+            windowless_bound = _windowless_request_max_context(args)
+            if windowless_bound is not None:
+                # Reuse an already-running daemon for this model if its max_context already holds this request.
+                reuse_ok = False
+                if DaemonClient.is_running():
+                    st = _query_running_daemon()
+                    cur_mc = st.get("max_context")
+                    if st.get("model") == args.model and cur_mc is not None and int(cur_mc) >= windowless_bound:
+                        reuse_ok = True
+                if not reuse_ok:
+                    served_max_context = windowless_bound
         try:
             ensure_serving(
                 args.model,
                 hardware_id=getattr(args, "hardware", None),
                 mode=explicit_engine_mode(args),
-                max_context=getattr(args, "max_context", None),
+                max_context=served_max_context,
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
                 **kv_runtime_kwargs_from(args),
@@ -154,7 +198,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                 sys.exit(EXIT_SLOW_PLAN_CONSENT_REQUIRED)
             log.error(f"Error: {exc}")
             sys.exit(1)
-        if _try_warm_path(args):
+        if (_try_warm_path(args, turns=turns) if turns is not None else _try_warm_path(args)):
             sys.exit(0)
         log.error(f"Error: the serving daemon for {args.model} did not answer the request. "
                   f"Try --ephemeral or inspect: neurobrix status")
@@ -336,12 +380,74 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
             inputs[key] = val
 
 
+def parse_set_overrides(items) -> dict:
+    """Parse `--set key=value` overrides into typed values (JSON list/object, bool, int, float, or str).
+    Shared by both cold `cmd_run` and the serving daemon (`Engine._request_inputs`, `Engine.chat`)."""
+    out = {}
+    for item in items or ():
+        if "=" not in str(item):
+            log.warning(f"Warning: --set {item} ignored: expected key=value")
+            continue
+        key, value = str(item).split("=", 1)
+        stripped = value.strip()
+        if stripped[:1] in ("[", "{"):
+            try:
+                value = json.loads(stripped)
+            except ValueError as exc:
+                raise SystemExit(
+                    f"--set {key}: value starts with {stripped[:1]!r} so it "
+                    f"is read as JSON, and it does not parse ({exc}). "
+                    f"Quote it differently rather than have it silently "
+                    f"become a string.")
+        elif value.lower() in ("true", "false"):
+            value = value.lower() == "true"
+        elif value.isdigit():
+            value = int(value)
+        else:
+            try:
+                value = float(value)
+            except ValueError:
+                pass
+        out[key] = value
+    return out
+
+
+def _resolve_warm_messages(raw):
+    """Load `--messages` (JSON file path or already-parsed list) and resolve any local media paths
+    to absolute paths before sending to the serving daemon."""
+    if isinstance(raw, (str, Path)):
+        raw = json.loads(Path(raw).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        return raw
+    resolved = []
+    for turn in raw:
+        if not isinstance(turn, dict):
+            resolved.append(turn)
+            continue
+        content = turn.get("content")
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if (isinstance(part, dict)
+                        and part.get("type") in ("image", "video", "audio")
+                        and isinstance(part.get("path"), (str, Path))
+                        and part["path"]):
+                    parts.append({**part, "path": str(Path(part["path"]).expanduser().resolve())})
+                else:
+                    parts.append(part)
+            resolved.append({**turn, "content": parts})
+        else:
+            resolved.append(turn)
+    return resolved
+
+
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
     from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
     from neurobrix.core.module.vision.visual_detail import DETAIL
-    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
+    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'),
+                      ('input_video', 'input_video'), ('video', 'video_path'), ('mask_image', 'mask_path'),
                       ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
         val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
         if val is not None:
@@ -394,6 +500,14 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     extra_ctk = template_args_of(args)
     if extra_ctk:
         kwargs["chat_template_kwargs"] = extra_ctk
+    _msgs = getattr(args, "messages", None)
+    if _msgs is not None:
+        kwargs["messages"] = _resolve_warm_messages(_msgs)
+    _set_items = getattr(args, "set", None)
+    if _set_items:
+        kwargs["set"] = list(_set_items)
+    if getattr(args, "no_resolution_binning", False):
+        kwargs["no_resolution_binning"] = True
 
 
 def _empty_answer(text, tokens) -> Optional[str]:
@@ -476,7 +590,30 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     return 0
 
 
-def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> None:
+def _validate_turns_output(args, family: str, mode: Optional[str]) -> Optional[str]:
+    """Validate and resolve `--output` for `--turns` before turn 1 runs (allows `.json` or the family's text ext)."""
+    out = getattr(args, "output", None)
+    if not out:
+        return None
+    if Path(out).suffix.lower() == ".json":
+        return str(out)
+    from neurobrix.core.runtime.output_dispatch import resolve_output_path
+    return resolve_output_path(out, args.model, family, mode)
+
+
+def _write_turns_output(out_path: str, records: list) -> None:
+    """Write completed `--turns` transcript to `out_path` (JSON list for `.json`, else `[User i]/[Assistant i]` text)."""
+    p = Path(out_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.suffix.lower() == ".json":
+        p.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        body = "\n\n".join(f"[User {r['turn']}] {r['user']}\n[Assistant {r['turn']}] {r['assistant']}" for r in records)
+        p.write_text(body + "\n", encoding="utf-8")
+    print(f"SAVED: {out_path}")
+
+
+def _print_warm_text_output(args, result: dict, family: str, total_s: float, mode: Optional[str] = None) -> None:
     text = result.get("text") or result.get("transcription") or ""
     tokens = result.get("tokens", 0)
     if tokens:
@@ -499,14 +636,92 @@ def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> 
         }
         if _finish_stt_format(args, text, warm_outputs, stt_fmt) != 0:
             sys.exit(1)
-    elif getattr(args, "output", None) and family == "stt":
-        Path(args.output).write_text(text, encoding="utf-8")
-        print(f"SAVED: {args.output}")
+    elif getattr(args, "output", None):
+        from neurobrix.core.runtime.output_dispatch import resolve_output_path
+        out_path = resolve_output_path(args.output, args.model, family, mode)
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_path).write_text(text, encoding="utf-8")
+        print(f"SAVED: {out_path}")
     else:
         print(text)
 
 
-def _try_warm_path(args) -> bool:
+_DAEMON_CHAT_KEYS = (
+    "max_tokens", "temperature", "repetition_penalty", "presence_penalty",
+    "top_k", "top_p", "min_p", "seed", "enable_thinking", "rope_factor",
+    "chat_template_kwargs", "system", "set",
+)
+
+
+def _run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], kwargs: dict) -> None:
+    """Play `--turns` through the serving daemon (`_DaemonsChat` for LLM, `_KeptChat` for VLM/multimodal/audio_llm)."""
+    from neurobrix.cli.commands.chat import _DaemonsChat, _KeptChat, _chat_with
+    from neurobrix.cli.commands.vlm_turns import cli_media_parts
+
+    out_path = _validate_turns_output(args, family, mode)
+    chat_gen_kwargs = {k: v for k, v in kwargs.items() if k in _DAEMON_CHAT_KEYS}
+    if getattr(args, "clear_thinking", None) is not None or kwargs.get("documents") is not None or kwargs.get("controls") is not None:
+        ctk = dict(chat_gen_kwargs.get("chat_template_kwargs") or {})
+        if getattr(args, "clear_thinking", None) is not None:
+            ctk["clear_thinking"] = bool(args.clear_thinking)
+        if kwargs.get("documents") is not None:
+            ctk["documents"] = kwargs["documents"]
+        if kwargs.get("controls") is not None:
+            ctk["controls"] = kwargs["controls"]
+        chat_gen_kwargs["chat_template_kwargs"] = ctk
+
+    chat_session = _chat_with(client, family, dict(chat_gen_kwargs))
+    if chat_session is None:
+        raise RuntimeError(f"ZERO FALLBACK: --turns is not supported for family {family!r}")
+
+    if isinstance(chat_session, _DaemonsChat):
+        chat_session.new()
+    elif isinstance(chat_session, _KeptChat):
+        kept_kw = {k: v for k, v in kwargs.items()
+                   if k not in ("image_path", "input_video", "audio_path", "system", "messages")}
+        if mode is not None and "mode" not in kept_kw:
+            kept_kw["mode"] = mode
+        chat_session._asked = kept_kw
+        if getattr(args, "system", None):
+            chat_session._turns = [{"role": "system", "content": args.system}]
+        for part in cli_media_parts(args):
+            chat_session._media.append({
+                "type": part["type"],
+                "path": str(Path(part["path"]).expanduser().resolve()),
+            })
+
+    print(f"\n[Turns] {len(turns)} turns, one served session")
+    records = []
+    for i, message in enumerate(turns, 1):
+        t0 = time.time()
+        try:
+            result = chat_session.say(message)
+        except Exception as e:
+            log.error(f"Error: turn {i} failed: {e}")
+            client.close()
+            sys.exit(1)
+        dt = time.time() - t0
+        text = result.get("text") or result.get("content") or ""
+        refused = _empty_answer(text, result.get("tokens", 0))
+        if refused:
+            log.error(f"Error: turn {i}: {refused}; nothing written")
+            client.close()
+            sys.exit(1)
+        if result.get("note"):
+            print(f"\n[NeuroBrix] {result['note']}")
+        print(f"\n[Turn {i}] {dt:.2f}s")
+        compaction = result.get("compaction")
+        if result.get("summarized") and compaction:
+            print(f"[Turn {i}] {compaction['compacted_messages']} earlier messages compacted into the "
+                  f"model's own summary")
+        print(f"[User {i}] {message}")
+        print(f"[Assistant {i}] {text}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": text})
+    if out_path:
+        _write_turns_output(out_path, records)
+
+
+def _try_warm_path(args, *, turns=None) -> bool:
     """Attempt warm-path execution via running daemon. Returns True if handled."""
     from neurobrix.serving.client import DaemonClient
 
@@ -558,6 +773,16 @@ def _try_warm_path(args) -> bool:
         kwargs["audio_path"] = str(Path(args.audio).resolve())
         kwargs["from_cli"] = True
 
+    if turns is not None:
+        try:
+            _run_warm_turns(client, args, turns, family, mode, kwargs)
+            client.close()
+        except RuntimeError as e:
+            log.error(f"Error: the daemon answered: {e}")
+            client.close()
+            sys.exit(1)
+        return True
+
     # For binary-output families (image, video, audio-wav): pass output_path
     # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
     # audio_llm) return text in the JSON response and don't need a server-side
@@ -581,7 +806,7 @@ def _try_warm_path(args) -> bool:
     total_s = timing.get("total_s", 0)
 
     if fmt == "txt":
-        _print_warm_text_output(args, result, family, total_s)
+        _print_warm_text_output(args, result, family, total_s, mode=mode)
     elif kwargs.get("phonemes_only"):
         _finish_speech(args, result["spoken"], None)
     else:
@@ -702,9 +927,11 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
+    out_path = _validate_turns_output(args, pkg.manifest.get("family", ""), inputs.get("global.mode") or getattr(args, "mode", None))
     # Each turn switches YaRN and clamps its reply bound to active_window (`_switch_yarn_for_turn`).
     generate = _make_turn_generator(args, executor, pkg.defaults, base, drain)
 
+    records = []
     for i, message in enumerate(turns, 1):
         drain()
         t0 = time.time()
@@ -727,6 +954,9 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
                   f"model's own summary to stay within {ceiling} positions")
         print(f"[User {i}] {message}")
         print(f"[Assistant {i}] {result['text']}", flush=True)
+        records.append({"turn": i, "user": message, "assistant": result["text"]})
+    if out_path:
+        _write_turns_output(out_path, records)
     sys.exit(0)
 
 
@@ -1861,37 +2091,7 @@ def cmd_run(args):
 
     # Universal --set injection
     if args.set:
-        for item in args.set:
-            if "=" not in item:
-                log.warning(f"Warning: --set {item} ignored: expected key=value")
-                continue
-            key, value = item.split("=", 1)
-            stripped = value.strip()
-            if stripped[:1] in ("[", "{"):
-                # A list or an object, as JSON. The one runtime variable that
-                # needs it is `global.input_token_ids`: the serving path sets
-                # it programmatically, and a measurement that must land on an
-                # EXACT context length - the head_dim cell of the protocol -
-                # cannot get there through a text prompt, because the number
-                # of tokens a sentence becomes is the tokenizer's to decide.
-                import json as _json_set
-                try:
-                    value = _json_set.loads(stripped)
-                except ValueError as exc:
-                    raise SystemExit(
-                        f"--set {key}: value starts with {stripped[:1]!r} so it "
-                        f"is read as JSON, and it does not parse ({exc}). "
-                        f"Quote it differently rather than have it silently "
-                        f"become a string.")
-            elif value.lower() in ('true', 'false'):
-                value = value.lower() == 'true'
-            elif value.isdigit():
-                value = int(value)
-            else:
-                try:
-                    value = float(value)
-                except ValueError:
-                    pass
+        for key, value in parse_set_overrides(args.set).items():
             inputs[key] = value
             shown = value if not isinstance(value, list) else (
                 f"[{len(value)} values: {value[:4]}...]" if len(value) > 8 else value)

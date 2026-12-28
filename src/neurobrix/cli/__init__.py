@@ -1006,8 +1006,8 @@ Examples:
     )
     serve_parser.add_argument('--model', required=True, help='Model name')
     serve_parser.add_argument('--hardware', default=None, help='Hardware profile ID. Auto-detected if omitted.')
-    serve_parser.add_argument('--timeout', type=int, default=1800,
-                              help='Idle timeout in seconds (default: 1800)')
+    serve_parser.add_argument('--timeout', type=int, default=None,
+                              help='Idle timeout in seconds (overrides configured idle_timeout_s for this launch)')
     _add_serve_tuning_flags(serve_parser)
     serve_parser.add_argument('--foreground', action='store_true',
                               help='Run in foreground (block terminal, for debugging)')

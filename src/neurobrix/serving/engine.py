@@ -575,6 +575,17 @@ class InferenceEngine:
                                      inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path, reference_images=_ref_imgs)
         if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
             inputs["global.mask_path"] = mask_path
+        if kwargs.get("input_video") and (self._pkg.topology.get("flow") or {}).get("vlm"):
+            from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+            inputs.update(prepare_video_inputs(
+                self._pkg.topology, self._pkg.manifest.get("model_name"), kwargs["input_video"], cache_path, detail))
+        if kwargs.pop("no_resolution_binning", False):
+            from neurobrix.core.runtime.resolution.resolution_binning import REQUEST_FLAG
+            inputs[REQUEST_FLAG] = False
+        set_items = kwargs.pop("set", None)
+        if set_items:
+            from neurobrix.cli.commands.run import parse_set_overrides
+            inputs.update(parse_set_overrides(set_items))
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
 
@@ -624,7 +635,8 @@ class InferenceEngine:
             plan, config = self._solve_served(hw_profile, asked, request)
         except RuntimeError as refusal:
             before = (":" if self._plan is None else
-                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}), and planned again")
+                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}"
+                      f"{request_plan.said_beyond(asked, self._input_config, self._pkg.topology)}), and planned again")
             raise RuntimeError(f"this request ({request_plan.said(asked)}){before} no plan holds it; nothing ran:\n"
                                f"{refusal}") from refusal
         if getattr(plan, "execution_door", None):
@@ -754,6 +766,8 @@ class InferenceEngine:
             inputs["global.top_k"] = params["top_k"]
         if "top_p" in params and params["top_p"] is not None:
             inputs["global.top_p"] = params["top_p"]
+        if "min_p" in params and params["min_p"] is not None:
+            inputs["global.min_p"] = params["min_p"]
         if "max_tokens" in params and params["max_tokens"] is not None:
             inputs["global.max_tokens"] = params["max_tokens"]
         if "seed" in params and params["seed"] is not None:
@@ -978,7 +992,12 @@ class InferenceEngine:
         the note of a decode bound trimmed to the context end (the real rendered prompt against the session's reach;
         None when it fits). A prompt that alone fills the reach is refused (ContextLengthExceeded: the OpenAI door's 400
         context_length_exceeded); a max_tokens past it never is."""
+        system_prompt = kwargs.pop("system", None)
+        set_items = kwargs.pop("set", None)
         decode = self._decode_inputs(kwargs)
+        if set_items:
+            from neurobrix.cli.commands.run import parse_set_overrides
+            decode.update(parse_set_overrides(set_items))
         from neurobrix.core.runtime.prompt_length import bound_note, declared_context_keeps
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
@@ -1182,6 +1201,8 @@ class InferenceEngine:
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                                 policy=lambda: compaction_policy(self._pkg.defaults, self._family),
                                                 chat_template_kwargs=ctk)
+            if system_prompt:
+                self._session.messages.append({"role": "system", "content": system_prompt})
         else:
             if kwargs.get("rope_factor") is not None:
                 self._session.ceiling, self._session.ceiling_source = ceiling, source
