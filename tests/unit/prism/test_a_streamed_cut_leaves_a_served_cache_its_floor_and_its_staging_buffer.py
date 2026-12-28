@@ -2,7 +2,9 @@
 its KV host tier's staging buffer is off that room, so the cut keeps the buffer too: with only the cache's floor kept, a
 request naming its length missed the floor by the buffer, and gemma-4 and medgemma on the Mac M4 Pro (24 GB unified) were
 refused at a request the same plan served at its load (2026-12-28). MiniCPM-o-4_5 was refused at its load under a context
-cap of 4096: 604 MB needed, 487 left once the buffer's 126 were off, and the two together held it. No card, no Metal: the profile's figures only."""
+cap of 4096: 604 MB needed, 487 left once the buffer's 126 were off, and the two together held it. GLM-4.1V-9B-Thinking was
+refused at its fifth turn: the conversation's 2048 rows and an answer of 256 need 94 MB, 59 were left.
+No card, no Metal: the profile's figures only."""
 from __future__ import annotations
 
 import importlib
@@ -19,42 +21,44 @@ ROOM = int(12288 * 0.92) * MB                                         # the rung
 BRANCHES = ("pytorch", "triton")
 GEMMA = {"layers": 42, "kv_heads": 2, "k_dim": 512, "v_dim": 512, "window": 131072}
 MINICPM = {"layers": 36, "kv_heads": 8, "k_dim": 128, "v_dim": 128, "window": 40960}     # its container's topology state
-# (declared state, max_tokens, prompt margin, --max-context)
-ASKED = [(GEMMA, 256, 408, None), (GEMMA, 256, 1248, None), (MINICPM, 4096, 8192, 4096)]
+GLM = {"layers": 40, "kv_heads": 2, "k_dim": 128, "v_dim": 128, "window": 65536}         # its container's topology state
+# (declared state, max_tokens, prompt margin, --max-context, the conversation's rows)
+ASKED = [(GEMMA, 256, 408, None, 0), (GEMMA, 256, 1248, None, 0), (MINICPM, 4096, 8192, 4096, 0), (GLM, 256, 128, None, 2048)]
 M4_PRO = SimpleNamespace(brand=SimpleNamespace(value="apple"), architecture="apple_silicon", compute_capability="0.0",
                          name="Apple M4 Pro", memory_class_gb=24, memory_mb=18186, has_unified_memory=True)
 CARD = SimpleNamespace(device_string="mps:0", spec=M4_PRO)
 
 
-def _floor(serve, max_tokens, margin, cap):
-    return min((2 if serve else 1) * max_tokens + margin, cap or 1 << 62)
+def _floor(serve, max_tokens, margin, cap, rows=0):
+    return min(max((2 if serve else 1) * max_tokens + margin, rows + max_tokens if serve and rows else 0), cap or 1 << 62)
 
 
-def _solver(branch, serve, entry, max_tokens, margin, cap):
+def _solver(branch, serve, entry, max_tokens, margin, cap, rows=0):
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver
     s = solver.__new__(solver)
     token = kv_token_bytes(entry, "float16", 1, lambda _d: 2)
     s._serve_mode, s._lm_component_name = serve, None
     s._kv_declared, s._kv_dtype = (lambda _c: ("lm", entry)), (lambda _d: "float16")
     s._estimate_kv_cache_bytes = lambda _c: _floor(False, max_tokens, margin, cap) * token
-    s._kv_min_bytes = lambda _c, *_a: _floor(serve, max_tokens, margin, cap) * token
+    s._kv_min_bytes = lambda _c, *_a: _floor(serve, max_tokens, margin, cap, rows) * token
     return s, token
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
 @pytest.mark.parametrize("serve", [True, False])
-@pytest.mark.parametrize("entry, max_tokens, margin, cap", ASKED)
-def test_the_room_the_cut_leaves_holds_the_cache_the_request_names(branch, serve, entry, max_tokens, margin, cap, monkeypatch):
+@pytest.mark.parametrize("entry, max_tokens, margin, cap, rows", ASKED)
+def test_the_room_the_cut_leaves_holds_the_cache_the_request_names(branch, serve, entry, max_tokens, margin, cap, rows, monkeypatch):
     """The pieces take every byte the reserve leaves them (a named length keeps nothing more): the cache still fits."""
     monkeypatch.setattr(kv_tier, "host_tier_cap_mb", lambda: None)
     monkeypatch.setattr(branch_door, "_CHOSEN", [branch])                  # its vendor files read on its side
-    s, token = _solver(branch, serve, entry, max_tokens, margin, cap)
+    s, token = _solver(branch, serve, entry, max_tokens, margin, cap, rows)
     kept, in_window, buffer = s._kv_reserve_beside(None, [], set(), 0, CARD, ROOM)
     assert kept == in_window < ROOM
     rule = importlib.import_module(f"neurobrix.{branch}.prism.per_card_kv").served_stage_reserve
     left, stage = rule(serve, lambda: s._kv_declared(None), s._kv_dtype, "layer_streaming", [CARD], None, lambda _d: kept, kept)
-    size = kv_cache_size(entry, token, max_tokens, margin, serve, left, max_context=cap)
-    assert size["max_cache_len"] >= _floor(serve, max_tokens, margin, cap)
+    size = kv_cache_size(entry, token, max_tokens, margin, serve, left, max_context=cap, prompt_rows=rows)
+    assert size["max_cache_len"] >= _floor(serve, max_tokens, margin, cap, rows)
+    assert not rows or not serve or _floor(serve, max_tokens, margin, cap, rows) == 2304        # the conversation sets it
     assert bool(stage) is serve and sum(stage.values()) == buffer
     if not serve:
         assert kept == _floor(False, max_tokens, margin, cap) * token                  # `run` pays no buffer
