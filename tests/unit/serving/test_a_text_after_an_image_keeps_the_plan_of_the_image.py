@@ -2,7 +2,7 @@
 (serving/request_plan `_outgrown`, by `core/flow/base.unloaded_by_request`).
 
 Before: a conversation in text alone, after one about an image, was compared on the vision tower too. Without an image the
-tower's axes read as they were traced, above those of the image in force: every component was placed again for nothing.
+tower's axes read as they were at the build, above those of the image in force: every component was placed again for nothing.
 
 Both branches, the container's graphs read by the branch's own bindings and profiler; no card."""
 import json
@@ -14,7 +14,7 @@ from neurobrix.core.runtime import prompt_length
 from neurobrix.serving import request_plan
 from tests.unit.decoder_facts import decoding
 
-ROWS, TRACED, SMALL, LARGE = 64, 5320, 256, 1024      # the prompt's rows; the patches of the trace, of two images
+ROWS, RECORDED, SMALL, LARGE = 64, 5320, 256, 1024      # the prompt's rows; the patches recorded at build, of two images
 DEFAULTS = {"lm_config": {"max_position_embeddings": 4096}, "max_tokens": 9}
 TOWERS = {"vision_component": "eye", "audio_component": "ear"}
 
@@ -32,8 +32,8 @@ def server(request, tmp_path, monkeypatch):
     if request.param == "compiled":
         pytest.importorskip("torch")
     branch_door.choose(request.param)
-    for comp, name, built in (("lm", "inputs_embeds", 8), ("eye", "pixels", TRACED), ("ear", "wave", TRACED),
-                              ("talker", "codes", TRACED), ("copier", "voice", TRACED)):
+    for comp, name, built in (("lm", "inputs_embeds", 8), ("eye", "pixels", RECORDED), ("ear", "wave", RECORDED),
+                              ("talker", "codes", RECORDED), ("copier", "voice", RECORDED)):
         (tmp_path / "components" / comp).mkdir(parents=True)
         (tmp_path / "components" / comp / "graph.json").write_text(json.dumps(_graph(comp, name, built)))
     (tmp_path / "runtime").mkdir()
@@ -93,7 +93,7 @@ def test_a_text_after_an_image_keeps_the_plan_of_the_image(server):
     assert not server.asks(messages=IMAGE), "and the image after it"
 
 
-def test_an_image_after_a_text_is_planned_though_its_tower_was_traced_larger(server):
+def test_an_image_after_a_text_is_planned_though_its_tower_was_built_larger(server):
     _planned_for(server, THREE_TURNS)
     assert server.asks(messages=IMAGE)
     assert server.said == f"; eye seq_len {SMALL} (planned 0)"
@@ -110,7 +110,7 @@ def test_the_plan_of_the_load_holds_every_component_of_a_first_request(server):
     assert not server.asks(messages=THREE_TURNS)
     assert not server.asks(messages=IMAGE)
     assert not server.asks(messages=SOUND)
-    assert server.asks(messages=[_turn(("image", TRACED + 1))]), "more than it was traced at"
+    assert server.asks(messages=[_turn(("image", RECORDED + 1))]), "more than it was built at"
 
 
 @pytest.mark.parametrize("messages,beside", [(VIDEO, {}), (None, {"image_path": str(SMALL)}), (None, {"video_path": str(SMALL)})])
