@@ -113,7 +113,7 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
 
 def _windowless_request_max_context(args) -> Optional[int]:
     from neurobrix.cli.commands.vlm_turns import windowless_request_max_context
-    return windowless_request_max_context(args, _has_windowless_kv_state, request_input_config)
+    return windowless_request_max_context(args, _has_windowless_kv_state, request_input_config, request_decode_bound)
 
 
 def _served_max_context_for_run(args) -> Optional[int]:
@@ -121,16 +121,20 @@ def _served_max_context_for_run(args) -> Optional[int]:
     explicit = getattr(args, "max_context", None)
     if explicit is not None:
         return explicit
-    bound = _windowless_request_max_context(args)
+    from neurobrix.cli.commands.vlm_turns import windowless_request_bound
+    bound, request_draws = windowless_request_bound(
+        args, _has_windowless_kv_state, request_input_config, request_decode_bound,
+    )
     if bound is None:
         return None
     from neurobrix.cli.commands.serve import query_running_daemon
     from neurobrix.serving.client import DaemonClient
     if DaemonClient.is_running():
         st = query_running_daemon()
-        cur_mc = st.get("max_context")
-        if st.get("model") == args.model and cur_mc is not None and int(cur_mc) >= bound:
-            return None
+        if st.get("model") == args.model:
+            cur_mc = st.get("max_context")
+            if not request_draws or (cur_mc is not None and int(cur_mc) >= bound):
+                return None
     return bound
 
 

@@ -226,10 +226,12 @@ def _write_windowless_tts_llm_container(root: Path, *, max_tokens=1000) -> Path:
                 {"component": "cond_enc", "role": "conditioning"},
                 {"component": "t3_cfg", "role": "speech_lm", "execution": "autoregressive"},
             ],
+            "speech": {"components": {"speech_tokenizer": "s3gen_tokenizer"}},
         },
         "components": {
             "cond_enc": {"type": "encoder"},
             "t3_cfg": {"type": "lm"},
+            "s3gen_tokenizer": {"type": "encoder"},
         },
         "state": {
             "t3_cfg": [{"kind": "kv", "layers": 2, "kv_heads": 2, "k_dim": 64, "v_dim": 64, "window": None}],
@@ -242,6 +244,10 @@ def _write_windowless_tts_llm_container(root: Path, *, max_tokens=1000) -> Path:
     }), encoding="utf-8")
     (root / "components" / "t3_cfg").mkdir(parents=True, exist_ok=True)
     (root / "components" / "t3_cfg" / "graph.json").write_text(json.dumps({
+        "inputs": [], "outputs": [], "tensors": {}, "nodes": [],
+    }), encoding="utf-8")
+    (root / "components" / "s3gen_tokenizer").mkdir(parents=True, exist_ok=True)
+    (root / "components" / "s3gen_tokenizer" / "graph.json").write_text(json.dumps({
         "inputs": [], "outputs": [], "tensors": {}, "nodes": [],
     }), encoding="utf-8")
     (root / "modules" / "tokenizer").mkdir(parents=True, exist_ok=True)
@@ -332,6 +338,11 @@ def test_windowless_kv_tts_llm_counts_voice_text_and_max_tokens_and_reuses_daemo
     # Smaller running daemon (< bound) -> returns bound so ensure_serving reloads to fit
     monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
                         lambda: {"model": str(cdir), "max_context": 512})
+    assert run_mod._served_max_context_for_run(args) == 1043
+
+    # Different model running with larger max_context -> must NOT reuse; returns bound for this model
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": "other-model", "max_context": 8192})
     assert run_mod._served_max_context_for_run(args) == 1043
 
 
@@ -579,3 +590,94 @@ def test_warm_turns_forwards_accept_slow_and_vlm_clear_thinking_and_aligns_heade
 def test_serving_engine_does_not_import_parse_set_overrides_from_cli():
     eng_src = Path("src/neurobrix/serving/engine.py").read_text(encoding="utf-8")
     assert "neurobrix.cli.commands.vlm_turns" not in eng_src
+
+
+def test_windowless_tts_llm_cli_main_serves_text_and_voice_conversion_and_reuses_daemon(tmp_path, monkeypatch):
+    import sys
+    import wave
+    import neurobrix.cli as cli_mod
+    from neurobrix.branch_door import package_installed
+    from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN, kv_cache_size
+    mode_flag = [] if package_installed("torch") else ["--triton"]
+
+    for env in ("NBX_CENSUS", "NBX_EPHEMERAL", "NBX_AUTOTUNE_CERTIFIED_ONLY"):
+        monkeypatch.delenv(env, raising=False)
+    cdir = _write_windowless_tts_llm_container(tmp_path / "chatterbox-fake", max_tokens=1000)
+    wav = tmp_path / "x.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(bytes(4800))
+    ref_wav = tmp_path / "v.wav"
+    ref_wav.write_bytes(wav.read_bytes())
+    out_wav = tmp_path / "out.wav"
+
+    class _FakeTok:
+        def encode(self, text, padding=False, add_special_tokens=False):
+            return [10, 11, 12, 13, 14, 15]
+
+    monkeypatch.setattr("neurobrix.core.module.tokenizer.sp_tokenizer.load_tokenizer_from_path",
+                        lambda folder, label: _FakeTok())
+    monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: False))
+    monkeypatch.setattr("neurobrix.serving.client.DaemonClient.another_is_running", staticmethod(lambda: False))
+
+    calls = []
+
+    def _fake_ensure(model, **kw):
+        calls.append({"model": model, "max_context": kw.get("max_context")})
+
+    warm_args = []
+    monkeypatch.setattr("neurobrix.cli.commands.serve.ensure_serving", _fake_ensure)
+    monkeypatch.setattr(run_mod, "_try_warm_path", lambda a, turns=None: (warm_args.append(a), True)[1])
+
+    # 1. Cold daemon: text, --audio (voice conversion), --audio + --reference-audio, --audio + --max-tokens, --max-context
+    cases = [
+        (["--prompt", "Hello world"], 1043),
+        (["--audio", str(wav)], 1000 + DEFAULT_PROMPT_MARGIN),
+        (["--audio", str(wav), "--reference-audio", str(ref_wav)], 1000 + DEFAULT_PROMPT_MARGIN),
+        (["--audio", str(wav), "--max-tokens", "500"], 1000 + DEFAULT_PROMPT_MARGIN),
+        (["--audio", str(wav), "--max-context", "1000"], 1000),
+    ]
+    for extra, expected_mc in cases:
+        calls.clear()
+        warm_args.clear()
+        monkeypatch.setattr(sys, "argv", ["neurobrix", "run", *mode_flag, "--model", str(cdir), "--output", str(out_wav), *extra])
+        with pytest.raises(SystemExit) as exc:
+            cli_mod.main()
+        assert exc.value.code == 0, f"case {extra} exited {exc.value.code}"
+        assert len(calls) == 1 and calls[0]["max_context"] == expected_mc, f"case {extra}: {calls}"
+        assert len(warm_args) == 1
+        priced = kv_cache_size({"window": None}, token_bytes=1024, max_tokens=1000, prompt_margin=DEFAULT_PROMPT_MARGIN,
+                               serve=True, remaining_bytes=100_000_000, max_context=calls[0]["max_context"])
+        assert priced["max_cache_len"] == expected_mc
+
+    # 2. Already-running daemon for the SAME model (even with smaller max_context=512): --audio draws nothing -> max_context=None (0 reload)
+    monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: True))
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": str(cdir), "max_context": 512})
+    calls.clear()
+    warm_args.clear()
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", *mode_flag, "--model", str(cdir), "--output", str(out_wav), "--audio", str(wav)])
+    with pytest.raises(SystemExit) as exc:
+        cli_mod.main()
+    assert exc.value.code == 0
+    assert calls == [{"model": str(cdir), "max_context": None}]
+
+    # 3. Already-running daemon for ANOTHER model: --audio still sends the container default bound
+    monkeypatch.setattr("neurobrix.cli.commands.serve.query_running_daemon",
+                        lambda: {"model": "other-model", "max_context": 8192})
+    calls.clear()
+    monkeypatch.setattr(sys, "argv", ["neurobrix", "run", *mode_flag, "--model", str(cdir), "--output", str(out_wav), "--audio", str(wav)])
+    with pytest.raises(SystemExit) as exc:
+        cli_mod.main()
+    assert exc.value.code == 0
+    assert calls == [{"model": str(cdir), "max_context": 1000 + DEFAULT_PROMPT_MARGIN}]
+
+    # 4. Unbounded windowless container (no max_tokens in defaults.json): refuses and advises ONLY --max-context
+    unbounded_vc = _write_windowless_tts_llm_container(tmp_path / "unb" / "chatterbox-fake", max_tokens=None)
+    monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: False))
+    with pytest.raises(RuntimeError) as exc_info:
+        run_mod._windowless_request_max_context(_base_args(model=str(unbounded_vc), audio=str(wav)))
+    msg = str(exc_info.value)
+    assert "ZERO FALLBACK" in msg and "--max-context" in msg and "--max-tokens" not in msg

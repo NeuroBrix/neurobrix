@@ -346,11 +346,28 @@ def run_warm_turns(client, args, turns: list, family: str, mode: Optional[str], 
         write_turns_output(out_path, records)
 
 
-def windowless_request_max_context(args, has_windowless_fn, input_config_fn) -> Optional[int]:
-    """Compute the served `max_context` for a windowless KV container using `run.request_input_config`."""
+def _default_flow_decode_bound(cache_dir: Path, decode_bound_fn) -> Optional[int]:
+    """Decode bound of the container default flow (topology.json + runtime/defaults.json + prompt_margin_of),
+    computed via run.request_decode_bound with no hardcoded flow name or constant."""
+    topo_file = cache_dir / "topology.json"
+    defaults_file = cache_dir / "runtime" / "defaults.json"
+    if not topo_file.is_file() or not defaults_file.is_file():
+        return None
+    topology = json.loads(topo_file.read_text(encoding="utf-8"))
+    defaults = json.loads(defaults_file.read_text(encoding="utf-8"))
+    from neurobrix.core.state.price import prompt_margin_of
+    margin = prompt_margin_of(SimpleNamespace(topology=topology, cache_path=cache_dir), defaults)
+    default_args = SimpleNamespace(max_tokens=None, prompt=None, system=None, audio=None, messages=None, mode=None)
+    default_flow = SimpleNamespace(flow=topology.get("flow") or {})
+    return decode_bound_fn(default_args, defaults, default_flow, None, margin)
+
+
+def windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bound_fn=None):
+    """Return (bound, request_draws) for a windowless KV container using run.request_input_config and
+    run.request_decode_bound (falling back to the container default flow when the request draws nothing)."""
     model_arg = getattr(args, "model", None)
     if getattr(args, "max_context", None) is not None or not has_windowless_fn(model_arg):
-        return None
+        return None, False
     from neurobrix.cli.utils import find_model
     from neurobrix.nbx.cache import ensure_extracted
     target = Path(model_arg)
@@ -370,10 +387,20 @@ def windowless_request_max_context(args, has_windowless_fn, input_config_fn) -> 
         ic_args = SimpleNamespace(**{**vars(args), "messages": resolve_warm_messages(raw_msgs)})
     input_config = input_config_fn(ic_args, manifest, manifest.get("family"), cache_dir)
     bound = getattr(input_config, "max_tokens", None)
-    if bound is None or int(bound) <= 0:
-        raise RuntimeError(
-            f"ZERO FALLBACK: container {model_arg!r} declares no KV window and no decode bound could be "
-            f"derived for this request (request_input_config.max_tokens={bound!r}); "
-            f"pass --max-context <N> or --max-tokens <N>."
-        )
-    return int(bound)
+    if bound is not None and int(bound) > 0:
+        return int(bound), True
+    if decode_bound_fn is None:
+        from neurobrix.cli.commands.run import request_decode_bound as decode_bound_fn
+    container_bound = _default_flow_decode_bound(cache_dir, decode_bound_fn)
+    if container_bound is not None and int(container_bound) > 0:
+        return int(container_bound), False
+    raise RuntimeError(
+        f"ZERO FALLBACK: container {model_arg!r} declares no KV window and no decode bound could be "
+        f"derived (request_input_config.max_tokens={bound!r}); pass --max-context <N>."
+    )
+
+
+def windowless_request_max_context(args, has_windowless_fn, input_config_fn, decode_bound_fn=None) -> Optional[int]:
+    """Compute the served max_context for a windowless KV container using run.request_input_config."""
+    bound, _ = windowless_request_bound(args, has_windowless_fn, input_config_fn, decode_bound_fn)
+    return bound
