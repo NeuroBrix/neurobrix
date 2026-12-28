@@ -399,3 +399,341 @@ def test_place_block_across_gpus_true_weight_and_per_device_dtype(branch):
     placed = solver._place_block_across_gpus("t", 0, ["k0"], key_sizes, [d0, d1], "bfloat16", act_reserve_mb=1000.0)
     assert placed == {"k0": "cuda:1"}
     assert d1.used_mb == pytest.approx(3000.0, rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# Card #4176: per-card KV share in block-sharded placements, _held_as_planned_mb,
+# lazy_demotion fgp: phase checks, and _on_demand_peak_mb phase peak
+# ---------------------------------------------------------------------------
+
+
+def _gemma31b_blocks(n_blocks: int = 60, total_weight_mb: float = 58038.0):
+    block_mb = total_weight_mb / n_blocks
+    blocks = {i: [f"model.language_model.layers.{i}.weight"] for i in range(n_blocks)}
+    block_sizes = {i: block_mb for i in range(n_blocks)}
+    key_sizes = {f"model.language_model.layers.{i}.weight": int(block_mb * MB) for i in range(n_blocks)}
+    return {
+        "blocks": blocks,
+        "block_sizes": block_sizes,
+        "non_block_mb": 0.0,
+        "non_block_keys": [],
+        "key_sizes": key_sizes,
+    }
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_gemma31b_cold_video_fits_pipeline_parallel_and_block_scatter_with_per_card_kv(branch):
+    """Gemma-4-31B-it cold_video geometry on 2x32 + 2x16 (31917, 31917, 15567, 15567 MB):
+    model.language_model = 58038 MB in 60 blocks + kv_bytes = 5550 MB + non-KV act
+    (2341 MB Triton / 482 MB PyTorch), lm_head = 2688 + 2 MB, vision_tower = 1105 + 559 MB,
+    embed_vision = 31 MB. Both pipeline_parallel and block_scatter succeed in both branches,
+    block weights stay exact in used_mb, and each card keeps its own KV share + non-KV act."""
+    n_blocks = 60
+    lm_weight_mb = 58038.0
+    kv_mb = 5550.0
+    non_kv_act_mb = 2341.0 if branch == "triton" else 482.0
+    lm_act_mb = kv_mb + non_kv_act_mb
+
+    blocks = _gemma31b_blocks(n_blocks=n_blocks, total_weight_mb=lm_weight_mb)
+    mod, solver = _make_solver(branch, blocks)
+    solver._weight_dtype_mult = {
+        "model.language_model": 1.0,
+        "lm_head": 1.0,
+        "vision_tower": 1.0,
+        "embed_vision": 1.0,
+    }
+
+    comp_mem = {
+        "model.language_model": mod.ComponentMemory(
+            component_name="model.language_model",
+            weight_bytes=int(lm_weight_mb * MB),
+            activation_bytes=int(lm_act_mb * MB),
+            overhead_bytes=0,
+            kv_bytes=int(kv_mb * MB),
+        ),
+        "lm_head": mod.ComponentMemory(
+            component_name="lm_head",
+            weight_bytes=int(2688.0 * MB),
+            activation_bytes=int(2.0 * MB),
+            overhead_bytes=0,
+        ),
+        "vision_tower": mod.ComponentMemory(
+            component_name="vision_tower",
+            weight_bytes=int(1105.0 * MB),
+            activation_bytes=int(559.0 * MB),
+            overhead_bytes=0,
+        ),
+        "embed_vision": mod.ComponentMemory(
+            component_name="embed_vision",
+            weight_bytes=int(31.0 * MB),
+            activation_bytes=0,
+            overhead_bytes=0,
+        ),
+    }
+    sorted_comps = list(comp_mem.items())
+    shard_sizes = {k: {} for k in comp_mem}
+    devices = [
+        _make_device(mod.DeviceState, "cuda:2", 31917.0, index=2),
+        _make_device(mod.DeviceState, "cuda:3", 31917.0, index=3),
+        _make_device(mod.DeviceState, "cuda:0", 15567.0, index=0),
+        _make_device(mod.DeviceState, "cuda:1", 15567.0, index=1),
+    ]
+    profile = SimpleNamespace(topology=None)
+    regular_required = (2688.0 + 2.0) + (1105.0 + 559.0) + 31.0
+
+    for strat_name, try_fn in (
+        ("pipeline_parallel", solver._try_pipeline_parallel),
+        ("block_scatter", solver._try_block_scatter),
+    ):
+        solver._declined = {}
+        res = try_fn(sorted_comps, comp_mem, devices, shard_sizes, profile, None)
+        assert res is not None, f"{branch} {strat_name} declined: {solver._declined}"
+        allocs, fresh = res
+        assert allocs["model.language_model"][0].startswith("fgp:")
+        smap = allocs["model.language_model"][1]
+        # Exact weight sum in used_mb (blocks hold pure weights; regular components hold weight + act)
+        assert sum(d.used_mb for d in fresh) == pytest.approx(lm_weight_mb + regular_required, rel=1e-4)
+        # Every card holding blocks keeps its own block KV share + non-KV activation headroom
+        counts = {}
+        for i in range(n_blocks):
+            dev_s = smap[f"model.language_model.layers.{i}.weight"]
+            counts[dev_s] = counts.get(dev_s, 0) + 1
+        assert sum(counts.values()) == n_blocks
+        for d in fresh:
+            cnt = counts.get(d.device_string, 0)
+            if cnt > 0:
+                card_kv = kv_mb * (cnt / n_blocks)
+                assert d.free_mb >= card_kv + non_kv_act_mb - 1e-3, (
+                    f"{branch} {strat_name} {d.device_string}: free={d.free_mb:.1f} < kv={card_kv:.1f} + act={non_kv_act_mb:.1f}"
+                )
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_held_as_planned_mb_charges_per_card_kv_share_for_fgp_and_first_card_for_tp(branch):
+    """_held_as_planned_mb charges only blocks_on_card / total_blocks of KV on each fgp: card
+    (never 100% of KV on every card), and 100% on devices[0] / 0% elsewhere for tp:."""
+    n_blocks = 60
+    lm_weight_mb = 58038.0
+    kv_mb = 5550.0
+    non_kv_act_mb = 2341.0
+    blocks = _gemma31b_blocks(n_blocks=n_blocks, total_weight_mb=lm_weight_mb)
+    mod, solver = _make_solver(branch, blocks)
+    if branch == "triton":
+        solver._live_activation_mb = lambda mem, dev=None: non_kv_act_mb * 1.35 + kv_mb
+        expected_non_kv = non_kv_act_mb * 1.35
+    else:
+        solver._live_activation_mb = lambda mem: non_kv_act_mb + kv_mb
+        expected_non_kv = non_kv_act_mb
+
+    # 22 blocks on cuda:2, 22 on cuda:3, 8 on cuda:0, 8 on cuda:1
+    shard_map = {}
+    for i in range(n_blocks):
+        if i < 22:
+            d_str = "cuda:2"
+        elif i < 44:
+            d_str = "cuda:3"
+        elif i < 52:
+            d_str = "cuda:0"
+        else:
+            d_str = "cuda:1"
+        shard_map[f"model.language_model.layers.{i}.weight"] = d_str
+
+    mem = mod.ComponentMemory(
+        component_name="model.language_model",
+        weight_bytes=int(lm_weight_mb * MB),
+        activation_bytes=int((kv_mb + non_kv_act_mb) * MB),
+        overhead_bytes=0,
+        kv_bytes=int(kv_mb * MB),
+    )
+    alloc_fgp = mod.ComponentAllocation(
+        name="model.language_model",
+        devices=["cuda:2", "cuda:3", "cuda:0", "cuda:1"],
+        dtype="float16",
+        memory_mb=0.0,
+        architecture="volta",
+        vendor="nvidia",
+        strategy="pipeline_parallel",
+        shard_map=shard_map,
+    )
+    container = SimpleNamespace()
+    for dev_str, cnt in (("cuda:2", 22), ("cuda:3", 22), ("cuda:0", 8), ("cuda:1", 8)):
+        dev = _make_device(mod.DeviceState, dev_str, 31917.0)
+        held = solver._held_as_planned_mb(container, "model.language_model", mem, dev, alloc_fgp)
+        expected = lm_weight_mb * (cnt / n_blocks) + expected_non_kv + kv_mb * (cnt / n_blocks)
+        assert held == pytest.approx(expected, rel=1e-4)
+        # Must NEVER charge 100% of KV on a partial card
+        assert held < lm_weight_mb * (cnt / n_blocks) + expected_non_kv + kv_mb - 1000.0
+
+    # Sealed KV plan bytes override mem.kv_bytes when provided
+    dev0 = _make_device(mod.DeviceState, "cuda:0", 15567.0)
+    held_sealed = solver._held_as_planned_mb(
+        container, "model.language_model", mem, dev0, alloc_fgp, kv_cache_bytes=int(3000.0 * MB),
+    )
+    assert held_sealed == pytest.approx(lm_weight_mb * (8 / n_blocks) + expected_non_kv + 3000.0 * (8 / n_blocks), rel=1e-4)
+
+    # weight_sharding (tp:): kv_share = 1.0 on devices[0], 0.0 on other cards
+    tp_files = {"part-0.safetensors": int(29019 * MB), "part-1.safetensors": int(29019 * MB)}
+    tp_container = SimpleNamespace(get_shard_sizes=lambda: {"model.language_model": tp_files})
+    alloc_tp = mod.ComponentAllocation(
+        name="model.language_model",
+        devices=["cuda:2", "cuda:3"],
+        dtype="float16",
+        memory_mb=0.0,
+        architecture="volta",
+        vendor="nvidia",
+        strategy="weight_sharding",
+        shard_map={"part-0.safetensors": "cuda:2", "part-1.safetensors": "cuda:3"},
+    )
+    held_tp0 = solver._held_as_planned_mb(tp_container, "model.language_model", mem, _make_device(mod.DeviceState, "cuda:2", 31917.0), alloc_tp)
+    held_tp1 = solver._held_as_planned_mb(tp_container, "model.language_model", mem, _make_device(mod.DeviceState, "cuda:3", 31917.0), alloc_tp)
+    assert held_tp0 == pytest.approx(29019.0 + expected_non_kv + kv_mb, rel=1e-4)
+    assert held_tp1 == pytest.approx(29019.0 + expected_non_kv, rel=1e-4)
+
+
+def test_triton_compute_fgp_drain_costs_mb_uses_per_card_kv_share():
+    """compute_fgp_drain_costs_mb charges only kv_share * kv_bytes on each card."""
+    from neurobrix.triton.prism.per_card_kv import compute_fgp_drain_costs_mb, fgp_per_card_weights_bytes
+    from neurobrix.triton.prism.solver import ComponentMemory
+
+    n_blocks = 60
+    blocks = _gemma31b_blocks(n_blocks=n_blocks, total_weight_mb=58038.0)
+    shard_map = {
+        f"model.language_model.layers.{i}.weight": ("cuda:2" if i < 48 else "cuda:0")
+        for i in range(n_blocks)
+    }
+    mem = ComponentMemory(
+        component_name="model.language_model",
+        weight_bytes=int(58038.0 * MB),
+        activation_bytes=int((5550.0 + 2341.0) * MB),
+        overhead_bytes=0,
+        kv_bytes=int(5550.0 * MB),
+    )
+    whole_mb: dict[str, float] = {}
+    compute_fgp_drain_costs_mb(
+        lambda c, n, m, sm: fgp_per_card_weights_bytes(lambda _c, _n: blocks, c, n, m, sm),
+        SimpleNamespace(), "model.language_model", mem, shard_map,
+        {"cuda:2": object(), "cuda:0": object()}, whole_mb,
+    )
+    # cuda:0 holds 12/60 = 20% of blocks -> 11607.6 MB weights + 2341 MB non-KV + 1110 MB KV = 15058.6 MB
+    assert whole_mb["cuda:0"] == pytest.approx(58038.0 * 0.2 + 2341.0 + 5550.0 * 0.2, rel=1e-4)
+    assert whole_mb["cuda:2"] == pytest.approx(58038.0 * 0.8 + 2341.0 + 5550.0 * 0.8, rel=1e-4)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_lazy_phase_overflow_judges_fgp_shards_and_refuses_overflow(branch):
+    """lazy_demotion evaluates fgp: shards on every card (including len(costs) == 1 for a sharded
+    component), refuses overflow without relocating whole components, and leaves single whole
+    components unjudged as before."""
+    lazy_mod = importlib.import_module(f"neurobrix.{branch}.prism.lazy_demotion")
+    mod, solver = _make_solver(branch, _gemma31b_blocks(60, 58038.0))
+
+    lm_mem = mod.ComponentMemory("model.language_model", int(58038.0 * MB), int(7891.0 * MB), 0, kv_bytes=int(5550.0 * MB))
+    head_mem = mod.ComponentMemory("lm_head", int(2688.0 * MB), int(2.0 * MB), 0)
+    mem_of = {"model.language_model": lm_mem, "lm_head": head_mem}
+    shard_map = {f"model.language_model.layers.{i}.weight": ("cuda:2" if i < 40 else "cuda:0") for i in range(60)}
+
+    dev2 = _make_device(mod.DeviceState, "cuda:2", 31917.0, index=2)
+    dev2.budget_mb = 31917.0
+    dev0 = _make_device(mod.DeviceState, "cuda:0", 15567.0, index=0)
+    dev0.budget_mb = 15567.0
+    container = SimpleNamespace()
+
+    def _make_ops(sharded_costs: dict[str, float]):
+        ops = {
+            "tiling": {},
+            "stream": {},
+            "tiled_mb": lambda *a: 0.0,
+            "comp_dtype": lambda c, n: "float16",
+            "whole_mb": lambda c, n, m, d: m.weight_mb + m.activation_mb,
+            "sharded_mb": lambda c, n, m, d, where, sm: sharded_costs[d.device_string],
+            "live_act_mb": lambda m, d=None: m.activation_mb,
+            "phase_peak": lambda c, costs: sum(costs.values()) / MB,
+            "expert_floor": lambda *a: None,
+            "place_comp": lambda *a, **kw: None,
+        }
+        if branch == "triton":
+            ops["drain_floor"] = lambda d: 256.0
+        return ops
+
+    allocs = {
+        "model.language_model": ("fgp:cuda:2,cuda:0", shard_map),
+        "lm_head": ("cuda:2", {}),
+    }
+
+    # 1) Single sharded component alone on cuda:0 overflowing room -> refused (False)
+    ops_overflow_single = _make_ops({"cuda:2": 20000.0, "cuda:0": 16123.0})
+    assert lazy_mod.lazy_phase_costs(ops_overflow_single, container, allocs, mem_of, dev0) is not None
+    assert lazy_mod.resolve_lazy_phase_overflow(
+        ops_overflow_single, container, dict(allocs), mem_of, dev0, [dev2, dev0], {}, None,
+    ) is False
+
+    # 2) Co-resident fgp: + lm_head on cuda:2 overflowing room -> refused (False), no relocation
+    ops_overflow_pair = _make_ops({"cuda:2": 30000.0, "cuda:0": 12000.0})
+    allocs_copy = dict(allocs)
+    assert lazy_mod.resolve_lazy_phase_overflow(
+        ops_overflow_pair, container, allocs_copy, mem_of, dev2, [dev2, dev0], {}, None,
+    ) is False
+    assert allocs_copy["lm_head"][0] == "cuda:2"
+
+    # 3) Both cards within room -> accepted (True)
+    ops_fit = _make_ops({"cuda:2": 25000.0, "cuda:0": 12000.0})
+    assert lazy_mod.resolve_lazy_phase_overflow(
+        ops_fit, container, dict(allocs), mem_of, dev2, [dev2, dev0], {}, None,
+    ) is True
+    assert lazy_mod.resolve_lazy_phase_overflow(
+        ops_fit, container, dict(allocs), mem_of, dev0, [dev2, dev0], {}, None,
+    ) is True
+
+    # 4) Single WHOLE component alone on dev -> stays unjudged (None), preserving single-component rule
+    whole_only = {"lm_head": ("cuda:2", {})}
+    assert lazy_mod.lazy_phase_costs(ops_fit, container, whole_only, mem_of, dev2) is None
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_on_demand_peak_mb_sums_coresident_phase_components_at_execution_door(branch):
+    """At the execution door, _on_demand_peak_mb sums two co-resident components in the same phase
+    on the same card (via _phase_peak_carried_mb) instead of taking only max(c1, c2)."""
+    mod, solver = _make_solver(branch, _gemma31b_blocks(60, 58038.0))
+    lm_mem = mod.ComponentMemory("model.language_model", int(12000.0 * MB), int(1500.0 * MB), 0)
+    head_mem = mod.ComponentMemory("lm_head", int(2998.0 * MB), int(2.0 * MB), 0)
+    comp_mem = {"model.language_model": lm_mem, "lm_head": head_mem}
+
+    dev = _make_device(mod.DeviceState, "cuda:0", 15500.0, index=0)
+    dev.budget_mb = 15500.0
+    dev.live_free_mb = 15500.0
+    dev.used_mb = 0.0
+
+    plan = mod.ExecutionPlan(
+        strategy="lazy_sequential",
+        target_dtype="float16",
+        total_memory_mb=16500.0,
+        loading_mode="lazy",
+        components={
+            "model.language_model": mod.ComponentAllocation(
+                name="model.language_model", devices=["cuda:0"], dtype="float16",
+                memory_mb=13500.0, architecture="volta", vendor="nvidia", strategy="single_gpu",
+            ),
+            "lm_head": mod.ComponentAllocation(
+                name="lm_head", devices=["cuda:0"], dtype="float16",
+                memory_mb=3000.0, architecture="volta", vendor="nvidia", strategy="single_gpu",
+            ),
+        },
+        component_memory=comp_mem,
+    )
+    solver._held_as_planned_mb = lambda c, n, m, d, a, **kw: 13500.0 if n == "model.language_model" else 3000.0
+    solver._phase_peak = lambda c, costs, *a, **kw: sum(costs.values())
+
+    peak = solver._on_demand_peak_mb(plan, None, dev)
+    assert peak == pytest.approx(16500.0, rel=1e-4)
+    assert peak > 13500.0
+
+    # Single component on dev returns its own cost without calling _phase_peak_carried_mb
+    plan_single = mod.ExecutionPlan(
+        strategy="lazy_sequential",
+        target_dtype="float16",
+        total_memory_mb=13500.0,
+        loading_mode="lazy",
+        components={"model.language_model": plan.components["model.language_model"]},
+        component_memory={"model.language_model": lm_mem},
+    )
+    assert solver._on_demand_peak_mb(plan_single, None, dev) == pytest.approx(13500.0, rel=1e-4)
