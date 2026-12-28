@@ -207,7 +207,6 @@ class TritonSequence(SequenceSteps):
     _expert_store = None
     _expert_cards = None      # {layer key: (card, (gate, up, down))} held whole on other cards (S3)
     _replay_segment = None    # the segment of a decode step replayed in segments (`_expert_segments`), in its signature
-    _replay_advances = True   # this replayed run mirrors the step's advance onto the host's state owners
 
     def __init__(self, dag: dict, device_idx: int = 0,
                  compute_dtype: DType = DType.float16,
@@ -2076,9 +2075,10 @@ class TritonSequence(SequenceSteps):
     def _run_expert_tail(self, skip_kills, pre_op_callback) -> None:
         """One decode step of an expert-store sequence with a card-held tail (`_expert_segments`): the store-served MoE
         ops run directly (with the zero3 ratchet's callback), every other stretch and the tail through the replay
-        machinery (measured, recorded, verified, then replayed). Only the tail mirrors the step's advance onto the
-        host's state owners (`_replay_advances`): a head stretch's replayed launches advance its own layers' device
-        counters exactly as its direct run does. A segment the replay declines runs directly."""
+        machinery (measured, recorded, verified, then replayed). Each replayed segment mirrors onto the host's state
+        owners exactly what its recorded run moved there (`replay._advance_what_the_recording_moved`): a head stretch
+        counts its own attention calls and moves no cache position (no last layer ran), while the tail moves the
+        position and its own calls. A segment the replay declines runs directly."""
         from nbxtensor.tuning import reset_run_caches
         try:
             for idx, (kind, a, b, boundary, skip) in enumerate(self._expert_segments()):
@@ -2087,7 +2087,7 @@ class TritonSequence(SequenceSteps):
                     self._run_multi_device(skip_kills, pre_op_callback)
                     continue
                 self._tail_replay, self._replay_extra_scan = True, boundary
-                self._replay_segment, self._replay_advances = idx, kind == "tail"
+                self._replay_segment = idx
                 # each replayed segment is a run of its own for the per-run caches: a rotary table widened once per
                 # run would be read by a recorded segment at another segment's address of the recorded step (stale
                 # at replay); emptied, the segment widens its own and the recording captures it
@@ -2100,7 +2100,7 @@ class TritonSequence(SequenceSteps):
         finally:
             self._run_skip = None
             self._tail_replay = False
-            self._replay_segment, self._replay_advances = None, True
+            self._replay_segment = None
 
     def defer_inputs(self, providers) -> None:
         """Bind each input of `providers` ({tensor id: () -> tensor}) only right before the FIRST op that reads it, for
