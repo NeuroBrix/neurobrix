@@ -243,6 +243,8 @@ def test_a_length_that_cannot_be_read_or_planned_is_said(branch, planned):
 @BRANCHES
 def test_a_plan_made_again_in_the_run_covers_what_the_plan_in_force_covers(branch):
     """After a device out-of-memory: a plan at the most is not made again shorter than the sound being run."""
+    if branch == "pytorch":
+        pytest.importorskip("torch")
     executor = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
     for covered in ({}, {"decoder": {"s1": 14000}}):
         asked, run = [], object.__new__(executor)
