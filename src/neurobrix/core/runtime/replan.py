@@ -98,6 +98,16 @@ def held_state(executor, plan, component: str) -> list:
     return [k for k in _HELD if k != own and getattr(g, k, None)]
 
 
+def _cut_on_another_graph(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any]) -> bool:
+    """Whether `comp_name`, cut in pieces by the plan in force, was cut on another graph than the one its precision
+    contract gives now (a record written since: the fusions a measured run leaves out are made again)."""
+    from neurobrix.core.optim.passes.normalize import graph_fingerprint
+    executor = runtime_exec.executors[comp_name]
+    norm = normalize_fn(executor.source_graph(), runtime_exec.mode, executor.family, runtime_exec.pkg, comp_name,
+                        executor.compute_dtype_name())
+    return runtime_exec.plan.layer_stream_graph[comp_name] != graph_fingerprint(norm)
+
+
 def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any],
                               retire_cache_fn: Optional[Callable[[str], None]] = None) -> None:
     """Reload `comp_name` from its source graph under the current precision contract. Replans `comp_name`
@@ -110,13 +120,7 @@ def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: C
     if runtime_exec.replan is not None:
         planned_graphs = getattr(runtime_exec.plan, "layer_stream_graph", None) or {}
         if comp_name in planned_graphs:
-            from neurobrix.core.optim.passes.normalize import graph_fingerprint
-            norm = normalize_fn(
-                executor.source_graph(), runtime_exec.mode, executor.family,
-                runtime_exec.pkg, comp_name, executor.compute_dtype_name(),
-            )
-            if planned_graphs[comp_name] != graph_fingerprint(norm):
-                needs_replan = True
+            needs_replan = _cut_on_another_graph(runtime_exec, comp_name, normalize_fn)
         elif comp_name in (getattr(runtime_exec.plan, "runtime_op_tiling", None) or {}):
             needs_replan = True
     if needs_replan and runtime_exec.replan is not None:
@@ -164,13 +168,32 @@ def cover_the_length_made(runtime_exec: Any, comp_name: str, fed_by: dict, bind:
         raise RuntimeError(f"ZERO FALLBACK: {comp_name} is handed {({sid: made[sid] for sid in covered})}, its plan covers "
                            f"{covered}, and this run was given no way to plan again (RuntimeExecutor.replan).")
     lengths = {**awaited, comp_name: {sid: max(made[sid], extent) for sid, extent in covered.items()}}
+    _plan_again(runtime_exec, {"lengths": lengths}, warm)
+
+
+def _plan_again(runtime_exec: Any, facts: dict, warm: bool) -> None:
+    """Prism's plan with `facts` (`Replan.solve`), past the slow-plan consent, taken for every component it changes."""
+    replan = runtime_exec.replan
 
     def solve():
-        plan = replan.solve(lengths=lengths)
+        plan = replan.solve(**facts)
         if replan.consent is not None:
             replan.consent(plan)
         return plan
     runtime_exec.replan_between_requests(solve, replan.persistent or (lambda _plan: warm))
+
+
+def plan_on_the_records_written(runtime_exec: Any, written: set, normalize_fn: Callable[..., Any], warm: bool) -> None:
+    """Before a request's first step: `written`, the components whose precision record the request before it wrote at its
+    end. One the plan cut in pieces was cut on the graph a measured run executes; its next load reads the record and makes
+    the fusions that run left out. Prism then plans again on that graph, as a process started now would, instead of the
+    pieces being refused where they are built (`layer_streaming._graph_prism_cut`): Open-Sora-v2 on a 16 GB card wrote its
+    first video and lost the second. Emptied once a plan stands on them; without a re-plan armed the refusal by name stands."""
+    cut = getattr(runtime_exec.plan, "layer_stream_graph", None) or {}
+    streamed = sorted(c for c in written if c in cut and c in runtime_exec.executors)
+    if runtime_exec.replan is not None and any(_cut_on_another_graph(runtime_exec, c, normalize_fn) for c in streamed):
+        _plan_again(runtime_exec, lengths_covered(runtime_exec.plan), warm)
+    written.clear()
 
 
 def read_source_graph(cache_path: Optional[str], component_name: Optional[str], saved_dag: Optional[dict]) -> dict:

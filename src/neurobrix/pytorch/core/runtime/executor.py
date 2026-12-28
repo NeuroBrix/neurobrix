@@ -446,6 +446,7 @@ class RuntimeExecutor:
         # run spends becoming ready (core/runtime/run_timings.py); before the first unit, outside any unit's thread state
         with load_span():
             self.setup()
+        self._plan_on_the_records(kv_session)
         scope = self._request_state().scope(f"{self.mode} request")
         # Each unit runs as this container's work: a census site reads this container's censuses.
         from neurobrix.core.dtype import calibration as _cal
@@ -664,7 +665,8 @@ class RuntimeExecutor:
         if not taken or completed is None:
             return
         for component, census in taken.items():
-            cal.write_measured(identity, component, census, self.mode)
+            if cal.write_measured(identity, component, census, self.mode) is not None:
+                self.__dict__.setdefault("_records_written", set()).add(component)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults: the container's runtime/defaults.json under the user's inputs (red line 23: no
@@ -1312,6 +1314,15 @@ class RuntimeExecutor:
         from neurobrix.core.runtime.replan import reload_component_contract as _reload
         from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
         _reload(self, comp_name, normalize_for_container)
+
+    def _plan_on_the_records(self, kv_session: Any) -> None:
+        """The records the last request wrote, read by the plan before this one's first step. Left for a later request
+        while another one runs, or for a turn of a KV session, whose cache was written under the contract in force."""
+        written = self.__dict__.get("_records_written")
+        if written and kv_session is None and not self.has_live_requests:
+            from neurobrix.core.runtime.replan import plan_on_the_records_written
+            from neurobrix.pytorch.core.optim.passes.normalize import normalize_for_container
+            plan_on_the_records_written(self, written, normalize_for_container, self._persistent_mode)
 
     def cover_the_length_made(self, comp_name: str) -> None:
         from neurobrix.pytorch.prism.flow_bindings import bind_from_shapes
