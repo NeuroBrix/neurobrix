@@ -112,7 +112,7 @@ def reload_component_contract(runtime_exec: Any, comp_name: str, normalize_fn: C
         if comp_name in planned_graphs:
             from neurobrix.core.optim.passes.normalize import graph_fingerprint
             norm = normalize_fn(
-                executor.source_graph(), runtime_exec.mode, runtime_exec.family,
+                executor.source_graph(), runtime_exec.mode, executor.family,
                 runtime_exec.pkg, comp_name, executor.compute_dtype_name(),
             )
             if planned_graphs[comp_name] != graph_fingerprint(norm):

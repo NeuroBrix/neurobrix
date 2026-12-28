@@ -210,8 +210,15 @@ class IterativeSteps:
                 continue
             resolver.set(fed, image)
             self._execute_component(comp_name, "pre_loop", None)
-            # its own copy: the encoder's next image is written over its output
-            self._image_latents[place] = resolver.get(f"{comp_name}.output_0").clone()
+            encoded = resolver.get(f"{comp_name}.output_0")
+            if len(encoded.shape) != 5:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: {comp_name} output for image at place {place} must be 5D [B, F, C, H, W], "
+                    f"got shape {tuple(encoded.shape)}."
+                )
+            # Video encoders return [B, F, C, H, W] (frames first); keep [1, C, n, H, W] as its own contiguous copy
+            # because the encoder's next image overwrites its output buffer.
+            self._image_latents[place] = encoded.permute(0, 2, 1, 3, 4).contiguous().clone()
         resolver.resolved.pop(fed, None)
         if first is not None:
             resolver.set(fed, first)
@@ -268,7 +275,8 @@ class IterativeSteps:
             return None
         packing = self._packing_info
         factors = image_guidance_factors(schedule, float(scale), step, steps, packing["frames"])
-        return np.repeat(factors, (packing["height"] // 2) * (packing["width"] // 2))
+        p = int(packing["patch_size"])
+        return np.repeat(factors, (packing["height"] // p) * (packing["width"] // p))
 
     def _swap_vars(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """Set each variable of `values`; return what they held, for the same call to put back. The negative
