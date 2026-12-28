@@ -142,21 +142,59 @@ def memo_weight_sizes_by_component(container: Any) -> Dict[str, Dict[str, int]]:
     return out
 
 
+def _request_key(container: Any, asked: Any) -> tuple:
+    return str(getattr(container, "cache_path", None)), json.dumps(asked, sort_keys=True, default=repr)
+
+
 def memo_flow_topology(container: Any, asked: Any) -> Dict[str, Any]:
-    """Read `topology_as_asked` once per `(cache_path, asked)` in the active session memo."""
+    """`topology_as_asked`, read once per `(cache_path, asked)` in the active session memo and shared READ-ONLY by every
+    reader (`core/read_only.py`): copied at each read, it was two thirds of the time of a served plan."""
+    from neurobrix.core.read_only import read_only
     from neurobrix.core.runtime.speech_model import topology_as_asked
     cache_path = getattr(container, "cache_path", None)
-    bucket = None
-    key = None
-    if cache_path is not None:
-        bucket = plan_memo_bucket("flow_topology")
-        key = (str(cache_path), json.dumps(asked, sort_keys=True, default=repr))
-        if bucket is not None and key in bucket:
-            return copy.deepcopy(bucket[key])
-    val = topology_as_asked(cache_path, asked)
-    if cache_path is not None and bucket is not None:
-        bucket[key] = copy.deepcopy(val)
-    return val
+    bucket = plan_memo_bucket("flow_topology") if cache_path is not None else None
+    if bucket is None:
+        return read_only(topology_as_asked(cache_path, asked))
+    key = _request_key(container, asked)
+    if key not in bucket:
+        bucket[key] = read_only(topology_as_asked(cache_path, asked))
+    return bucket[key]
+
+
+def memo_flow_fact(name: str, container: Any, asked: Any, given: tuple, read: Callable[[], Any]) -> Any:
+    """What the flow declares under `name` for `given` (engine, served, output mode, inputs), read once per container and
+    request in the active session memo. `read` returns a value no caller can change (a tuple, a frozenset)."""
+    bucket = plan_memo_bucket(name) if getattr(container, "cache_path", None) is not None else None
+    if bucket is None:
+        return read()
+    key = (*_request_key(container, asked), *given)
+    if key not in bucket:
+        bucket[key] = read()
+    return bucket[key]
+
+
+def asked_of_the_flow(request: Any) -> Any:
+    """What `request` asks of the flow (`FlowBindings.asked`), None where the plan has no request."""
+    return getattr(getattr(request, "flow", None), "asked", None)
+
+
+def memo_flow_phases(container: Any, resident_together: Callable, topology: Callable[[Any], Any], request: Any,
+                     engine: str, served: bool) -> Any:
+    """`resident_together` of the flow `topology(container)` declares, one frozenset per phase (None: not declared)."""
+    def read():
+        phases = resident_together(topology(container), engine, served=served)
+        return None if phases is None else tuple(frozenset(ph) for ph in phases)
+    return memo_flow_fact("flow_phases", container, asked_of_the_flow(request), (engine, served), read)
+
+
+def memo_unloaded_by_request(container: Any, unloaded_by_request: Callable, topology: Callable[[Any], Any], request: Any,
+                             served: bool) -> frozenset:
+    """`unloaded_by_request` of the flow `topology(container)` declares, for the output mode and the inputs of `request`."""
+    mode, inputs = getattr(request, "mode", None), getattr(request, "inputs", None)
+    return memo_flow_fact(
+        "unloaded_by_request", container, asked_of_the_flow(request),
+        (mode, served, None if inputs is None else frozenset(inputs)),
+        lambda: frozenset(unloaded_by_request(topology(container), mode, served, inputs)))
 
 
 def memo_parse_blocks(

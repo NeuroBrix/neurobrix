@@ -20,6 +20,7 @@ Covers:
 """
 from __future__ import annotations
 
+import copy
 import gc
 import json
 import weakref
@@ -227,11 +228,16 @@ def test_session_memo_counts_and_purge_on_solve_and_solve_smart(branch, tmp_path
             d2 = solver._read_defaults(container)
             assert d2["nested"]["a"] == 1
 
-            # 7. _flow_topology + deepcopy isolation
+            # 7. _flow_topology: one value shared by every reader, refused to a writer at any depth
             t1 = solver._flow_topology(container)
-            t1["injected"] = True
-            t2 = solver._flow_topology(container)
-            assert "injected" not in t2
+            assert solver._flow_topology(container) is t1
+            with pytest.raises(TypeError, match="shared by every reader"):
+                t1["injected"] = True
+            with pytest.raises(TypeError, match="shared by every reader"):
+                t1["flow"]["phases"][0].append("injected")
+            own = copy.deepcopy(t1)
+            own["flow"]["phases"][0].append("injected")
+            assert t1["flow"]["phases"] == [["model"]]
 
             # 8. _stored_dtypes_by_component & _weight_sizes_by_component isolation
             sd1 = solver._stored_dtypes_by_component(container)
@@ -1222,3 +1228,36 @@ def test_plan_time_contract_invalidates_on_mtime_at_constant_size(branch, tmp_pa
         res_c = rw_mod.plan_time_contract(cache_dir, "comp_a", dag, "float16")
         assert res_c == res_b
         assert load_calls == 2
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_what_the_flow_holds_and_never_loads_is_derived_once_per_request(branch, tmp_path, monkeypatch):
+    """The zero3 budget search asks both of every budget it tries: one derivation while the request stays the same, a new
+    one for another request or a served session, and a value no caller can change."""
+    from neurobrix.core.flow import base as flow_mod
+    mods = _branch_modules(branch)
+    calls = {"phases": 0, "unloaded": 0}
+
+    def phases(_topology, _engine, served=False):
+        calls["phases"] += 1
+        return [{"model", "vocoder"}] if served else [{"model"}, {"vocoder"}]
+
+    def unloaded(_topology, mode, _served, inputs):
+        calls["unloaded"] += 1
+        return {"vocoder"} if mode == "text" and "audio" not in inputs else set()
+
+    monkeypatch.setattr(flow_mod, "resident_together", phases)
+    monkeypatch.setattr(flow_mod, "unloaded_by_request", unloaded)
+    container = SimpleNamespace(cache_path=_make_container_dir(tmp_path), has_preloaded_plan_metadata=False)
+    solver = mods["solver_mod"].PrismSolver()
+    with mods["pc_mod"].use_plan_session_memo(solver):
+        solver._input_config = SimpleNamespace(mode="text", inputs=frozenset({"image"}), flow=None)
+        for _ in range(3):
+            assert solver._flow_phases(container) == (frozenset({"model"}), frozenset({"vocoder"}))
+            assert solver._unloaded_by_request(container) == frozenset({"vocoder"})
+        assert calls == {"phases": 1, "unloaded": 1}
+        solver._input_config = SimpleNamespace(mode="text", inputs=frozenset({"audio"}), flow=None)
+        assert solver._unloaded_by_request(container) == frozenset()
+        solver._serve_requested = True
+        assert solver._flow_phases(container) == (frozenset({"model", "vocoder"}),)
+        assert calls == {"phases": 2, "unloaded": 2}

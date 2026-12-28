@@ -405,7 +405,8 @@ def test_segments_cut_in_another_phase_still_reserve_the_cache(tmp_path, minimum
         s._estimate_kv_cache_bytes = lambda *_: KV
         s._kv_min_bytes = lambda *_: minimum * KV
         comps = sorted(COMPS.items(), key=lambda kv: -kv[1].total_bytes)
-        return s._kv_reserve_beside(c, comps, streamed, s._resident_beside_streamed(c, comps, streamed))
+        return s._kv_reserve_beside(c, comps, streamed, s._resident_beside_streamed(c, comps, streamed), None,
+                                    16384 * MB)[:2]
     need = minimum * KV
     assert reserve("triton", {"dec"}) == (need, need)             # the model is in another phase
     assert reserve("triton", {"head"}) == (need - KV, need)       # the model, whole, is beside the head
