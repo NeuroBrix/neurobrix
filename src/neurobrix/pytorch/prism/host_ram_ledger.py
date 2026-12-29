@@ -275,10 +275,18 @@ def settle_candidate_host_budget(
     import dataclasses as _dc
 
     cand_mem = component_memory
+    _z3_priced = solver_state.get("_zero3_op_split_priced") or None
     if strat_name == "operation_split" and operation_split_priced:
+        _priced_map = operation_split_priced
+    elif _z3_priced:
+        _priced_map = {n: v for n, v in _z3_priced.items() if n in strat_allocs and _is_zero3_alloc(strat_allocs[n])}
+    else:
+        _priced_map = None
+    if _priced_map:
         cand_mem = {
-            n: (_dc.replace(m, activation_bytes=operation_split_priced[n][0], peak_op_uid=operation_split_priced[n][1])
-                if n in operation_split_priced else m)
+            n: (_dc.replace(m, activation_bytes=_priced_map[n][0], peak_op_uid=_priced_map[n][1],
+                            activation_estimate_bytes=None)
+                if n in _priced_map else m)
             for n, m in component_memory.items()
         }
     plan = build_plan(strat_allocs, cand_mem, strat_devices, component_dtypes, profile, strat_name)
@@ -751,3 +759,356 @@ def apply_zero3_residency(
     if isinstance(granted_windows, dict) and alloc.strategy == "zero3" and eff_win > 0 and alloc.resident_weight_mb < weight_mb:
         granted_windows[name] = int(math.ceil(eff_win * mib))
     residency[name] = f"usable {usable:.0f} MB - held {base_held:.0f} MB - window {eff_win:.0f} MB"
+    cap_zero3_op_split_residency(name, alloc, plan, dev, weight_mb, blocks, ops.get("zero3_op_split_priced"), granted, granted_windows, residency, mib, priced_op_split_cuts=ops.get("priced_op_split_cuts"))
+
+
+def _is_zero3_alloc(alloc) -> bool:
+    """Whether `alloc` (tuple or ComponentAllocation) is a zero3 placement."""
+    dev = alloc[0] if isinstance(alloc, tuple) else getattr(alloc, "device", "")
+    return (isinstance(dev, str) and dev.startswith("zero3:")) or getattr(alloc, "strategy", None) == "zero3"
+
+
+def resolve_zero3_op_split_target(
+    comp_name: str, alloc, device_caps: Mapping[str, int], include_zero3,
+    profile, is_unified: Callable, window_fn: Callable, container,
+    component_memory: Optional[Mapping[str, Any]] = None,
+) -> Optional[Tuple[int, int]]:
+    """Return `(comp_vram_bytes, c3_resident_bytes)` for `_detect_operation_split_pairs`, or None to skip.
+
+    For `zero3:` allocations, skips unless `comp_name in include_zero3` (Echelon 0/1 inertia), skips
+    unified-memory devices (Metal), and prices `_c3_resident = resident_weight_mb + window_mb` bounded
+    by `weight_bytes` (never whole weights).
+    """
+    assigned = alloc[0] if isinstance(alloc, tuple) else alloc.device
+    if _is_zero3_alloc(alloc):
+        if comp_name not in include_zero3:
+            return None
+        raw = assigned[len("zero3:"):] if isinstance(assigned, str) and assigned.startswith("zero3:") else assigned
+        if is_unified(raw, profile):
+            return None
+        comp_vram = device_caps.get(raw, 0)
+        if comp_vram == 0:
+            return None
+        res_mb = float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
+        win_mb = float(window_fn(container, comp_name, res_mb))
+        c3_res = int((res_mb + win_mb) * 1024 * 1024)
+        if component_memory and comp_name in component_memory:
+            c3_res = min(c3_res, int(component_memory[comp_name].weight_bytes))
+        return comp_vram, c3_res
+    comp_vram = device_caps.get(assigned, 0)
+    if comp_vram == 0:
+        return None
+    c3_res = int(getattr(alloc, "memory_mb", 0) * 1024 * 1024) if not isinstance(alloc, tuple) else 0
+    return comp_vram, c3_res
+
+
+def cap_zero3_op_split_residency(
+    name: str, alloc, plan, dev, weight_mb: float, blocks: dict,
+    z3_priced: Optional[Mapping[str, Tuple[int, str]]],
+    granted: Dict[str, int], granted_windows: Optional[Mapping[str, int]],
+    residency: Dict[str, str], mib: int = 1024 * 1024,
+    *, priced_op_split_cuts: Optional[Mapping[str, int]] = None,
+) -> None:
+    """Re-verify an operation-split zero3 component against its real op budget after
+    resident-weight granting (Order 504 Amendment D): if `_c3_resident = resident_weight_mb + window_mb`
+    pushes the cut operation over `op_budget_bytes`, lower `resident_weight_mb` (never ship a plan
+    with a known overflow; refuse via `Zero3GrantRefused` if even 0 resident MB overflows)."""
+    import math
+    from neurobrix.pytorch import operation_split_sizes as op_sizes
+
+    if alloc.strategy != "zero3" or not ((z3_priced and name in z3_priced) or (priced_op_split_cuts and name in priced_op_split_cuts)):
+        return
+    comp_vram = int(dev.spec.memory_mb * mib)
+    res_mb = float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
+    eff_win = float(_zw_window_mb(blocks, res_mb))
+    comp_w_bytes = int(plan.component_memory[name].weight_bytes)
+    c3_res_bytes = min(int((res_mb + eff_win) * mib), comp_w_bytes)
+    if z3_priced and name in z3_priced:
+        split_peak_bytes = int(z3_priced[name][0])
+    elif priced_op_split_cuts and name in priced_op_split_cuts:
+        if int(priced_op_split_cuts[name]) <= op_sizes.op_budget_bytes(comp_vram, c3_res_bytes):
+            return
+        split_peak_bytes = int(plan.component_memory[name].activation_bytes)
+    else:
+        return
+    if split_peak_bytes <= op_sizes.op_budget_bytes(comp_vram, c3_res_bytes):
+        return
+    op_budget_zero_mb = op_sizes.op_budget_bytes(comp_vram, 0) / mib
+    split_peak_mb = split_peak_bytes / mib
+    capped = float(int(max(0.0, op_budget_zero_mb - split_peak_mb - eff_win)))
+    eff_win = float(_zw_window_mb(blocks, capped))
+    if capped + eff_win + split_peak_mb > op_budget_zero_mb:
+        capped = float(int(max(0.0, op_budget_zero_mb - split_peak_mb - eff_win)))
+        eff_win = float(_zw_window_mb(blocks, capped))
+    final_c3 = min(int((capped + eff_win) * mib), comp_w_bytes)
+    final_budget = op_sizes.op_budget_bytes(comp_vram, final_c3)
+    if split_peak_bytes > final_budget:
+        raise Zero3GrantRefused(
+            f"zero3 op-split grant refused: '{name}' on {alloc.device} has split op peak "
+            f"{split_peak_mb:.0f} MB over op budget {max(final_budget / mib, 0.0):.0f} MB "
+            f"(window {eff_win:.0f} MB)"
+        )
+    alloc.resident_weight_mb = capped
+    granted[name] = int(alloc.resident_weight_mb * mib)
+    if isinstance(granted_windows, dict) and eff_win > 0 and alloc.resident_weight_mb < weight_mb:
+        granted_windows[name] = int(math.ceil(eff_win * mib))
+    residency[name] = (
+        f"op-split cap: op_budget {op_budget_zero_mb:.0f} MB - split_peak {split_peak_mb:.0f} MB "
+        f"- window {eff_win:.0f} MB"
+    )
+
+
+def attach_zero3_op_split_plans(plan, solver_state: Mapping[str, Any]) -> None:
+    """Attach winning operation_split rung plans and Echelon 2 zero3 operation_split plans onto `plan`."""
+    from_rung = solver_state.get("_operation_split_from_rung")
+    if from_rung:
+        plan.operation_split = {**(plan.operation_split or {}), **from_rung}
+    from_z3 = solver_state.get("_zero3_op_split_plans")
+    if from_z3:
+        keep = {
+            cn: op_p for cn, op_p in from_z3.items()
+            if cn in plan.components and plan.components[cn].strategy == "zero3"
+        }
+        if keep:
+            plan.operation_split = {**(plan.operation_split or {}), **keep}
+
+
+
+def memory_for_zero3_candidate(
+    component_memory: Mapping[str, Any], strat_allocs: Mapping[str, Any],
+    z3_priced: Optional[Mapping[str, Tuple[int, str]]],
+) -> Mapping[str, Any]:
+    """Apply Echelon 2 cut activation memory ONLY to components placed under `zero3:`,
+    keeping host/CPU and non-zero3 candidates on their exact uncut `component_memory`."""
+    import dataclasses as _dc
+
+    if not z3_priced or not strat_allocs:
+        return component_memory
+    priced_map = {n: v for n, v in z3_priced.items() if n in strat_allocs and _is_zero3_alloc(strat_allocs[n])}
+    if not priced_map:
+        return component_memory
+    return {
+        n: (_dc.replace(m, activation_bytes=priced_map[n][0], peak_op_uid=priced_map[n][1],
+                        activation_estimate_bytes=None)
+            if n in priced_map else m)
+        for n, m in component_memory.items()
+    }
+
+
+def zero3_op_split_components(
+    plan, container, neural_components, profile, input_config,
+    solver_state: Mapping[str, Any], ops: Mapping[str, Callable],
+) -> frozenset:
+    """Discrete `zero3:` components of `plan` handed to Step 7b `_detect_operation_split_pairs`:
+    either `_compute_memory` lowered their price via an op-split cut (`_priced_op_split_cuts`,
+    which `_detect_operation_split_pairs` then filters at the real `op_budget_bytes`), or they
+    have a 3-D convolution exceeding `op_budget_bytes(comp_vram, _c3_resident)`.
+    Always empty on unified memory (Metal) and for `zero3:` components whose uncut ops already fit."""
+    from neurobrix.pytorch import operation_split_sizes as op_sizes
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+
+    if any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or ())):
+        return frozenset()
+    device_caps = {dev.get_device_string(): int(dev.memory_mb * 1024 * 1024) for dev in profile.devices}
+    priced_cuts = solver_state.get("_priced_op_split_cuts") or {}
+    include = set()
+    for comp in neural_components:
+        alloc = plan.components.get(comp.name)
+        if alloc is None or not _is_zero3_alloc(alloc):
+            continue
+        raw = alloc.device[len("zero3:"):] if isinstance(alloc.device, str) and alloc.device.startswith("zero3:") else alloc.device
+        if ops["is_unified"](raw, profile):
+            continue
+        comp_vram = device_caps.get(raw, 0)
+        if comp_vram == 0:
+            continue
+        res_mb = float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
+        win_mb = float(ops["window_mb"](container, comp.name, res_mb))
+        c3_res = int((res_mb + win_mb) * 1024 * 1024)
+        if comp.name in plan.component_memory:
+            c3_res = min(c3_res, int(plan.component_memory[comp.name].weight_bytes))
+        budget = op_sizes.op_budget_bytes(comp_vram, c3_res)
+        if comp.name in priced_cuts:
+            include.add(comp.name)
+            continue
+        if comp.graph is not None:
+            exec_comp = ops["graph_as_executed"](comp, container)
+            profiler = ActivationProfiler(exec_comp.graph)
+            dtype_bytes = ops["itemsize"](ops["run_dtype"](comp.name))
+            if ops["conv3d_chunk_uids"](exec_comp, profiler, input_config, dtype_bytes, budget):
+                include.add(comp.name)
+    return frozenset(include)
+
+
+def record_priced_op_split_cut(
+    solver_state: Dict[str, Any], comp_name: str, has_cut: bool, uncut_bytes: int, tiled_bytes: int,
+) -> None:
+    """Record `comp_name`'s uncut activation peak when `_compute_memory` reduced its price via an op-split cut."""
+    if has_cut and tiled_bytes < uncut_bytes:
+        solver_state.setdefault("_priced_op_split_cuts", {})[comp_name] = int(uncut_bytes)
+
+
+def detect_and_attach_operation_splits(
+    plan, allocations, container, neural_components, profile, input_config,
+    solver_state: Dict[str, Any], ops: Mapping[str, Callable],
+) -> None:
+    """Step 7b: detect operation splits (including discrete `zero3:` components whose price relied on a cut
+    or whose 3-D conv exceeds `op_budget_bytes`) and attach any Echelon 2 zero3 operation_split plans."""
+    z3_inc = zero3_op_split_components(plan, container, neural_components, profile, input_config, solver_state, ops)
+    detect_allocs = {k: plan.components[k] if k in z3_inc and k in plan.components else v for k, v in allocations.items()}
+    plan.operation_split = ops["detect"](
+        container, neural_components, detect_allocs, profile, input_config,
+        include_zero3_components=z3_inc, component_memory=plan.component_memory,
+    )
+    attach_zero3_op_split_plans(plan, solver_state)
+
+
+def _collect_zero3_op_splits(
+    ops: Mapping[str, Callable], solver_state: Mapping[str, Any],
+    container, neural_components, input_config, profile, component_memory, largest, usable: float,
+    force_retry: bool,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Tuple[int, str]]]:
+    """Scan components that cannot fit whole on `largest` and collect OperationSplitPlans that cut activations."""
+    import dataclasses as _dc
+    from neurobrix.core.memory.observed_demand import tiled_peak_at_observed
+    from neurobrix.pytorch.prism.zero3_window import zero3_admission_mb
+
+    split_mem = dict(component_memory)
+    split_plans: Dict[str, Any] = {}
+    split_priced: Dict[str, Tuple[int, str]] = {}
+    for comp in neural_components:
+        mem = component_memory.get(comp.name)
+        if mem is None:
+            continue
+        mult = largest.get_cost_multiplier(ops["comp_dtype"](container, comp.name))
+        held_w = mem.weight_mb * mult
+        live_act = ops["live_act_mb"](mem, largest)
+        if held_w + live_act <= usable:
+            continue
+        z3_adm = zero3_admission_mb(
+            ops["window_mb"](container, comp.name, 0.0),
+            ops["floor"](comp.name, held_w, mult),
+            usable - live_act,
+            held_w,
+        )
+        if not force_retry and live_act + z3_adm <= usable:
+            continue
+        hyp = {comp.name: (f"zero3:{largest.device_string}", {})}
+        detected = ops["detect"](container, [comp], hyp, profile, input_config, frozenset({comp.name}), component_memory)
+        op_plan = detected.get(comp.name)
+        if op_plan is None or op_plan.is_empty():
+            continue
+        peak_b, at = tiled_peak_at_observed(
+            solver_state.get("_oom_observed"), comp.name, mem,
+            *ops["tiled_peak"](container, comp.name, op_plan, profile, input_config),
+        )
+        if peak_b < mem.activation_bytes:
+            split_mem[comp.name] = _dc.replace(
+                mem, activation_bytes=int(peak_b), peak_op_uid=str(at), activation_estimate_bytes=None,
+            )
+            split_plans[comp.name] = op_plan
+            split_priced[comp.name] = (int(peak_b), str(at))
+    return split_mem, split_plans, split_priced
+
+
+def _snapshot_rung_state(solver_state: Dict[str, Any], rung_state_keys) -> Callable[[], None]:
+    """Snapshot `_RUNG_STATE` + `_declined` and return a restore callback that also deletes absent keys."""
+    import copy as _copy
+
+    all_keys = (*rung_state_keys, "_declined")
+    saved = {k: _copy.deepcopy(solver_state[k]) for k in all_keys if k in solver_state}
+    absent = [k for k in all_keys if k not in solver_state]
+
+    def _restore():
+        solver_state.update(saved)
+        for k in absent:
+            solver_state.pop(k, None)
+        return None
+
+    return _restore
+
+
+def try_zero3_with_operation_split(
+    ops: Mapping[str, Callable], solver_state: Dict[str, Any], rung_state_keys,
+    candidates, container, neural_components, input_config, profile,
+    component_memory, devices, shard_sizes, strategies, *, force_retry: bool = False,
+):
+    """Echelon 2 (Order 504): combine OperationSplitter with zero3 weight streaming when no
+    Echelon 0 or Echelon 1 all-accelerator plan fits. Never runs on unified memory (Metal),
+    never touches plans or zero3 components that already fit without operation split."""
+    import os as _os
+
+    if (_os.environ.get("NBX_FORCE_STRATEGY")
+            or not devices or not neural_components
+            or any(getattr(d, "has_unified_memory", False) for d in (getattr(profile, "devices", None) or ()))
+            or any(getattr(d.spec, "has_unified_memory", False) for d in devices)
+            or all(str(getattr(d, "device_string", "")).startswith("cpu") for d in devices)):
+        return None
+    if not force_retry and any(ops["holds_on_accelerator"](c) for c in candidates):
+        return None
+    largest = max(devices, key=lambda d: d.capacity_mb)
+    if ops["is_unified"](largest.device_string, profile):
+        return None
+    usable = ops["usable_mb"](largest)
+    if usable <= 0:
+        return None
+
+    _restore = _snapshot_rung_state(solver_state, rung_state_keys)
+
+    split_mem, split_plans, split_priced = _collect_zero3_op_splits(
+        ops, solver_state, container, neural_components, input_config, profile,
+        component_memory, largest, usable, force_retry,
+    )
+    rung2_strats = [(n, fn) for n, fn in strategies if n in ("lazy_sequential", "zero3")]
+    if not split_plans or not rung2_strats:
+        return _restore()
+    solver_state["_zero3_op_split_plans"] = split_plans
+    solver_state["_zero3_op_split_priced"] = split_priced
+    split_sorted = sorted(split_mem.items(), key=lambda x: -x[1].total_bytes)
+    new_cands = ops["evaluate"](rung2_strats, split_sorted, split_mem, ops["prepare_devices"](profile), shard_sizes, profile, container)
+    accel = [c for c in new_cands if ops["holds_on_accelerator"](c)]
+    if not accel:
+        return _restore()
+    host_cands = [c for c in candidates if not ops["holds_on_accelerator"](c)]
+    return accel + host_cands
+
+
+def settle_rung2_retry(
+    ops: Mapping[str, Callable], solver_state: Dict[str, Any], rung_state_keys,
+    container, neural_components, input_config, profile,
+    component_memory, component_dtypes, devices, shard_sizes, strategies,
+    order_candidates_fn: Callable, cc_with_its_own: Callable, make_policy_fn: Callable,
+):
+    """Post-settlement Echelon 2 retry when every Echelon 0/1 accelerator candidate was rejected
+    by KV cache or settled host budget. Restores full `_RUNG_STATE` + `_declined` on failure."""
+    _restore = _snapshot_rung_state(solver_state, rung_state_keys)
+
+    r2_cands = ops["try_rung2"](
+        [], container, neural_components, input_config, profile,
+        component_memory, devices, shard_sizes, strategies, True,
+    )
+    if r2_cands is None:
+        return _restore()
+    r2_ranked = order_candidates_fn(r2_cands, {})
+    for r2_score, r2_name, r2_allocs, r2_devs in cc_with_its_own(solver_state, r2_ranked):
+        if ops["declined_why"](r2_name) is not None:
+            continue
+        r2_kv, r2_kv_left = None, None
+        r2_mem = memory_for_zero3_candidate(component_memory, r2_allocs, solver_state.get("_zero3_op_split_priced"))
+        if solver_state.get("_needs_kv_cache"):
+            r2_kv, r2_no, r2_kv_left = ops["candidate_cache"](r2_name, r2_allocs, r2_devs, container, r2_mem, profile)
+            if r2_no is not None:
+                continue
+        r2_plan, r2_cm, _why = settle_candidate_host_budget(
+            ops["build_plan"], ops["settle_zero3"], ops["host_ledger"], solver_state,
+            container, r2_name, r2_allocs, r2_devs, component_memory, component_dtypes,
+            r2_kv, profile, solver_state.get("_operation_split_priced"),
+        )
+        if r2_plan is not None:
+            if r2_kv is not None:
+                solver_state["_state_policy"] = make_policy_fn(r2_kv.memory_bytes)
+            reason = ops["explain_choice"](r2_name, r2_score, r2_ranked, profile)
+            solver_state["_selection_reason"] = reason
+            r2_plan.selection_reason = reason
+            return r2_plan, r2_allocs, r2_name, r2_devs, r2_cm, r2_kv, r2_kv_left
+    return _restore()

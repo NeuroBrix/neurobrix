@@ -20,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, FrozenSet, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, observed_for_guidance_split, oom_strategy_declined, single_op_exceeds_budget, priced_at_observed, stretches_of, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -34,7 +34,7 @@ from neurobrix.pytorch.prism.expert_topology import (
 )
 from neurobrix.pytorch.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
-    settle_candidate_host_budget, solver_host_ram_ledger, store_budget_with_peers,
+    detect_and_attach_operation_splits, memory_for_zero3_candidate, record_priced_op_split_cut, resolve_zero3_op_split_target, settle_candidate_host_budget, settle_rung2_retry, solver_host_ram_ledger, store_budget_with_peers, try_zero3_with_operation_split,
     apply_zero3_residency, held_with_grants_mb, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.core.runtime.lm_facts import kv_mb_by_block
@@ -1305,7 +1305,8 @@ class PrismSolver:
                 "usable_mb": self._usable_mb, "floor": self._expert_store_floor,
                 "comp_dtype": self._get_component_dtype, "store_budget": self._expert_store_budget,
                 "parse_blocks": self._parse_blocks, "zero3_blocks": self._zero3_blocks,
-                "window_mb": lambda c, n, d, p: (0.0 if _device_is_unified(d.device_string, p) else self._zero3_window_mb(c, n, 0.0))}
+                "window_mb": lambda c, n, d, p: (0.0 if _device_is_unified(d.device_string, p) else self._zero3_window_mb(c, n, 0.0)),
+                "zero3_op_split_priced": getattr(self, "_zero3_op_split_priced", None), "priced_op_split_cuts": getattr(self, "_priced_op_split_cuts", None)}
 
     def _zero3_resident_budgets(self, container, plan, devices, profile) -> None:
         """How many MB of each zero3 component's weights its card keeps RESIDENT across passes
@@ -2183,19 +2184,9 @@ class PrismSolver:
         # via tiling instead of host offload; surfaced on the plan for the
         # executor to instantiate a TilingEngine. _input_config is stashed so
         # the tile sizer can read the runtime spatial extent.
-        self._component_tiling, self._rung1_parity, self._pre_declared = {}, False, None
-        self._tiling_exactness = {}
-        # The components run in temporal chunks ({component: spec}) and why one was not (`_temporal_stream`).
-        self._component_stream, self._component_tails = {}, {}
-        self._stream_declined = {}
-        # The expert stores the lazy_sequential pass places on a unified device (`_place_component`).
-        self._unified_expert_stores = {}
-        # Why the tiling engine gave a component no tile ({component: reason}, `_tiling_decline`).
-        self._tiling_declined = {}
-        self._tiling_declined_by_rung = {}
-        # {rung: (card, usable MB)}: the figure a rung's tiling reasons were held to (`_record_rung_tiling_decline`).
-        self._tiling_rung_figure = {}
-        self._input_config = input_config
+        self._component_tiling, self._rung1_parity, self._pre_declared, self._zero3_op_split_plans, self._zero3_op_split_priced, self._priced_op_split_cuts = {}, False, None, {}, {}, {}
+        self._tiling_exactness, self._component_stream, self._component_tails, self._stream_declined = {}, {}, {}, {}
+        self._unified_expert_stores, self._tiling_declined, self._tiling_declined_by_rung, self._tiling_rung_figure, self._input_config = {}, {}, {}, {}, input_config
 
         # Step 2: Compute memory requirements (tiling-aware via profile)
         # floored at what a component was seen to need under THIS request (`observed_demand`); a split's request is not
@@ -2357,6 +2348,8 @@ class PrismSolver:
         from neurobrix.pytorch.prism.conv3d_chunks import try_rung1_parity as _try_rung1
         if (_r1 := _try_rung1(self, candidates, strategies, profile, container, neural_components, input_config, component_dtypes, shard_sizes)) is not None:
             candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
+        _r2 = None if forced else self._try_zero3_with_operation_split(candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies)
+        if _r2 is not None: candidates = _r2
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -2465,7 +2458,7 @@ class PrismSolver:
 
             if self._needs_kv_cache:
                 cand_kv_plan, _no_cache = self._candidate_cache(
-                    strat_name, strat_allocs, strat_devices, container, component_memory, profile)
+                    strat_name, strat_allocs, strat_devices, container, memory_for_zero3_candidate(component_memory, strat_allocs, self.__dict__.get("_zero3_op_split_priced")), profile)
                 _no_cache = _no_cache or crushed_served_cache(getattr(self, "_serve_mode", False), strat_name, cand_kv_plan, ranked, container, component_memory, profile, read_defaults_fn=self._read_defaults, request_max_tokens_fn=self._request_max_tokens, kv_declared_fn=self._kv_declared, max_context_fn=self._max_context, declined_why_fn=self._declined_why, candidate_cache_fn=self._candidate_cache)
                 if _no_cache is not None:
                     self._rejected.append((strat_name, float(score), _no_cache)); continue
@@ -2508,6 +2501,9 @@ class PrismSolver:
             self._selection_reason += _fewer
             plan.selection_reason = self._selection_reason
             break
+
+        if not forced and _r2 is None and (allocations is None or not self._holds_on_accelerator((0.0, chosen_strategy, allocations, chosen_devices))) and (_rr := settle_rung2_retry({"try_rung2": lambda cs, c, nc, ic, p, cm, d, ss, st, fr: self._try_zero3_with_operation_split(cs, c, nc, ic, p, cm, d, ss, st, force_retry=fr), "declined_why": self._declined_why, "candidate_cache": lambda n, a, d, c, cm, p: (*self._candidate_cache(n, a, d, c, cm, p), None), "build_plan": self._build_plan, "settle_zero3": self._zero3_resident_budgets, "host_ledger": self._host_ram_ledger, "explain_choice": self._explain_choice}, self.__dict__, self._RUNG_STATE, container, neural_components, input_config, profile, component_memory, component_dtypes, devices, shard_sizes, strategies, order_candidates, CC.with_its_own, make_pages_policy_decision)) is not None:
+            plan, allocations, chosen_strategy, chosen_devices, component_memory, kv_cache_plan = _rr[:6]
 
         if allocations is None:
             # Every candidate was REJECTED after scoring - the KV check or settled host check.
@@ -2640,9 +2636,7 @@ class PrismSolver:
         # AFTER strategies are picked (allocations known) so we know the per-
         # component VRAM budget. Plan stored in plan.operation_split for
         # the runtime executor to wire as op_uid interceptors.
-        plan.operation_split = self._detect_operation_split_pairs(
-            container, neural_components, allocations, profile, input_config,
-        )
+        detect_and_attach_operation_splits(plan, allocations, container, neural_components, profile, input_config, self.__dict__, {"is_unified": _device_is_unified, "window_mb": self._zero3_window_mb, "graph_as_executed": self._graph_as_executed, "run_dtype": self._run_dtype, "conv3d_chunk_uids": self._conv3d_chunk_uids, "itemsize": _dtypes().itemsize, "detect": self._detect_operation_split_pairs})
         # If the operation_split RUNG won, its plans are the reason the component
         # is on the accelerator at all, and they must survive this second look:
         # the detector above re-derives from the final allocations and would
@@ -2687,9 +2681,6 @@ class PrismSolver:
                                                     else self._live_activation_mb(plan.component_memory[_owner]))
                 if self._shut_door(plan, _d, _planned, f"{_c} (experts of blocks {_v['blocks']})"):
                     break
-        _from_rung = getattr(self, "_operation_split_from_rung", None)
-        if _from_rung:
-            plan.operation_split = {**(plan.operation_split or {}), **_from_rung}
 
         # COHERENCE: a component that Strategy 3.5 already tiles at the
         # COMPONENT level must not ALSO carry full-extent operation split.
@@ -2831,6 +2822,7 @@ class PrismSolver:
 
     def _detect_operation_split_pairs(
         self, container, components, allocations, profile, input_config,
+        *, include_zero3_components: FrozenSet[str] = frozenset(), component_memory: Optional[Dict[str, "ComponentMemory"]] = None,
     ):
         """For each component, scan the DAG for upsample→conv pairs whose
         intermediate tensor exceeds the assigned GPU's safe VRAM budget.
@@ -2860,15 +2852,11 @@ class PrismSolver:
             if alloc is None:
                 continue
             dtype_bytes = _dtypes().itemsize(self._run_dtype(comp.name))
-            assigned_dev_str = alloc[0] if isinstance(alloc, tuple) else alloc.device
-            comp_vram = device_caps.get(assigned_dev_str, 0)
-            if comp_vram == 0:
+            _target = resolve_zero3_op_split_target(comp.name, alloc, device_caps, include_zero3_components, profile, _device_is_unified, self._zero3_window_mb, container, component_memory)
+            if _target is None:
                 continue
-
-            # the graph as the engines run it, as the activation walk reads it (`_compute_memory`)
+            comp_vram, _c3_resident = _target
             comp = self._graph_as_executed(comp, container)
-            _c3_resident = (int(getattr(alloc, "memory_mb", 0) * 1024 * 1024)
-                            if not isinstance(alloc, tuple) else 0)
             profiler = ActivationProfiler(comp.graph)
             ap = profiler.estimate_peak_memory(
                 input_config=input_config,
@@ -3654,7 +3642,7 @@ class PrismSolver:
                     # this request's decision only: a component priced again starts with no tiled conv.
                     # It stays empty unless an op outgrows the card below: with none, no conv runs in
                     # bands and every conv is priced whole (also when only the in-place adds re-price it).
-                    conv_tiles = self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}
+                    conv_tiles = self.__dict__.setdefault("_conv_tiles", {})[comp.name] = {}; (self.__dict__.get("_priced_op_split_cuts") or {}).pop(comp.name, None)
                     self.__dict__.setdefault("_conv_band_bytes", {})[comp.name] = {}
                     if smallest_gpu_bytes > 0 and ap.overflow_ops:
                         fusion_uids = self._identify_fusion_upsample_uids(
@@ -3714,10 +3702,8 @@ class PrismSolver:
                         attention_scratch=self._attention_scratch(profile, comp_dtype_str), conv3d_workspace=self._conv3d_workspace(profile, comp_dtype_str), op_workspace=self._op_workspace(profile), pool=_pool_rules, cached_keys=self._cached_keys(container, comp.name, input_config),
                                 tiled_convs=conv_tiles,
                             )
-                            activation_bytes = ap_tiled.peak_bytes
-                            _kept = ap_tiled
-                            peak_op_uid = ap_tiled.peak_op_uid
-                            peak_step = ap_tiled.peak_step
+                            activation_bytes, _kept, peak_op_uid, peak_step = ap_tiled.peak_bytes, ap_tiled, ap_tiled.peak_op_uid, ap_tiled.peak_step
+                            record_priced_op_split_cut(self.__dict__, comp.name, bool(zero_uids or conv_tiles), ap.peak_bytes, ap_tiled.peak_bytes)
                         else:
                             activation_bytes = ap.peak_bytes
                             _kept = ap
@@ -6684,7 +6670,7 @@ class PrismSolver:
         "_component_tails", "_stream_declined", "_tiling_exactness", "_cuts_of_candidate",
         "_tiling_declined",
         "_tiling_declined_by_rung", "_tiling_rung_figure", "_input_config",
-        "_output_elements", "_operation_split_declined", "_operation_split_plans", "_operation_split_from_rung", "_operation_split_priced",
+        "_output_elements", "_operation_split_declined", "_operation_split_plans", "_operation_split_from_rung", "_operation_split_priced", "_zero3_op_split_plans", "_zero3_op_split_priced", "_priced_op_split_cuts",
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes", "_layer_stream_disk_tensors",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
@@ -7533,7 +7519,7 @@ class PrismSolver:
             fresh[0].components.append(comp_name)
         return allocations, fresh
 
-    def _tiled_peak_bytes(self, container, comp_name: str, tplan, profile, input_config):
+    def _tiled_peak_bytes(self, container, comp_name: str, tplan, profile, input_config, *, use_conv3d_chunks: bool = False):
         """A component's activation peak UNDER an operation split plan, at the request: the profiler's figure with
         the plan's fused upsamples priced as the proxies they become, its fused and standalone convolutions in
         their bands, the TilingEngine's residual chains streamed and the adds it runs in place - the figures the
@@ -7559,9 +7545,13 @@ class PrismSolver:
             input_config=input_config, dtype_bytes=dtype_bytes, zero_alloc_uids=fusion | chains,
             inplace_adds=inplace, widths=widths, source_holding_uids=fusion,
             in_place_weight_reads=profiler.weight_transposes_free(input_config, comp.name), attention_scratch=self._attention_scratch(profile, comp_dtype),
-            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype, tplan.conv3d_chunks if getattr(self, "_rung1_parity", False) else ()), op_workspace=self._op_workspace(profile),
+            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype, tplan.conv3d_chunks if (getattr(self, "_rung1_parity", False) or use_conv3d_chunks) else ()), op_workspace=self._op_workspace(profile),
             tiled_convs=tiled, cached_keys=self._cached_keys(container, comp.name, input_config))
         return int(self._scale_activations_to_request(comp, ap.peak_bytes, input_config)), str(ap.peak_op_uid or "")
+
+    def _try_zero3_with_operation_split(self, candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies, *, force_retry: bool = False):
+        """Echelon 2 (Order 504): delegate zero3 + OperationSplitter evaluation to host_ram_ledger."""
+        return try_zero3_with_operation_split({"holds_on_accelerator": self._holds_on_accelerator, "is_unified": _device_is_unified, "usable_mb": self._usable_mb, "comp_dtype": self._get_component_dtype, "live_act_mb": lambda m, _d: self._live_activation_mb(m), "window_mb": self._zero3_window_mb, "floor": self._expert_store_floor, "detect": lambda c, cs, h, p, ic, inc, cm: self._detect_operation_split_pairs(c, cs, h, p, ic, include_zero3_components=inc, component_memory=cm), "tiled_peak": lambda c, n, op, p, ic: self._tiled_peak_bytes(c, n, op, p, ic, use_conv3d_chunks=True), "evaluate": self._evaluate_all_strategies, "prepare_devices": self._prepare_devices}, self.__dict__, self._RUNG_STATE, candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies, force_retry=force_retry)
 
     def _try_layer_streaming(
         self, sorted_comps, comp_mem, devices, shard_sizes, profile, container
