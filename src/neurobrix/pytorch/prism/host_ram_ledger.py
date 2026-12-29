@@ -1010,6 +1010,23 @@ def _collect_zero3_op_splits(
     return split_mem, split_plans, split_priced
 
 
+def _snapshot_rung_state(solver_state: Dict[str, Any], rung_state_keys) -> Callable[[], None]:
+    """Snapshot `_RUNG_STATE` + `_declined` and return a restore callback that also deletes absent keys."""
+    import copy as _copy
+
+    all_keys = (*rung_state_keys, "_declined")
+    saved = {k: _copy.deepcopy(solver_state[k]) for k in all_keys if k in solver_state}
+    absent = [k for k in all_keys if k not in solver_state]
+
+    def _restore():
+        solver_state.update(saved)
+        for k in absent:
+            solver_state.pop(k, None)
+        return None
+
+    return _restore
+
+
 def try_zero3_with_operation_split(
     ops: Mapping[str, Callable], solver_state: Dict[str, Any], rung_state_keys,
     candidates, container, neural_components, input_config, profile,
@@ -1018,7 +1035,6 @@ def try_zero3_with_operation_split(
     """Echelon 2 (Order 504): combine OperationSplitter with zero3 weight streaming when no
     Echelon 0 or Echelon 1 all-accelerator plan fits. Never runs on unified memory (Metal),
     never touches plans or zero3 components that already fit without operation split."""
-    import copy as _copy
     import os as _os
 
     if (_os.environ.get("NBX_FORCE_STRATEGY")
@@ -1036,15 +1052,7 @@ def try_zero3_with_operation_split(
     if usable <= 0:
         return None
 
-    all_keys = (*rung_state_keys, "_declined")
-    saved = {k: _copy.deepcopy(solver_state[k]) for k in all_keys if k in solver_state}
-    absent = [k for k in all_keys if k not in solver_state]
-
-    def _restore():
-        solver_state.update(saved)
-        for k in absent:
-            solver_state.pop(k, None)
-        return None
+    _restore = _snapshot_rung_state(solver_state, rung_state_keys)
 
     split_mem, split_plans, split_priced = _collect_zero3_op_splits(
         ops, solver_state, container, neural_components, input_config, profile,
@@ -1072,17 +1080,7 @@ def settle_rung2_retry(
 ):
     """Post-settlement Echelon 2 retry when every Echelon 0/1 accelerator candidate was rejected
     by KV cache or settled host budget. Restores full `_RUNG_STATE` + `_declined` on failure."""
-    import copy as _copy
-
-    all_keys = (*rung_state_keys, "_declined")
-    saved = {k: _copy.deepcopy(solver_state[k]) for k in all_keys if k in solver_state}
-    absent = [k for k in all_keys if k not in solver_state]
-
-    def _restore():
-        solver_state.update(saved)
-        for k in absent:
-            solver_state.pop(k, None)
-        return None
+    _restore = _snapshot_rung_state(solver_state, rung_state_keys)
 
     r2_cands = ops["try_rung2"](
         [], container, neural_components, input_config, profile,
