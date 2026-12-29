@@ -1566,24 +1566,16 @@ class PrismSolver:
             return int(math.prod(int(d) for d in x_shape) * int(x_width) * f) if f else 0
         return vendor_table
 
-    def _conv3d_workspace(self, profile, dtype: Optional[str] = None):
+    def _conv3d_workspace(self, profile, dtype: Optional[str] = None, chunked=()):
         """(x_shape, w_shape, attrs, x_width, out_width) -> the bytes a 3-D convolution holds beside its input and
-        output while it runs, by the engine this plan is for: the compiled engine's cuDNN workspace as the vendor file
-        states it (pytorch/prism/op_workspace.py, read at the first conv3d priced); the Triton engines' declared cost
-        (the wrapper's own path: the temporal pad, each tap and its conv2d on
-        each card's matrix unit, the bias), its peak less the result the walk already counts, at the dearest card the
-        plan may run on. `dtype`: the component's run dtype, the name a 2-byte width stands for. None with no device.
-        It replaced `tiling_sizes.conv3d_one_shot_peak`, a formula of the wrapper written beside it that had drifted
-        from it (the matrix unit's contiguous frames and dense result unpriced; the result counted twice) (M3)."""
+        output while it runs: the compiled engine's cuDNN workspace as the vendor file states it
+        (`pytorch/prism/conv3d_chunks.py`), whole or per temporal chunk for uids in `chunked`. None with no device."""
         if profile is None or not profile.devices:
             return None
         from neurobrix.pytorch.prism.attention_scratch import vendor_memory
-        from neurobrix.pytorch.prism.op_workspace import conv3d_workspace_bytes
-        memory = vendor_memory(min(profile.devices, key=lambda d: d.memory_mb))
-
-        def cudnn(x_shape, w_shape, attrs, x_width, out_width):
-            return conv3d_workspace_bytes(memory, math.prod(int(d) for d in x_shape) * int(x_width), profile_label=str(getattr(min(profile.devices, key=lambda d: d.memory_mb), "architecture", "") or ""))
-        return cudnn
+        from neurobrix.pytorch.prism.conv3d_chunks import DeclaredWorkspace
+        smallest = min(profile.devices, key=lambda d: d.memory_mb)
+        return DeclaredWorkspace(vendor_memory(smallest), str(getattr(smallest, "architecture", "") or ""), chunked)
 
     def _assign_attention_budgets(self, plan, profile) -> None:
         """The budget every attention was priced at, stated on each component the plan computes on an accelerator
@@ -2189,7 +2181,7 @@ class PrismSolver:
         # via tiling instead of host offload; surfaced on the plan for the
         # executor to instantiate a TilingEngine. _input_config is stashed so
         # the tile sizer can read the runtime spatial extent.
-        self._component_tiling = {}
+        self._component_tiling, self._rung1_parity, self._pre_declared = {}, False, None
         self._tiling_exactness = {}
         # The components run in temporal chunks ({component: spec}) and why one was not (`_temporal_stream`).
         self._component_stream, self._component_tails = {}, {}
@@ -2357,13 +2349,12 @@ class PrismSolver:
             # slices on the host (HAT-L at 2048 px on 16 GB, 2026-10-22); and, last, its whole outputs assembled on the
             # host, where they are parked anyway for the piece that reads them: the card holds one slice of each. Not
             # on a unified memory, where the host is the card.
-            _rungs = [{}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True}]
-            for _rung in _rungs[:2] if any(d.has_unified_memory for d in profile.devices) else _rungs:
-                _parked = self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory,
-                                                           devices, shard_sizes, profile, container, **_rung)
-                if _parked is not None:
-                    candidates = _parked
-                    break
+            for _rung in (({}, {"beyond_walls": True}) if any(d.has_unified_memory for d in profile.devices) else ({}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True})):
+                if (_parked := self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory, devices, shard_sizes, profile, container, **_rung)) is not None:
+                    candidates = _parked; break
+        from neurobrix.pytorch.prism.conv3d_chunks import try_rung1_parity as _try_rung1
+        if (_r1 := _try_rung1(self, candidates, strategies, profile, container, neural_components, input_config, component_dtypes, shard_sizes)) is not None:
+            candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -2635,7 +2626,7 @@ class PrismSolver:
         # what that rung priced; a temporal stream left by an earlier rung would run its chunk graphs whole instead
         # (mochi-1-preview native at an 8 GB rung, 2026-10-27: the plan sliced the VAE along H/W at 7.4 GB and the run
         # took the stream's 1-frame chunks whole, OOM at aten.convolution::33).
-        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {})
+        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {}) | set(plan.component_tiling or {})
         plan.component_stream = self._of_components("_component_stream", [c for c in plan.components if c not in _sliced])
         plan.component_tails = self._of_components("_component_tails", plan.components)
         plan.stream_declined = {cn: str(v) for cn, v in (getattr(self, "_stream_declined", {}) or {}).items()
@@ -2710,13 +2701,10 @@ class PrismSolver:
         # the #30 horizontal-scanline artifact; frame-count-dependent because
         # the interceptors only install when the NATIVE-extent profile
         # overflows). Component-tiled components drop their op-tiling plan.
-        if plan.component_tiling and plan.operation_split:
-            for _cn in list(plan.operation_split.keys()):
-                if _cn in plan.component_tiling:
-                    del plan.operation_split[_cn]
-                    _log.debug(f"   [OpTiling] {_cn}: dropped full-extent op-level "
-                               f"tiling (component-level tiling active - per-tile "
-                               f"extents fit without band streaming)")
+        if plan.component_tiling:
+            from neurobrix.core.module.operation_splitter import OperationSplitPlan
+            from neurobrix.pytorch.prism.conv3d_chunks import of_tiled_components
+            plan.operation_split = of_tiled_components(plan.operation_split or {}, plan.component_tiling, OperationSplitPlan)
 
         # The same coherence for a stretch the plan runs in slices of a token axis
         # (`layer_stream_chunks`): its ops run on slices, the partitioner budgeted the SLICE peak
@@ -3093,31 +3081,9 @@ class PrismSolver:
 
     def _conv3d_chunk_uids(self, comp, profiler, input_config, dtype_bytes: int,
                            budget_bytes: int) -> List[str]:
-        """The component's rank-5 convolutions whose ONE-SHOT peak at this request exceeds the op
-        budget - the ones that stream their temporal output in chunks (`tiling_sizes.conv3d_need`)."""
-        g = comp.graph or {}
-        ops, tensors = g.get("ops", {}), g.get("tensors", {})
-        symbols = profiler.build_symbol_map(input_config)
-        out: List[str] = []
-        for uid in g.get("execution_order", []):
-            op = ops.get(uid, {})
-            if "convolution" not in op.get("op_type", ""):
-                continue
-            ins = op.get("input_tensor_ids") or []
-            if len(ins) < 2 or ins[0] not in tensors or ins[1] not in tensors:
-                continue
-            x = profiler._resolve_shape(tensors[ins[0]], symbols)
-            w = profiler._resolve_shape(tensors[ins[1]], symbols)
-            if len(w) != 5 or len(x) != 5:
-                continue
-            at = op.get("attributes") or {}
-            if op_argument(at, "transposed", 6, op="aten::convolution", when_none=False):
-                continue
-            need, _frame = _op_split_sizes.conv3d_need(x, w, op_argument(at, "stride", 3, op="aten::convolution", when_none=1), op_argument(at, "padding", 4, op="aten::convolution", when_none=0),
-                                           op_argument(at, "dilation", 5, op="aten::convolution", when_none=1), dtype_bytes, dtype_bytes)
-            if need and need > budget_bytes:
-                out.append(uid)
-        return out
+        """The component's rank-5 convolutions that run in chunks at this request (`conv3d_chunks.over_the_op_budget`)."""
+        from neurobrix.pytorch.prism.conv3d_chunks import over_the_op_budget
+        return over_the_op_budget(comp.graph or {}, profiler, profiler.build_symbol_map(input_config), dtype_bytes, budget_bytes)
 
     def _identify_residual_chain_specs(self, graph: Dict, input_config=None):
         """Return raw residual-chain specs from a DAG dict. Wrapper around
@@ -5639,15 +5605,35 @@ class PrismSolver:
 
     def _clip_peak(self, container, comp_name: str, ic) -> int:
         """The peak activation bytes of one whole run of `comp_name`'s clip graph on the request `ic`."""
+        return self._clip_walk(container, comp_name, ic)(())[0]
+
+    def _clip_walk(self, container, comp_name: str, ic):
+        """chunked -> (the peak activation bytes of one run of `comp_name`'s clip graph on the request `ic` with the 3-D
+        convolutions of `chunked` run in chunks, the op it sits at, what priced those convolutions)."""
         from types import SimpleNamespace
         from neurobrix.pytorch.prism.profiler import ActivationProfiler
         clip, dtype = self._clip_graph(comp_name), self._run_dtype(comp_name)
         prof, profile = ActivationProfiler(clip), getattr(self, "_profile", None)
         widths = self._activation_widths(SimpleNamespace(name=comp_name, graph=clip), container, prof, ic, dtype, profile)
-        return int(prof.estimate_peak_memory(
-            input_config=ic, dtype_bytes=_dtypes().itemsize(dtype), widths=widths,
-            attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=self._conv3d_workspace(profile),
-            op_workspace=self._op_workspace(profile)).peak_bytes)
+
+        def walk(chunked):
+            conv3d = self._conv3d_workspace(profile, dtype, chunked)
+            ap = prof.estimate_peak_memory(
+                input_config=ic, dtype_bytes=_dtypes().itemsize(dtype), widths=widths,
+                attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=conv3d,
+                op_workspace=self._op_workspace(profile))
+            return int(ap.peak_bytes), str(ap.peak_op_uid or ""), conv3d
+        return walk
+
+    def _tile_budget(self, comp_name: str, beside_bytes: int) -> float:
+        """The bytes one run of a vendor's tile of `comp_name` may hold on the smallest card beside its weights
+        and `beside_bytes`, within the op budget (arena factor 1.0 on PyTorch)."""
+        devices = getattr(getattr(self, "_profile", None), "devices", None)
+        if not devices:
+            return math.inf
+        weights = int(getattr(self.__dict__.get("_cut_basis", {}).get(comp_name), "weight_bytes", 0) or 0)
+        room = _op_split_sizes.op_budget_bytes(int(min(d.memory_mb for d in devices) * 1024 * 1024), weights)
+        return float(room - beside_bytes)
 
     def _of_components(self, held: str, names) -> Dict[str, Dict]:
         """A copy of what the solve holds under `held` for the components of `names`, for the plan to carry."""
@@ -5703,22 +5689,31 @@ class PrismSolver:
             kept = int(out_bytes * ov)
         else:
             kept = 0
-        stream_spec = None
+        from neurobrix.pytorch.prism.conv3d_chunks import of_a_tile
+        stream_spec, chunked = None, ()
+        ends = out_bytes + in_bytes
+        rung1 = bool(getattr(self, "_rung1_parity", False))
         saved_ic = self._input_config
         try:
             self._input_config = tic
             if self._stream_declaration(container, comp_name) is not None:
-                stream_spec = self._temporal_stream(container, comp_name, None, floored=False)
+                if rung1:
+                    stream_spec = (self._temporal_stream(container, comp_name, self._tile_budget(comp_name, ends + kept), floored=False)
+                                   or self._temporal_stream(container, comp_name, None, floored=False))
+                else:
+                    stream_spec = self._temporal_stream(container, comp_name, None, floored=False)
                 if stream_spec is None:
                     return self._tiling_decline(comp_name, f"its vendor tile cannot run its temporal stream: "
                                                            f"{self._stream_declined.get(comp_name)}")
                 tile_cost = int(stream_spec["activation_bytes"])
+            elif rung1:
+                chunked, tile_cost = of_a_tile(self._clip_walk(container, comp_name, tic),
+                                               self._tile_budget(comp_name, ends + kept))
             else:
                 tile_cost = self._clip_peak(container, comp_name, tic)
         finally:
             self._input_config = saved_ic
         # the demand observed under these tiles floors the whole tile, its clip input, output and kept tiles included
-        ends = out_bytes + in_bytes
         cost = max(tile_cost + ends + kept, self._observed_cut_bytes(comp_name),
                    self._tail_bytes(container, comp_name, joined, ends))
         if room_bytes is not None and cost > room_bytes:
@@ -5728,6 +5723,8 @@ class PrismSolver:
                 "tiled_activation_bytes": cost, "tile_extent": tile}
         if stream_spec is not None:
             spec.update(tile_stream=stream_spec["schedule"], tile_stream_park=bool(stream_spec.get("park_states")))
+        if chunked:
+            spec["conv3d_chunks"] = sorted(chunked)
         return spec
 
     def _run_dtype(self, comp_name: str) -> str:
@@ -5752,6 +5749,9 @@ class PrismSolver:
         one chunk's, before any rung prices it."""
         self._profile = profile
         self._container_for_cuts = container
+        if getattr(self, "_pre_declared", None) is None:
+            import copy
+            self._pre_declared = (copy.deepcopy(component_memory), getattr(self, "_input_config", None))
         from neurobrix.pytorch.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
                          self._mode, self._overhead_bytes, lambda: self._read_lm_config(container))
@@ -6471,7 +6471,7 @@ class PrismSolver:
         # is the clip's function exactly (or the vendor's own), and the card keeps the whole component.
         # Before zero3: a stream holds the weights on the card, zero3 crosses the host link with them at every pass.
         streams = self.__dict__.setdefault("_component_stream", {})
-        if comp_name not in streams and self._stream_declaration(container, comp_name):
+        if comp_name not in streams and not (getattr(self, "_rung1_parity", False) and comp_name in self._component_tiling) and self._stream_declaration(container, comp_name):
             def held_whole_at(activation: int) -> bool:
                 # a chunk is the component held whole at the chunk's activations: the whole rule decides
                 # (the rung's usable part, `_holds_whole`)
@@ -7559,7 +7559,7 @@ class PrismSolver:
             input_config=input_config, dtype_bytes=dtype_bytes, zero_alloc_uids=fusion | chains,
             inplace_adds=inplace, widths=widths, source_holding_uids=fusion,
             in_place_weight_reads=profiler.weight_transposes_free(input_config, comp.name), attention_scratch=self._attention_scratch(profile, comp_dtype),
-            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype), op_workspace=self._op_workspace(profile),
+            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype, tplan.conv3d_chunks if getattr(self, "_rung1_parity", False) else ()), op_workspace=self._op_workspace(profile),
             tiled_convs=tiled, cached_keys=self._cached_keys(container, comp.name, input_config))
         return int(self._scale_activations_to_request(comp, ap.peak_bytes, input_config)), str(ap.peak_op_uid or "")
 

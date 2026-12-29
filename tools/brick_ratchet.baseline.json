@@ -375,7 +375,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    400,
+    396,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -663,7 +663,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    418,
+    415,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -756,7 +756,7 @@
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5017,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5534,
+   "src/neurobrix/triton/prism/solver.py": 5533,
    "src/neurobrix/triton/sequence.py": 1800
   },
   "mute": [],
@@ -780,7 +780,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 298,
+  "reach": 297,
   "sep_c_copy": {
    "functions": {}
   },
@@ -823,9 +823,7 @@
    "src/neurobrix/triton/flow/__init__.py": "src/neurobrix/pytorch/flow/__init__.py",
    "src/neurobrix/triton/kernels/__init__.py": "src/neurobrix/pytorch/kernels/__init__.py",
    "src/neurobrix/triton/kernels/ops/__init__.py": "src/neurobrix/pytorch/kernels/ops/__init__.py",
-   "src/neurobrix/triton/kernels/ops/fused_upsample_conv.py": "src/neurobrix/pytorch/kernels/ops/fused_upsample_conv_torch.py",
    "src/neurobrix/triton/neurotax/__init__.py": "src/neurobrix/pytorch/neurotax/__init__.py",
-   "src/neurobrix/triton/operation_split_sizes.py": "src/neurobrix/pytorch/operation_split_sizes.py",
    "src/neurobrix/triton/prism/__init__.py": "src/neurobrix/pytorch/prism/__init__.py",
    "src/neurobrix/triton/prism/arena_probe.py": "src/neurobrix/pytorch/prism/arena_probe.py",
    "src/neurobrix/triton/prism/attention_scratch.py": "src/neurobrix/pytorch/prism/attention_scratch.py",
@@ -833,6 +831,7 @@
    "src/neurobrix/triton/prism/block_parser.py": "src/neurobrix/pytorch/prism/block_parser.py",
    "src/neurobrix/triton/prism/candidate_cuts.py": "src/neurobrix/pytorch/prism/candidate_cuts.py",
    "src/neurobrix/triton/prism/chunked_region.py": "src/neurobrix/pytorch/prism/chunked_region.py",
+   "src/neurobrix/triton/prism/conv3d_chunks.py": "src/neurobrix/pytorch/prism/conv3d_chunks.py",
    "src/neurobrix/triton/prism/cpu_config.py": "src/neurobrix/pytorch/prism/cpu_config.py",
    "src/neurobrix/triton/prism/disk_stream_plan.py": "src/neurobrix/pytorch/prism/disk_stream_plan.py",
    "src/neurobrix/triton/prism/expert_topology.py": "src/neurobrix/pytorch/prism/expert_topology.py",

@@ -2666,7 +2666,7 @@ class PrismSolver:
         # via tiling instead of host offload; surfaced on the plan for the
         # executor to instantiate a TilingEngine. _input_config is stashed so
         # the tile sizer can read the runtime spatial extent.
-        self._component_tiling = {}
+        self._component_tiling, self._rung1_parity, self._pre_declared = {}, False, None
         self._tiling_exactness = {}
         # The components run in temporal chunks ({component: spec}) and why one was not (`_temporal_stream`).
         self._component_stream, self._component_tails = {}, {}
@@ -2840,13 +2840,10 @@ class PrismSolver:
             # slices on the host (HAT-L at 2048 px on 16 GB, 2026-10-22); and, last, its whole outputs assembled on the
             # host, where they are parked anyway for the piece that reads them: the card holds one slice of each. Not
             # on a unified memory, where the host is the card.
-            _rungs = [{}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True}]
-            for _rung in _rungs[:2] if any(d.has_unified_memory for d in profile.devices) else _rungs:
-                _parked = self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory,
-                                                           devices, shard_sizes, profile, container, **_rung)
-                if _parked is not None:
-                    candidates = _parked
-                    break
+            for _rung in (({}, {"beyond_walls": True}) if any(d.has_unified_memory for d in profile.devices) else ({}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True})):
+                if (_parked := self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory, devices, shard_sizes, profile, container, **_rung)) is not None: candidates = _parked; break
+        from neurobrix.triton.prism.conv3d_chunks import try_rung1_parity as _try_rung1
+        if (_r1 := _try_rung1(self, candidates, strategies, profile, container, neural_components, input_config, component_dtypes, shard_sizes)) is not None: candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -3142,7 +3139,7 @@ class PrismSolver:
         # what that rung priced; a temporal stream left by an earlier rung would run its chunk graphs whole instead
         # (mochi-1-preview native at an 8 GB rung, 2026-10-27: the plan sliced the VAE along H/W at 7.4 GB and the run
         # took the stream's 1-frame chunks whole, OOM at aten.convolution::33).
-        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {})
+        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {}) | set(plan.component_tiling or {})
         plan.component_stream = self._of_components("_component_stream", [c for c in plan.components if c not in _sliced])
         plan.component_tails = self._of_components("_component_tails", plan.components)
         plan.stream_declined = {cn: str(v) for cn, v in (getattr(self, "_stream_declined", {}) or {}).items()
@@ -6367,6 +6364,8 @@ class PrismSolver:
         one chunk's, before any rung prices it."""
         self._profile = profile
         self._container_for_cuts = container
+        if getattr(self, "_pre_declared", None) is None:
+            self._pre_declared = (__import__("copy").deepcopy(component_memory), getattr(self, "_input_config", None))
         from neurobrix.triton.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
                          self._mode, self._overhead_bytes, lambda: self._read_lm_config(container))
@@ -7084,7 +7083,7 @@ class PrismSolver:
         # is the clip's function exactly (or the vendor's own), and the card keeps the whole component.
         # Before zero3: a stream holds the weights on the card, zero3 crosses the host link with them at every pass.
         streams = self.__dict__.setdefault("_component_stream", {})
-        if comp_name not in streams and self._stream_declaration(container, comp_name):
+        if comp_name not in streams and not (getattr(self, "_rung1_parity", False) and comp_name in self._component_tiling) and self._stream_declaration(container, comp_name):
             def held_whole_at(activation: int) -> bool:
                 # a chunk is the component held whole at the chunk's activations: the whole rule decides
                 # (the rung's whole part, the Triton arena's factor, the device's largest allocation)
