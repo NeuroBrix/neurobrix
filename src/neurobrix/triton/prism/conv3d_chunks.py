@@ -77,11 +77,10 @@ def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes:
     for uid in graph.get("execution_order", []):
         op = ops.get(uid, {})
         ins, at = op.get("input_tensor_ids") or [], op.get("attributes") or {}
-        if ("convolution" not in op.get("op_type", "") or len(ins) < 2 or any(t not in tensors for t in ins[:2])
-                or op_argument(at, "transposed", 6, op="aten::convolution", when_none=False)):
+        if "convolution" not in op.get("op_type", "") or len(ins) < 2 or any(t not in tensors for t in ins[:2]):
             continue
         x, w = (profiler._resolve_shape(tensors[t], symbols) for t in ins[:2])
-        if len(w) != 5 or len(x) != 5:
+        if len(w) != 5 or len(x) != 5 or op_argument(at, "transposed", 6, op="aten::convolution", when_none=False):
             continue
         stride, padding, dilation, _groups = (op_argument(at, n, pos, op="aten::convolution", when_none=d) for n, pos, d in _ARGUMENTS)
         need, _frame = conv3d_need(x, w, stride, padding, dilation, dtype_bytes, dtype_bytes)
