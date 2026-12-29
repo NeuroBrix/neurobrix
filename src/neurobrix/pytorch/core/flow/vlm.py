@@ -428,7 +428,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {elapsed:.0f}ms")
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         # ── Generative-speech leg (P-OMNI-GEN §1) ──
         # Activates on the request mode + the container's declared
@@ -664,7 +664,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
                    f"in {elapsed:.0f}ms")
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         # ── Generative-speech leg, CFM class (P-OMNI-GEN model 3/3) ──
         # Activates on the request mode + the container's declared
@@ -953,7 +953,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         if talks:
             self._say_the_answer(self._posed(turn, _embed, img_embeds, aud_embeds, device, dtype),

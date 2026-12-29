@@ -55,7 +55,7 @@ def _release_device_memory(device) -> None:
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
 #: (core/serving/request_scope.py); the graph executors' interceptors and the branch's run streams ride with them
 _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_output_extractor", "_flow_ctx",
-                "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request",
+                "_completed", "_ended", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request",
                 "_loop_id")
 
 
@@ -63,7 +63,7 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 #: (pytorch/core/flow/autoregressive.py `_setup_kv_cache`, R30 mirror of triton/flow/autoregressive.py `_kv_cache_memo`),
 #: and the one a live request took from them
 from neurobrix.core.runtime.held_interceptors import KV_TAKEN
-from neurobrix.core.runtime.replan import cover_the_length_made as _cover
+from neurobrix.core.runtime.replan import RunReplanSteps, cover_the_length_made as _cover, streaming_states_beside, streamed_tensors
 KV_MEMO = "_kv_wrapper_memo"
 
 
@@ -210,7 +210,28 @@ def _release_kept_kv_caches_of(runtime) -> int:
                     f"({', '.join(sorted(devices))})")
     return released
 
-class RuntimeExecutor:
+
+def release_ended_kv_on_executor(ex) -> int:
+    """The KV caches and recurrent states of a component that ended its work (`RuntimeExecutor.component_ended`), given
+    back with their interceptors; a cache a kept conversation holds stays."""
+    from types import SimpleNamespace
+    return _release_kept_kv_caches_of(SimpleNamespace(executors={"": ex}))
+
+
+def _tensors_beside(runtime, comp_name: str) -> list:
+    """The tensors the components other than `comp_name` hold, on whatever device: their loaded weights, their KV
+    caches, the blocks they stream, their expert slots and the experts they hold on another card. The reader keeps
+    those of the device it measures, a storage counted once (`device_utils.tensor_bytes_on`)."""
+    others = [e for c, e in runtime.executors.items() if c != comp_name]
+    beside = [t for e in others if getattr(e, "_weights_loaded", False)
+              for t in (getattr(e, "_weights", None) or {}).values()]
+    beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
+    for state in streaming_states_beside(getattr(runtime, "strategy", None), comp_name):
+        beside += streamed_tensors(state)
+    return beside
+
+
+class RuntimeExecutor(RunReplanSteps):
     """
     NeuroBrix Runtime Executor - Coordinator Only
 
@@ -296,6 +317,7 @@ class RuntimeExecutor:
 
         # the recovery from a device out-of-memory at a component (core/runtime/replan.py), armed by the entry point
         self.replan, self._completed, self._replanned, self._flow_ctx = None, set(), set(), None
+        self._ended = set()                # the components whose work in this run is over (`component_ended`)
         self._oom_strategies = set()       # the plans' strategies that ran out of device memory in this run
         self._oom_observed = {}            # {component: MB it was seen to need where it ran out of device memory}
 
@@ -469,11 +491,6 @@ class RuntimeExecutor:
         from neurobrix.pytorch import run_stream
         return [Slot("run_stream", run_stream.held, run_stream.hold)]
 
-    @property
-    def has_live_requests(self) -> bool:
-        shared = self.__dict__.get('_request_shared')
-        return shared is not None and shared.has_live
-
     def _request_state(self):
         """The slots this executor's requests hold per request, built once."""
         shared = self.__dict__.get("_request_shared")
@@ -507,6 +524,7 @@ class RuntimeExecutor:
             open_stream=self.open_stream,
             reload_component_contract=self.reload_component_contract,
             cover_the_length_made=self.cover_the_length_made,
+            component_ended=self.component_ended,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -652,6 +670,8 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
+        if alone and _cal.decoding():                           # nothing measured any more: its mark ends with it too
+            _cal.take_enrolled(self._container_identity())
 
     def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
         """The precision records this request still measures at its end (`precision_contract.resolve(measure=True)`
@@ -1140,10 +1160,7 @@ class RuntimeExecutor:
         if figures is None:
             return None, None, None
         device, live, requested = figures
-        others = [e for c, e in self.executors.items() if c != comp_name]
-        beside = [t for e in others if getattr(e, "_weights_loaded", False)
-                  for t in (getattr(e, "_weights", None) or {}).values()]
-        beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
+        beside = _tensors_beside(self, comp_name)
         demand_mb = max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
         cap_b = oom_total_capacity_bytes(exc)
         cap_mb = (cap_b / (1024 * 1024)) if cap_b is not None else None
@@ -1163,26 +1180,8 @@ class RuntimeExecutor:
         if figures is None:
             return None
         device, live, requested = figures
-        others = [e for c, e in self.executors.items() if c != comp_name]
-        beside = [t for e in others if getattr(e, "_weights_loaded", False)
-                  for t in (getattr(e, "_weights", None) or {}).values()]
-        beside += [t for e in others for t in _kv_tensors(e)]     # a cache outlives its weights' unload
+        beside = _tensors_beside(self, comp_name)
         return max(0, live + requested - tensor_bytes_on(beside, device)) / (1024 * 1024)
-
-    def hold_components(self, persistent: bool) -> None:
-        """Warm (True) or cold serving: whether every component executor keeps its weights between requests
-        (`_persistent`), the flag the executors built from now on take (`_build_executor`) and the one the flow running
-        now releases by (`FlowContext.persistent_mode`). Said by the serving daemon, and by a re-plan it armed."""
-        self._persistent_mode = bool(persistent)
-        for ex in self.executors.values():
-            ex._persistent = self._persistent_mode
-        if self._flow_ctx is not None:
-            self._flow_ctx.persistent_mode = self._persistent_mode
-
-    def _slow_consented(self) -> bool:
-        """The user consented to a slow plan (`Replan.consented`): a plan that ran out of device memory is then declined
-        and the run descends the ladder, never refused while a slower rung can run it (the owner's rule 11)."""
-        return bool(self.replan is not None and self.replan.consented is not None and self.replan.consented())
 
     def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
         """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
@@ -1223,8 +1222,11 @@ class RuntimeExecutor:
                 f"{said}; re-planned with it, Prism gives the same plan ({new_plan.strategy}) for the components left "
                 f"({', '.join(left)}): nothing else to try in this run - that plan needs more device memory than is free"
                 + ("" if self._slow_consented() else DESCENT_NEEDS_CONSENT))
-        if any(c in held for c in changed):
-            raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(c for c in changed if c in held)}, "
+        # one that ended its work (`component_ended`) holds nothing this run reads again; a component between two calls
+        # of its loop does, though each call of it completed
+        stuck = [c for c in changed if c in held and c not in self._ended]
+        if stuck:
+            raise RuntimeError(f"{said}; re-planned with it, Prism moves {', '.join(stuck)}, "
                                f"which holds state between its calls: not rebuilt mid-run - the next run plans with it")
         coarse = not_finer(getattr(self, "strategy", None), self.plan, new_plan, comp_name)
         if coarse is not None:
@@ -1327,24 +1329,6 @@ class RuntimeExecutor:
     def cover_the_length_made(self, comp_name: str) -> None:
         from neurobrix.pytorch.prism.flow_bindings import bind_from_shapes
         _cover(self, comp_name, self._connections_index[comp_name], bind_from_shapes, self._persistent_mode)
-
-    def replan_between_requests(self, solve, persistent) -> list:
-        """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another
-        size than its plan's, `serving/request_plan`) or inside one (`replan._plan_again`), whose own tensors stay on
-        their card: the strategy brings a component's inputs to it and its output back. Every component released first, so
-        the plan is priced on the card as the request will find it. A refusal leaves the plan and the persistence as they
-        were; the weights load again at the next request. `persistent`: the daemon's warm or cold decision for a plan.
-        Returns the components the plan executes otherwise."""
-        from neurobrix.core.runtime.replan import signature
-        was_warm = self._release_for_a_new_plan()
-        try:
-            new_plan = solve()
-        except BaseException:
-            self.hold_components(was_warm)
-            raise
-        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
-        self._take_plan(new_plan, changed, persistent(new_plan))
-        return changed
 
     def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
         """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache

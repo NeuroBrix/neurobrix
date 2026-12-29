@@ -82,6 +82,11 @@ class FlowContext:
     # force covers a shorter one (`core/runtime/replan.cover_the_length_made`). Provided by RuntimeExecutor on both branches.
     cover_the_length_made: Any = None
 
+    # Say that a component ended its work in this request (the language model of a spoken answer, its text written): it
+    # runs no more, holds no state a re-plan must keep, and no live request holds its KV cache. Provided by
+    # RuntimeExecutor on both branches.
+    component_ended: Any = None
+
     # Resolution binning (`resolution.resolution_binning.BinnedRequest`): set when the request
     # runs at a trained bin instead of its own size; the flow restores the requested size after
     # the decoder. None when the request is not binned.
@@ -213,11 +218,16 @@ class FlowLeg:
         return {name: val.to(served) if hasattr(val, "is_floating_point") and val.is_floating_point() else val
                 for name, val in inputs.items()}
 
+    def _loaded(self, comp: str):
+        """The executor of `comp`, its weights loaded (None when it has none)."""
+        self.engine._ensure_weights_loaded(comp)
+        return self.ctx.executors.get(comp)
+
     def _run(self, comp: str, **inputs):
         """Run one component on `inputs` (dual-written to `<comp>.<name>` and `global.<name>`), its primary output
         moved to the leg's device: multi-GPU placements put components on different devices and a leg concatenates
         across calls."""
-        self.engine._ensure_weights_loaded(comp)
+        self._loaded(comp)
         for name, val in self._at_component_dtype(comp, inputs).items():
             self.resolved[f"{comp}.{name}"] = val
             self.resolved[f"global.{name}"] = val

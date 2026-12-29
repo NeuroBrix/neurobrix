@@ -64,6 +64,11 @@ class VLMSteps:
                 + ("no input::position_ids" if decl is None else f"position_ids of rank {rank}") + ".")
         return rank
 
+    def _lm_generated(self, lm_name: str, generated_ids: Any) -> None:
+        """The language model's loop is over: its tokens said to the flow, its work in this request ended."""
+        self.ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_ids
+        self.ctx.component_ended(lm_name)
+
     def _says_the_prompt(self) -> bool:
         """Whether this request has a text said in the voice of a sound: the voice says the prompt and nothing else of this
         flow runs (`_talk(text, None)`, each branch's talker leg)."""

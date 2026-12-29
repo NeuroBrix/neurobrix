@@ -1150,7 +1150,7 @@ class TritonSequence(SequenceSteps):
                 _g = [arena[s] for s in _gw]
                 _u = [arena[s] for s in _uw]
                 _d = [arena[s] for s in _dw]
-                _per_call = False
+                _per_call = _seq.streams_weights(gate_weight_ids, up_weight_ids, down_weight_ids)
             return _moe_exec(
                 gate_scores=None if _gs_slot is None else arena[_gs_slot],
                 hidden_states=arena[_hs_slot],

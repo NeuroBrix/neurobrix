@@ -75,14 +75,14 @@ def test_the_demand_recorded_is_live_plus_the_ask_less_the_weights_loaded_beside
     class _OnCard0(_OOMWithFigures):
         device_idx = 0
 
-    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(sum(t.values()) for t in tables))
-    monkeypatch.setattr(nbx_memory, "window_start", lambda token: 0)     # the encoder's load window: nothing before it
+    held = lambda card, gib: SimpleNamespace(device=SimpleNamespace(kind="cuda", index=card), bytes=gib * _GIB)
+    monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(t.bytes for table in tables for t in table.values()))
     ex = object.__new__(RuntimeExecutor)
     ex.executors = {
-        "encoder": SimpleNamespace(_held_window=(0, 1), _weights_loaded=True, _weights={"e": 1 * _GIB}),
-        "transformer": SimpleNamespace(_held_window=(0, 2), _weights_loaded=True, _weights={"t": 6 * _GIB}),
-        "decoder": SimpleNamespace(_held_window=(1, 3), _weights_loaded=True, _weights={"d": 5 * _GIB}),
-        "vocoder": SimpleNamespace(_held_window=None, _weights_loaded=False, _weights={}),
+        "encoder": SimpleNamespace(_weights_loaded=True, _weights={"e": held(0, 1)}),
+        "transformer": SimpleNamespace(_weights_loaded=True, _weights={"t": held(0, 6)}),
+        "decoder": SimpleNamespace(_weights_loaded=True, _weights={"d": held(1, 5)}),
+        "vocoder": SimpleNamespace(_weights_loaded=False, _weights={}),
     }
     assert ex._observed_demand_mb("encoder", _OnCard0("out of memory")) == 24 * 1024.0
     assert ex._observed_demand_mb("encoder", _OOM("no figures")) is None

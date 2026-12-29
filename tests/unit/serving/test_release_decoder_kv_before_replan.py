@@ -537,6 +537,7 @@ def _run_live_decode_with_oom(oom_at, monkeypatch, oom_comp="dec"):
     rt.strategy = None
     rt._stream_runtime = {}
     rt._completed, rt._replanned, rt._oom_observed, rt._oom_strategies = set(), set(), {}, set()
+    rt._ended = set()
     rt.replan = SimpleNamespace(
         is_device_oom=lambda e: "out of memory" in str(e),
         consented=None,
