@@ -463,16 +463,42 @@ def test_real_solver_zero3_conv3d_receives_conv3d_chunks(monkeypatch):
     assert list(plan.operation_split["decoder"].conv3d_chunks) == ["conv"]
 
 
+@pytest.mark.skipif(not _HAS_TORCH, reason="PyTorch branch requires torch")
+def test_real_solver_zero3_8gb_out_c_768_stays_zero3_with_split(monkeypatch):
+    """Real `solve_smart()` (no pricing mock) on 8 GB GPU, in_c=1024, out_c=768:
+    6144 MB split peak + 800 MB window = 6944 MB <= 0.85 * 8192 (6963 MB), so `decoder`
+    MUST stay on `zero3:cuda:0` with non-empty `plan.operation_split` and capped resident weights
+    (never demoted to CPU by double-counting the margin via `dev.capacity_mb`)."""
+    PrismSolver, load_profile, InputConfig, op_sizes, _ = _branch_mods("pytorch")
+    graph, wi, blocks = _synth_zero3_upsample_conv_graph(
+        num_blocks=30, block_mb=400, in_c=1024, out_c=768, in_hw=256, up_hw=2048,
+    )
+    container, _comp = _make_synth_container(graph=graph, weights_index=wi, num_blocks=30)
+    _pin_env("pytorch", monkeypatch, vram_mb=8192, host_ram_mb=65536)
+    profile = _discrete_profile(load_profile, vram_mb=8192, host_ram_mb=65536)
+
+    solver = _wire_solver(PrismSolver(), blocks)
+    plan = solver.solve_smart(container, profile, InputConfig(batch_size=1), mode="compiled")
+    alloc = plan.components["decoder"]
+    assert alloc.strategy == "zero3"
+    assert alloc.device == "cuda:0"
+    assert plan.operation_split and "decoder" in plan.operation_split
+    assert len(plan.operation_split["decoder"].fusion_pairs) >= 1
+    win_mb = solver._zero3_window_mb(container, "decoder", alloc.resident_weight_mb)
+    c3_res = min(int((alloc.resident_weight_mb + win_mb) * _MIB), plan.component_memory["decoder"].weight_bytes)
+    assert plan.component_memory["decoder"].activation_bytes <= op_sizes.op_budget_bytes(8192 * _MIB, c3_res)
+
+
 @pytest.mark.parametrize("branch", _BRANCHES)
 def test_rung2_preserves_host_fallback_with_uncut_memory_when_grant_refused(branch, monkeypatch):
     """When Echelon 2 produces a `zero3` candidate whose Amendment D grant is refused
-    (`out_c = 768` on 8 GB -> 6144 MB split peak + window exceeds op_budget even at 0 resident MB),
-    PyTorch MUST keep the host `cpu` candidate with its UNCUT `activation_bytes` (never raising
-    `ZERO FALLBACK`), while Triton refuses cleanly."""
+    (`out_c = 832` on 8 GB -> 6656 MB split peak + 800 MB window = 7456 MB > 6963 MB op_budget
+    even at 0 resident MB), PyTorch MUST keep the host `cpu` candidate with its UNCUT
+    `activation_bytes` (never raising `ZERO FALLBACK`), while Triton refuses cleanly."""
     PrismSolver, load_profile, InputConfig, _op_sizes, _ = _branch_mods(branch)
     hrl = importlib.import_module(f"neurobrix.{branch}.prism.host_ram_ledger")
     graph, wi, blocks = _synth_zero3_upsample_conv_graph(
-        num_blocks=30, block_mb=400, in_c=1024, out_c=768, in_hw=256, up_hw=2048,
+        num_blocks=30, block_mb=400, in_c=1024, out_c=832, in_hw=256, up_hw=2048,
     )
     container, _comp = _make_synth_container(graph=graph, weights_index=wi, num_blocks=30)
     _pin_env(branch, monkeypatch, vram_mb=8192, host_ram_mb=65536)
@@ -729,9 +755,10 @@ def test_amendment_d_resident_cap_and_refusal(branch):
         num_blocks=30, block_mb=400, in_c=64, out_c=64, in_hw=64, up_hw=256,
     )
 
-    dev = SimpleNamespace(device_string="cuda:0", capacity_mb=16384.0)
+    # dev.spec.memory_mb (16384) is the card capacity used by op_budget_bytes (distinct from usable capacity_mb)
+    dev = SimpleNamespace(device_string="cuda:0", capacity_mb=15500.0, spec=SimpleNamespace(memory_mb=16384.0))
     alloc = SimpleNamespace(strategy="zero3", device="cuda:0", resident_weight_mb=11200.0)
-    plan = SimpleNamespace(component_memory={"decoder": SimpleNamespace(weight_bytes=12288 * _MIB)})
+    plan = SimpleNamespace(component_memory={"decoder": SimpleNamespace(weight_bytes=12288 * _MIB, activation_bytes=2560 * _MIB)})
     granted, granted_windows, res = {"decoder": 11200 * _MIB}, {}, {}
     hrl.cap_zero3_op_split_residency(
         "decoder", alloc, plan, dev, 12288.0, blocks, {"decoder": (2560 * _MIB, "conv")},
@@ -740,7 +767,19 @@ def test_amendment_d_resident_cap_and_refusal(branch):
     assert alloc.resident_weight_mb < 11200.0
     final_c3 = int((alloc.resident_weight_mb + 800.0) * _MIB)
     assert 2560 * _MIB <= op_sizes.op_budget_bytes(16384 * _MIB, final_c3)
+    # Must use dev.spec.memory_mb (16384), not dev.capacity_mb (15500)
+    assert alloc.resident_weight_mb > (op_sizes.op_budget_bytes(15500 * _MIB, 0) / _MIB) - 2560.0 - 800.0
     assert granted["decoder"] == int(alloc.resident_weight_mb * _MIB)
+
+    # Also verify Echelon 0 `priced_op_split_cuts` path (both PyTorch and Triton!)
+    alloc_p = SimpleNamespace(strategy="zero3", device="cuda:0", resident_weight_mb=11200.0)
+    granted_p = {"decoder": 11200 * _MIB}
+    hrl.cap_zero3_op_split_residency(
+        "decoder", alloc_p, plan, dev, 12288.0, blocks, None,
+        granted_p, {}, {}, _MIB, priced_op_split_cuts={"decoder": 15360 * _MIB},
+    )
+    assert alloc_p.resident_weight_mb < 11200.0
+    assert granted_p["decoder"] == int(alloc_p.resident_weight_mb * _MIB)
 
     alloc2 = SimpleNamespace(strategy="zero3", device="cuda:0", resident_weight_mb=100.0)
     with pytest.raises(Zero3GrantRefused):

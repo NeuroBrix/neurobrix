@@ -818,7 +818,7 @@ def cap_zero3_op_split_residency(
 
     if alloc.strategy != "zero3" or not ((z3_priced and name in z3_priced) or (priced_op_split_cuts and name in priced_op_split_cuts)):
         return
-    comp_vram = int(dev.capacity_mb * mib)
+    comp_vram = int(dev.spec.memory_mb * mib)
     res_mb = float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
     eff_win = float(_zw_window_mb(blocks, res_mb))
     comp_w_bytes = int(plan.component_memory[name].weight_bytes)
@@ -899,9 +899,10 @@ def zero3_op_split_components(
     plan, container, neural_components, profile, input_config,
     solver_state: Mapping[str, Any], ops: Mapping[str, Callable],
 ) -> frozenset:
-    """Discrete `zero3:` components of `plan` that need Step 7b `_detect_operation_split_pairs`:
-    either `_compute_memory` priced them with an op-split cut whose uncut peak exceeds the real
-    `op_budget_bytes(comp_vram, _c3_resident)`, or they have a 3-D convolution exceeding it.
+    """Discrete `zero3:` components of `plan` handed to Step 7b `_detect_operation_split_pairs`:
+    either `_compute_memory` lowered their price via an op-split cut (`_priced_op_split_cuts`,
+    which `_detect_operation_split_pairs` then filters at the real `op_budget_bytes`), or they
+    have a 3-D convolution exceeding `op_budget_bytes(comp_vram, _c3_resident)`.
     Always empty on unified memory (Metal) and for `zero3:` components whose uncut ops already fit."""
     from neurobrix.pytorch import operation_split_sizes as op_sizes
     from neurobrix.pytorch.prism.profiler import ActivationProfiler
