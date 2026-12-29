@@ -20,6 +20,7 @@ from neurobrix.core.config.container_contract import (
 DRAWING_MODES = ("sampling", "greedy")
 WINDOW_MODES = ("off", "basic", "context")
 CROSSFADE_MODES = ("hamming",)
+END_OF_UNIT_MODES = ("explicit", "implicit")
 
 
 def _read_nonempty_str(member: Mapping[str, Any], key: str, *, where: str) -> str:
@@ -320,7 +321,7 @@ def _read_drawing(duplex: Mapping[str, Any], base: str) -> DuplexDrawingContract
         scaled_token_id=_read_nonneg_int(raw, "scaled_token_id", where=w),
         force_listen_count=_read_nonneg_int(raw, "force_listen_count", where=w),
         max_tokens_per_unit=read_count(raw, "max_tokens_per_unit", w),
-        end_of_unit=_read_nonempty_str(raw, "end_of_unit", where=w),
+        end_of_unit=read_fact(raw, "end_of_unit", where=w, kind=str, allowed=END_OF_UNIT_MODES),
     )
 
 
@@ -544,8 +545,11 @@ def _resolve_fd_drawing(contract: DuplexContract, ov: Mapping[str, Any]) -> dict
         raise ValueError("Invalid sampling parameter in full-duplex request options.")
     if rep_pen <= 0.0 or rep_win < 0 or max_toks <= 0 or force_listen < 0:
         raise ValueError("Invalid repetition/unit limit in full-duplex request options.")
+    end_of_unit = str(_pick(ov, ("end_of_unit", "ls_mode"), d.end_of_unit))
+    if end_of_unit not in END_OF_UNIT_MODES:
+        raise ValueError(f"end_of_unit {end_of_unit!r} must be one of {END_OF_UNIT_MODES}.")
     return {
-        "end_of_unit": str(_pick(ov, ("end_of_unit", "ls_mode"), d.end_of_unit)),
+        "end_of_unit": end_of_unit,
         "force_listen_count": force_listen,
         "decode_mode": decode_mode,
         "temperature": temperature,
@@ -588,6 +592,33 @@ def _resolve_fd_window(contract: DuplexContract, ov: Mapping[str, Any]) -> dict:
     }
 
 
+_FULL_DUPLEX_ALLOWED_KEYS = frozenset({
+    "system_prompt", "system_prompt_text", "prefix_system_prompt",
+    "heard_voice_audio", "ref_audio_path", "system_voice_audio",
+    "vocoder_voice_audio", "prompt_wav_path", "reference_audio",
+    "generate_audio", "ls_mode", "end_of_unit", "force_listen_count",
+    "decode_mode", "mode", "temperature", "top_k", "top_p",
+    "listen_prob_scale", "listen_scale", "listen_top_k",
+    "text_repetition_penalty", "repetition_penalty",
+    "text_repetition_window", "text_repetition_window_size", "repetition_window",
+    "max_new_speak_tokens_per_chunk", "max_tokens_per_unit",
+    "tts_temperature", "tts_repetition_penalty", "n_timesteps",
+    "window", "duplex_window", "window_mode", "window_high_tokens", "window_low_tokens",
+    "window_max_units", "window_previous_max_tokens", "context_previous_max_tokens",
+    "unit_ms", "first_unit_ms", "extra_frames", "max_slice_nums", "stack_frames",
+    "unit_text", "text",
+})
+
+_HALF_DUPLEX_ALLOWED_KEYS = frozenset({
+    "audio_chunk_tokens", "max_tokens", "max_new_tokens", "length_penalty",
+    "repetition_penalty", "window", "window_high_tokens", "window_low_tokens",
+    "window_enabled", "is_last_chunk", "generate_audio", "do_sample",
+    "temperature", "top_k", "top_p",
+    "enable_thinking", "use_tts_template", "omni_mode", "teacher_forcing",
+    "enable_speculative_snapshot", "restore_speculative_snapshot", "reset_token2wav_cache",
+})
+
+
 def resolve_full_duplex_options(
     contract: DuplexContract,
     overrides: Optional[Mapping[str, Any]] = None,
@@ -599,6 +630,9 @@ def resolve_full_duplex_options(
             raise ValueError(
                 f"Cannot override model fact '{forbidden_key}' from request options (Red Line 9 / 23)."
             )
+    unknown = sorted(k for k in ov if k not in _FULL_DUPLEX_ALLOWED_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown full-duplex request option(s): {unknown}.")
     raw_sp = ov.get("system_prompt")
     sp_ov = raw_sp if isinstance(raw_sp, Mapping) else {}
     sp_text = raw_sp if isinstance(raw_sp, str) else _pick(
@@ -649,6 +683,9 @@ class HalfDuplexRunOptions:
     is_last_chunk: bool
     generate_audio: bool
     do_sample: bool
+    temperature: Optional[float]
+    top_k: Optional[int]
+    top_p: Optional[float]
     enable_thinking: bool
     use_tts_template: bool
     omni_mode: bool
@@ -656,6 +693,22 @@ class HalfDuplexRunOptions:
     enable_speculative_snapshot: bool
     restore_speculative_snapshot: bool
     reset_token2wav_cache: bool
+
+
+def _resolve_hd_sampling(ov: Mapping[str, Any]) -> Tuple[Optional[float], Optional[int], Optional[float]]:
+    raw_temp = _pick(ov, ("temperature",), None)
+    temperature = float(raw_temp) if raw_temp is not None else None
+    if temperature is not None and temperature <= 0.0:
+        raise ValueError(f"half-duplex temperature must be > 0, got {temperature}.")
+    raw_topk = _pick(ov, ("top_k",), None)
+    top_k = int(raw_topk) if raw_topk is not None else None
+    if top_k is not None and top_k < 0:
+        raise ValueError(f"half-duplex top_k must be >= 0, got {top_k}.")
+    raw_topp = _pick(ov, ("top_p",), None)
+    top_p = float(raw_topp) if raw_topp is not None else None
+    if top_p is not None and not (0.0 <= top_p <= 1.0):
+        raise ValueError(f"half-duplex top_p must be in [0.0, 1.0], got {top_p}.")
+    return temperature, top_k, top_p
 
 
 def resolve_half_duplex_options(
@@ -669,6 +722,9 @@ def resolve_half_duplex_options(
             raise ValueError(
                 f"Cannot override half-duplex model fact {forbidden_key} from request options (Red Line 9 / 23)."
             )
+    unknown = sorted(k for k in ov if k not in _HALF_DUPLEX_ALLOWED_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown half-duplex request option(s): {unknown}.")
 
     hd = contract.half_duplex
     raw_win = ov.get("window")
@@ -691,6 +747,8 @@ def resolve_half_duplex_options(
     if window_high_tokens <= 0 or window_low_tokens < 0:
         raise ValueError("half-duplex window high_tokens must be > 0 and low_tokens >= 0.")
 
+    temperature, top_k, top_p = _resolve_hd_sampling(ov)
+
     teacher_forcing_raw = _pick(ov, ("teacher_forcing",), None)
     teacher_forcing = str(teacher_forcing_raw) if teacher_forcing_raw is not None else None
 
@@ -705,6 +763,9 @@ def resolve_half_duplex_options(
         is_last_chunk=bool(_pick(ov, ("is_last_chunk",), False)),
         generate_audio=bool(_pick(ov, ("generate_audio",), True)),
         do_sample=bool(_pick(ov, ("do_sample",), True)),
+        temperature=temperature,
+        top_k=top_k,
+        top_p=top_p,
         enable_thinking=bool(_pick(ov, ("enable_thinking",), False)),
         use_tts_template=bool(_pick(ov, ("use_tts_template",), True)),
         omni_mode=bool(_pick(ov, ("omni_mode",), False)),

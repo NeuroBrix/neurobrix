@@ -3,7 +3,7 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 4fd56d42269b1eefa626fee20588a832b34e34cb
-# engine_lines: 144153
+# engine_lines: 144263
 # findings: 118
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
@@ -144,7 +144,6 @@ pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.save_specula
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.teacher_forcing_chunks	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.drop_session	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.get_or_create	4095	2026-12-27
-pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.get_chunk_size	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_duplex_audio	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_half_duplex_audio	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.apply_vocoder_crossfade	4095	2026-12-27

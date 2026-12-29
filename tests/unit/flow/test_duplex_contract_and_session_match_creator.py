@@ -31,10 +31,12 @@ from neurobrix.core.flow.duplex_session import (
     BasicEvictionPlan,
     ContextRebuildPlan,
     FullDuplexSession,
+    HalfDuplexSession,
     HalfDuplexSessionManager,
     StreamingMelExtractor,
     Token2WavStreamState,
     run_voice_chunk,
+    sample_voice_code,
     score_half_duplex_logits,
     top_k_top_p_filter_1d,
 )
@@ -43,6 +45,13 @@ from neurobrix.core.runtime.request_options import Model, RefusedInput, settle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CREATOR_DIR = Path("/home/mlops/.cache/huggingface/modules/transformers_modules/MiniCPM-o-4_5")
+
+
+def _creator_dir_available() -> bool:
+    try:
+        return CREATOR_DIR.is_dir()
+    except OSError:
+        return False
 REAL_CONTAINER_NBX = Path("/mnt/ai_datasets/c4010_v02/multimodal/MiniCPM-o-4_5/model.nbx")
 
 
@@ -434,7 +443,7 @@ def test_streaming_mel_matches_creator_on_cpu():
     """Direct CPU parity against creator `StreamingMelProcessorExact` + `MiniCPMAAudioProcessor`
     in a clean subprocess so xdist worker sys.modules state cannot pollute transformers/torchvision."""
     pytest.importorskip("torch")
-    if not CREATOR_DIR.is_dir():
+    if not _creator_dir_available():
         pytest.skip("Creator MiniCPM-o-4_5 module cache not present on this host")
 
     script = f"""
@@ -552,11 +561,30 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
 
     sess.current_turn_ended = False
     sess.tts_text_start_pos = 123
+    sess.token2wav.token2wav_buffer = [1, 2, 3, 4, 5]
+    sess.pending_logits = np.zeros(vocab, dtype=np.float32)
     sess.set_break_event()
     brk = sess.step_generate(np.zeros(vocab, dtype=np.float32), lambda tid, rl: (None, None))
     assert brk.is_listen is True and brk.end_of_turn is True
-    assert sess.current_turn_ended is True and sess.tts_text_start_pos == 0
+    assert brk.audio_waveform is not None and brk.audio_waveform.shape == (24000,)
+    # Contract 2.6.1 l.709 & creator M:3166-3180: break returns silence ONLY without resetting state
+    assert sess.current_turn_ended is False
+    assert sess.tts_text_start_pos == 123
+    assert sess.token2wav.token2wav_buffer == [1, 2, 3, 4, 5]
+    assert sess.pending_logits is not None
     sess.clear_break_event()
+    # Mutant kill (resume noop & unit_end not fed): after clear_break_event, normal decoding resumes and feeds unit_end
+    fed_calls = []
+    def _step_track(tid, rl):
+        fed_calls.append((tid, rl))
+        nxt = np.full(vocab, -10.0, dtype=np.float32)
+        nxt[t.chunk_eos] = 10.0
+        return (nxt if rl else None), np.zeros((1, 1, 4))
+    resumed_logits = np.full(vocab, -10.0, dtype=np.float32)
+    resumed_logits[t.speak] = 10.0
+    resumed = sess.step_generate(resumed_logits, _step_track)
+    assert resumed.is_listen is False
+    assert (t.unit_end, False) in fed_calls
 
     # Mutant kill: force_listen takes priority BEFORE mid-turn rule
     sess_fl = FullDuplexSession(contract, {"decode_mode": "greedy", "force_listen_count": 1}, **_AUDIO_FACTS)
@@ -784,6 +812,8 @@ def test_half_duplex_rules_and_creator_parity():
         length_penalty=1.0,
         temperature=1.0,
         do_sample=False,
+        top_k=None,
+        top_p=None,
     )
     assert sc_neg[100] == pytest.approx(-8.0)
     assert tok_neg == 101
@@ -802,6 +832,8 @@ def test_half_duplex_rules_and_creator_parity():
         length_penalty=2.0,
         temperature=1.0,
         do_sample=False,
+        top_k=None,
+        top_p=None,
     )
     assert sc_lp[499] == pytest.approx(3.0)
     assert sc_lp[498] == pytest.approx(-4.0)
@@ -847,7 +879,7 @@ def test_creator_stream_decoder_and_chunk_generate_parity_on_cpu():
     """Direct CPU parity against creator `StreamDecoder.decode` and
     `top_k_top_p_filtering` when Torch & creator files exist."""
     torch = pytest.importorskip("torch")
-    if not CREATOR_DIR.is_dir():
+    if not _creator_dir_available():
         pytest.skip("Creator MiniCPM-o-4_5 module cache not present on this host")
 
     spec = importlib.util.spec_from_file_location("creator_utils_minicpmo", CREATOR_DIR / "utils.py")
@@ -912,3 +944,174 @@ def test_streaming_mel_extractor_has_no_audio_defaults_rl23():
             mutated = {**_AUDIO_FACTS, bad_key: bad_val}
             with pytest.raises(ContractRefusal, match=bad_key):
                 StreamingMelExtractor(contract, **mutated)  # type: ignore[arg-type]
+
+
+def test_qa_blockers_and_mutants_half_duplex_speculative_first_chunk_vision_and_overrides():
+    contract = read_duplex_contract(_sample_topology())
+    rng_wav = np.random.default_rng(0)
+    chunks = [rng_wav.standard_normal(16000).astype(np.float32) * 0.1 for _ in range(6)]
+
+    # Blocker 1 & mutant (restore keeps cache_len): full speculative snapshot restores mel state,
+    # cache_len, audio_cache_state, tts_last_turn_tokens, new_user_msg, pending_round, and RNG state
+    sess_ref = HalfDuplexSessionManager(contract, **_AUDIO_FACTS).get_or_create("ref")
+    sess_snap = HalfDuplexSession(
+        "snap",
+        contract,
+        rng=np.random.default_rng(42),
+        **_AUDIO_FACTS,
+    )
+    for w in chunks[:3]:
+        sess_ref.mel_extractor.push_half_duplex_audio(w)
+        sess_snap.mel_extractor.push_half_duplex_audio(w)
+    sess_snap.register_chunk(100, 'system')
+    sess_snap.finalize_round()
+    sess_snap.register_chunk(50, 'user')
+    sess_snap.audio_cache_state = {"k": np.array([1.0, 2.0], dtype=np.float32)}
+    sess_snap.tts_last_turn_tokens = [10, 20, 30]
+    sess_snap.new_user_msg = False
+    sess_snap.pending_round = {"round": 1, "len": 50}
+    sess_snap.save_speculative_snapshot()
+    expected_draw = float(sess_snap._rng.random())
+
+    # Corrupt everything as speculative generation would
+    sess_snap.mel_extractor.reset()
+    sess_snap.cache_len = 999
+    sess_snap.generated_token_ids.extend([1, 2, 3])
+    sess_snap.audio_cache_state = None
+    sess_snap.tts_last_turn_tokens = []
+    sess_snap.new_user_msg = True
+    sess_snap.pending_round = None
+    assert sess_snap.restore_speculative_snapshot() is True
+    assert sess_snap.restore_speculative_snapshot() is False  # single-use
+    assert sess_snap.cache_len == 150
+    assert sess_snap.generated_token_ids == []
+    assert sess_snap.tts_last_turn_tokens == [10, 20, 30]
+    assert sess_snap.new_user_msg is False
+    assert sess_snap.pending_round == {"round": 1, "len": 50}
+    assert np.allclose(sess_snap.audio_cache_state["k"], [1.0, 2.0])
+    assert float(sess_snap._rng.random()) == expected_draw
+
+    pa = sess_ref.mel_extractor.push_half_duplex_audio(chunks[3])
+    pb = sess_snap.mel_extractor.push_half_duplex_audio(chunks[3])
+    assert pa.mel.shape == (1, 80, 100)
+    assert pb.mel.shape == (1, 80, 100)
+    assert np.array_equal(pa.position_ids, pb.position_ids)
+    assert np.allclose(pa.mel, pb.mel)
+
+    # Blocker 2: half-duplex first chunk is left-padded to raw_first_samples (16560) -> 100 frames on chunk 0
+    m_hd = HalfDuplexSessionManager(contract, **_AUDIO_FACTS).get_or_create("hd_first").mel_extractor
+    shapes = [m_hd.push_half_duplex_audio(chunks[i]).mel.shape for i in range(3)]
+    assert shapes == [(1, 80, 100), (1, 80, 100), (1, 80, 100)]
+
+    # Blocker 3: vision-only unit advances audio_chunk_idx; subsequent audio waits for get_chunk_size()
+    # without double-inserting into mel_buffer
+    fd = FullDuplexSession(contract, {}, **_AUDIO_FACTS)
+    assert fd.mel_extractor.audio_chunk_idx == 0
+    fd.build_unit_prefill_plan(image_slice_counts=[1], has_audio=False, text_token_ids=())
+    assert fd.mel_extractor.audio_chunk_idx == 1
+    p0 = fd.mel_extractor.push_duplex_audio(chunks[0])
+    assert p0 is None
+    assert len(fd.mel_extractor.audio_buffer) == 16000
+    assert len(fd.mel_extractor.mel_buffer) == 0
+    p1 = fd.mel_extractor.push_duplex_audio(chunks[1])
+    assert p1 is not None and p1.mel.shape[2] == 102
+    assert len(fd.mel_extractor.mel_buffer) == fd.mel_extractor.first_chunk_samples
+    p2 = fd.mel_extractor.push_duplex_audio(chunks[2])
+    assert p2 is not None and p2.mel.shape[2] == 104
+
+    # Blocker 5 & dues: no hardcoded top_k/top_p defaults in score_half_duplex_logits,
+    # forbidden tokens masked, top_p=0.0 filters to top-1, unknown overrides refused, end_of_unit closed set
+    with pytest.raises(TypeError):
+        score_half_duplex_logits(  # type: ignore[call-arg]
+            np.zeros(10, dtype=np.float32),
+            forbidden_token_ids=[],
+            prev_token_ids=[],
+            current_chunk_token_ids=[],
+            terminator_ids=[],
+            repetition_penalty=1.0,
+            repetition_window=16,
+            length_penalty=1.0,
+            temperature=1.0,
+            do_sample=True,
+        )
+    # Mutant kill (hd forbid off): highest-logit forbidden token must be masked to -inf
+    forb_logits = np.array([1.0, 50.0, 2.0, 0.5], dtype=np.float32)
+    tok_f, sc_f = score_half_duplex_logits(
+        forb_logits,
+        forbidden_token_ids=[1],
+        prev_token_ids=[],
+        current_chunk_token_ids=[],
+        terminator_ids=[],
+        repetition_penalty=1.0,
+        repetition_window=16,
+        length_penalty=1.0,
+        temperature=1.0,
+        do_sample=False,
+        top_k=None,
+        top_p=None,
+    )
+    assert tok_f == 2 and np.isneginf(sc_f[1])
+
+    # top_p=0.0 filters to top-1 token deterministically even when sampling
+    tp0_logits = np.array([1.0, 5.0, 4.9, 4.8], dtype=np.float32)
+    for seed in range(5):
+        tok_tp0, _ = score_half_duplex_logits(
+            tp0_logits,
+            forbidden_token_ids=[],
+            prev_token_ids=[],
+            current_chunk_token_ids=[],
+            terminator_ids=[],
+            repetition_penalty=1.0,
+            repetition_window=16,
+            length_penalty=1.0,
+            temperature=1.0,
+            do_sample=True,
+            top_k=None,
+            top_p=0.0,
+            rng=np.random.default_rng(seed),
+        )
+        assert tok_tp0 == 1
+
+    # Half-duplex temperature/top_k/top_p overrides accepted; unknown keys refused in both modes
+    hd_opts = resolve_half_duplex_options(contract, {"temperature": 0.5, "top_k": 40, "top_p": 0.9})
+    assert hd_opts.temperature == 0.5 and hd_opts.top_k == 40 and hd_opts.top_p == 0.9
+    with pytest.raises(ValueError, match="Unknown half-duplex"):
+        resolve_half_duplex_options(contract, {"zzz": 3})
+    with pytest.raises(ValueError, match="Unknown full-duplex"):
+        resolve_full_duplex_options(contract, {"zzz": 3})
+    with pytest.raises(ValueError, match="end_of_unit"):
+        resolve_full_duplex_options(contract, {"end_of_unit": "bogus"})
+
+    # Blocker 6: existing session merges overrides and keeps token2wav.chunk_tokens in sync
+    mgr = HalfDuplexSessionManager(contract, **_AUDIO_FACTS)
+    s0 = mgr.get_or_create("s")
+    assert s0.token2wav.chunk_tokens == 25
+    s1 = mgr.get_or_create("s", {"audio_chunk_tokens": 10})
+    assert s1 is s0
+    assert s1.options.audio_chunk_tokens == 10
+    assert s1.token2wav.chunk_tokens == 10
+    s2 = mgr.get_or_create("s", {"max_tokens": 50})
+    assert s2.options.max_tokens == 50
+    assert s2.options.audio_chunk_tokens == 10
+    assert s2.token2wav.chunk_tokens == 10
+
+    # Mutant kill (voice temp dropped): sample_voice_code respects temperature
+    v_logits = np.array([0.0, 2.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    cold = [
+        sample_voice_code(
+            v_logits, [], step_idx=0, min_new_tokens=0, eos_token_id=4,
+            temperature=0.01, repetition_penalty=1.0, repetition_window=16,
+            rng=np.random.default_rng(i),
+        )
+        for i in range(20)
+    ]
+    hot = [
+        sample_voice_code(
+            v_logits, [], step_idx=0, min_new_tokens=0, eos_token_id=4,
+            temperature=50.0, repetition_penalty=1.0, repetition_window=16,
+            rng=np.random.default_rng(i),
+        )
+        for i in range(20)
+    ]
+    assert all(c == 1 for c in cold)
+    assert len(set(hot)) > 1
