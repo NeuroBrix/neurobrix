@@ -219,11 +219,11 @@ def test_replacement_retires_the_old_generation_replay_plans() -> None:
     at = next(i for i, p in enumerate(sig_mine) if p == (("kv_decode_paged", 1, 1, c._uid, 0),))
     sig_theirs = R.signature(_Seq(_Owner(other)))
     frozen = R.FrozenPlan.__new__(R.FrozenPlan)
-    frozen.slab, frozen.graph = _Slab(), _Graph()
+    frozen.slab, frozen.graph, frozen.arena_snapshot, frozen.frozen_inputs = _Slab(), _Graph(), [], {}
     pending = R.FrozenPlan.__new__(R.FrozenPlan)
-    pending.slab, pending.graph = _Slab(), None
+    pending.slab, pending.graph, pending.arena_snapshot, pending.frozen_inputs = _Slab(), None, [], {}
     theirs = R.FrozenPlan.__new__(R.FrozenPlan)
-    theirs.slab, theirs.graph = _Slab(), None
+    theirs.slab, theirs.graph, theirs.arena_snapshot, theirs.frozen_inputs = _Slab(), None, [], {}
     # a second bucket of MINE, still pending its verify pass
     sig_mine_512 = sig_mine[:at] + ((("kv_decode_paged", 2, 1, c._uid, 0),),) + sig_mine[at + 1:]
     seq.__dict__["_replay_plans"] = {sig_mine: frozen, sig_mine_512: ("VERIFY", pending),
@@ -257,8 +257,8 @@ def test_sequence_teardown_retires_all_plans() -> None:
 
     class _Seq: pass
     seq = _Seq()
-    p1 = R.FrozenPlan.__new__(R.FrozenPlan); p1.slab, p1.graph = _Slab(), None
-    p2 = R.FrozenPlan.__new__(R.FrozenPlan); p2.slab, p2.graph = _Slab(), None
+    p1 = R.FrozenPlan.__new__(R.FrozenPlan); p1.slab, p1.graph, p1.arena_snapshot, p1.frozen_inputs = _Slab(), None, [], {}
+    p2 = R.FrozenPlan.__new__(R.FrozenPlan); p2.slab, p2.graph, p2.arena_snapshot, p2.frozen_inputs = _Slab(), None, [], {}
     seq.__dict__["_replay_plans"] = {("a",): p1, ("b",): ("VERIFY", p2), ("c",): "UNREPLAYABLE"}
     R._PLAN_SEQS.add(seq)
     assert R.retire_sequence_plans(seq) == 3

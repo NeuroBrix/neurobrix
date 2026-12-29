@@ -259,12 +259,14 @@ def _run_normally(seq, skip_kills: bool) -> None:
         seq._run_single_device(skip_kills, None)
 
 
-def _record_run(seq, skip_kills: bool, slab, others):
+def _record_run(seq, skip_kills: bool, slab, others, arena=None):
     """The normal run recorded (`FP.record`). The recorder writes a card's selection when it changes, and remembers the
     last one across recordings: forgotten here, the first launch states its card."""
     if getattr(seq, "_is_multi_device", False):
         STATE.rec_dev = None
-    return FP.record(lambda: _run_normally(seq, skip_kills), slab, others)
+    staged_slots = tuple(_input_slot_range(seq)) + tuple(getattr(seq, "_replay_extra_scan", ()) or ())
+    return FP.record(lambda: _run_normally(seq, skip_kills), slab, others,
+                     arena=arena, input_slots=staged_slots)
 
 
 def _segment_slots(seq) -> Tuple[tuple, tuple]:
@@ -934,7 +936,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         plan = state[1]
         # a tail's boundary slots (the head's outputs it reads) die inside the tail: kept here, put back for the normal
         # re-run below, which reads them as the replay did
-        _boundary = {sl: seq._arena[sl] for sl in plan.extra_scan}
+        _boundary = {sl: seq._arena[sl] for sl in (*_input_slot_range(seq), *plan.extra_scan)}
         _tail = bool(getattr(seq, "_tail_replay", False))
         if _tail and any(not hasattr(o, "replay_lens_snapshot")
                          or not hasattr(getattr(o, "cache", o), "replay_lens_snapshot") for o in owners):
@@ -1011,7 +1013,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         plans[sig] = "UNREPLAYABLE"
         return False
     _marks = [o.replay_host_mark() for o in owners]
-    records, failed, broken = _record_run(seq, skip_kills, slab, others)
+    records, failed, broken = _record_run(seq, skip_kills, slab, others, arena := seq._arena)
 
     if failed is not None or broken is not None:
         _recording_failed(seq, sig, slab, others, failed, broken, attempt, skip_kills)
@@ -1024,7 +1026,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
         # the arena for the next segment, and one it did not rewrite would be the recorded step's
         _read = tuple(sorted({sl for i, op in enumerate(seq._ops) if not _skip[i]
                               for sl in (op.all_input_slots or ()) if sl < _lim} | set(_input_slot_range(seq))))
-    plan = FrozenPlan(records, slab, list(seq._arena),
+    plan = FrozenPlan(records, slab, list(arena),
                       tuple(_input_slot_range(seq)),
                       scan_limit=_lim,
                       extra_scan=tuple(getattr(seq, "_replay_extra_scan", ()) or ()),
