@@ -36,7 +36,7 @@ SLOTS = {"backbone": "talker", "codec_head": "codec_head", "predictor": "predict
 LEG = [*SLOTS.values(), "lm"]
 IM_START, SYSTEM, USER, ASSISTANT = 1, 2, 3, 4
 SPEECH = {
-    "components": SLOTS, "num_code_groups": 2, "codec_eos_token_id": 9, "speakers": {"a": 7}, "default_speaker": "a",
+    "components": SLOTS, "num_code_groups": 2, "codec_eos_token_id": 9, "codec_suppress_range": [8, 12], "speakers": {"a": 7}, "default_speaker": "a",
     "talker_sampling": {"max_new_tokens": 1, "temperature": 1.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0},
     "predictor": {"temperature": 1.0, "top_k": 1, "top_p": 1.0},
     "vocoder": {"chunk_size": 1, "left_context_size": 1, "upsample_rates": [1], "upsampling_ratios": [1],

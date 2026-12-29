@@ -15,7 +15,7 @@ SEED = 4711
 SPEECH = {
     "components": {k: k for k in ("text_projection", "hidden_projection", "codec_embedding", "backbone", "codec_head",
                                   "predictor", "predictor_embedding", "vocoder", "text_embedding")},
-    "speakers": {"Ana": 3}, "default_speaker": "ana", "num_code_groups": 4, "codec_eos_token_id": 9,
+    "speakers": {"Ana": 3}, "default_speaker": "ana", "num_code_groups": 4, "codec_eos_token_id": 9, "codec_suppress_range": [8, 12],
     "tts_bos_token_id": 1, "tts_eos_token_id": 2, "tts_pad_token_id": 3, "im_start_token_id": 4, "system_token_id": 5,
     "user_token_id": 6, "assistant_token_id": 7, "audio_bos_token_id": 8, "text_eos_token_id": 10,
     "normalize_projected_hidden": True, "min_new_token": 1, "max_new_token": 2,

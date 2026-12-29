@@ -39,7 +39,7 @@ from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.three_planes import of_a_talker
-from neurobrix.core.flow.speech import MeasuredSpeechLeg, log, require  # this file's pure names: one object, shared state
+from neurobrix.core.flow.speech import MeasuredSpeechLeg, codec_suppressed_ids, log, require, suppress_codec_logits  # this file's pure names: one object, shared state
 
 
 class SpeechLeg(MeasuredSpeechLeg):
@@ -67,6 +67,7 @@ class SpeechLeg(MeasuredSpeechLeg):
             "backbone", "codec_head", "predictor", "predictor_embedding", "vocoder",
         )}
         num_groups, codec_eos = int(require(sp, "num_code_groups", "codec groups")), int(require(sp, "codec_eos_token_id", "codec eos"))
+        suppressed = codec_suppressed_ids(sp, codec_eos)
         # Every sampling key is _required - a silent temperature default
         # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
         t_samp = (
@@ -86,7 +87,7 @@ class SpeechLeg(MeasuredSpeechLeg):
             list(require(voc, "upsample_rates", "vocoder")) + list(require(voc, "upsampling_ratios", "vocoder")),
             int(require(voc, "sample_rate", "vocoder contract")),
         )
-        return req_speaker, int(speaker_map[req_speaker]), seed_of(self.resolved), max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg
+        return req_speaker, int(speaker_map[req_speaker]), seed_of(self.resolved), max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, suppressed, t_samp, p_samp, voc_cfg
 
     def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device):
         """Extract thinker tts special embeddings, unload thinker LM if non-persistent, and project specials."""
@@ -178,7 +179,7 @@ class SpeechLeg(MeasuredSpeechLeg):
             pred_embeds = torch.cat((pred_embeds, step_embed), dim=1)
         return frame, group_embeds
 
-    def _generate_speech_frames(self, sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_embed, max_frames: int, stream, device, dtype):
+    def _generate_speech_frames(self, sp, slots, num_groups, codec_eos, suppressed, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_embed, max_frames: int, stream, device, dtype):
         """Run talker outer AR and predictor MTP inner AR to emit codec frames."""
         c_backbone, c_head, c_pred = slots["backbone"], slots["codec_head"], slots["predictor"]
         c_cemb, c_pemb = slots["codec_embedding"], slots["predictor_embedding"]
@@ -195,7 +196,7 @@ class SpeechLeg(MeasuredSpeechLeg):
         while gen_step < max_frames:
             hidden = self._run_step(c_backbone, step=gen_step, inputs_embeds=talker_context, position_ids=torch.from_numpy(positions.over(talker_context.shape[1])).to(device))
             last_hidden = hidden[:, -1:, :]  # [1, 1, 1024]
-            z = self._run_step(c_head, input=last_hidden).reshape(-1).to(torch.float64).cpu().numpy()
+            z = suppress_codec_logits(self._run_step(c_head, input=last_hidden).reshape(-1).to(torch.float64).cpu().numpy(), suppressed)
             c0 = stream.draw(z, temperature=t_temp, top_k=t_topk, top_p=t_topp, seen_ids=seen_codes, repetition_penalty=t_pen)
             if c0 == codec_eos:
                 break
@@ -238,7 +239,7 @@ class SpeechLeg(MeasuredSpeechLeg):
         device = state["hidden_tap"].device
         self._device = device
         comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
-        req_speaker, speaker_id, seed, max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg = (
+        req_speaker, speaker_id, seed, max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, suppressed, t_samp, p_samp, voc_cfg = (
             self._resolve_speech_cfg(sp, comps, voc)
         )
         chunk, left_ctx, ratios, sr = voc_cfg
@@ -255,7 +256,7 @@ class SpeechLeg(MeasuredSpeechLeg):
         # (codec_embedding / predictor_embedding lookup components + the
         # mono-step predictor's in-graph head_index gather). The flow owns
         # only the loops, the context concats and the seeded draws (WHEN).
-        frames = self._generate_speech_frames(sp, slots, num_groups, codec_eos, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_e, max_frames, stream, device, dtype)
+        frames = self._generate_speech_frames(sp, slots, num_groups, codec_eos, suppressed, t_samp, p_samp, talker_context, talker_ids, positions, trailing_text_hidden, tts_pad_e, max_frames, stream, device, dtype)
         # ── 5. code2wav chunked decode (vendor 3752) ─────────────────
         waveform = self._decode_code2wav(chunk, left_ctx, ratios, slots["vocoder"], frames, device)
         self.resolved["global.output_audio"] = waveform
