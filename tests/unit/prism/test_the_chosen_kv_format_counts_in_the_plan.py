@@ -160,3 +160,17 @@ def test_the_7b_on_a_16_gb_card_is_granted_the_positions_of_the_format_asked_on_
         held[f] = plan.max_cache_len
     assert held["int8"] > 1.7 * held["none"], held
     assert held["int4_asymmetric"] > held["int8"], held
+
+
+@BRANCHES
+def test_the_staging_buffer_is_priced_in_pages_of_the_chosen_format(branch):
+    """A host tier's buffer holds whole pages: their bytes are the page's positions times a row of the format."""
+    from types import SimpleNamespace
+    P = importlib.import_module(f"neurobrix.{branch}.prism.per_card_kv")
+    spec = importlib.import_module(f"neurobrix.{branch}.prism.loader").load_profile("v100-16g").devices[0]
+    card = SimpleNamespace(device_string="cuda:0", spec=spec)
+    entry = {"layers": 32, "kv_heads": 8, "k_dim": 128, "v_dim": 64}
+    for f in ("none", "int8", "fp8", "int4_asymmetric"):
+        kb, vb = P.kv_page_bytes(entry, "float16", card, 1 << 32, f)
+        k_row, v_row = (kv_row_bytes(d, "float16", f, _itemsize(branch)) for d in (128, 64))
+        assert kb % (8 * k_row) == 0 and kb // k_row == vb // v_row, f

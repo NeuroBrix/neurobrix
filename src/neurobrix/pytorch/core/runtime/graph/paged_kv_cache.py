@@ -129,13 +129,14 @@ class PagedKVCache:
             self._pages_on_device[(b, device)] = held
         return held[1]
 
-    def _storage_dtype_and_dim(self, dim: int):
+    def _storage_dtype_and_dim(self, dim: int, device):
         if self.kv_quant == "none":
             return get_torch_dtype(self.config.dtype), dim
         if self.kv_quant == "int8":
             return torch.int8, dim
         if self.kv_quant == "fp8":
-            return torch.float8_e4m3fn, dim
+            from neurobrix.pytorch.core.flow.kv_quant import fp8_storage_dtype
+            return fp8_storage_dtype(device), dim
         if dim % 2 != 0:
             raise ValueError(f"ZERO FALLBACK: int4_asymmetric requires even head_dim, got {dim}")
         return torch.uint8, dim // 2
@@ -151,8 +152,8 @@ class PagedKVCache:
                 f"ZERO FALLBACK: layer {layer_idx} head dims ({kd}, {vd}) exceed planned KV cache "
                 f"({self.config.k_head_dim}, {self.config.v_head_dim})"
             )
-        k_dtype, k_dim = self._storage_dtype_and_dim(kd)
-        v_dtype, v_dim = self._storage_dtype_and_dim(vd)
+        k_dtype, k_dim = self._storage_dtype_and_dim(kd, device)
+        v_dtype, v_dim = self._storage_dtype_and_dim(vd, device)
         kp, vp = self.k_pools.get(layer_idx), self.v_pools.get(layer_idx)
         if kp is None:
             kp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, k_dim), dtype=k_dtype, device=device)

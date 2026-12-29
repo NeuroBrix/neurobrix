@@ -261,7 +261,6 @@ class _SpillFormat:
         if self.quant == "none":
             return t.view(torch.bfloat16).float().numpy()
         from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
-        t = t.view(torch.float8_e4m3fn) if self.quant == "fp8" else t
         scales, zps = (None if a is None else torch.from_numpy(np.ascontiguousarray(a)) for a in (scales, zps))
         return dequantize_kv_slot(t, scales, zps, self.quant, torch.float32).numpy()
 
