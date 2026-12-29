@@ -1103,7 +1103,7 @@ class FullDuplexSession:
                     img_ops.append(UnitPrefillOp(kind="slice", payload=embed_idx, return_logits=False))
                     img_ops.append(UnitPrefillOp(kind="token", payload=slice_end_token_id, return_logits=False))
                     embed_idx += 1
-            if img_ops and not has_audio and not has_text:
+            if img_ops and not has_audio:
                 last = img_ops[-1]
                 img_ops[-1] = UnitPrefillOp(kind=last.kind, payload=last.payload, return_logits=True)
             ops.extend(img_ops)
@@ -1120,7 +1120,7 @@ class FullDuplexSession:
                 )
             )
 
-        if has_images and not has_audio and not has_text:
+        if has_images and not has_audio:
             self.mel_extractor.audio_chunk_idx += 1
         return ops
 
@@ -1182,7 +1182,7 @@ class FullDuplexSession:
             next_tok = int(np.argmax(logits))
         else:
             scaled = logits / float(opts.temperature)
-            filtered = top_k_top_p_filter_1d(scaled, top_k=opts.top_k, top_p=opts.top_p)
+            filtered = top_k_top_p_filter_1d(scaled, top_k=opts.top_k, top_p=None if opts.top_p == 0.0 else opts.top_p)
             next_tok = _sample_from_probs(_softmax_1d(filtered), rng=rng)
 
         self.generated_tokens.append(next_tok)
@@ -1406,6 +1406,15 @@ class HalfDuplexSnapshot:
     rng_state: Optional[Dict[str, Any]]
 
 
+_HALF_DUPLEX_PER_CALL_KEYS = frozenset({
+    "teacher_forcing",
+    "is_last_chunk",
+    "restore_speculative_snapshot",
+    "enable_speculative_snapshot",
+    "reset_token2wav_cache",
+})
+
+
 class HalfDuplexSession:
     """State machine for one named half-duplex streaming session."""
 
@@ -1424,9 +1433,10 @@ class HalfDuplexSession:
     ) -> None:
         self.session_id = str(session_id)
         self.contract = contract
-        self._overrides: Dict[str, Any] = dict(overrides or {})
+        raw_ov = dict(overrides or {})
+        self._overrides: Dict[str, Any] = {k: v for k, v in raw_ov.items() if k not in _HALF_DUPLEX_PER_CALL_KEYS}
         self._rng: Optional[np.random.Generator] = rng
-        self.options = resolve_half_duplex_options(contract, self._overrides)
+        self.options = resolve_half_duplex_options(contract, raw_ov)
         self.mel_extractor = StreamingMelExtractor(
             contract,
             sample_rate=sample_rate,
@@ -1447,11 +1457,11 @@ class HalfDuplexSession:
         self.reset(reset_token2wav_cache=True)
 
     def update_overrides(self, overrides: Mapping[str, Any]) -> None:
-        """Merge new request overrides onto this session and keep token2wav chunk size in sync."""
+        """Merge persistent request overrides onto this session and apply per-call flags once."""
         merged = dict(self._overrides)
         merged.update(overrides)
         self.options = resolve_half_duplex_options(self.contract, merged)
-        self._overrides = merged
+        self._overrides = {k: v for k, v in merged.items() if k not in _HALF_DUPLEX_PER_CALL_KEYS}
         self.token2wav.chunk_tokens = self.options.audio_chunk_tokens
 
     def reset(self, *, reset_token2wav_cache: bool = False) -> None:
@@ -1630,8 +1640,8 @@ class HalfDuplexSessionManager:
                 hop_length=self.hop_length,
                 n_mels=self.n_mels,
             )
-        elif overrides:
-            self._sessions[session_id].update_overrides(overrides)
+        else:
+            self._sessions[session_id].update_overrides(overrides or {})
         return self._sessions[session_id]
 
     def reset_session(self, session_id: str, *, reset_token2wav_cache: bool = False) -> bool:

@@ -1115,3 +1115,85 @@ def test_qa_blockers_and_mutants_half_duplex_speculative_first_chunk_vision_and_
     ]
     assert all(c == 1 for c in cold)
     assert len(set(hot)) > 1
+
+
+def test_qa_3783_three_points_and_20th_mutant():
+    contract = read_duplex_contract(_sample_topology())
+    rng_wav = np.random.default_rng(7)
+    w0 = rng_wav.standard_normal(16000).astype(np.float32) * 0.1
+
+    # Point 1: all 7 non-empty (image, audio, text) combinations -> exact return_logits op & audio_chunk_idx
+    cases = [
+        # (image_slice_counts, has_audio, text_token_ids, expected_logit_kind, expected_idx)
+        ((2,), False, (), "token", 1),          # image only -> VISION: last image op returns logits, idx += 1
+        ((2,), False, (5, 6), "token", 1),      # image + text (no audio) -> VISION: last image op returns logits, idx += 1
+        ((2,), True, (), "audio", 0),           # image + audio -> OMNI: audio returns logits, idx unchanged here
+        ((2,), True, (5, 6), "audio", 0),       # image + audio + text -> OMNI: audio returns logits
+        ((), True, (), "audio", 0),             # audio only -> AUDIO: audio returns logits
+        ((), True, (5, 6), "audio", 0),         # audio + text -> AUDIO: audio returns logits
+        ((), False, (5, 6), "text", 0),         # text only -> TEXT: text returns logits
+    ]
+    for img, au, tx, exp_kind, exp_idx in cases:
+        s = FullDuplexSession(contract, {}, **_AUDIO_FACTS)
+        ops = s.build_unit_prefill_plan(image_slice_counts=img, has_audio=au, text_token_ids=tx)
+        logit_ops = [op for op in ops if op.return_logits]
+        assert len(logit_ops) == 1, (img, au, tx, logit_ops)
+        assert logit_ops[0].kind == exp_kind, (img, au, tx, logit_ops)
+        assert s.mel_extractor.audio_chunk_idx == exp_idx, (img, au, tx, s.mel_extractor.audio_chunk_idx)
+
+    # Point 2: top_p=0.0 in full duplex disables nucleus filter (all tokens kept, U:1161),
+    # while top_p=0.0 in half duplex filters to top-1 (U:228-250)
+    logits50 = np.random.default_rng(1).standard_normal(50).astype(np.float32)
+    fd_tp0 = FullDuplexSession(
+        contract,
+        {"decode_mode": "sampling", "top_p": 0.0, "top_k": 0, "repetition_penalty": 1.0},
+        **_AUDIO_FACTS,
+    )
+    draws = {fd_tp0.decode_next_token(logits50, rng=np.random.default_rng(i)) for i in range(100)}
+    assert len(draws) > 10, f"Full-duplex top_p=0.0 must not collapse to 1 token, got {len(draws)}"
+
+    # Point 3: one-shot per-call options do NOT persist to subsequent calls in HalfDuplexSessionManager
+    mgr = HalfDuplexSessionManager(contract, **_AUDIO_FACTS)
+    s_a = mgr.get_or_create(
+        "one_shot",
+        {
+            "audio_chunk_tokens": 10,
+            "teacher_forcing": "bonjour",
+            "is_last_chunk": True,
+            "enable_speculative_snapshot": True,
+            "restore_speculative_snapshot": True,
+            "reset_token2wav_cache": True,
+        },
+    )
+    assert s_a.options.teacher_forcing == "bonjour"
+    assert s_a.options.is_last_chunk is True
+    assert s_a.options.enable_speculative_snapshot is True
+    assert s_a.options.restore_speculative_snapshot is True
+    assert s_a.options.reset_token2wav_cache is True
+
+    s_b = mgr.get_or_create("one_shot", {"max_tokens": 50})
+    assert s_b.options.audio_chunk_tokens == 10
+    assert s_b.options.max_tokens == 50
+    assert s_b.options.teacher_forcing is None
+    assert s_b.options.is_last_chunk is False
+    assert s_b.options.enable_speculative_snapshot is False
+    assert s_b.options.restore_speculative_snapshot is False
+    assert s_b.options.reset_token2wav_cache is False
+
+    # Also cleared when subsequent call passes no overrides
+    mgr.get_or_create("one_shot", {"teacher_forcing": "salut"})
+    s_c = mgr.get_or_create("one_shot")
+    assert s_c.options.teacher_forcing is None
+    assert s_c.options.audio_chunk_tokens == 10
+
+    # 20th mutant kill (N left pad on right): half-duplex first chunk pads on the LEFT, not the RIGHT
+    m_auto = HalfDuplexSessionManager(contract, **_AUDIO_FACTS).get_or_create("pad_auto").mel_extractor
+    m_left = HalfDuplexSessionManager(contract, **_AUDIO_FACTS).get_or_create("pad_left").mel_extractor
+    m_right = HalfDuplexSessionManager(contract, **_AUDIO_FACTS).get_or_create("pad_right").mel_extractor
+    pad_len = m_auto.raw_first_samples - len(w0)
+    assert pad_len > 0
+    mel_auto = m_auto.push_half_duplex_audio(w0).mel
+    mel_left = m_left.push_half_duplex_audio(np.concatenate([np.zeros(pad_len, dtype=np.float32), w0])).mel
+    mel_right = m_right.push_half_duplex_audio(np.concatenate([w0, np.zeros(pad_len, dtype=np.float32)])).mel
+    assert np.allclose(mel_auto, mel_left)
+    assert not np.allclose(mel_auto, mel_right)
