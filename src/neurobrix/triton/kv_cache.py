@@ -213,6 +213,15 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         """Drop positions `[start, start + count)` from the paged KV cache, rotating later keys by `-count`."""
         self.cache.evict(start, count, rotary=_to_key_rotation(rotary))
         self._position_offset = self.cache.get_cache_len()
+        self._chunk_start, self._chunk_real, self._whole_pages, self._chunk_masks = 0, None, False, {}
+        spans = getattr(self, "image_spans", ())
+        if spans:
+            s0, end = int(start), int(start) + int(count)
+            self.image_spans = tuple(
+                (a, b) if b <= s0 else (a - int(count), b - int(count))
+                for a, b in spans
+                if b <= s0 or a >= end
+            )
         self._sync_branch()
 
     def _expanded_heads(self, q, k) -> bool:
@@ -365,12 +374,15 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         if self._is_prefill and self._chunk_start > 0 and end is not None:
             # a prefill chunk at a cached length: its rows' positions, read on the host (a prefill is never replayed)
             return table.narrow(int(dim), self._chunk_start + int(start), int(end - start))
-        if self._is_prefill or self._position_offset <= 0 or end is None:
+        if self._is_prefill or end is None:
             return table.narrow(int(dim), int(start), int(end - start) if end is not None else table.shape[int(dim)] - int(start))
-        pos = self._device_positions(int(start), int(end))
-        if pos is not None:         # the rows gathered at the device's own length: a replayed step reads the live one
-            import nbxtensor as nt
-            return nt.index_select(table, int(dim), pos)
+        if self._position_offset >= 0:
+            pos = self._device_positions(int(start), int(end))
+            if pos is not None:         # the rows gathered at the device's own length: a replayed step reads the live one
+                import nbxtensor as nt
+                return nt.index_select(table, int(dim), pos)
+        if self._position_offset <= 0:
+            return table.narrow(int(dim), int(start), int(end - start))
         cache_len = self._position_offset
         return table.narrow(int(dim), cache_len + int(start), int(end - start))
 
@@ -397,10 +409,12 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         out = nt.cumsum(x, int(dim), dtype=dtype)
         if self._is_prefill and self._chunk_start > 0:
             return nt.add(out, self._chunk_start)   # a prefill chunk at a cached length
-        if self._is_prefill or self._position_offset <= 0:
+        if self._is_prefill:
             return out
-        if self._device_len():
+        if self._position_offset >= 0 and self._device_len():
             return nt.add(out, self.cache.lens[0].to(out.dtype))   # the device length, read by the launch
+        if self._position_offset <= 0:
+            return out
         return nt.add(out, self._position_offset)
 
     def intercept_arange(self, *args, **kwargs):
@@ -430,7 +444,7 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         if self._is_prefill:
             return _create_arange(*args, **kwargs)
         cache_len = self._position_offset
-        if (cache_len > 0 and args and all(isinstance(a, int) for a in args[:2])
+        if (cache_len >= 0 and args and all(isinstance(a, int) for a in args[:2])
                 and len(args) <= 2 and not kwargs.get("step")):
             pos = self._device_positions(0, args[0]) if len(args) == 1 else self._device_positions(args[0], args[1])
             if pos is not None:

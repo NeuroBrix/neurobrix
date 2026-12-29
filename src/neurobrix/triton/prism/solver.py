@@ -41,7 +41,7 @@ from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
     chosen_kv_quant, compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, kv_paged_bytes, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
+    duplex_state_breakdown_for, finalize_rung_kv_room, fit_paged_cache_len, kv_paged_bytes, skip_tied_for_component, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import candidate_cuts as CC, owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -99,7 +99,7 @@ if TYPE_CHECKING:
 # DATACLASSES
 # =============================================================================
 
-def _consumed_weights(comp, flow_reads: bool = True):
+def _consumed_weights(comp, flow_reads: bool = True, skip_tied=frozenset()):
     """[(name, stored bytes, shape, stored dtype)] of the weights the engines load for this component, or None.
 
     Two sources, both already in hand at plan time: the graph names which
@@ -144,7 +144,7 @@ def _consumed_weights(comp, flow_reads: bool = True):
             if not name and sizes:
                 return None                  # the index names its weights, this parameter is not named: no join
             name = name or tid
-            if name in seen:
+            if name in seen or name in skip_tied:
                 continue
             seen.add(name)
             if sizes is not None and name in sizes:
@@ -176,18 +176,18 @@ def _consumed_weights(comp, flow_reads: bool = True):
     return entries
 
 
-def _consumed_weight_bytes(comp, dtype_mult: float, quant=None, flow_reads: bool = True):
+def _consumed_weight_bytes(comp, dtype_mult: float, quant=None, flow_reads: bool = True, skip_tied=frozenset()):
     """Bytes of the weights this component's graph actually reads (`_consumed_weights`) at `dtype_mult` of their
     stored bytes, or None. `quant` (`quant_price.weight_quant`): a request that quantizes its weights; each weight the
     cast takes is priced at the bytes the run holds it in (`quant_price.priced_weight_bytes`). `flow_reads`: as
     `_consumed_weights`."""
-    entries = _consumed_weights(comp, flow_reads)
+    entries = _consumed_weights(comp, flow_reads, skip_tied=skip_tied)
     if entries is None:
         return None
     return QP.priced_weight_bytes(entries, dtype_mult, quant)
 
 
-def _held_weight_sizes(comp, compute_dtype, exclude=frozenset(), quant=None, flow_reads: bool = True) -> Optional[List[int]]:
+def _held_weight_sizes(comp, compute_dtype, exclude=frozenset(), quant=None, flow_reads: bool = True, skip_tied=frozenset()) -> Optional[List[int]]:
     """The bytes of each weight the Triton loader places on a device for this component (`_consumed_weights`), at the
     dtype it holds it in under `compute_dtype` (`expert_files.held_dtype(..., "triton")`, its loader's one rule), or
     None where `_consumed_weights` cannot say. `exclude`: weights that are not placed there (an expert store's routed
@@ -195,7 +195,7 @@ def _held_weight_sizes(comp, compute_dtype, exclude=frozenset(), quant=None, flo
     quantized buffers) and left out. The arena they take is the library's layout of these sizes
     (`nbxtensor.memory.layout.arena_layout`, what `ComponentArena(total)` asks the device for). Triton engines only: it reads the Triton loader's rule.
     `flow_reads`: as `_consumed_weights`."""
-    entries = _consumed_weights(comp, flow_reads)
+    entries = _consumed_weights(comp, flow_reads, skip_tied=skip_tied)
     if entries is None:
         return None
     from neurobrix.core.runtime.expert_files import held_dtype
@@ -1094,7 +1094,7 @@ class PrismSolver:
             _stage_pad = served_stage_pad_bytes(True, strat_allocs, lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), max(total_capacity - total_allocated, 0), chosen_kv_quant(self))
             total_allocated += self._served_residency_bytes(container, strat_allocs, component_memory, strat_devices, profile, total_allocated + _stage_pad)
         remaining = max(total_capacity - total_allocated, 0)
-        _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining, _bounded)
+        _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining, _bounded, duplex_extra=int((self._duplex_state_breakdown(container, profile=profile, kv_devices=kv_cards) or {}).get("non_primary_kv_bytes", 0)))
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
             remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
         try:
@@ -1342,6 +1342,7 @@ class PrismSolver:
             fgp_weights_fn=self._fgp_per_card_weights_bytes, unloaded=self._unloaded_by_request(container),
             alloc_devices_fn=self._alloc_devices, loads_on_demand=self._loads_on_demand(strat_name),
             phase_peak_fn=self._phase_peak, is_unified_fn=_device_is_unified,
+            duplex_by_comp=(self._duplex_state_breakdown(container, profile=profile, kv_devices=[d.device_string for d in (cards or ())]) or {}).get("component_state_bytes") if container is not None else None,
         )
 
     def _kv_card_room(self, cards, held: int, kv_plan, per_card=None) -> Optional[Dict[str, int]]:
@@ -4088,7 +4089,7 @@ class PrismSolver:
             # direction, and it is the previous behaviour exactly.
             _executed = self._graph_as_executed(comp, container)
             # a request that quantizes its weights: those the cast takes priced at the width the run holds them in
-            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, flow_reads=flow_reads, quant=(_quant := QP.weight_quant(_executed, input_config, comp_dtype_str)))
+            weight_bytes = _consumed_weight_bytes(_executed, dtype_mult, flow_reads=flow_reads, quant=(_quant := QP.weight_quant(_executed, input_config, comp_dtype_str)), skip_tied=(_skip_tied := skip_tied_for_component(self._flow_topology(container), comp.name, unloaded)))
             # The routed experts inside those bytes (expert_topology.py): read from the same graph as
             # executed, in the same units, stated by the plan - never read to place.
             if isinstance(getattr(_executed, "graph", None), dict):
@@ -4106,7 +4107,7 @@ class PrismSolver:
             if weight_bytes is None:
                 weight_bytes = sum(int(s * dtype_mult)
                                    for s in shard_sizes.get(comp.name, {}).values())
-            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed, flow_reads), dtype_mult, _quant))
+            weight_bytes += (lora_backup_bytes := _comp_lora_backup(_executed, self._lora_target_keys.get(comp.name), _consumed_weights(_executed, flow_reads, skip_tied=_skip_tied), dtype_mult, _quant))
             # The arena the Triton loader allocates for it whole, and for an expert store's dense part: the library's
             # layout at the loader's held dtypes (COST.md section 2), never the weights times a multiplier.
             arena_bytes = dense_arena_bytes = None
@@ -4114,11 +4115,11 @@ class PrismSolver:
             if _engine_of(getattr(self, "_mode", "compiled")) == "triton":
                 from nbxtensor.memory import arena_layout
                 # a quantized weight is held apart from the arena (its own NBXQ1 buffers), so the arena lays out the rest
-                _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads)
+                _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads, skip_tied=_skip_tied)
                 arena_bytes = None if _held is None else arena_layout(_held).total_bytes
                 _topo = self._expert_topology.get(comp.name)
                 if _topo is not None:
-                    _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads, exclude=frozenset(
+                    _held = _held_weight_sizes(_executed, comp_dtype_str, quant=_quant, flow_reads=flow_reads, skip_tied=_skip_tied, exclude=frozenset(
                         n for l in _topo.layers for n in l.stored_names))
                     dense_arena_bytes = None if _held is None else arena_layout(_held).total_bytes
 
@@ -4839,18 +4840,17 @@ class PrismSolver:
         """The dtype of the decode cache: the one its decoder computes in (`declared`: `_kv_declared`'s entry)."""
         return self._run_dtype(declared[0])
 
-    def _duplex_state_breakdown(self, container) -> Optional[Dict[str, Any]]:
-        from neurobrix.core.state.price import duplex_request_breakdown
-        declared = self._kv_declared(container)
-        return duplex_request_breakdown(self._flow_topology(container), container, self._read_defaults(container) or {}, getattr(self, "_input_config", None), _itemsize.itemsize, llm_dtype=self._kv_dtype(declared) if declared is not None else None, kv_quant=chosen_kv_quant(self), sequences=self._kv_sequences(container), max_context=self._max_context())
+    def _duplex_state_breakdown(self, container, profile=None, kv_devices=None, room_bytes: int = 0) -> Optional[Dict[str, Any]]:
+        return None if not (getattr((ic := getattr(self, "_input_config", None)), "resolved", None) or {}).get("global.duplex") else duplex_state_breakdown_for(ic, self._flow_topology(container), self._read_defaults(container), self._kv_declared(container), container, _itemsize.itemsize, self._run_dtype, self._kv_dtype, chosen_kv_quant(self), self._kv_sequences(container), self._max_context(), profile=profile, kv_devices=kv_devices, room_bytes=room_bytes)
 
     def _estimate_kv_cache_bytes(self, container) -> int:
         from neurobrix.core.state.price import kv_estimate_tokens, prompt_margin_of
         if (declared := self._kv_declared(container)) is None:
             return 0
         defaults = self._read_defaults(container) or {}
-        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin_of(container, defaults), self._max_context(), self._request_prompt_rows())
-        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared)) + int((self._duplex_state_breakdown(container) or {}).get("non_primary_kv_bytes", 0))
+        duplex = self._duplex_state_breakdown(container)
+        tokens = int(duplex["llm_window_tokens"]) if duplex is not None else kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin_of(container, defaults), self._max_context(), self._request_prompt_rows())
+        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared)) + (int(duplex["non_primary_kv_bytes"]) if duplex is not None else 0)
 
     def _kv_min_tokens(self, container, answer: int = 1) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
@@ -4917,15 +4917,15 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         ic = getattr(self, "_input_config", None)
         ic_max = int(getattr(ic, "decode_tokens", None) or getattr(ic, "max_tokens", None) or 0) if ic is not None else 0
+        kv_cards = self._kv_devices(strat_allocs, profile)
+        dup = self._duplex_state_breakdown(container, profile=profile, kv_devices=kv_cards) or {}
         return served_zero3_residency_bytes(
-            container, strat_allocs, component_memory, strat_devices, profile, allocated_bytes,
-            declared=declared, defaults=defaults,
-            token_bytes=self._kv_token_bytes(container, self._kv_dtype(declared)),
-            req_max=max(int(self._request_max_tokens(defaults)), ic_max),
+            container, strat_allocs, component_memory, strat_devices, profile, allocated_bytes, declared=declared, defaults=defaults,
+            token_bytes=self._kv_token_bytes(container, self._kv_dtype(declared)), req_max=max(int(self._request_max_tokens(defaults)), ic_max),
             req_rows=max(self._request_prompt_rows(), int(getattr(ic, "seq_len", None) or 0) if ic is not None else 0),
-            max_context=self._max_context(), kv_cards=self._kv_devices(strat_allocs, profile),
-            cost_multiplier_fn=self._cost_multiplier_on, usable_mb_fn=self._usable_mb,
+            max_context=self._max_context(), kv_cards=kv_cards, cost_multiplier_fn=self._cost_multiplier_on, usable_mb_fn=self._usable_mb,
             loads_on_demand=self._loads_on_demand("zero3"), phase_peak_fn=self._phase_peak,
+            duplex_extra_bytes=int(dup.get("non_primary_kv_bytes", 0)), duplex_window_tokens=dup.get("llm_window_tokens"),
         )
 
     def _compute_kv_cache_plan(self, container, remaining_vram_bytes: int, profile=None, kv_devices=None) -> Optional[KVCachePlan]:
@@ -4936,23 +4936,23 @@ class PrismSolver:
         defaults, kv_dtype = self._read_defaults(container) or {}, self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin_of(container, defaults))
-        duplex = self._duplex_state_breakdown(container)
+        duplex = self._duplex_state_breakdown(container, profile=profile, kv_devices=kv_devices, room_bytes=remaining_vram_bytes)
         duplex_extra = int(duplex["non_primary_kv_bytes"]) if duplex is not None else 0
         llm_remaining = int(remaining_vram_bytes) - duplex_extra
         room = {"remaining_bytes": llm_remaining}
         cap = self._max_context()
-        if duplex is not None:
-            cap = min(cap, int(duplex["llm_window_tokens"])) if cap is not None else int(duplex["llm_window_tokens"])
-        size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
+        target_upper = (cap := min(cap, int(duplex["llm_window_tokens"])) if cap is not None else int(duplex["llm_window_tokens"])) if duplex is not None else None
+        size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), target_upper=target_upper, **room)
         session_reach = None
         if entry.get("window"):
             try:
-                session_reach = int(kv_cache_size(*common, True, max_context=cap, **room)["max_cache_len"])
+                session_reach = int(kv_cache_size(*common, True, max_context=cap, target_upper=target_upper, **room)["max_cache_len"])
             except RuntimeError:
                 session_reach = None
-        mem_bytes = kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self)) + duplex_extra
+        fitted_len, llm_mem_bytes = fit_paged_cache_len(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self))
+        mem_bytes = llm_mem_bytes + duplex_extra
         plan = KVCachePlan(
-            max_cache_len=size["max_cache_len"], num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]),
+            max_cache_len=fitted_len, num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]),
             k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype, memory_bytes=mem_bytes,
             per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
             session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)), duplex_state_bytes=duplex_extra,

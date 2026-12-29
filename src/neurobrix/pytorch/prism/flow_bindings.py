@@ -562,25 +562,12 @@ class FlowBindings:
             self._next_token[comp] = next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)
         out.update(bind_from_shapes(dag, self._next_token[comp]))
         out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
-        out.update(self._duplex_stream_bindings(comp, dag, input_config))
+        out.update(_bind_duplex_stream(self.topology, self.cache_path, self.graph, comp, dag, input_config))
         return out
 
     def _duplex_stream_bindings(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """Bind the 4 duplex `*_stream` components from the duplex contract and their graph inputs."""
-        from neurobrix.core.config.duplex_contract import has_duplex_contract
-        if not has_duplex_contract(self.topology):
-            return {}
-        duplex_comps = set(((self.topology.get("flow") or {}).get("duplex") or {}).get("components", {}).values())
-        resolved = getattr(input_config, "resolved", None) or {}
-        if comp not in duplex_comps or (not resolved.get("global.duplex") and comp not in duplex_comps):
-            return {}
-        from neurobrix.core.state.price import duplex_stream_shapes
-        shapes = duplex_stream_shapes(
-            self.topology,
-            lambda n: dag if n == comp else self.graph(n),
-            ref_mel_frames=0,
-        )
-        return bind_from_shapes(dag, shapes.get(comp, {}))
+        return _bind_duplex_stream(self.topology, self.cache_path, self.graph, comp, dag, input_config)
 
     def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: extent} of the time axis of a component a video starts or ends on an image through, when the flow
@@ -731,3 +718,19 @@ class FlowBindings:
         other = copy.copy(self)
         other.cfg_split_components = frozenset(components)
         return other
+
+
+def _bind_duplex_stream(topology, cache_path, graph, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
+    """Bind the 4 duplex `*_stream` components from the duplex contract and their graph inputs."""
+    from neurobrix.core.config.duplex_contract import has_duplex_contract
+    if not has_duplex_contract(topology):
+        return {}
+    resolved = getattr(input_config, "resolved", None) or {}
+    duplex_comps = set(((topology.get("flow") or {}).get("duplex") or {}).get("components", {}).values())
+    if not resolved.get("global.duplex") or comp not in duplex_comps:
+        return {}
+    from neurobrix.core.state.price import duplex_ref_mel_frames, duplex_stream_shapes
+    graph_fn = lambda n: dag if n == comp else graph(n)
+    ref_mel = duplex_ref_mel_frames(topology, cache_path, graph_fn, resolved)
+    shapes = duplex_stream_shapes(topology, graph_fn, ref_mel_frames=ref_mel, cache_path=cache_path)
+    return bind_from_shapes(dag, shapes.get(comp, {}))

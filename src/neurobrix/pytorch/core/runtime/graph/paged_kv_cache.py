@@ -549,6 +549,16 @@ class PagedKVCache:
         for i, turn in enumerate(turns):
             if turn is not None:
                 turn.check(self._layer_k_dim(i), f"PagedKVCache.evict, layer {i}")
+        populated = set(self.lens) | set(self.k_pools)
+        mismatched = {
+            layer: self.lens.get(layer, 0)
+            for layer in sorted(populated)
+            if self.lens.get(layer, 0) != self._seq_len
+        }
+        if mismatched:
+            raise ValueError(
+                f"PagedKVCache.evict: inconsistent layer lengths {mismatched} vs cache length {self._seq_len}"
+            )
         self.holder = None
         if self.pool is not None:
             spilled = self.spilled

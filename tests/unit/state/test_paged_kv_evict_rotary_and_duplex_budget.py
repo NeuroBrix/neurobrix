@@ -48,7 +48,7 @@ MINICPM_NBX = Path("/mnt/ai_datasets/c4010_v02/multimodal/MiniCPM-o-4_5/model.nb
 REQUIRES_TORCH = pytest.mark.skipif(torch is None, reason="torch not installed")
 
 _ITEMSIZE_MAP = {
-    "float32": 4, "torch.float32": 4,
+    "float32": 4, "float64": 8, "torch.float64": 8, "torch.float32": 4,
     "float16": 2, "torch.float16": 2,
     "bfloat16": 2, "torch.bfloat16": 2,
     "float8_e4m3fn": 1, "int8": 1, "uint8": 1,
@@ -221,6 +221,7 @@ def _make_duplex_fixture(tmp_path: Optional[Path] = None) -> Tuple[Dict[str, Any
             "generation": {"lm_component": "llm.model", "head_component": None},
             "components": {"decoder": "llm.model"},
             "speech": {
+                "default_speaker": None,
                 "components": {"backbone": "tts.model"},
                 "vocoder": {
                     "mel_bins": 80,
@@ -377,6 +378,20 @@ def _make_duplex_fixture(tmp_path: Optional[Path] = None) -> Tuple[Dict[str, Any
             cdir = tmp_path / "components" / comp
             cdir.mkdir(parents=True, exist_ok=True)
             (cdir / "graph.json").write_text(json.dumps(g), encoding="utf-8")
+        pp_dir = tmp_path / "modules" / "processor"
+        pp_dir.mkdir(parents=True, exist_ok=True)
+        (pp_dir / "preprocessor_config.json").write_text(
+            json.dumps({"audio": {"sample_rate": 16000, "hop_length": 160, "n_mels": 80}}),
+            encoding="utf-8",
+        )
+        rt_dir = tmp_path / "runtime"
+        rt_dir.mkdir(parents=True, exist_ok=True)
+        import struct
+        hdr = json.dumps({
+            "spk.default.prompt_mel": {"dtype": "F32", "shape": [120, 80], "data_offsets": [0, 0]},
+            "spk.default.prompt_tokens": {"dtype": "I64", "shape": [1, 60], "data_offsets": [0, 0]},
+        }).encode("utf-8")
+        (rt_dir / "speech_constants.safetensors").write_bytes(struct.pack("<Q", len(hdr)) + hdr)
 
     return topology, graphs
 
@@ -969,14 +984,14 @@ def test_triton_real_paged_kv_three_cuts_and_spill():
 # 3. Prism duplex simultaneous state budget (core + Triton + PyTorch)
 # ===========================================================================
 
-def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[str, Any], *, ref_mel_frames: int = 0, n_timesteps: Optional[int] = None):
+def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[str, Any], *, ref_mel_frames: int = 0, n_timesteps: Optional[int] = None, cache_path=None, audio_cfg=None):
     from neurobrix.core.config.duplex_contract import read_duplex_contract
 
     duplex = read_duplex_contract(topo)
     decls = kv_declarations(topo)
     llm_entry = decls["llm.model"]
     tts_entry = decls["tts.model"]
-    shapes = duplex_stream_shapes(topo, graph_fn, ref_mel_frames=ref_mel_frames)
+    shapes = duplex_stream_shapes(topo, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path, audio_cfg=audio_cfg)
 
     expected_llm = bd["llm_window_tokens"] * kv_token_bytes(llm_entry, llm_entry["dtype"], 1, _itemsize, "none")
     expected_tts = int(tts_entry["window"]) * kv_token_bytes(tts_entry, tts_entry["dtype"], 1, _itemsize, "none")
@@ -1011,9 +1026,10 @@ def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[st
     expected_noise = int(duplex.mel_bins) * int(duplex.vocoder_cache.noise_frames) * 4
     expected_crossfade = 2 * int(duplex.vocoder_cache.mel_frames) * int(duplex.vocoder_cache.samples_per_frame)
     assert int(duplex.vocoder_cache.crossfade_samples) == expected_crossfade
+    speech_buf = int(duplex.vocoder_cache.source_cache_len) * 4
     expected_voc = (
-        2 * (_nbytes(shapes[voc]["cache_source"], _in_dt(voc, "cache_source")) + int(duplex.mel_bins) * int(duplex.vocoder_cache.mel_frames) * 4)
-        + expected_crossfade * 4
+        2 * (_nbytes(shapes[voc]["cache_source"], _in_dt(voc, "cache_source")) + int(duplex.mel_bins) * int(duplex.vocoder_cache.mel_frames) * 4 + speech_buf)
+        + expected_crossfade * 8
     )
 
     assert bd["llm_kv_bytes"] == expected_llm
@@ -1034,27 +1050,28 @@ def test_duplex_budget_synthetic_all_seven_components_and_scaling():
     decls = kv_declarations(topo)
     assert set(decls.keys()) == {"llm.model", "tts.model"}
 
-    bd0 = duplex_session_state_bytes(topo, gfn, _itemsize)
-    _verify_seven_component_formulas(topo, gfn, bd0)
+    acfg = {"sample_rate": 16000, "hop_length": 160}
+    bd0 = duplex_session_state_bytes(topo, gfn, _itemsize, audio_cfg=acfg)
+    _verify_seven_component_formulas(topo, gfn, bd0, audio_cfg=acfg)
 
     # Verify ref_mel_frames shifts att_time = r + attention_tail_frames
-    bd_ref = duplex_session_state_bytes(topo, gfn, _itemsize, ref_mel_frames=50)
-    _verify_seven_component_formulas(topo, gfn, bd_ref, ref_mel_frames=50)
+    bd_ref = duplex_session_state_bytes(topo, gfn, _itemsize, ref_mel_frames=50, audio_cfg=acfg)
+    _verify_seven_component_formulas(topo, gfn, bd_ref, ref_mel_frames=50, audio_cfg=acfg)
     assert bd_ref["flow_encoder_cache_bytes"] > bd0["flow_encoder_cache_bytes"]
     assert bd_ref["flow_decoder_cache_bytes"] > bd0["flow_decoder_cache_bytes"]
 
     # Verify n_timesteps scales flow_decoder_cache_bytes linearly (2 * n_timesteps)
-    bd_half_steps = duplex_session_state_bytes(topo, gfn, _itemsize, n_timesteps=5)
-    _verify_seven_component_formulas(topo, gfn, bd_half_steps, n_timesteps=5)
+    bd_half_steps = duplex_session_state_bytes(topo, gfn, _itemsize, n_timesteps=5, audio_cfg=acfg)
+    _verify_seven_component_formulas(topo, gfn, bd_half_steps, n_timesteps=5, audio_cfg=acfg)
     assert bd0["flow_decoder_cache_bytes"] == 2 * bd_half_steps["flow_decoder_cache_bytes"]
 
 
 def test_duplex_budget_real_minicpm_all_seven_components():
-    _, _, topo, gfn = _load_minicpm()
+    _, cache, topo, gfn = _load_minicpm()
     decls = kv_declarations(topo)
     assert "llm.model" in decls and "tts.model" in decls
-    bd = duplex_session_state_bytes(topo, gfn, _itemsize)
-    _verify_seven_component_formulas(topo, gfn, bd)
+    bd = duplex_session_state_bytes(topo, gfn, _itemsize, cache_path=cache)
+    _verify_seven_component_formulas(topo, gfn, bd, cache_path=cache)
     assert bd["tts_kv_bytes"] > 0
     assert bd["audio_encoder_kv_bytes"] > 0
     assert bd["flow_encoder_cache_bytes"] > 0
@@ -1071,17 +1088,18 @@ def test_duplex_window_modes_and_half_duplex():
     duplex = read_duplex_contract(topo)
     llm_entry = kv_declarations(topo)["llm.model"]
 
+    acfg = {"sample_rate": 16000, "hop_length": 160}
     assert duplex_window_tokens(duplex, llm_entry, window_mode="off") == 40960
     assert duplex_window_tokens(duplex, llm_entry, window_mode="off", max_context=8192) == 8192
-    assert duplex_window_tokens(duplex, llm_entry, window_mode="basic", prompt_margin=10) == 4000 + 20 + 10
-    assert duplex_window_tokens(duplex, llm_entry, window_mode="context", prompt_margin=4) == 60 * (20 + 4) + 512
-    assert duplex_window_tokens(duplex, llm_entry, half_duplex=True) == 2048 + 64
-    assert duplex_window_tokens(duplex, llm_entry, half_duplex=True, prompt_margin=120) == 2048 + 120
+    assert duplex_window_tokens(duplex, llm_entry, window_mode="basic", prompt_margin=10, unit_audio_tokens=54) == 4000 + 20 + 1 + 54
+    assert duplex_window_tokens(duplex, llm_entry, window_mode="context", prompt_margin=128, unit_audio_tokens=54) == (60 + 1) * (20 + 1 + 54) + 512 + len(duplex.window.previous_marker) + 128
+    assert duplex_window_tokens(duplex, llm_entry, half_duplex=True, half_max_tokens=256, unit_audio_tokens=54) == 2048 + 257 + 54
+    assert duplex_window_tokens(duplex, llm_entry, half_duplex=True, half_max_tokens=256, prompt_margin=120, unit_audio_tokens=54) == 2048 + 257 + 120
 
-    bd_off = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="off")
-    bd_basic = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="basic")
-    bd_ctx = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="context")
-    bd_half = duplex_session_state_bytes(topo, gfn, _itemsize, half_duplex=True)
+    bd_off = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="off", audio_cfg=acfg)
+    bd_basic = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="basic", audio_cfg=acfg)
+    bd_ctx = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="context", audio_cfg=acfg)
+    bd_half = duplex_session_state_bytes(topo, gfn, _itemsize, half_duplex=True, audio_cfg=acfg)
 
     assert bd_basic["llm_window_tokens"] < bd_off["llm_window_tokens"]
     assert bd_ctx["llm_window_tokens"] < bd_off["llm_window_tokens"]
@@ -1104,7 +1122,7 @@ def test_duplex_budget_refusals_missing_tts_and_stream_inputs():
     topo_no_tts = copy.deepcopy(topo)
     del topo_no_tts["state"]["tts.model"]
     with pytest.raises(StateUndeclared, match="tts.model"):
-        duplex_session_state_bytes(topo_no_tts, gfn, _itemsize)
+        duplex_session_state_bytes(topo_no_tts, gfn, _itemsize, audio_cfg={"sample_rate": 16000, "hop_length": 160})
 
     # Removing any required *_stream input raises ContractRefusal
     required_checks = [
@@ -1122,7 +1140,7 @@ def test_duplex_budget_refusals_missing_tts_and_stream_inputs():
             if v.get("input_name") != input_name
         }
         with pytest.raises(ContractRefusal, match=input_name):
-            duplex_session_state_bytes(topo, lambda n, bg=broken_graphs: bg[n], _itemsize)
+            duplex_session_state_bytes(topo, lambda n, bg=broken_graphs: bg[n], _itemsize, audio_cfg={"sample_rate": 16000, "hop_length": 160})
 
 
 def _check_flow_bindings_branch(flow_bindings_cls, tmp_path: Path):
@@ -1132,8 +1150,8 @@ def _check_flow_bindings_branch(flow_bindings_cls, tmp_path: Path):
 
     expected_keys = {
         "apm_stream": {"sym_b": 1, "sym_t": 107, "sym_s": 54, "sym_pos": 1500},
-        "flow_encoder_stream": {"sym_b": 1, "sym_tok": 28, "sym_att": 100},
-        "flow_dit_stream": {"sym_b": 2, "sym_m": 50, "sym_att": 100},
+        "flow_encoder_stream": {"sym_b": 1, "sym_tok": 28, "sym_att": 220},
+        "flow_dit_stream": {"sym_b": 2, "sym_m": 50, "sym_att": 220},
         "hift_stream": {"sym_b": 1, "sym_mel": 58, "sym_src": 3840},
     }
     for comp, want in expected_keys.items():
@@ -1170,8 +1188,8 @@ def _check_prism_solver_duplex(solver_cls, tmp_path: Path):
     container = _FakeContainer()
     defaults = {"max_tokens": 256}
     pm = prompt_margin_of(container, defaults)
-    bd_off = duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize, llm_dtype="bfloat16", window_mode="off", prompt_margin=pm)
-    bd_basic = duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize, llm_dtype="bfloat16", window_mode="basic", prompt_margin=pm)
+    bd_off = duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize, llm_dtype="bfloat16", window_mode="off", prompt_margin=pm, ref_mel_frames=120, cache_path=tmp_path)
+    bd_basic = duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize, llm_dtype="bfloat16", window_mode="basic", prompt_margin=pm, ref_mel_frames=120, cache_path=tmp_path)
     non_primary = int(bd_off["non_primary_kv_bytes"])
     assert non_primary > 0
 
@@ -1197,7 +1215,8 @@ def _check_prism_solver_duplex(solver_cls, tmp_path: Path):
     s_duplex_basic = _make_solver({"global.duplex": True, "global.duplex_window": "basic"})
 
     # 1. _estimate_kv_cache_bytes and _kv_min_bytes increase by exact non_primary_kv_bytes
-    assert s_duplex_off._estimate_kv_cache_bytes(container) - s_plain._estimate_kv_cache_bytes(container) == non_primary
+    assert s_duplex_off._estimate_kv_cache_bytes(container) == bd_off["total_bytes"]
+    assert s_duplex_basic._estimate_kv_cache_bytes(container) == bd_basic["total_bytes"]
     assert s_duplex_off._kv_min_bytes(container) - s_plain._kv_min_bytes(container) == non_primary
 
     # 2. _compute_kv_cache_plan reserves duplex_state_bytes and caps max_cache_len under "basic"
@@ -1225,3 +1244,323 @@ def test_prism_solver_duplex_budget_triton(tmp_path):
 def test_prism_solver_duplex_budget_pytorch(tmp_path):
     from neurobrix.pytorch.prism.solver import PrismSolver as PyTorchPrismSolver
     _check_prism_solver_duplex(PyTorchPrismSolver, tmp_path)
+
+
+# =============================================================================
+# 6. QA Blocker regressions (#4094 r3810): Prism serve/zero3/fgp, tied_weights,
+#    unloaded/phases, ref_mel/dtypes/pages, rotary_spec, KV interceptors, options
+# =============================================================================
+
+
+def test_qa1_served_zero3_residency_and_ephemeral_duplex_both_branches(tmp_path):
+    from neurobrix.triton.prism import per_card_kv as tr_pckv
+    from neurobrix.triton.prism.solver import PrismSolver as TritonSolver
+
+    topo, graphs = _make_duplex_fixture(tmp_path)
+
+    class _C:
+        cache_path = str(tmp_path)
+        name = "synthetic_duplex"
+        def load_topology(self): return topo
+        def load_graph(self, n): return graphs[n]
+
+    container = _C()
+    defaults = {"max_tokens": 256}
+    declared = ("llm.model", topo["state"]["llm.model"][0])
+    token_bytes = kv_token_bytes(declared[1], "bfloat16", 1, _itemsize)
+    from neurobrix.core.state.price import prompt_margin_of
+    bd = duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize, llm_dtype="bfloat16", window_mode="basic", prompt_margin=prompt_margin_of(container, defaults), ref_mel_frames=120, cache_path=tmp_path)
+    duplex_extra = int(bd["non_primary_kv_bytes"])
+    llm_win = int(bd["llm_window_tokens"])
+
+    card = SimpleNamespace(device_string="cuda:0", spec=SimpleNamespace(has_unified_memory=False))
+    comp_mem = {"llm.model": SimpleNamespace(weight_bytes=15 * 1024**3)}
+    strat_allocs = {"llm.model": ("zero3:cuda:0", None)}
+    usable_mb = 14800.0
+    allocated = int(12.5 * 1024**3)
+
+    mods = [tr_pckv]
+    try:
+        from neurobrix.pytorch.prism import per_card_kv as pt_pckv
+        mods.append(pt_pckv)
+    except Exception:
+        pass
+    for mod in mods:
+        res = mod.served_zero3_residency_bytes(
+            container, strat_allocs, comp_mem, [card], None, allocated,
+            declared=declared, defaults=defaults, token_bytes=token_bytes,
+            req_max=256, req_rows=0, max_context=None, kv_cards={"cuda:0"},
+            cost_multiplier_fn=lambda *a: 1.0, usable_mb_fn=lambda _d: usable_mb,
+            loads_on_demand=True, phase_peak_fn=lambda _c, costs, holding=None: sum(costs.values()),
+            duplex_extra_bytes=duplex_extra, duplex_window_tokens=llm_win,
+        )
+        rem_after = int(usable_mb * 1024 * 1024) - allocated - res
+        assert rem_after - duplex_extra >= 64 * token_bytes
+
+    s = TritonSolver()
+    s._mode = "triton"
+    s._serve_mode = False
+    s._serve_requested = False
+    s._input_config = SimpleNamespace(resolved={"global.duplex": True, "global.duplex_window": "basic"}, max_context=None, kv_quant="none", decode_tokens=None, seq_len=0, max_tokens=256)
+    s._flow_topology = lambda _c: topo
+    s._read_defaults = lambda _c: defaults
+    s._run_dtype = lambda _comp: "bfloat16"
+    plan = s._compute_kv_cache_plan(container, 12 * 1024**3)
+    assert plan is not None
+    assert plan.max_cache_len == bd["llm_window_tokens"]
+    assert plan.max_cache_len > 256 + 128
+
+    from neurobrix.triton.prism import per_card_kv as _tpk
+    orig_kpt = _tpk.kv_page_tokens
+    try:
+        _tpk.kv_page_tokens = lambda *a, **k: 64
+        profile = SimpleNamespace(devices=[SimpleNamespace(index=0)])
+        tight_room = (500 * token_bytes) + (token_bytes // 2) + duplex_extra
+        plan_tight = s._compute_kv_cache_plan(container, tight_room, profile=profile, kv_devices=["cuda:0"])
+        assert plan_tight is not None
+        assert plan_tight.max_cache_len == 448
+        assert plan_tight.memory_bytes <= tight_room
+    finally:
+        _tpk.kv_page_tokens = orig_kpt
+
+
+def test_qa1_fgp_multicard_attributes_duplex_state_to_host_card():
+    from neurobrix.triton.prism.per_card_kv import clamp_remaining_by_card_kv, per_card_kv_accounting
+
+    c0 = SimpleNamespace(device_string="cuda:0")
+    c1 = SimpleNamespace(device_string="cuda:1")
+    comp_mem = {
+        "llm.model": SimpleNamespace(weight_bytes=4 << 30, activation_bytes=0, overhead_bytes=0, total_bytes=4 << 30),
+        "tts.model": SimpleNamespace(weight_bytes=1 << 30, activation_bytes=0, overhead_bytes=0, total_bytes=1 << 30),
+    }
+    allocs = {
+        "llm.model": ("fgp:cuda:0,cuda:1", {"b0": "cuda:0", "b1": "cuda:1"}),
+        "tts.model": "cuda:1",
+    }
+    duplex_by_comp = {"tts.model": 512 << 20}
+    res = per_card_kv_accounting(
+        lm="llm.model", strat_name="pipeline_parallel", strat_allocs=allocs,
+        component_memory=comp_mem, cards=[c0, c1], profile=None,
+        kv_already_counted=0, container=object(),
+        fgp_weights_fn=lambda *a: ({"cuda:0": 2 << 30, "cuda:1": 2 << 30}, {"cuda:0": 16, "cuda:1": 16}),
+        unloaded=set(), alloc_devices_fn=lambda a: ["cuda:0", "cuda:1"] if isinstance(a, tuple) else [a],
+        loads_on_demand=False, phase_peak_fn=lambda _c, costs: sum(costs.values()),
+        is_unified_fn=lambda *a: False, duplex_by_comp=duplex_by_comp,
+    )
+    assert res is not None
+    held_by_card, _ = res
+    assert held_by_card["cuda:1"] - held_by_card["cuda:0"] == (1 << 30) + (512 << 20)
+    cap_bytes = 4 << 30
+    clamped = clamp_remaining_by_card_kv(10 << 30, [c0, c1], False, res, lambda _d, _b: cap_bytes, duplex_extra=512 << 20)
+    assert clamped == (1 << 30) + (512 << 20)
+
+
+def test_qa2_tied_weights_flow_bindings_and_vlm_unloaded_phases(tmp_path):
+    from neurobrix.core.flow.base import resident_together, unloaded_by_request
+    from neurobrix.triton.prism.flow_bindings import FlowBindings as TritonFB
+    from neurobrix.triton.prism.per_card_kv import skip_tied_for_component
+    from neurobrix.triton.prism.solver import _consumed_weight_bytes
+
+    topo, graphs = _make_duplex_fixture(tmp_path)
+    topo["components"]["apm_stream"]["tied_weights"] = [
+        {"param": "w_tied", "source_component": "apm", "source_weight": "w_tied"},
+    ]
+    comp = SimpleNamespace(
+        name="apm_stream",
+        graph={
+            "ops": {"op0": {"input_tensor_ids": ["param::w_tied"]}},
+            "execution_order": ["op0"],
+            "tensors": {"param::w_tied": {"is_parameter": True, "shape": [1024, 1024], "dtype": "bfloat16"}},
+        },
+        weights_index=None,
+    )
+    skip_loaded = skip_tied_for_component(topo, "apm_stream", frozenset())
+    assert _consumed_weight_bytes(comp, 1.0, skip_tied=skip_loaded) == 0
+    skip_unloaded = skip_tied_for_component(topo, "apm_stream", frozenset({"apm"}))
+    assert _consumed_weight_bytes(comp, 1.0, skip_tied=skip_unloaded) == 1024 * 1024 * 2
+
+    fb = TritonFB(topo, tmp_path)
+    assert fb._duplex_stream_bindings("apm_stream", graphs["apm_stream"], SimpleNamespace(resolved={})) == {}
+
+    u_text = unloaded_by_request(topo, mode="text", served=False, inputs=frozenset())
+    assert {"apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} <= u_text
+    u_dup = unloaded_by_request(topo, mode="text", served=False, inputs=frozenset({"video"}), duplex=True)
+    assert not ({"tts.model", "apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} & u_dup)
+    ph_dup = resident_together(topo, engine="triton", served=False, duplex=True)
+    assert ph_dup is not None and len(ph_dup) == 1
+    assert {"llm.model", "tts.model", "apm_stream", "hift_stream"} <= ph_dup[0]
+
+
+def test_qa3_ref_mel_fp32_dtypes_pages_and_no_audio_cfg_refusal(tmp_path):
+    from neurobrix.triton.prism.solver import PrismSolver as TritonSolver
+
+    topo, graphs = _make_duplex_fixture(tmp_path)
+    with pytest.raises(ContractRefusal, match="preprocessor_config.json"):
+        duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize)
+
+    acfg = {"sample_rate": 16000, "hop_length": 160}
+    topo_odd = copy.deepcopy(topo)
+    topo_odd["state"]["tts.model"][0]["window"] = 100
+    bd_p1 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, audio_cfg=acfg, tts_page_tokens=1)
+    bd_p64 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, audio_cfg=acfg, tts_page_tokens=64)
+    assert bd_p64["tts_kv_bytes"] * 100 == bd_p1["tts_kv_bytes"] * 128
+
+    class _C:
+        cache_path = str(tmp_path)
+        name = "synthetic_duplex"
+        def load_topology(self): return topo
+        def load_graph(self, n): return graphs[n]
+
+    s = TritonSolver()
+    s._mode = "triton"
+    s._input_config = SimpleNamespace(resolved={"global.duplex": True}, max_context=None, kv_quant="none")
+    s._flow_topology = lambda _c: topo
+    s._read_defaults = lambda _c: {"max_tokens": 256}
+    s._run_dtype = lambda _comp: "bfloat16"
+    bd_bf16 = s._duplex_state_breakdown(_C())
+    s._run_dtype = lambda _comp: "float32"
+    bd_fp32 = s._duplex_state_breakdown(_C())
+    assert bd_fp32["tts_kv_bytes"] == 2 * bd_bf16["tts_kv_bytes"]
+    assert bd_fp32["audio_encoder_kv_bytes"] == 2 * bd_bf16["audio_encoder_kv_bytes"]
+
+
+def test_qa4_rotary_spec_rope_fusion_passthrough_refusals_and_partial(tmp_path):
+    from neurobrix.core.state.rotary_spec import detect_rotary_layout, extract_inv_freq_f32, read_rotary_spec
+
+    g_fused = {
+        "ops": {"op0": {"op_type": "custom::rope_fused", "input_tensor_ids": ["q", "k", "cos", "sin"], "output_tensor_ids": ["qo", "ko"]}},
+        "tensors": {},
+    }
+    assert detect_rotary_layout(g_fused) == "half"
+
+    g_cat = {
+        "ops": {
+            "s": {"op_type": "aten::sin", "input_tensor_ids": ["f"], "output_tensor_ids": ["sin0"]},
+            "c": {"op_type": "aten::cat", "input_tensor_ids": ["sin0", "sin0"], "output_tensor_ids": ["sin1"]},
+            "v": {"op_type": "aten::_unsafe_view", "input_tensor_ids": ["sin1"], "output_tensor_ids": ["sin2"]},
+            "s1": {"op_type": "aten::slice", "input_tensor_ids": ["k"], "output_tensor_ids": ["k1"], "attributes": {"start": 0, "end": 4}},
+            "s2": {"op_type": "aten::slice", "input_tensor_ids": ["k"], "output_tensor_ids": ["k2"], "attributes": {"start": 4, "end": 8}},
+            "n": {"op_type": "aten::neg", "input_tensor_ids": ["k2"], "output_tensor_ids": ["nk2"]},
+            "rk": {"op_type": "aten::cat", "input_tensor_ids": ["nk2", "k1"], "output_tensor_ids": ["krot"]},
+            "m": {"op_type": "aten::mul", "input_tensor_ids": ["krot", "sin2"], "output_tensor_ids": ["out"]},
+        },
+        "tensors": {},
+    }
+    assert detect_rotary_layout(g_cat) == "half"
+
+    g_ck = {"ops": {}, "tensors": {"inv_freq": {"constant_key": "inv_freq", "dtype": "float32", "shape": [4]}}}
+    with pytest.raises(ContractRefusal, match="constants_dir"):
+        extract_inv_freq_f32(g_ck, lm_config={"rope_theta": 10000.0, "head_dim": 8}, constants_dir=None)
+
+    import base64
+    def _b64_f32(vals):
+        return base64.b64encode(np.asarray(vals, dtype="<f4").tobytes()).decode("ascii")
+    def _b64_bf16(vals):
+        u32 = np.asarray(vals, dtype="<f4").view("<u4")
+        return base64.b64encode((u32 >> 16).astype("<u2").tobytes()).decode("ascii")
+
+    g_orig = {
+        "ops": {},
+        "tensors": {
+            "model.rotary_emb.original_inv_freq": {"constant": True, "constant_inline": _b64_f32([999.0, 999.0]), "dtype": "float32", "shape": [2]},
+            "model.rotary_emb.inv_freq": {"constant": True, "constant_inline": _b64_bf16([1.0, 0.25]), "dtype": "bfloat16", "shape": [2]},
+        },
+    }
+    inv, _ = extract_inv_freq_f32(g_orig)
+    np.testing.assert_allclose(inv, np.array([1.0, 0.25], dtype=np.float32), atol=1e-2)
+
+    g_multi = {
+        "ops": {},
+        "tensors": {
+            "global.inv_freq": {"constant": True, "constant_inline": _b64_f32([1.0, 0.5]), "dtype": "float32", "shape": [2]},
+            "local.inv_freq": {"constant": True, "constant_inline": _b64_f32([1.0, 0.1]), "dtype": "float32", "shape": [2]},
+        },
+    }
+    with pytest.raises(ContractRefusal, match="multiple distinct"):
+        extract_inv_freq_f32(g_multi)
+
+    with pytest.raises(ContractRefusal, match="rope_type"):
+        extract_inv_freq_f32({"ops": {}, "tensors": {}}, lm_config={"rope_theta": 10000.0, "head_dim": 16, "rope_type": "yarn"})
+    inv_prf, _ = extract_inv_freq_f32({"ops": {}, "tensors": {}}, lm_config={"rope_theta": 10000.0, "head_dim": 16, "partial_rotary_factor": 0.5})
+    assert inv_prf.shape == (4,)
+
+    g_trail = {
+        "ops": {
+            "sl": {"op_type": "aten::slice", "input_tensor_ids": ["k"], "output_tensor_ids": ["k_pe"], "attributes": {"dim": -1, "start": 8, "end": 16}},
+            "rf": {"op_type": "custom::rope_fused", "input_tensor_ids": ["q_pe", "k_pe", "cos", "sin"], "output_tensor_ids": ["qo", "ko"]},
+        },
+        "tensors": {"inv_freq": {"constant": True, "constant_inline": _b64_f32([1.0, 0.5, 0.25, 0.125]), "dtype": "float32", "shape": [4]}},
+    }
+    with pytest.raises(ContractRefusal, match="trailing"):
+        read_rotary_spec(g_trail, head_dim=16)
+
+
+def test_qa5_evict_span_resets_chunks_image_spans_and_triton_zero_len():
+    from neurobrix.triton.kv_cache import TritonAttentionInterceptor
+
+    class _FakeCache:
+        def __init__(self):
+            self.seq_len = 16
+        def evict(self, start, count, rotary=None):
+            self.seq_len -= count
+        def get_cache_len(self):
+            return self.seq_len
+
+    it = TritonAttentionInterceptor.__new__(TritonAttentionInterceptor)
+    it.cache = _FakeCache()
+    it._position_offset = 16
+    it._chunk_start = 8
+    it._chunk_real = 4
+    it._whole_pages = True
+    it._chunk_masks = {1: "stale"}
+    it.image_spans = ((0, 2), (3, 6), (10, 14))
+    it._branch = None
+    it.evict_span(2, 5)
+    assert it._chunk_start == 0 and it._chunk_real is None and it._whole_pages is False and it._chunk_masks == {}
+    assert it.image_spans == ((0, 2), (5, 9))
+
+
+@REQUIRES_TORCH
+def test_qa5_pytorch_evict_inconsistent_layers_and_hetero_host_spill():
+    import torch
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheConfig
+    from neurobrix.pytorch.core.runtime.graph.paged_kv_cache import PagedKVCache
+    from neurobrix.pytorch.kv_host_tier import HostSpill
+
+    cfg = KVCacheConfig(2, 2, 8, 8, max_cache_len=32, dtype="float32", page_tokens=4)
+    cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
+    cache.place(torch.device("cpu"))
+    k = torch.randn(1, 2, 4, 8)
+    v = torch.randn(1, 2, 4, 8)
+    cache.update(0, k, v)
+    cache.update(1, k[:, :, :2, :], v[:, :, :2, :])
+    with pytest.raises(ValueError):
+        cache.evict(1, 2)
+    assert cache._seq_len == 4
+
+    spill = HostSpill(2, 2, 12, 8, budget_bytes=2 * 1024 * 1024, dtype="float32")
+    rng = np.random.default_rng(7)
+    k0, v0 = rng.standard_normal((1, 2, 4, 8)).astype(np.float32), rng.standard_normal((1, 2, 4, 8)).astype(np.float32)
+    k1, v1 = rng.standard_normal((1, 2, 4, 12)).astype(np.float32), rng.standard_normal((1, 2, 4, 6)).astype(np.float32)
+    spill.append(0, k0, v0)
+    spill.append(1, k1, v1)
+    q1 = rng.standard_normal((2, 12)).astype(np.float32)
+    out1, m1, l1 = spill.partial(1, q1, 1, 1.0 / (12 ** 0.5))
+    assert out1.shape == (2, 6)
+
+
+def test_qa6_duplex_window_without_duplex_is_unread():
+    from neurobrix.core.runtime.request_options import Model, settle
+
+    topo, _ = _make_duplex_fixture()
+    model = Model(
+        name="synthetic_duplex",
+        family="multimodal",
+        topology=topo,
+        defaults={"max_tokens": 256},
+        cache_path=None,
+    )
+    res_off = settle(model, {"mode": "text", "duplex_window": "basic"})
+    assert "duplex_window" in res_off.unread
+    res_on = settle(model, {"mode": "text", "duplex": True, "duplex_window": "basic"})
+    assert "duplex_window" not in res_on.unread

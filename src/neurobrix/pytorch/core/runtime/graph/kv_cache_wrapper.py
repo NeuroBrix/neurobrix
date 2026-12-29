@@ -251,6 +251,15 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
         """Drop positions `[start, start + count)` from the KV cache, rotating later keys by `-count`."""
         self.cache.evict(start, count, rotary=rotary)
         self._position_offset = self.cache.get_seq_len()
+        self._chunk_start, self._chunk_real, self._whole_pages, self._chunk_masks = 0, None, False, {}
+        spans = getattr(self, "image_spans", ())
+        if spans:
+            s0, end = int(start), int(start) + int(count)
+            self.image_spans = tuple(
+                (a, b) if b <= s0 else (a - int(count), b - int(count))
+                for a, b in spans
+                if b <= s0 or a >= end
+            )
         self._sync_branch()
 
     def intercept_attention(

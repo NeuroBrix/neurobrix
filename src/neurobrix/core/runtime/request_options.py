@@ -603,7 +603,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "padding": lambda m, g: m.family == "upscaler",
     "pad_size": lambda m, g: m.family == "upscaler",
     "duplex": lambda m, g: _has_duplex(m),
-    "duplex_window": lambda m, g: _has_duplex(m)}
+    "duplex_window": lambda m, g: _has_duplex(m) and bool(g.get("duplex"))}
 
 
 def _has_duplex(m: Model) -> bool:
@@ -617,7 +617,7 @@ def _check_duplex_request(model: Model, given: Mapping[str, Any]) -> None:
             "--duplex",
             f"{model.name}: --duplex requires topology.json flow.duplex, which this container does not declare.",
         )
-    if given.get("duplex_window") is not None and _has_duplex(model):
+    if given.get("duplex_window") is not None and _has_duplex(model) and bool(given.get("duplex")):
         from neurobrix.core.config.duplex_contract import WINDOW_MODES
         if given["duplex_window"] not in WINDOW_MODES:
             raise RefusedInput(

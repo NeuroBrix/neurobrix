@@ -220,6 +220,10 @@ class _SpillFormat:
         self.kept = _FLOATS[self.dtype] if self.quant == "none" else _CODES[self.quant]
         self.has_zp = self.quant == "int4_asymmetric"
 
+    def width(self, stored: int) -> int:
+        """Unpacked head width of a stored row of `stored` elements (`int4_asymmetric` packs two per byte)."""
+        return 2 * int(stored) if self.quant == "int4_asymmetric" else int(stored)
+
     def row_bytes(self, dim: int) -> int:
         """Bytes of one row of `dim` values: one position of one KV head, K or V."""
         from neurobrix.core.state.price import kv_row_bytes
@@ -272,12 +276,23 @@ def host_rows(*rows: Optional[torch.Tensor]) -> Tuple[Optional[np.ndarray], ...]
     return tuple(None if t is None else (t.view(bits[t.dtype]) if t.dtype in bits else t).cpu().numpy() for t in rows)
 
 
-def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: int, v_dim: int, *, dtype: str = "float32",
+def _layer_widths(dim, num_layers: int) -> List[int]:
+    if isinstance(dim, (int, np.integer)) and not isinstance(dim, bool):
+        return [int(dim)] * int(num_layers)
+    if isinstance(dim, Sequence) and not isinstance(dim, (str, bytes)):
+        if len(dim) != int(num_layers):
+            raise ValueError(f"spill_bytes_per_position: {len(dim)} widths for {num_layers} layers")
+        return [int(d) for d in dim]
+    raise TypeError(f"spill_bytes_per_position: expected an int or sequence of widths, got {type(dim).__name__}")
+
+
+def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim, v_dim, *, dtype: str = "float32",
                              kv_quant: str = "none") -> int:
     """Host bytes one spilled position costs across all layers, K and V in the format the spill keeps: `dtype`
     (float32, float16, bfloat16), or the codes, scales and zero points of `kv_quant` in place of it."""
     fmt = _SpillFormat(dtype, kv_quant)
-    return int(kv_heads) * (fmt.row_bytes(k_dim) + fmt.row_bytes(v_dim)) * int(num_layers)
+    ks, vs = _layer_widths(k_dim, num_layers), _layer_widths(v_dim, num_layers)
+    return int(kv_heads) * sum(fmt.row_bytes(kd) + fmt.row_bytes(vd) for kd, vd in zip(ks, vs))
 
 
 def _host_decode_partial(q: np.ndarray, read, kv_heads: int, d_v: int, n_tokens: int, groups: int, scale: float,
@@ -342,9 +357,31 @@ class HostSpill:
         self.k_dim, self.v_dim = int(k_dim), int(v_dim)
         self._budget = budget_bytes if callable(budget_bytes) else (lambda b=int(budget_bytes): b)
         self.clear()
+        self._k_dims = [self.k_dim] * self.num_layers
+        self._v_dims = [self.v_dim] * self.num_layers
+
+    def fit(self, layer: int, k_dim: int, v_dim: int) -> None:
+        """Layer `layer`'s keys and values are `k_dim` and `v_dim` wide: `position_bytes`, `reach` and `partial`
+        track it per layer (matching `nbxtensor.memory.host_spill.HostSpill.fit`)."""
+        now, new = (self._k_dims[layer], self._v_dims[layer]), (int(k_dim), int(v_dim))
+        if new == now:
+            return
+        if new[0] > self.k_dim or new[1] > self.v_dim:
+            raise RuntimeError(
+                f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the host spill was made for "
+                f"{(self.k_dim, self.v_dim)}"
+            )
+        if self.held[layer]:
+            raise RuntimeError(
+                f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the {self.held[layer]} positions "
+                f"it holds are {now}"
+            )
+        self._k_dims[layer], self._v_dims[layer] = new
+        for arrs in self._arrays():
+            arrs[layer] = None
 
     def position_bytes(self) -> int:
-        return spill_bytes_per_position(self.num_layers, self.kv_heads, self.k_dim, self.v_dim, dtype=self.dtype,
+        return spill_bytes_per_position(self.num_layers, self.kv_heads, self._k_dims, self._v_dims, dtype=self.dtype,
                                         kv_quant=self.kv_quant)
 
     @property
@@ -385,6 +422,7 @@ class HostSpill:
         points `[pages, H_kv, page_tokens]`) are kept bit for bit, anything else is refused by name."""
         k_new = self.format.parts(k_pages, k_scales, k_zps)
         v_new = self.format.parts(v_pages, v_scales, v_zps)
+        self.fit(layer, self.format.width(k_new[0].shape[3]), self.format.width(v_new[0].shape[3]))
         n = int(k_pages.shape[0]) * int(k_pages.shape[2])
         end = self.held[layer] + n
         if end > self.reach():
@@ -409,14 +447,15 @@ class HostSpill:
     def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
         """Return `(acc, m, l)` attention partial over `layer`'s spilled positions from `first` on (none at or past it:
         the merge's neutral partial)."""
+        k_dim, v_dim = self._k_dims[layer], self._v_dims[layer]
         a = min(max(int(first), 0), self.held[layer])
         left = max(0, self.budget_bytes - self.nbytes()) if self.held[layer] else None
-        if q.shape[1] != self.k_dim:
-            raise ValueError(f"HostSpill: q {q.shape} against keys {self.k_dim} wide")
+        if q.shape[1] != k_dim:
+            raise ValueError(f"HostSpill: q {q.shape} against keys {k_dim} wide")
         # one widened slice stays within a staging buffer's bytes; a float32 spill is read in place, uncut
         at_once = None if self.format.name == "float32" else max(
-            1, KV_STAGE_BYTES // (4 * self.kv_heads * (self.k_dim + self.v_dim)))
-        return _host_decode_partial(q, lambda x, y: self._read(layer, a + x, a + y), self.kv_heads, self.v_dim,
+            1, KV_STAGE_BYTES // (4 * self.kv_heads * (k_dim + v_dim)))
+        return _host_decode_partial(q, lambda x, y: self._read(layer, a + x, a + y), self.kv_heads, v_dim,
                                     self.held[layer] - a, groups, scale, left, at_once)
 
     def _slice(self, layer: int, a: int, b: int) -> Tuple[Optional[np.ndarray], ...]:
