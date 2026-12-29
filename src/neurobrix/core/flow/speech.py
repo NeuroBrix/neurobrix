@@ -33,7 +33,10 @@ model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
 import functools
+from typing import Any, Dict
 
+from neurobrix.core.dtype import calibration
+from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
 log = logging.getLogger(__name__)
@@ -55,3 +58,62 @@ def mm_token_ids(defaults: dict) -> set:
         for tok in (read_fact(lm_cfg, k, where="runtime/defaults.json lm_config", kind=int, nullable=True),)
         if tok is not None
     }
+
+
+class MeasuredSpeechLeg(FlowLeg):
+    """The runs of a speech leg, both branches: the leg re-forwards its whole context at every step, without a KV cache,
+    so no session tells the engine that it decodes. `_run_step` does, and it takes the contract a component's
+    calibration ends on as soon as it ends, instead of at the next request."""
+
+    def __init__(self, engine):
+        super().__init__(engine)
+        self._contract_reloaded: set = set()         # once per component and leg: an unwritten record is not asked again
+        self._moe_norm: Dict[str, bool] = {}         # component -> its declared `norm_topk_prob`
+        self._moe_declared_on: Dict[str, Any] = {}   # component -> the executor that took the declaration
+
+    def _run_step(self, comp: str, step: int = 0, **inputs):
+        """One run of `comp`, `step` its rank in its autoregressive loop (0: the prefill, or a component outside the
+        loop). From the second step on the request decodes, and the executor's run is marked as a decode step while the
+        component is measured, for that run alone: unmeasured, a sequence without a KV cache has another length at each
+        step, and a decode step would be captured as a graph per length."""
+        container = getattr(self.ctx.pkg, "cache_path", None)
+        # The weights first: loading them is what enrols the component's census.
+        executor = self._loaded(comp)
+        self._declare_moe(comp)
+        measured = calibration.current_census(comp, container) is not None
+        if step >= 1:
+            calibration.request_decodes(container)
+        marked = step >= 1 and measured and executor is not None
+        if marked:
+            executor.decode_step = True
+        try:
+            out = self._run(comp, **inputs)
+        finally:
+            if marked:
+                executor.decode_step = False
+        if measured and calibration.current_census(comp, container) is None and comp not in self._contract_reloaded:
+            self._contract_reloaded.add(comp)
+            self._reload_component_contract(comp)
+        return out
+
+    def _reload_component_contract(self, comp: str) -> None:
+        """`comp` reloaded from its source graph under the contract its calibration has just written."""
+        self._moe_declared_on.pop(comp, None)
+        if callable(self.ctx.reload_component_contract):
+            self.ctx.reload_component_contract(comp)
+        else:
+            self.ctx.executors[comp].reload_from_source_graph()
+
+    def declare_moe(self, comp: str, norm_topk_prob: bool) -> None:
+        """The routing the container declares for `comp`, given to its executor now and to any that replaces it (a
+        contract reloaded or a plan made again mid-leg rebuilds executors)."""
+        self._moe_norm[comp] = bool(norm_topk_prob)
+        self._declare_moe(comp)
+
+    def _declare_moe(self, comp: str) -> None:
+        executor = self.ctx.executors.get(comp)
+        if comp not in self._moe_norm or executor is None or self._moe_declared_on.get(comp) is executor:
+            return
+        if hasattr(executor, "set_moe_config"):
+            executor.set_moe_config(norm_topk_prob=self._moe_norm[comp])
+        self._moe_declared_on[comp] = executor

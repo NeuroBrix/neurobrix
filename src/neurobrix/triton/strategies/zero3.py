@@ -93,6 +93,7 @@ import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from neurobrix.core.device_utils import device_empty_cache
+from neurobrix.core.runtime.streamed_weights import say_streamed
 
 from .async_prefetch import AsyncLayerPrefetcher, resolve_prefetch_depth
 from .base import StrategyContext, TritonStrategy
@@ -694,7 +695,7 @@ class Zero3Strategy(TritonStrategy):
             'window_bytes': _two_largest_streamed_bytes(real_blocks, resident, cpu_originals),
             'streamed': [b for b in sorted(real_blocks) if b not in resident], 'streamed_runs': self._build_streamed_runs(op_to_block, resident), 'fresh_pass': False,
         }
-        self._ratchet[component_name] = state
+        self._ratchet[component_name] = say_streamed(state, real_blocks)
         if -1 in resident:
             # Bound before the priming sweep, so the ops reading them are not flipped to the
             # per-op host transfer that sweep gives a weight left on the host.
@@ -991,6 +992,7 @@ class Zero3Strategy(TritonStrategy):
         state = self._ratchet.pop(component_name, None)
         if state is not None:
             is_triton = state['is_triton']
+            say_streamed(state, None)
             for bidx in list(state['gpu_cache'].keys()):
                 self._evict_block(state, bidx, is_triton)
             if state.get('expert_store') is not None:

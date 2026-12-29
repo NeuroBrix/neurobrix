@@ -561,8 +561,10 @@ class RangeCensus:
 # the request, `take_enrolled`).
 _ACTIVE: Optional[Dict[Tuple[Optional[str], str], RangeCensus]] = None
 _EVERY = False
-# The containers whose measuring request has run a decode step (`request_decodes`): a component
-# they still measure outside the decode step settles at its first pass that adds no op (`settle`).
+# The containers whose measuring request has run a decode step (`request_decodes`): a component they measure
+# outside the decode step settles at its first pass that adds no op (`settle`). The mark belongs to the request:
+# it stays when the last component measured so far settles, a later stage of the request enrols its own when its
+# weights load, and it leaves with the request (`take_enrolled`).
 _DECODING: set = set()
 _CONTAINER: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("nbx_census_container", default=None)
 # The stimulus of the request whose unit runs now (`container_scope`), for a census `enroll` installs inside it: an
@@ -683,14 +685,17 @@ def measuring() -> bool:
     return _ACTIVE is not None and not _EVERY
 
 
+def decoding() -> bool:
+    """A request that may measure has run a decode step and has not ended (`request_decodes`, `take_enrolled`)."""
+    return bool(_DECODING)
+
+
 def _release(keys) -> None:
-    """The censuses at `keys` leave the session (their measurement ended); a container with no census
-    left is no longer decoding under measurement, and an empty session is no session."""
+    """The censuses at `keys` leave the session (their measurement ended); an empty session is no session. That the
+    request decodes stays known until the request ends (`_DECODING`, `take_enrolled`)."""
     global _ACTIVE
     for key in keys:
         del _ACTIVE[key]
-    left = {key[0] for key in _ACTIVE}
-    _DECODING.intersection_update(left)
     if not _ACTIVE:
         _ACTIVE = None
 
@@ -698,15 +703,16 @@ def _release(keys) -> None:
 def take_enrolled(container: Optional[str]) -> Dict[str, RangeCensus]:
     """The censuses a model run enrolled for `container`, by component, removed from the session
     (their measurement ends here); {} when there is none. Inside `unmeasured_request` nothing is
-    taken: the censuses are emptied of what that request observed and stay enrolled."""
+    taken: the censuses are emptied of what that request observed and stay enrolled. The request ends
+    here: `container` no longer decodes, whether it still measured a component or not."""
+    norm = _norm_container(container)
+    _DECODING.discard(norm)
     if _EVERY or _ACTIVE is None:
         return {}
-    norm = _norm_container(container)
     mine = {key: census for key, census in _ACTIVE.items() if key[0] == norm}
     if not request_measures():
         for census in mine.values():
             census.discard()
-        _DECODING.discard(norm)
         return {}
     _release(mine)
     return {component: census for (_, component), census in mine.items()}
@@ -725,9 +731,10 @@ def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
 
 def request_decodes(container: Optional[str] = None) -> None:
     """A decode step of the request now running on `container` (default: the container whose work
-    runs, `container_scope`) has run, while that request measures: from here on a component it still
-    measures outside the decode step settles at its first pass that adds no op (`settle`)."""
-    if measuring() and request_measures():
+    runs, `container_scope`) has run, in a request that may measure: from here to its end a component it
+    measures outside the decode step settles at its first pass that adds no op (`settle`), also one enrolled
+    after this step (a speech stage loads after a text decoder that has its record already)."""
+    if not _EVERY and request_measures():
         _DECODING.add(_key("", container)[0])
 
 
@@ -757,15 +764,16 @@ def settle(container: Optional[str], component_name: str, engine: str) -> bool:
 def end_of_run(census: Optional[RangeCensus], container: Optional[str], component_name: str, engine: str,
                decode_step: bool, pass_done: bool = False) -> bool:
     """One run of `component_name` on `container` ended with `census` bound to it (None: not observed). An
-    op-by-op run counts its pass (`pass_done`, `RangeCensus.pass_done`); while a model run measures, a decode step
-    marks its request as decoding (`request_decodes`) and an observed census whose measurement may end on this run
-    is written (`settle`). True when it settled: the census left the session, the component's next run binds none."""
+    op-by-op run counts its pass (`pass_done`, `RangeCensus.pass_done`); a decode step marks its request as decoding
+    (`request_decodes`) whether this component is measured or not; and while a model run measures, an observed census
+    whose measurement may end on this run is written (`settle`). True when it settled: the census left the session, the
+    component's next run binds none."""
     if pass_done and census is not None:
         census.pass_done(decode=decode_step)
-    if not measuring():
-        return False
     if decode_step:
         request_decodes(container)
+    if not measuring():
+        return False
     return census is not None and settle(container, component_name, engine)
 
 

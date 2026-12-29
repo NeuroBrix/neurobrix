@@ -38,7 +38,7 @@ from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.triton.flow.table_gather import TokenRows
-from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
+from neurobrix.core.flow.speech import MeasuredSpeechLeg   # the measured runs of the leg, both branches
 from neurobrix.core.flow.three_planes import of_a_talker
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -48,7 +48,7 @@ _log = logging.getLogger(__name__)
 _require = functools.partial(require_contract, "speech")   # this leg's contract block
 
 
-class SpeechLeg(FlowLeg):
+class SpeechLeg(MeasuredSpeechLeg):
     """Triton-engine speech leg over the flow.speech contract."""
 
     _dev: int = 0   # bound to the tap's device in run()
@@ -158,10 +158,14 @@ class SpeechLeg(FlowLeg):
         # so the two never coexist in VRAM (compiled-leg idiom).
         if not self.ctx.persistent_mode:
             from nbxtensor.memory import release_flow_memory
-            self.engine._unload_component_weights(lm_component(topology))
+            lm = lm_component(topology)
+            self.engine._unload_component_weights(lm)
+            if self.ctx.kv_session is None and self.ctx.executors.get(lm) is not None:
+                from neurobrix.triton.core.runtime.executor import release_ended_kv_on_executor
+                release_ended_kv_on_executor(self.ctx.executors[lm])     # its text is written: its KV cache goes with it
             release_flow_memory(self.ctx.primary_device)
 
-        tts_proj = self._run(c_tproj, hidden_state=tts_embeds)
+        tts_proj = self._run_step(c_tproj, hidden_state=tts_embeds)
         tts_bos_embed = tts_proj[:, 0:1]
         tts_eos_embed = tts_proj[:, 1:2]
         tts_pad_embed = tts_proj[:, 2:3]
@@ -193,13 +197,13 @@ class SpeechLeg(FlowLeg):
                 if mm_pos:
                     seg_h = nbxtensor.index_select(
                         thinker_hidden, 1, self._ids(mm_pos))
-                    mm_h = self._run(c_hproj, hidden_state=seg_h).to(dtype)
+                    mm_h = self._run_step(c_hproj, hidden_state=seg_h).to(dtype)
                     for k, p in enumerate(mm_pos):
                         pieces[p] = mm_h[:, k:k + 1]
                 if txt_pos:
                     seg_e = nbxtensor.index_select(
                         thinker_embed, 1, self._ids(txt_pos))
-                    txt_e = self._run(c_tproj, hidden_state=seg_e).to(dtype)
+                    txt_e = self._run_step(c_tproj, hidden_state=seg_e).to(dtype)
                     for k, p in enumerate(txt_pos):
                         pieces[p] = txt_e[:, k:k + 1]
                 part = nbxtensor.cat(
@@ -209,7 +213,7 @@ class SpeechLeg(FlowLeg):
                 kept.append((a, b_c))
             elif role == assistant_tok and i == len(im_starts) - 2:
                 b_c = min(b, S_avail)
-                assistant_hidden = self._run(
+                assistant_hidden = self._run_step(
                     c_tproj,
                     hidden_state=thinker_embed[:, a:b_c]).to(dtype)
                 lay = _require(sp, "assistant_layout", "assistant layout")
@@ -223,7 +227,7 @@ class SpeechLeg(FlowLeg):
                     else int(_require(sp, name, "codec specials"))
                     for name in _require(lay, "codec_specials_order",
                                          "assistant layout")]
-                codec_emb = self._run(c_cemb, input=self._ids(codec_specials, (1, len(codec_specials)))).to(dtype)   # [1, 6, 1024]
+                codec_emb = self._run_step(c_cemb, input=self._ids(codec_specials, (1, len(codec_specials)))).to(dtype)   # [1, 6, 1024]
                 h = tts_pad_embed.shape[-1]
                 assistant_text_hidden = nbxtensor.cat(
                     ([assistant_hidden[:, :_kp]]
@@ -258,11 +262,7 @@ class SpeechLeg(FlowLeg):
         # same set_moe_config path as the thinker.
         talker_moe = sp.get("talker_moe") or {}
         if int(talker_moe.get("num_experts") or 0) > 1:
-            _texec = self.ctx.executors.get(c_backbone)
-            if _texec is not None and hasattr(_texec, "set_moe_config"):
-                _texec.set_moe_config(norm_topk_prob=bool(
-                    _require(talker_moe, "norm_topk_prob",
-                             "talker MoE contract")))
+            self.declare_moe(c_backbone, _require(talker_moe, "norm_topk_prob", "talker MoE contract"))
 
         # Every sampling key is _required - a silent temperature default
         # (1.0 = unscaled multinomial) is the Ming sampling-class trap.
@@ -280,12 +280,12 @@ class SpeechLeg(FlowLeg):
         gen_step = 0
         while gen_step < max_frames:
             S = talker_context.shape[1]
-            hidden = self._run(
-                c_backbone,
+            hidden = self._run_step(
+                c_backbone, step=gen_step,
                 inputs_embeds=talker_context,
                 position_ids=Tensor.from_numpy(positions.over(S), device=self._dev))
             last_hidden = hidden[:, -1:, :]              # [1, 1, 1024]
-            logits = self._run(c_head, input=last_hidden)
+            logits = self._run_step(c_head, input=last_hidden)
             # bf16 has no numpy dtype (raw void bytes) - cast to fp32
             # FIRST (exact into fp64: the shared-draw contract holds;
             # next_token_diffusion precedent). fp32 short-circuits.
@@ -299,7 +299,7 @@ class SpeechLeg(FlowLeg):
             seen_codes.append(c0)
 
             # predictor MTP: prefill [past_hidden, last_id_embed]
-            last_id_embed = self._run(
+            last_id_embed = self._run_step(
                 c_cemb, input=self._ids([[c0]])).to(dtype)    # [1, 1, 1024]
             pred_embeds = nbxtensor.cat(
                 [last_hidden.to(dtype), last_id_embed], dim=1)
@@ -312,8 +312,8 @@ class SpeechLeg(FlowLeg):
                 # Mono-step predictor: backbone + in-graph head_index
                 # gather -> logits (vendor lm_head[g] on every position;
                 # the last-position slice below is the AR read).
-                pred_logits = self._run(
-                    c_pred,
+                pred_logits = self._run_step(
+                    c_pred, step=g,
                     inputs_embeds=pred_embeds, position_ids=pos,
                     head_index=self._ids([g]))
                 # VENDOR PARITY: logits arrive in the model compute dtype;
@@ -327,8 +327,8 @@ class SpeechLeg(FlowLeg):
                 cg = stream.draw(zg, temperature=p_temp, top_k=p_topk,
                                  top_p=p_topp)
                 frame.append(cg)
-                step_embed = self._run(
-                    c_pemb,
+                step_embed = self._run_step(
+                    c_pemb, step=g,
                     input=self._ids([[cg]]),
                     table_index=self._ids([g])).to(dtype)     # [1, 1, 1024]
                 group_embeds.append(step_embed)
@@ -381,7 +381,7 @@ class SpeechLeg(FlowLeg):
             # decode; flat-indexed consumers need materialized storage.
             # Full-width slices short-circuit at zero cost.
             piece = codes[:, :, start - ctx_sz:end].contiguous()
-            wav_chunk = self._run(c_voc, codes=piece)
+            wav_chunk = self._run_step(c_voc, codes=piece)
             wavs.append(wav_chunk[:, :, ctx_sz * total_upsample:])
             start = end
         waveform = (nbxtensor.cat(wavs, dim=2)

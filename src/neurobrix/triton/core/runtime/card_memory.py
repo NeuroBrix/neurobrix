@@ -6,7 +6,7 @@ of the components beside the one measured (`kv_on_card`)."""
 
 from __future__ import annotations
 from typing import Dict, Iterable, Optional
-from neurobrix.core.runtime.replan import first_in_chain
+from neurobrix.core.runtime.replan import first_in_chain, streamed_tensors
 
 #: on a component executor: the KV caches a request that runs alone takes, kept between requests
 #: (triton/flow/autoregressive.py `_get_or_create_kv_cache`)
@@ -36,6 +36,30 @@ def kv_on_card(executor, card) -> dict:
     if dec_cache is not None and not any(c is dec_cache for c in caches):
         caches.append(dec_cache)
     return kv_table(caches, card)
+
+
+def _is_on(t, card) -> bool:
+    place = getattr(t, "device", None)                       # `nbxtensor.Device`: a host array names no card
+    return getattr(place, "kind", "cpu") != "cpu" and (card is None or place.index == card)
+
+
+def weights_on_card(weights: dict, card) -> dict:
+    """The entries of the `weights` table held on `card` (any card when None), as a table `nbxtensor.memory.weight_bytes`
+    reads. The table itself where all of it is there: its record of tied entries comes with it. Of a table spread over
+    cards or streamed from the host, a tied entry is left out: its bytes are its source's."""
+    entries = {k: t for k, t in weights.items() if k != "_arenas" and t is not None}
+    on = {k: t for k, t in entries.items() if _is_on(t, card)}
+    if len(on) == len(entries):
+        return weights
+    from nbxtensor.memory import tied_params
+    tied = tied_params(weights)
+    return {k: t for k, t in on.items() if k not in tied}
+
+
+def streamed_on_card(state: dict, card) -> dict:
+    """The tensors a component's block streaming holds on `card` (`replan.streamed_tensors`), as a table `weight_bytes`
+    reads: views of one arena count it once."""
+    return {str(i): t for i, t in enumerate(streamed_tensors(state)) if _is_on(t, card)}
 
 
 def outside_mb(exc: BaseException) -> Optional[float]:

@@ -1248,7 +1248,8 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
         per_call = promo.per_call
     else:
         gate_ws, up_ws, down_ws = expert_weight_lists(attrs, store.get)
-        per_call = False
+        per_call = self.streams_weights(attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"],
+                                        attrs["expert_down_weight_ids"])
 
     cache_key = f"triton_seq_{idx_tid if blended else attrs['gate_scores_tid']}"
     _layer = None if attrs.get("stacked_experts") else attrs["expert_gate_weight_ids"][0]

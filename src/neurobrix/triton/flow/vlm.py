@@ -419,7 +419,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
         context_embeds = _ctx_buf.view()
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         # ── Generative-speech leg (P-OMNI-GEN §1) - R30 mirror ──
         # Activates on the request mode + the container's declared
@@ -640,7 +640,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         # ── Generative-speech leg, CFM class (P-OMNI-GEN model 3/3) ──
         # R30/R33 mirror of pytorch/core/flow/vlm.py: activates on the request
@@ -887,7 +887,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _ctx_buf.append(token_rows([[next_token]], dtype=dtype))
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
-        resolved["global.generated_token_ids"] = generated_ids
+        self._lm_generated(lm_name, generated_ids)
 
         if talks:
             asked = _question_rows.joined(nbxtensor.cat)

@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Tuple
 
 from neurobrix.core.optim.passes import const_fold, cse
 from neurobrix.core.optim.repeated_ops import merge_repeated_ops
+from neurobrix.core.runtime.streamed_weights import StreamedWeights
 
 _log = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ _log = logging.getLogger(__name__)
 SEQUENCE_KEYS = (const_fold.PLAN_KEY, "_merged_ops")
 
 
-class SequenceSteps:
+class SequenceSteps(StreamedWeights):
     """What both sequences share; each inherits it."""
 
     def _known_interceptors(self) -> Tuple[Dict[str, Callable], Dict[str, Callable]]:

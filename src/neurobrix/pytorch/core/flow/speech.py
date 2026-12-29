@@ -38,12 +38,11 @@ from neurobrix.pytorch.seeded_draw import SeededDrawStream
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
-from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.three_planes import of_a_talker
-from neurobrix.core.flow.speech import log, require  # this file's pure names: one object, shared state
+from neurobrix.core.flow.speech import MeasuredSpeechLeg, log, require  # this file's pure names: one object, shared state
 
 
-class SpeechLeg(FlowLeg):
+class SpeechLeg(MeasuredSpeechLeg):
     """Compiled-engine speech leg over the flow.speech contract."""
 
 
@@ -102,9 +101,13 @@ class SpeechLeg(FlowLeg):
         # the talker branch so the two never coexist in VRAM.
         if not self.ctx.persistent_mode:
             from neurobrix.core.memory.manager import release_flow_memory
-            self.engine._unload_component_weights(lm_component(topology))
+            lm = lm_component(topology)
+            self.engine._unload_component_weights(lm)
+            if self.ctx.kv_session is None and self.ctx.executors.get(lm) is not None:
+                from neurobrix.pytorch.core.runtime.executor import release_ended_kv_on_executor
+                release_ended_kv_on_executor(self.ctx.executors[lm])     # its text is written: its KV cache goes with it
             release_flow_memory(self.ctx.primary_device)
-        tts_proj = self._run(c_tproj, hidden_state=tts_embeds)  # [1, 3, 1024]
+        tts_proj = self._run_step(c_tproj, hidden_state=tts_embeds)  # [1, 3, 1024]
         return tts_proj[:, 0:1], tts_proj[:, 1:2], tts_proj[:, 2:3]
 
     def _build_talker_context(self, sp, slots, chatml_ids, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype):
@@ -129,17 +132,17 @@ class SpeechLeg(FlowLeg):
                 seg_mask = mm_mask_full[:, a:b_c]
                 part = torch.empty((1, b_c - a, tts_pad_e.shape[-1]), device=device, dtype=dtype)
                 if bool(seg_mask.any()):
-                    part[seg_mask] = self._run(c_hproj, hidden_state=thinker_hidden[:, a:b_c][seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
-                part[~seg_mask] = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c][~seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
+                    part[seg_mask] = self._run_step(c_hproj, hidden_state=thinker_hidden[:, a:b_c][seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
+                part[~seg_mask] = self._run_step(c_tproj, hidden_state=thinker_embed[:, a:b_c][~seg_mask].unsqueeze(0)).squeeze(0).to(dtype)
                 talker_embeds.append(part)
                 talker_ids.extend(sequences[a:b_c])
                 kept.append((a, b_c))
             elif role == assistant_tok and i == len(im_starts) - 2:
-                assistant_hidden = self._run(c_tproj, hidden_state=thinker_embed[:, a:b_c])
+                assistant_hidden = self._run_step(c_tproj, hidden_state=thinker_embed[:, a:b_c])
                 lay = require(sp, "assistant_layout", "assistant layout")
                 kp, pc, fti, tf, zp = (int(require(lay, k, "assistant layout")) for k in ("keep_prefix", "pad_count", "first_text_index", "trailing_from", "codec_zeros_prefix"))
                 codec_specials = [speaker_id if name == "SPEAKER" else int(require(sp, name, "codec specials")) for name in require(lay, "codec_specials_order", "assistant layout")]
-                codec_emb = self._run(c_cemb, input=torch.tensor([codec_specials], dtype=torch.long, device=device)).to(device=device, dtype=dtype)  # [1, 6, 1024]
+                codec_emb = self._run_step(c_cemb, input=torch.tensor([codec_specials], dtype=torch.long, device=device)).to(device=device, dtype=dtype)  # [1, 6, 1024]
                 a_txt = torch.cat((assistant_hidden[:, :kp], tts_pad_e.expand(-1, pc, -1), tts_bos_e, assistant_hidden[:, fti:fti + 1]), dim=1)
                 a_cdc = torch.cat((torch.zeros((1, zp, tts_pad_e.shape[-1]), device=device, dtype=dtype), codec_emb), dim=1)
                 trailing_text_hidden = torch.cat((assistant_hidden[:, tf:], tts_eos_e), dim=1)
@@ -161,7 +164,7 @@ class SpeechLeg(FlowLeg):
             # Mono-step predictor: backbone + in-graph head_index
             # gather -> logits (vendor lm_head[g] applied on every
             # position; the last-position slice below is the AR read).
-            pred_logits = self._run(c_pred, inputs_embeds=pred_embeds, position_ids=pos, head_index=torch.tensor([g], dtype=torch.long, device=device))
+            pred_logits = self._run_step(c_pred, step=g, inputs_embeds=pred_embeds, position_ids=pos, head_index=torch.tensor([g], dtype=torch.long, device=device))
             # VENDOR PARITY: logits arrive in the model compute dtype;
             # the fp64 conversion below is the seeded-draw frontier
             # boundary, not a compute upcast. The triton leg mirrors
@@ -170,7 +173,7 @@ class SpeechLeg(FlowLeg):
             zg = pred_logits[:, -1, :].reshape(-1).to(torch.float64).cpu().numpy()
             cg = stream.draw(zg, temperature=p_temp, top_k=p_topk, top_p=p_topp)
             frame.append(cg)
-            step_embed = self._run(c_pemb, input=torch.tensor([[cg]], dtype=torch.long, device=device), table_index=torch.tensor([g], dtype=torch.long, device=device)).to(device=device, dtype=dtype)
+            step_embed = self._run_step(c_pemb, step=g, input=torch.tensor([[cg]], dtype=torch.long, device=device), table_index=torch.tensor([g], dtype=torch.long, device=device)).to(device=device, dtype=dtype)
             group_embeds.append(step_embed)
             pred_embeds = torch.cat((pred_embeds, step_embed), dim=1)
         return frame, group_embeds
@@ -185,21 +188,19 @@ class SpeechLeg(FlowLeg):
         # the flow.speech.talker_moe contract.
         talker_moe = sp.get("talker_moe") or {}
         if int(talker_moe.get("num_experts") or 0) > 1:
-            texec = self.ctx.executors.get(c_backbone)
-            if texec is not None and hasattr(texec, "set_moe_config"):
-                texec.set_moe_config(norm_topk_prob=bool(require(talker_moe, "norm_topk_prob", "talker MoE contract")))
+            self.declare_moe(c_backbone, require(talker_moe, "norm_topk_prob", "talker MoE contract"))
         t_temp, t_topk, t_topp, t_pen = t_samp
         p_temp, p_topk, p_topp = p_samp
         frames, seen_codes, gen_step = [], list(talker_ids), 0
         while gen_step < max_frames:
-            hidden = self._run(c_backbone, inputs_embeds=talker_context, position_ids=torch.from_numpy(positions.over(talker_context.shape[1])).to(device))
+            hidden = self._run_step(c_backbone, step=gen_step, inputs_embeds=talker_context, position_ids=torch.from_numpy(positions.over(talker_context.shape[1])).to(device))
             last_hidden = hidden[:, -1:, :]  # [1, 1, 1024]
-            z = self._run(c_head, input=last_hidden).reshape(-1).to(torch.float64).cpu().numpy()
+            z = self._run_step(c_head, input=last_hidden).reshape(-1).to(torch.float64).cpu().numpy()
             c0 = stream.draw(z, temperature=t_temp, top_k=t_topk, top_p=t_topp, seen_ids=seen_codes, repetition_penalty=t_pen)
             if c0 == codec_eos:
                 break
             seen_codes.append(c0)
-            last_id_embed = self._run(c_cemb, input=torch.tensor([[c0]], dtype=torch.long, device=device)).to(device=device, dtype=dtype)  # [1, 1, 1024]
+            last_id_embed = self._run_step(c_cemb, input=torch.tensor([[c0]], dtype=torch.long, device=device)).to(device=device, dtype=dtype)  # [1, 1, 1024]
             frame, group_embeds = self._run_mtp_step(c_pred, c_pemb, last_hidden, last_id_embed, c0, num_groups, stream, p_temp, p_topk, p_topp, device, dtype)
             frames.append(frame)
             inj = trailing_text_hidden[:, gen_step].unsqueeze(1) if gen_step < trailing_text_hidden.shape[1] else tts_pad_embed
@@ -224,7 +225,7 @@ class SpeechLeg(FlowLeg):
         while start < total_t:
             end = min(start + chunk, total_t)
             ctx_sz = left_ctx if start - left_ctx > 0 else start
-            wav_chunk = self._run(c_voc, codes=codes[..., start - ctx_sz:end])
+            wav_chunk = self._run_step(c_voc, codes=codes[..., start - ctx_sz:end])
             wavs.append(wav_chunk[..., ctx_sz * total_upsample:])
             start = end
         return torch.cat(wavs, dim=-1).float()

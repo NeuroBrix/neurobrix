@@ -12,6 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from neurobrix.core.runtime.held_interceptors import KV_TAKEN
+from neurobrix.core.runtime.streamed_weights import StreamedWeights
+
 #: the vendor file's `memory.` key naming the message of an allocator that raises its out-of-memory untyped
 UNTYPED_OOM_KEY = "compiled_untyped_oom_message"
 
@@ -96,6 +99,23 @@ def held_state(executor, plan, component: str) -> list:
     g = getattr(executor, "graph_executor", None) or executor
     own = "_op_uid_interceptors" if (getattr(plan, "operation_split", None) or {}).get(component) else None
     return [k for k in _HELD if k != own and getattr(g, k, None)]
+
+
+def streaming_states_beside(strategy, component: str) -> list:
+    """The block-streaming states (Zero3's ratchets, its expert stores and held experts with them) `strategy` keeps for
+    the components other than `component`, their pieces' own included (`component::piece`)."""
+    owners = [o for o in (strategy, getattr(strategy, "_zero3_brick", None)) if o is not None]
+    return [state for o in owners for key, state in (getattr(o, "_ratchet", None) or {}).items()
+            if isinstance(state, dict) and str(key).split("::", 1)[0] != component]
+
+
+def streamed_tensors(state: dict) -> list:
+    """The device tensors a block-streaming state holds: its cached blocks', its expert store's slots, and the experts it
+    holds whole on other cards (views of one allocation each: the reader counts a storage once)."""
+    held = [t for block in (state.get("gpu_cache") or {}).values() for t in (block or {}).values()]
+    held += [t for slot in getattr(state.get("expert_store"), "slots", None) or () for t in slot]
+    held += [t for holder in state.get("held_experts") or () for layer in holder.layers.values() for ts in layer for t in ts]
+    return held
 
 
 def _cut_on_another_graph(runtime_exec: Any, comp_name: str, normalize_fn: Callable[..., Any]) -> bool:
@@ -219,7 +239,58 @@ def maybe_keep_source_dag(cache_path: Optional[str], dag: dict, existing: Option
     return copy.deepcopy(dag)
 
 
-class GraphReloadMixin:
+class RunReplanSteps:
+    """The re-plan steps the compiled `RuntimeExecutor` and the Triton one run alike; each inherits them."""
+
+    @property
+    def has_live_requests(self) -> bool:
+        shared = self.__dict__.get('_request_shared')
+        return shared is not None and shared.has_live
+
+    def component_ended(self, comp_name: str) -> None:
+        """`comp_name` ended its work in this request, said by the flow whose loop it ran: a re-plan after a later
+        component's out-of-memory may move it, and the kept KV cache it took is no live request's now. A turn of a kept
+        conversation ends nothing: its cache still serves this executor, and a re-plan that moves it stays refused."""
+        if getattr(self._flow_ctx, "kv_session", None) is not None:
+            return
+        self._completed.add(comp_name)
+        self._ended.add(comp_name)
+        self.executors[comp_name].__dict__.pop(KV_TAKEN, None)
+
+    def hold_components(self, persistent: bool) -> None:
+        """Warm (True) or cold serving: whether every component executor keeps its weights between requests
+        (`_persistent`), the flag the executors built from now on take (`_build_executor`) and the one the flow running
+        now releases by (`FlowContext.persistent_mode`). Said by the serving daemon, and by a re-plan it armed."""
+        self._persistent_mode = bool(persistent)
+        for ex in self.executors.values():
+            ex._persistent = self._persistent_mode
+        if self._flow_ctx is not None:
+            self._flow_ctx.persistent_mode = self._persistent_mode
+
+    def _slow_consented(self) -> bool:
+        """The user consented to a slow plan (`Replan.consented`): a plan that ran out of device memory is then declined
+        and the run descends the ladder, never refused while a slower rung can run it (the owner's rule 11)."""
+        return bool(self.replan is not None and self.replan.consented is not None and self.replan.consented())
+
+    def replan_between_requests(self, solve, persistent) -> list:
+        """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another
+        size than its plan's, `serving/request_plan`) or inside one (`replan._plan_again`), whose own tensors stay on
+        their card: the strategy brings a component's inputs to it and its output back. Every component released first, so
+        the plan is priced on the card as the request will find it. A refusal leaves the plan and the persistence as they
+        were; the weights load again at the next request. `persistent`: the daemon's warm or cold decision for a plan.
+        Returns the components the plan executes otherwise."""
+        was_warm = self._release_for_a_new_plan()
+        try:
+            new_plan = solve()
+        except BaseException:
+            self.hold_components(was_warm)
+            raise
+        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
+        self._take_plan(new_plan, changed, persistent(new_plan))
+        return changed
+
+
+class GraphReloadMixin(StreamedWeights):
     """Source-graph reload and short-calibration helpers inherited by `GraphExecutor`."""
 
     def compute_dtype_name(self) -> str:
