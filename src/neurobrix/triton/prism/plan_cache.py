@@ -183,20 +183,22 @@ def asked_of_the_flow(request: Any) -> Any:
 def memo_flow_phases(container: Any, resident_together: Callable, topology: Callable[[Any], Any], request: Any,
                      engine: str, served: bool) -> Any:
     """`resident_together` of the flow `topology(container)` declares, one frozenset per phase (None: not declared)."""
+    duplex = bool((getattr(request, "resolved", None) or {}).get("global.duplex"))
     def read():
-        phases = resident_together(topology(container), engine, served=served)
+        phases = resident_together(topology(container), engine, served=served, duplex=True) if duplex else resident_together(topology(container), engine, served=served)
         return None if phases is None else tuple(frozenset(ph) for ph in phases)
-    return memo_flow_fact("flow_phases", container, asked_of_the_flow(request), (engine, served), read)
+    return memo_flow_fact("flow_phases", container, asked_of_the_flow(request), (engine, served, duplex), read)
 
 
 def memo_unloaded_by_request(container: Any, unloaded_by_request: Callable, topology: Callable[[Any], Any], request: Any,
                              served: bool) -> frozenset:
     """`unloaded_by_request` of the flow `topology(container)` declares, for the output mode and the inputs of `request`."""
     mode, inputs = getattr(request, "mode", None), getattr(request, "inputs", None)
+    duplex = bool((getattr(request, "resolved", None) or {}).get("global.duplex"))
     return memo_flow_fact(
         "unloaded_by_request", container, asked_of_the_flow(request),
-        (mode, served, None if inputs is None else frozenset(inputs)),
-        lambda: frozenset(unloaded_by_request(topology(container), mode, served, inputs)))
+        (mode, served, None if inputs is None else frozenset(inputs), duplex),
+        lambda: frozenset(unloaded_by_request(topology(container), mode, served, inputs, duplex=True) if duplex else unloaded_by_request(topology(container), mode, served, inputs)))
 
 
 def memo_parse_blocks(

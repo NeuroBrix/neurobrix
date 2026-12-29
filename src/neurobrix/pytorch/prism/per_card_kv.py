@@ -124,6 +124,7 @@ def per_card_kv_accounting(
     cards, profile, kv_already_counted: int, container,
     fgp_weights_fn, unloaded: set, alloc_devices_fn,
     loads_on_demand: bool, phase_peak_fn, is_unified_fn,
+    duplex_by_comp: Optional[Dict[str, int]] = None,
 ) -> Optional[Tuple[Dict[str, int], Dict[str, float]]]:
     """Per-card (held_bytes, kv_layer_share) when a decoder's blocks are spread over several cards (`fgp:`)."""
     if not cards or len(cards) <= 1 or container is None or lm is None or lm not in strat_allocs:
@@ -156,29 +157,37 @@ def per_card_kv_accounting(
             costs[name] = _component_cost_on_card(
                 name, m, d_name, dev, fgp_cache, lm, kv_already_counted, is_unified_fn, profile,
             )
-        held_by_card[d_name] = phase_peak_fn(container, costs) if loads_on_demand else sum(costs.values())
+        duplex_on_card = sum(
+            int(b) for comp_n, b in (duplex_by_comp or {}).items()
+            if comp_n in strat_allocs and d_name in alloc_devices_fn(strat_allocs[comp_n])
+        )
+        held_by_card[d_name] = (phase_peak_fn(container, costs) if loads_on_demand else sum(costs.values())) + duplex_on_card
     return held_by_card, kv_share
 
 
 def clamp_remaining_by_card_kv(
     remaining: int, kv_only, per_card_kv, kv_capacity_fn,
+    duplex_extra: int = 0,
 ) -> int:
     """Clamp total remaining KV room by the tightest per-card block-sharded KV headroom."""
     if per_card_kv is None:
         return remaining
     held_by_card, kv_share = per_card_kv
+    if any(kv_share.get(d.device_string, 0.0) <= 0 and held_by_card[d.device_string] > kv_capacity_fn(d) for d in kv_only):
+        return 0
     caps = [
         int(max(kv_capacity_fn(d) - held_by_card[d.device_string], 0)
             / kv_share[d.device_string])
         for d in kv_only if kv_share.get(d.device_string, 0.0) > 0
     ]
-    return min(remaining, min(caps)) if caps else remaining
+    return min(remaining, min(caps) + int(duplex_extra)) if caps else remaining
 
 
 def finalize_rung_kv_room(
     per_card_fn, kv_capacity_fn,
     strat_name, strat_allocs, component_memory, kv_only, profile,
     kv_already_counted, container, remaining: int,
+    duplex_extra: int = 0,
 ):
     """(the per-card KV accounting where the cache spans cards, else None; the remaining KV room for `_solve_at_rung`,
     clamped by it)."""
@@ -186,7 +195,7 @@ def finalize_rung_kv_room(
         per_card_fn(strat_name, strat_allocs, component_memory, kv_only, profile, kv_already_counted, container=container)
         if kv_only and len(kv_only) > 1 else None
     )
-    remaining = clamp_remaining_by_card_kv(remaining, kv_only, per_card_kv, kv_capacity_fn)
+    remaining = clamp_remaining_by_card_kv(remaining, kv_only, per_card_kv, kv_capacity_fn, duplex_extra=duplex_extra)
     return per_card_kv, remaining
 
 
@@ -302,6 +311,22 @@ def kv_paged_bytes(positions: int, token_bytes: int, entry, kv_dtype: str, kv_de
     32 GB card, which ran out of memory (2026-12-29)."""
     page = kv_plan_page(entry, kv_dtype, kv_devices, profile, room_bytes, kv_quant)
     return -(-int(positions) // page) * page * int(token_bytes)
+
+
+def fit_paged_cache_len(positions: int, token_bytes: int, entry, kv_dtype: str, kv_devices, profile, room_bytes: int,
+                        kv_quant: str = "none") -> Tuple[int, int]:
+    """Return `(max_cache_len, memory_bytes)` fitted to whole KV pages within `room_bytes` when possible."""
+    specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
+    page = max((kv_page_tokens(entry, kv_dtype, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), room_bytes, kv_quant)
+                for d in (kv_devices or ()) if specs and ":" in str(d)), default=1)
+    pos = int(positions)
+    paged_pos = -(-pos // page) * page
+    mem = paged_pos * int(token_bytes)
+    if page > 1 and int(room_bytes) > 0 and mem > int(room_bytes):
+        fitted = (int(room_bytes) // (page * int(token_bytes))) * page
+        if fitted > 0:
+            return fitted, fitted * int(token_bytes)
+    return pos, mem
 
 
 def plan_beside_the_stage(plan_kv, remaining: int, stage: Dict[str, int]):
@@ -424,6 +449,8 @@ def served_zero3_residency_bytes(
     usable_mb_fn,
     loads_on_demand: bool,
     phase_peak_fn,
+    duplex_extra_bytes: int = 0,
+    duplex_window_tokens: Optional[int] = None,
 ) -> int:
     """What the zero3 components on the cards a SERVED cache lives on keep resident before the window is sized:
     only the phase peak of zero3 weights cohabiting with the KV decoder when zero3 loads on demand, leaving at
@@ -438,12 +465,12 @@ def served_zero3_residency_bytes(
         defaults, max_context, token_bytes,
         prompt_margin=prompt_margin, request_max_tokens=req_max,
         prompt_rows=req_rows, declared_window=declared_window,
-    )
+    ) + int(duplex_extra_bytes)
     eff = effective_kv_window(declared_window, max_context)
-    wanted_tokens = UNNAMED_ANSWER_TOKENS + prompt_margin
+    wanted_tokens = int(duplex_window_tokens) if duplex_window_tokens is not None else (UNNAMED_ANSWER_TOKENS + prompt_margin)
     if eff:
         wanted_tokens = min(wanted_tokens, eff)
-    wanted_bytes = max(floor_bytes, wanted_tokens * int(token_bytes))
+    wanted_bytes = max(floor_bytes, wanted_tokens * int(token_bytes) + int(duplex_extra_bytes))
     by_card: Dict[str, Dict[str, int]] = {}
     card_objs: Dict[str, Any] = {}
     for name, a in strat_allocs.items():
@@ -466,7 +493,7 @@ def served_zero3_residency_bytes(
         weights = phase_peak_fn(container, costs, holding=declared[0]) if loads_on_demand else sum(costs.values())
         reserved += served_zero3_residency_on_card(
             int(usable_mb_fn(card_objs[card]) * mib), int(allocated_bytes), reserved,
-            weights, floor_bytes, wanted_bytes, bool(req_max),
+            weights, floor_bytes, wanted_bytes, bool(req_max) and duplex_window_tokens is None,
         )
     return reserved
 
@@ -535,3 +562,37 @@ def crushed_served_cache(
             return (f"served KV window too small ({kv_plan.max_cache_len} < {min_reach} positions; "
                     f"{name} leaves {other.max_cache_len})")
     return None
+
+
+def skip_tied_for_component(topology: Optional[Dict], comp_name: str, unloaded) -> frozenset:
+    """Graph param names tied to another component already loaded (counted once on its source)."""
+    from neurobrix.core.runtime.tied_weights import ties_across
+    return frozenset(p for p, (src_c, _w) in ties_across(topology or {}, comp_name).items() if src_c not in unloaded)
+
+
+def duplex_state_breakdown_for(
+    input_config, topo, defaults, declared, container, itemsize_fn, run_dtype_fn, kv_dtype_fn, kv_quant: str,
+    sequences: int, max_context: Optional[int], profile=None, kv_devices=None, room_bytes: int = 0,
+) -> Optional[Dict[str, Any]]:
+    """Duplex session simultaneous state breakdown using each component's solved compute dtype and page size."""
+    resolved = getattr(input_config, "resolved", None) or {}
+    if not resolved.get("global.duplex"):
+        return None
+    from neurobrix.core.state.price import duplex_request_breakdown, kv_declarations
+    topo = topo or {}
+    flow = topo.get("flow") or {}
+    backbone = ((flow.get("speech") or {}).get("components") or {}).get("backbone")
+    ae_comp = ((flow.get("duplex") or {}).get("components") or {}).get("audio_encoder")
+    tts_dt = run_dtype_fn(backbone) if backbone else None
+    ae_dt = run_dtype_fn(ae_comp) if ae_comp else None
+    tts_page = 1
+    if backbone and profile is not None and kv_devices:
+        tts_entry = kv_declarations(topo).get(backbone)
+        if tts_entry is not None and tts_dt:
+            specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
+            tts_page = max((kv_page_tokens(tts_entry, tts_dt, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), max(int(room_bytes), 1 << 30), kv_quant) for d in kv_devices if specs and ":" in str(d)), default=1)
+    return duplex_request_breakdown(
+        topo, container, defaults or {}, input_config, itemsize_fn,
+        llm_dtype=kv_dtype_fn(declared) if declared is not None else None, kv_quant=kv_quant,
+        sequences=sequences, max_context=max_context, tts_dtype=tts_dt, audio_encoder_dtype=ae_dt, tts_page_tokens=tts_page,
+    )

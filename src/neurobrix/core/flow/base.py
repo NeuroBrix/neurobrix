@@ -323,7 +323,13 @@ def _autoregressive_phases(flow: Dict[str, Any], engine: Optional[str] = None,
     return [{lm, decoder} | beside]
 
 
-def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool = False) -> Optional[List[set]]:
+def _duplex_stream_components(flow: Dict[str, Any]) -> set:
+    """Set of component names declared under `flow.duplex.components`, empty when absent."""
+    comps = ((flow.get("duplex") or {}).get("components") or {}).values()
+    return {c for c in comps if isinstance(c, str) and c}
+
+
+def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool = False, duplex: bool = False) -> Optional[List[set]]:
     # Both engines' VLM handlers (core/flow/vlm.py, triton/flow/vlm.py), in each of their three paths
     # (the legacy splice, the staged splice, the M-RoPE masked splice), run every modality tower and
     # every projection ONCE, before the language model, and unload it right after
@@ -360,6 +366,9 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
         c for c in ((flow.get("image_gen") or {}).get("components") or {}).values()
         if isinstance(c, str) and c not in decode and c not in towers
     }
+    if duplex and flow.get("duplex"):
+        active_towers = {t for t in towers if t}
+        return [decode | active_towers | _duplex_stream_components(flow)]
     if img_gen:
         phases.append(img_gen | left)
     return phases
@@ -424,16 +433,23 @@ TOWER_INPUTS = {
 
 
 def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
-                  inputs: Optional[frozenset] = None) -> set:
+                  inputs: Optional[frozenset] = None, duplex: bool = False) -> set:
     # The speech components (`flow.speech.components`) are loaded by the speech legs alone
     # (core/flow/speech.py, speech_cfm.py and their triton mirrors), and both engines' VLM handlers
     # run a leg only on a request that `requests_speech`; weights load on demand, when a component is
     # run (`ensure_weights_fn`). A single request of another mode never loads them. A SERVED session
     # may take a speech request later, and a request whose mode is not known may be one: both hold
     # the leg (the bound of `_vlm_phases`).
+    is_duplex = bool(duplex or (inputs is not None and "duplex" in inputs))
+    if is_duplex and flow.get("duplex"):
+        out = set(image_gen_owned_components(flow))
+        if not served and inputs is not None and "voice" not in inputs:
+            parts = (flow.get("speech") or {}).get("components") or {}
+            out |= {parts[role] for role in ("speaker_encoder", "speech_tokenizer") if isinstance(parts.get(role), str)}
+        return out
     if served:
         return set()
-    out = set()
+    out = _duplex_stream_components(flow)
     # The modality towers (`TOWER_INPUTS`): a single request whose inputs are known and carry none of a tower's never
     # loads it. A text request on a vlm container: the vision tower's activations were walked at a height the request
     # never named and the plan refused (MissingRuntimeValue s1, 2026-11-17). `inputs` None:
@@ -560,13 +576,15 @@ UNLOADED_BY_REQUEST = {
 
 
 def unloaded_by_request(topology: Dict[str, Any], mode: Optional[str] = None, served: bool = False,
-                        inputs: Optional[frozenset] = None) -> set:
+                        inputs: Optional[frozenset] = None, duplex: bool = False) -> set:
     """The components a request of output `mode` carrying the input modalities `inputs` ("image", "video",
     "audio", "voice" for a sound to imitate, "phonemes", "phonemes_only", "transformer_tagger" for what a voice that reads
     phonemes is asked; None: not known) never loads (`UNLOADED_BY_REQUEST`); empty when its flow
     type declares none, or for a served session."""
     flow = (topology or {}).get("flow") or {}
     rule = UNLOADED_BY_REQUEST.get(flow.get("type"))
+    if rule is _vlm_unloaded:
+        return set(rule(flow, mode, served, inputs, duplex=duplex))
     return set(rule(flow, mode, served, inputs)) if rule else set()
 
 
@@ -585,11 +603,13 @@ RESIDENT_PHASES = {
 }
 
 
-def resident_together(topology: Dict[str, Any], engine: Optional[str] = None, served: bool = False):
+def resident_together(topology: Dict[str, Any], engine: Optional[str] = None, served: bool = False, duplex: bool = False):
     """The components a flow holds loaded together on `engine`, as a list of sets, or None when its
     type declares no phases. `served`: the plan is a session's (several requests in one process)."""
     flow = (topology or {}).get("flow") or {}
     phases = RESIDENT_PHASES.get(flow.get("type"))
+    if phases is _vlm_phases:
+        return phases(flow, engine, served, duplex=duplex)
     return phases(flow, engine, served) if phases else None
 
 

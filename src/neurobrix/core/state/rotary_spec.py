@@ -23,14 +23,20 @@ ROTARY_LAYOUTS = ("half", "interleaved")
 
 _PASSTHROUGH_OPS = frozenset({
     "aten::to", "aten::_to_copy", "aten::unsqueeze", "aten::squeeze", "aten::expand",
-    "aten::slice", "aten::view", "aten::reshape", "aten::contiguous", "aten::repeat",
+    "aten::slice", "aten::view", "aten::_unsafe_view", "aten::reshape", "aten::contiguous",
+    "aten::repeat", "aten::repeat_interleave", "aten::cat", "aten::index", "aten::index_select",
     "aten::cast", "aten::clone", "aten::permute", "aten::transpose",
 })
 _UNWRAP_OPS = frozenset({"aten::to", "aten::_to_copy", "aten::contiguous", "aten::clone", "aten::cast"})
-_INTERLEAVED_OUTER_OPS = frozenset({"aten::flatten", "aten::reshape", "aten::view"})
-_PAIR_SPLIT_OPS = frozenset({"aten::chunk", "aten::split", "aten::tensor_split", "aten::unbind"})
-_SAFETENSORS_DTYPES = {"F32": "<f4", "F64": "<f8", "F16": "<f2"}
-_RECORD_DTYPES = {"float32": "<f4", "float64": "<f8", "float16": "<f2"}
+_INTERLEAVED_OUTER_OPS = frozenset({"aten::flatten", "aten::reshape", "aten::view", "aten::_unsafe_view"})
+_PAIR_SPLIT_OPS = frozenset({"aten::chunk", "aten::split", "aten::split_with_sizes", "aten::tensor_split", "aten::unbind"})
+_SLICE_SPLIT_OPS = frozenset({"aten::chunk", "aten::split", "aten::split_with_sizes", "aten::tensor_split"})
+_BACKWARD_LAYOUT_OPS = _UNWRAP_OPS | frozenset({
+    "aten::view", "aten::_unsafe_view", "aten::reshape", "aten::transpose", "aten::permute",
+    "aten::expand", "aten::unsqueeze", "aten::squeeze",
+})
+_SAFETENSORS_DTYPES = {"F32": "<f4", "F64": "<f8", "F16": "<f2", "BF16": "bfloat16"}
+_RECORD_DTYPES = {"float32": "<f4", "float64": "<f8", "float16": "<f2", "bfloat16": "bfloat16"}
 
 
 def normalize_rotary_layout(layout: str) -> str:
@@ -260,6 +266,9 @@ def _scan_sin_consumers(
         tid = queue.popleft()
         for cop in consumers.get(tid, ()):
             cot, ins = _op_type(cop), _op_inputs(cop)
+            if cot == "custom::rope_fused":
+                found.add("half")
+                continue
             if cot == "aten::mul" and len(ins) >= 2:
                 found.update(_mul_rotary_layouts(tid, ins, producers))
                 continue
@@ -277,8 +286,13 @@ def detect_rotary_layout(graph: Mapping[str, Any], *, where: str = "graph.json")
     producers, consumers = _build_graph_index(ops)
     found = set()
     for op in ops.values():
-        if isinstance(op, Mapping) and _op_type(op) == "aten::sin":
+        if not isinstance(op, Mapping):
+            continue
+        ot = _op_type(op)
+        if ot == "aten::sin":
             found.update(_scan_sin_consumers(op, producers, consumers))
+        elif ot == "custom::rope_fused":
+            found.add("half")
     if len(found) == 1:
         return next(iter(found))
     if len(found) > 1:
@@ -287,13 +301,22 @@ def detect_rotary_layout(graph: Mapping[str, Any], *, where: str = "graph.json")
 
 
 def _is_inv_freq_record(tid: str, record: Mapping[str, Any]) -> bool:
-    for candidate in (record.get("weight_name"), record.get("name"), tid):
-        if not candidate:
-            continue
-        text = str(candidate)
+    candidates = [str(c) for c in (record.get("weight_name"), record.get("name"), tid) if c]
+    for text in candidates:
+        leaf = text.rsplit(".", 1)[-1].rsplit("::", 1)[-1]
+        if leaf == "original_inv_freq" or leaf.endswith("_original_inv_freq"):
+            return False
+    for text in candidates:
         if text == "inv_freq" or text.endswith(".inv_freq") or text.endswith("::inv_freq") or text.endswith("_inv_freq"):
             return True
     return False
+
+
+def _decode_raw_f32(raw: bytes, np_dt: str) -> np.ndarray:
+    if np_dt == "bfloat16":
+        u16 = np.frombuffer(raw, dtype="<u2")
+        return (u16.astype(np.uint32) << np.uint32(16)).view("<f4").reshape(-1).copy()
+    return np.frombuffer(raw, dtype=np_dt).astype(np.float32).reshape(-1)
 
 
 def _read_constant_f32(record: Mapping[str, Any], constants_dir: Optional[Path], where: str) -> Optional[np.ndarray]:
@@ -303,9 +326,13 @@ def _read_constant_f32(record: Mapping[str, Any], constants_dir: Optional[Path],
         if np_dt is None:
             raise ContractRefusal(f"ZERO FALLBACK: {where}: unsupported inline inv_freq dtype {dtype_name!r}")
         raw = base64.b64decode(record["constant_inline"])
-        return np.frombuffer(raw, dtype=np_dt).astype(np.float32).reshape(-1)
+        return _decode_raw_f32(raw, np_dt)
     key = record.get("constant_key")
-    if key and constants_dir is not None:
+    if key:
+        if constants_dir is None:
+            raise ContractRefusal(
+                f"ZERO FALLBACK: {where}: inv_freq tensor has constant_key {key!r} but constants_dir was not provided"
+            )
         sf_path = Path(constants_dir) / CONSTANTS_FILE
         if not sf_path.is_file():
             raise ContractRefusal(f"ZERO FALLBACK: {where}: missing {sf_path} for inv_freq constant_key {key!r}")
@@ -321,8 +348,76 @@ def _read_constant_f32(record: Mapping[str, Any], constants_dir: Optional[Path],
             start, end = entry["data_offsets"]
             fh.seek(8 + header_len + int(start))
             raw = fh.read(int(end) - int(start))
-        return np.frombuffer(raw, dtype=np_dt).astype(np.float32).reshape(-1)
+        return _decode_raw_f32(raw, np_dt)
     return None
+
+
+def _lm_config_rope_type(lm_config: Optional[Mapping[str, Any]]) -> Optional[str]:
+    if not isinstance(lm_config, Mapping):
+        return None
+    rs = lm_config.get("rope_scaling")
+    rp = lm_config.get("rope_parameters")
+    for candidate in (
+        lm_config.get("rope_type"),
+        rs.get("rope_type") if isinstance(rs, Mapping) else None,
+        rs.get("type") if isinstance(rs, Mapping) else None,
+        rp.get("rope_type") if isinstance(rp, Mapping) else None,
+        rp.get("type") if isinstance(rp, Mapping) else None,
+    ):
+        if candidate is not None and str(candidate).strip():
+            return str(candidate).strip()
+    return None
+
+
+def _lm_config_partial_rotary_factor(lm_config: Optional[Mapping[str, Any]]) -> Any:
+    if not isinstance(lm_config, Mapping):
+        return None
+    for container in (lm_config, lm_config.get("rope_scaling"), lm_config.get("rope_parameters")):
+        if isinstance(container, Mapping) and container.get("partial_rotary_factor") is not None:
+            return container.get("partial_rotary_factor")
+    return None
+
+
+def _extract_graph_inv_freq(
+    tensors: Mapping[str, Any],
+    constants_dir: Optional[Path],
+    where: str,
+) -> Optional[Tuple[np.ndarray, str]]:
+    found: List[Tuple[np.ndarray, str]] = []
+    for tid, record in tensors.items():
+        if not isinstance(record, Mapping) or not _is_inv_freq_record(str(tid), record):
+            continue
+        arr = _read_constant_f32(record, constants_dir, where)
+        if arr is None:
+            continue
+        label = str(record.get("weight_name") or record.get("name") or tid)
+        kind = "graph" if record.get("constant_inline") is not None else "constants"
+        found.append((arr, f"{kind}:{label}"))
+    if not found:
+        return None
+    ref_arr, ref_source = found[0]
+    for other_arr, other_source in found[1:]:
+        if other_arr.shape != ref_arr.shape or not np.array_equal(other_arr, ref_arr):
+            raise ContractRefusal(
+                f"ZERO FALLBACK: {where}: multiple distinct inv_freq constants in graph "
+                f"({ref_source} shape={ref_arr.shape} vs {other_source} shape={other_arr.shape}); "
+                f"per-layer rotary targeting is required"
+            )
+    return ref_arr, ref_source
+
+
+def _resolve_rot_dim(head_dim: int, lm_config: Optional[Mapping[str, Any]], where: str) -> Tuple[int, Any]:
+    prf = _lm_config_partial_rotary_factor(lm_config)
+    if prf is None:
+        return head_dim, None
+    if isinstance(prf, bool) or not isinstance(prf, (int, float)) or not np.isfinite(prf) or not (0.0 < float(prf) <= 1.0):
+        raise ContractRefusal(f"ZERO FALLBACK: {where}: invalid partial_rotary_factor={prf!r} in lm_config")
+    rot_dim = int(head_dim * float(prf))
+    if rot_dim <= 0 or rot_dim > head_dim or rot_dim % 2 != 0:
+        raise ContractRefusal(
+            f"ZERO FALLBACK: {where}: partial_rotary_factor={prf} on head_dim={head_dim} yields invalid rot_dim={rot_dim}"
+        )
+    return rot_dim, float(prf)
 
 
 def extract_inv_freq_f32(
@@ -334,33 +429,213 @@ def extract_inv_freq_f32(
     where: str = "decoder",
 ) -> Tuple[np.ndarray, str]:
     """Extract 1D float32 `inv_freq` from graph constants or compute it from `lm_config['rope_theta']`."""
-    tensors = graph.get("tensors") or {}
-    for tid, record in tensors.items():
-        if not isinstance(record, Mapping) or not _is_inv_freq_record(str(tid), record):
-            continue
-        arr = _read_constant_f32(record, constants_dir, where)
-        if arr is not None:
-            label = str(record.get("weight_name") or record.get("name") or tid)
-            kind = "graph" if record.get("constant_inline") is not None else "constants"
-            return arr, f"{kind}:{label}"
+    from_graph = _extract_graph_inv_freq(graph.get("tensors") or {}, constants_dir, where)
+    if from_graph is not None:
+        return from_graph
+    rope_type = _lm_config_rope_type(lm_config)
+    if rope_type is not None and rope_type.lower() != "default":
+        raise ContractRefusal(
+            f"ZERO FALLBACK: {where}: lm_config declares non-default rope_type={rope_type!r} "
+            f"with no graph inv_freq constant; cannot synthesize unscaled frequencies"
+        )
     theta = None if lm_config is None else lm_config.get("rope_theta")
     if isinstance(theta, bool) or not isinstance(theta, (int, float)) or not np.isfinite(theta) or float(theta) <= 0.0:
         raise ContractRefusal(
             f"ZERO FALLBACK: {where}: no readable inv_freq constant in graph and missing/invalid lm_config['rope_theta']"
         )
-    head_dim = None
-    if kv_entry is not None and kv_entry.get("k_dim") is not None:
-        head_dim = kv_entry.get("k_dim")
-    elif lm_config is not None:
-        head_dim = lm_config.get("head_dim")
+    head_dim = kv_entry.get("k_dim") if (kv_entry is not None and kv_entry.get("k_dim") is not None) else (
+        None if lm_config is None else lm_config.get("head_dim")
+    )
     if isinstance(head_dim, bool) or not isinstance(head_dim, int) or head_dim <= 0 or head_dim % 2 != 0:
         raise ContractRefusal(
             f"ZERO FALLBACK: {where}: missing/invalid even positive head_dim ({head_dim!r}) for rope_theta={theta}"
         )
-    inv_freq = (1.0 / (float(theta) ** (np.arange(0, head_dim, 2, dtype=np.float64) / float(head_dim)))).astype(
+    rot_dim, prf = _resolve_rot_dim(head_dim, lm_config, where)
+    inv_freq = (1.0 / (float(theta) ** (np.arange(0, rot_dim, 2, dtype=np.float64) / float(rot_dim)))).astype(
         np.float32
     )
+    if rot_dim < head_dim:
+        return inv_freq, f"config:rope_theta={float(theta)},partial_rotary_factor={prf}"
     return inv_freq, f"config:rope_theta={float(theta)}"
+
+
+def _is_last_dim(op: Mapping[str, Any], tid_for_shape: str, tensors: Mapping[str, Any]) -> bool:
+    dim = _scalar_arg(op, "dim", 1, -1)
+    if dim is None:
+        return True
+    try:
+        dim_i = int(dim)
+    except (TypeError, ValueError):
+        return False
+    if dim_i == -1:
+        return True
+    rec = tensors.get(tid_for_shape)
+    if isinstance(rec, Mapping):
+        shape = rec.get("shape")
+        if isinstance(shape, (list, tuple)) and len(shape) > 0:
+            return dim_i == len(shape) - 1
+    return dim_i >= 3
+
+
+def _rotated_base_from_operand(tid: str, producers: Mapping[str, Mapping[str, Any]]) -> Optional[str]:
+    op = _unwrap_producer(tid, producers)
+    if op is None:
+        return None
+    ot = _op_type(op)
+    if ot == "aten::cat" and len(_op_inputs(op)) == 2:
+        branch_op = _unwrap_producer(_op_inputs(op)[1], producers)
+    elif ot in _INTERLEAVED_OUTER_OPS and _op_inputs(op):
+        stack_op = _unwrap_producer(_op_inputs(op)[0], producers)
+        if stack_op is None or _op_type(stack_op) != "aten::stack" or len(_op_inputs(stack_op)) != 2:
+            return None
+        branch_op = _unwrap_producer(_op_inputs(stack_op)[1], producers)
+    else:
+        return None
+    if branch_op is None:
+        return None
+    if _op_type(branch_op) == "operator.getitem" and _op_inputs(branch_op):
+        branch_op = _unwrap_producer(_op_inputs(branch_op)[0], producers)
+    return _op_inputs(branch_op)[0] if (branch_op is not None and _op_inputs(branch_op)) else None
+
+
+def _collect_sin_rotary_endpoints(
+    sin_op: Mapping[str, Any],
+    producers: Mapping[str, Mapping[str, Any]],
+    consumers: Mapping[str, List[Mapping[str, Any]]],
+) -> Tuple[List[str], List[str]]:
+    bases: List[str] = []
+    outputs: List[str] = []
+    queue = deque(_op_outputs(sin_op))
+    seen = set(queue)
+    while queue:
+        tid = queue.popleft()
+        for cop in consumers.get(tid, ()):
+            cot, ins = _op_type(cop), _op_inputs(cop)
+            if cot == "custom::rope_fused":
+                bases.extend(ins[:2])
+                outputs.extend(_op_outputs(cop))
+                continue
+            if cot == "aten::mul" and len(ins) >= 2:
+                _record_mul_rotary_endpoints(tid, cop, producers, consumers, bases, outputs)
+                continue
+            if cot not in _PASSTHROUGH_OPS and not (cot == "aten::mul" and len(ins) == 1):
+                continue
+            fresh = [out_id for out_id in _op_outputs(cop) if out_id not in seen]
+            seen.update(fresh)
+            queue.extend(fresh)
+    return bases, outputs
+
+
+def _record_mul_rotary_endpoints(
+    sin_tid: str,
+    mul_op: Mapping[str, Any],
+    producers: Mapping[str, Mapping[str, Any]],
+    consumers: Mapping[str, List[Mapping[str, Any]]],
+    bases: List[str],
+    outputs: List[str],
+) -> None:
+    matched = False
+    for other in _op_inputs(mul_op):
+        if other == sin_tid or _classify_rotated_operand(other, producers) is None:
+            continue
+        matched = True
+        base = _rotated_base_from_operand(other, producers)
+        if base is not None:
+            bases.append(base)
+    if not matched:
+        return
+    for mul_out in _op_outputs(mul_op):
+        for add_op in consumers.get(mul_out, ()):
+            if _op_type(add_op) == "aten::add":
+                outputs.extend(_op_outputs(add_op))
+
+
+def _check_base_not_trailing(
+    base: str,
+    producers: Mapping[str, Mapping[str, Any]],
+    tensors: Mapping[str, Any],
+    where: str,
+) -> None:
+    cur, seen = base, set()
+    while cur in producers and cur not in seen:
+        seen.add(cur)
+        op = producers[cur]
+        ot, ins = _op_type(op), _op_inputs(op)
+        if ot in _BACKWARD_LAYOUT_OPS and ins:
+            cur = ins[0]
+            continue
+        if ot == "aten::slice" and ins and _is_last_dim(op, ins[0], tensors):
+            start = int(_scalar_arg(op, "start", 2, 0) or 0)
+            step = int(_scalar_arg(op, "step", 4, 1) or 1)
+            if step == 1 and start > 0:
+                raise ContractRefusal(
+                    f"ZERO FALLBACK: {where}: partial rotary operates on trailing slice starting at {start}; "
+                    f"only leading [0, 2*n) partial rotary is supported"
+                )
+        elif ot == "operator.getitem" and ins:
+            idx = _scalar_arg(op, "index", 1, None)
+            idx = _op_attrs(op).get("idx") if idx is None else idx
+            src = _unwrap_producer(ins[0], producers)
+            src_in = _op_inputs(src)[0] if (src is not None and _op_inputs(src)) else ""
+            if idx is not None and int(idx) > 0 and src is not None and _op_type(src) in _SLICE_SPLIT_OPS and _is_last_dim(src, src_in, tensors):
+                raise ContractRefusal(
+                    f"ZERO FALLBACK: {where}: partial rotary operates on trailing split output index {idx}; "
+                    f"only leading [0, 2*n) partial rotary is supported"
+                )
+        elif ot in _SLICE_SPLIT_OPS:
+            outs = _op_outputs(op)
+            if cur in outs and outs.index(cur) > 0 and _is_last_dim(op, ins[0] if ins else "", tensors):
+                raise ContractRefusal(
+                    f"ZERO FALLBACK: {where}: partial rotary operates on trailing split output index {outs.index(cur)}; "
+                    f"only leading [0, 2*n) partial rotary is supported"
+                )
+        return
+
+
+def _check_output_not_trailing_cat(
+    out_tid: str,
+    consumers: Mapping[str, List[Mapping[str, Any]]],
+    tensors: Mapping[str, Any],
+    where: str,
+) -> None:
+    queue, seen = deque([out_tid]), {out_tid}
+    while queue:
+        cur = queue.popleft()
+        for cop in consumers.get(cur, ()):
+            cot, c_ins = _op_type(cop), _op_inputs(cop)
+            if cot == "aten::cat" and cur in c_ins and c_ins.index(cur) > 0 and _is_last_dim(cop, cur, tensors):
+                raise ContractRefusal(
+                    f"ZERO FALLBACK: {where}: partial rotary output is concatenated in trailing position "
+                    f"(index {c_ins.index(cur)}); only leading [0, 2*n) partial rotary is supported"
+                )
+            if cot in _BACKWARD_LAYOUT_OPS:
+                fresh = [o for o in _op_outputs(cop) if o not in seen]
+                seen.update(fresh)
+                queue.extend(fresh)
+
+
+def _verify_leading_rotary_slice(graph: Mapping[str, Any], *, where: str) -> None:
+    """Refuse trailing partial rotary slices (e.g. MLA k_pe at [nope_dim, k_dim)) when `leading` is inferred."""
+    ops = graph.get("ops") or {}
+    tensors = graph.get("tensors") or {}
+    producers, consumers = _build_graph_index(ops)
+    rotated_bases: List[str] = []
+    rotary_outputs: List[str] = []
+    for op in ops.values():
+        if not isinstance(op, Mapping):
+            continue
+        ot = _op_type(op)
+        if ot == "custom::rope_fused":
+            rotated_bases.extend(_op_inputs(op)[:2])
+            rotary_outputs.extend(_op_outputs(op))
+        elif ot == "aten::sin":
+            b, o = _collect_sin_rotary_endpoints(op, producers, consumers)
+            rotated_bases.extend(b)
+            rotary_outputs.extend(o)
+    for base in rotated_bases:
+        _check_base_not_trailing(base, producers, tensors, where)
+    for out_tid in rotary_outputs:
+        _check_output_not_trailing_cat(out_tid, consumers, tensors, where)
 
 
 def read_rotary_spec(
@@ -383,6 +658,8 @@ def read_rotary_spec(
     if dim is None and lm_config is not None:
         dim = lm_config.get("head_dim")
     leading = bool(dim is not None and 2 * int(inv_freq.size) < int(dim))
+    if leading:
+        _verify_leading_rotary_slice(graph, where=where)
     spec = RotarySpec(inv_freq=inv_freq, layout=layout, leading=leading, source=source)
     if dim is not None:
         spec.check(int(dim), where=where)

@@ -365,6 +365,28 @@ class HostSpill:
         self.k_dim, self.v_dim = max(self._k_dims), max(self._v_dims)
         self._budget = budget_bytes if callable(budget_bytes) else (lambda b=int(budget_bytes): b)
         self.clear()
+        self._k_dims = [self.k_dim] * self.num_layers
+        self._v_dims = [self.v_dim] * self.num_layers
+
+    def fit(self, layer: int, k_dim: int, v_dim: int) -> None:
+        """Layer `layer`'s keys and values are `k_dim` and `v_dim` wide: `position_bytes`, `reach` and `partial`
+        track it per layer (matching `nbxtensor.memory.host_spill.HostSpill.fit`)."""
+        now, new = (self._k_dims[layer], self._v_dims[layer]), (int(k_dim), int(v_dim))
+        if new == now:
+            return
+        if new[0] > self.k_dim or new[1] > self.v_dim:
+            raise RuntimeError(
+                f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the host spill was made for "
+                f"{(self.k_dim, self.v_dim)}"
+            )
+        if self.held[layer]:
+            raise RuntimeError(
+                f"ZERO FALLBACK: layer {layer} spills heads {new} wide; the {self.held[layer]} positions "
+                f"it holds are {now}"
+            )
+        self._k_dims[layer], self._v_dims[layer] = new
+        for arrs in self._arrays():
+            arrs[layer] = None
 
     def fit(self, layer: int, k_dim: int, v_dim: int) -> None:
         """Layer `layer`'s keys and values are `k_dim` and `v_dim` wide: `position_bytes` and `reach` count it so.
@@ -453,9 +475,9 @@ class HostSpill:
     def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
         """Return `(acc, m, l)` attention partial over `layer`'s spilled positions from `first` on (none at or past it:
         the merge's neutral partial)."""
+        k_dim, v_dim = self._k_dims[layer], self._v_dims[layer]
         a = min(max(int(first), 0), self.held[layer])
         left = max(0, self.budget_bytes - self.nbytes()) if self.held[layer] else None
-        k_dim, v_dim = self._k_dims[layer], self._v_dims[layer]
         if q.shape[1] != k_dim:
             raise ValueError(f"HostSpill: q {q.shape} against keys {k_dim} wide")
         # one widened slice stays within a staging buffer's bytes; a float32 spill is read in place, uncut

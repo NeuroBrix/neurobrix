@@ -192,7 +192,8 @@ def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin:
 def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, prompt_margin: int, serve: bool,
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
                   max_context: Optional[int] = None,
-                  prompt_rows: int = 0, page: Optional[Callable[[], int]] = None) -> Dict[str, int]:
+                  prompt_rows: int = 0, page: Optional[Callable[[], int]] = None,
+                  target_upper: Optional[int] = None) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
     request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin; a package
     without max_tokens: the request + margin when the run's prompt is counted, `prompt_rows` > 0, else the window) or the
@@ -204,18 +205,16 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
     if serve and not raw_window and cap is None:
         raise StateUndeclared("ZERO FALLBACK: serving plans the decoder's whole window, and its KV state declares none")
     window = effective_kv_window(raw_window, cap)
-    upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)
-    if not serve and floor_max_tokens:
-        asked = kv_min_tokens(floor_max_tokens, prompt_margin, False)
-        if not max_tokens and int(prompt_rows) > 0:
-            # a package that names no max_tokens: a run whose prompt the plan counted (`floor_max_tokens` = prompt +
-            # --max-tokens) holds what it asks, + margin, never the whole window; without a counted prompt (turns come
-            # later, a conversation) the request alone would cut it, so the window stays
-            upper = asked
-        else:
-            # a run's own request past the package's bound (a long prompt, an image's positions) is what it holds: the
-            # package's max_tokens + margin never cuts it (a VLM's 680 positions were cut to 640 and refused at token 217)
-            upper = max(upper, asked)
+    if target_upper is not None:
+        upper = int(target_upper)
+    else:
+        upper = window if (serve or not max_tokens) else int(max_tokens) + int(prompt_margin)
+        if not serve and floor_max_tokens:
+            asked = kv_min_tokens(floor_max_tokens, prompt_margin, False)
+            if not max_tokens and int(prompt_rows) > 0:
+                upper = asked
+            else:
+                upper = max(upper, asked)
     upper = min(upper, window) if window else upper
     grown = max(int(remaining_bytes), 0) // int(token_bytes) if token_bytes > 0 else 0
     # the floor is the request's when it names fewer tokens than the package (a run's --max-tokens)
@@ -500,6 +499,79 @@ def kv_declarations(topology: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     return out
 
 
+def _read_audio_mel_rate(
+    cache_path: Any = None, audio_cfg: Optional[Mapping[str, Any]] = None,
+) -> Tuple[int, int]:
+    """Return (sample_rate, hop_length) from `audio_cfg` or `modules/processor/preprocessor_config.json :: audio`."""
+    import json
+    from pathlib import Path
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+
+    cfg = audio_cfg
+    if cfg is None and cache_path is not None:
+        pp = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
+        if not pp.is_file():
+            raise ContractRefusal(f"ZERO FALLBACK: duplex audio timing requires {pp} (missing)")
+        data = json.loads(pp.read_text(encoding="utf-8"))
+        cfg = read_fact(data, "audio", where=str(pp), kind=dict)
+    if not isinstance(cfg, Mapping):
+        raise ContractRefusal(
+            "ZERO FALLBACK: duplex audio frame rate requires preprocessor_config.json :: audio (sample_rate, hop_length)"
+        )
+    sr = int(read_fact(cfg, "sample_rate", where="preprocessor_config.json :: audio", kind=int))
+    hop = int(read_fact(cfg, "hop_length", where="preprocessor_config.json :: audio", kind=int))
+    if sr <= 0 or hop <= 0:
+        raise ContractRefusal(f"ZERO FALLBACK: invalid audio sample_rate={sr}, hop_length={hop}")
+    return sr, hop
+
+
+def _duplex_unit_audio_frames(duplex: Any, sample_rate: int, hop_length: int) -> Tuple[int, int]:
+    """Return (mel_frames, downsampled_audio_tokens) for the largest duplex hearing unit."""
+    unit_ms = max(int(duplex.hearing.first_unit_ms), int(duplex.hearing.unit_ms))
+    base_frames = max(1, (unit_ms * int(sample_rate)) // (1000 * int(hop_length)))
+    t_frames = max(1, base_frames + 2 * int(duplex.hearing.extra_frames))
+    return t_frames, (t_frames - 1) // 2 + 1
+
+
+def duplex_ref_mel_frames(
+    topology: Mapping[str, Any],
+    cache_path: Any,
+    graph_fn: Callable[[str], Mapping[str, Any]],
+    resolved: Optional[Mapping[str, Any]] = None,
+) -> int:
+    """Reference voice mel frame count `r`: explicit override, `--reference-audio`, or container default voice."""
+    res = dict(resolved or {})
+    explicit = res.get("global.duplex_ref_mel_frames")
+    if explicit is not None:
+        return max(int(explicit), 0)
+    if not cache_path:
+        return 0
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.flow.audio_utils import reference_audio_path
+    from neurobrix.core.flow.speech_cfm import constant_shapes, speaker_key
+
+    path = reference_audio_path(res)
+    if path is not None:
+        import numpy as np
+        from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice
+        from neurobrix.core.runtime.heard_sounds import code_counts
+
+        voice = ReferenceVoice(path, topology, cache_path)
+        codes = voice.joined_tokens([np.zeros((1, n), np.int64) for n in code_counts(topology, graph_fn, voice)])
+        mel, _ = voice.fitted_mel(codes)
+        return int(len(mel))
+    shapes = constant_shapes(cache_path)
+    if not shapes:
+        return 0
+    speech = read_fact(read_fact(topology, "flow", where="topology.json", kind=dict), "speech", where="topology.json flow", kind=dict)
+    default = read_fact(speech, "default_speaker", where="topology.json flow.speech", kind=str, nullable=True)
+    if res.get("global.speaker") or default:
+        keys = [speaker_key(speech, res, shapes)[0]]
+    else:
+        keys = [name[:-len(".prompt_mel")] for name in shapes if name.endswith(".prompt_mel")]
+    return max((int(shapes[f"{key}.prompt_mel"][0]) for key in keys if f"{key}.prompt_mel" in shapes), default=0)
+
+
 def duplex_window_tokens(
     duplex: Any,
     llm_entry: Mapping[str, Any],
@@ -508,21 +580,28 @@ def duplex_window_tokens(
     half_duplex: bool = False,
     max_context: Optional[int] = None,
     prompt_margin: int = 0,
+    unit_audio_tokens: int = 0,
+    half_max_tokens: Optional[int] = None,
 ) -> int:
-    """Effective primary LLM KV ceiling for a duplex or half-duplex session."""
+    """Effective primary LLM KV peak ceiling before eviction for a duplex or half-duplex session."""
+    import math
     ceiling = effective_kv_window(int(llm_entry.get("window") or 0), max_context)
     margin = max(int(prompt_margin or 0), 0)
+    unit_in = max(int(unit_audio_tokens or 0), 1)
     if half_duplex:
-        extra = margin if margin > 0 else int(duplex.half_duplex.text_chunk_tokens)
-        tokens = int(duplex.half_duplex.window.high_tokens) + extra
+        step = max(1, int(duplex.half_duplex.text_chunk_tokens))
+        limit = max(1, int(half_max_tokens if half_max_tokens is not None else duplex.half_duplex.max_tokens))
+        gen_peak = max(1, math.ceil(limit / step)) * step + 1
+        tokens = int(duplex.half_duplex.window.high_tokens) + gen_peak + max(margin, unit_in)
         return min(tokens, ceiling) if ceiling > 0 else tokens
     mode = str(window_mode or duplex.window.mode)
     if mode == "basic":
-        tokens = int(duplex.window.high_tokens) + int(duplex.drawing.max_tokens_per_unit) + margin
+        tokens = int(duplex.window.high_tokens) + int(duplex.drawing.max_tokens_per_unit) + 1 + max(margin, unit_in)
         return min(tokens, ceiling) if ceiling > 0 else tokens
     if mode == "context":
-        unit_span = int(duplex.drawing.max_tokens_per_unit) + max(margin, 1)
-        tokens = int(duplex.window.max_units) * unit_span + int(duplex.window.previous_max_tokens)
+        unit_span = int(duplex.drawing.max_tokens_per_unit) + 1 + unit_in
+        marker_guard = max(len(str(duplex.window.previous_marker)), 1)
+        tokens = (int(duplex.window.max_units) + 1) * unit_span + int(duplex.window.previous_max_tokens) + marker_guard + max(margin, unit_in)
         return min(tokens, ceiling) if ceiling > 0 else tokens
     if mode == "off":
         if ceiling <= 0:
@@ -583,13 +662,14 @@ def _stream_input_dtype(graph: Mapping[str, Any], name: str, override: Optional[
     raise StateUndeclared(f"ZERO FALLBACK: stream input '{name}' declares no dtype")
 
 
-def _duplex_ae_fe_shapes(duplex: Any, graph_fn: Callable[[str], Mapping[str, Any]], att_time: int) -> Dict[str, Dict[str, Tuple[int, ...]]]:
+def _duplex_ae_fe_shapes(
+    duplex: Any, graph_fn: Callable[[str], Mapping[str, Any]], att_time: int, t_frames: int, seq_len: int,
+) -> Dict[str, Dict[str, Tuple[int, ...]]]:
     ae_comp = duplex.components.audio_encoder
     ae_inp = _stream_input_records(
         graph_fn(ae_comp), ae_comp, ("input_features", "frame_index", "position_ids", "key_cache", "value_cache")
     )
-    t_frames = max(1, int(duplex.hearing.first_unit_ms) // 10 + 2 * int(duplex.hearing.extra_frames))
-    seq_len, max_pos = (t_frames - 1) // 2 + 1, int(duplex.hearing.max_positions)
+    max_pos = int(duplex.hearing.max_positions)
     ae_shapes = {
         "input_features": _resolve_stream_shape(ae_inp["input_features"]["shape"], {0: 1, 2: t_frames}, ae_comp, "input_features"),
         "frame_index": _resolve_stream_shape(ae_inp["frame_index"]["shape"], {0: 1, 1: seq_len}, ae_comp, "frame_index"),
@@ -612,12 +692,10 @@ def _duplex_ae_fe_shapes(duplex: Any, graph_fn: Callable[[str], Mapping[str, Any
     return {ae_comp: ae_shapes, fe_comp: fe_shapes}
 
 
-def _duplex_fd_voc_shapes(
-    duplex: Any, vocoder: Mapping[str, Any], graph_fn: Callable[[str], Mapping[str, Any]], att_time: int
-) -> Dict[str, Dict[str, Tuple[int, ...]]]:
+def _duplex_fd_voc_shapes(duplex: Any, vocoder: Mapping[str, Any], graph_fn: Callable[[str], Mapping[str, Any]], att_time: int) -> Dict[str, Dict[str, Tuple[int, ...]]]:
     from neurobrix.core.config.container_contract import read_fact
     w = "topology.json flow.speech.vocoder"
-    mel_bins = int(read_fact(vocoder, "mel_bins", where=w, kind=int))
+    mel_bins = int(duplex.mel_bins)
     up_rate = int(read_fact(vocoder, "up_rate", where=w, kind=int))
     b_dit = 2 if float(read_fact(vocoder, "inference_cfg_rate", where=w, kind=float)) > 0.0 else 1
     chunk_mel = int(duplex.voice.chunk_tokens) * up_rate
@@ -645,6 +723,8 @@ def duplex_stream_shapes(
     graph_fn: Callable[[str], Mapping[str, Any]],
     *,
     ref_mel_frames: int = 0,
+    cache_path: Any = None,
+    audio_cfg: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Dict[str, Tuple[int, ...]]]:
     """Exact runtime input shapes for the four duplex `*_stream` components from contract + graphs."""
     from neurobrix.core.config.container_contract import read_fact
@@ -654,8 +734,10 @@ def duplex_stream_shapes(
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     speech = read_fact(flow, "speech", where="topology.json flow", kind=dict)
     vocoder = read_fact(speech, "vocoder", where="topology.json flow.speech", kind=dict)
+    sr, hop = _read_audio_mel_rate(cache_path=cache_path, audio_cfg=audio_cfg)
+    t_frames, seq_len = _duplex_unit_audio_frames(duplex, sr, hop)
     att_time = max(int(ref_mel_frames), 0) + int(duplex.vocoder_cache.attention_tail_frames)
-    out = _duplex_ae_fe_shapes(duplex, graph_fn, att_time)
+    out = _duplex_ae_fe_shapes(duplex, graph_fn, att_time, t_frames, seq_len)
     out.update(_duplex_fd_voc_shapes(duplex, vocoder, graph_fn, att_time))
     return out
 
@@ -688,15 +770,35 @@ def _duplex_stream_cache_bytes(
         + _shape_bytes(shapes[fd]["att_cache"], _stream_input_dtype(fd_g, "att_cache"), itemsize)
     )
     f32 = int(itemsize("float32"))
+    f64 = int(itemsize("float64"))
     noise_bytes = int(duplex.mel_bins) * int(duplex.vocoder_cache.noise_frames) * f32
     src_bytes = _shape_bytes(shapes[voc]["cache_source"], _stream_input_dtype(voc_g, "cache_source"), itemsize)
     mel_buf_bytes = int(duplex.mel_bins) * int(duplex.vocoder_cache.mel_frames) * f32
-    voc_bytes = 2 * (src_bytes + mel_buf_bytes) + int(duplex.vocoder_cache.crossfade_samples) * f32
+    speech_buf_bytes = int(duplex.vocoder_cache.source_cache_len) * f32
+    voc_bytes = 2 * (src_bytes + mel_buf_bytes + speech_buf_bytes) + int(duplex.vocoder_cache.crossfade_samples) * f64
     return {
         "audio_encoder_kv_bytes": ae_bytes, "flow_encoder_cache_bytes": fe_bytes,
         "flow_decoder_cache_bytes": fd_bytes, "noise_table_bytes": noise_bytes,
         "vocoder_buffer_bytes": voc_bytes,
     }
+
+
+def _duplex_tts_kv_bytes(
+    topology: Mapping[str, Any], tts_dtype: Optional[str], kv_quant: str,
+    itemsize: Callable[[str], int], tts_page_tokens: int,
+) -> Tuple[str, int]:
+    from neurobrix.core.config.container_contract import read_fact
+    speech = read_fact(read_fact(topology, "flow", where="topology.json", kind=dict), "speech", where="topology.json flow", kind=dict)
+    backbone = read_fact(read_fact(speech, "components", where="topology.json flow.speech", kind=dict), "backbone", where="topology.json flow.speech.components", kind=str)
+    tts_entry = kv_declarations(topology).get(backbone)
+    if tts_entry is None or not tts_entry.get("window"):
+        raise StateUndeclared(f"ZERO FALLBACK: speech backbone '{backbone}' declares no KV state with window")
+    tts_dt = str(tts_dtype or tts_entry.get("dtype") or "")
+    if not tts_dt:
+        raise StateUndeclared(f"ZERO FALLBACK: speech backbone '{backbone}' KV state declares no dtype")
+    tts_page = max(1, int(tts_page_tokens or 1))
+    tts_positions = -(-int(tts_entry["window"]) // tts_page) * tts_page
+    return backbone, tts_positions * kv_token_bytes(tts_entry, tts_dt, 1, itemsize, kv_quant)
 
 
 def duplex_session_state_bytes(
@@ -715,6 +817,10 @@ def duplex_session_state_bytes(
     prompt_margin: int = 0,
     ref_mel_frames: int = 0,
     n_timesteps: Optional[int] = None,
+    tts_page_tokens: int = 1,
+    cache_path: Any = None,
+    audio_cfg: Optional[Mapping[str, Any]] = None,
+    half_max_tokens: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Exact byte breakdown of all 7 simultaneous duplex session states (zero hardcoded dimensions)."""
     from neurobrix.core.config.container_contract import read_fact
@@ -725,33 +831,38 @@ def duplex_session_state_bytes(
     if primary is None:
         raise StateUndeclared("ZERO FALLBACK: duplex session requires a primary decoder KV declaration")
     _, llm_entry = primary
+    sr, hop = _read_audio_mel_rate(cache_path=cache_path, audio_cfg=audio_cfg)
+    _, unit_audio_tokens = _duplex_unit_audio_frames(duplex, sr, hop)
     llm_window = duplex_window_tokens(
         duplex, llm_entry, window_mode=window_mode, half_duplex=half_duplex,
         max_context=max_context, prompt_margin=prompt_margin,
+        unit_audio_tokens=unit_audio_tokens, half_max_tokens=half_max_tokens,
     )
     llm_dt = str(llm_dtype or llm_entry.get("dtype") or "")
     if not llm_dt:
         raise StateUndeclared("ZERO FALLBACK: primary LLM KV state declares no dtype")
     llm_kv_bytes = llm_window * kv_token_bytes(llm_entry, llm_dt, sequences, itemsize, kv_quant)
 
-    speech = read_fact(read_fact(topology, "flow", where="topology.json", kind=dict), "speech", where="topology.json flow", kind=dict)
-    backbone = read_fact(read_fact(speech, "components", where="topology.json flow.speech", kind=dict), "backbone", where="topology.json flow.speech.components", kind=str)
-    tts_entry = kv_declarations(topology).get(backbone)
-    if tts_entry is None or not tts_entry.get("window"):
-        raise StateUndeclared(f"ZERO FALLBACK: speech backbone '{backbone}' declares no KV state with window")
-    tts_dt = str(tts_dtype or tts_entry.get("dtype") or "")
-    if not tts_dt:
-        raise StateUndeclared(f"ZERO FALLBACK: speech backbone '{backbone}' KV state declares no dtype")
-    tts_kv_bytes = int(tts_entry["window"]) * kv_token_bytes(tts_entry, tts_dt, 1, itemsize, kv_quant)
+    backbone, tts_kv_bytes = _duplex_tts_kv_bytes(topology, tts_dtype, kv_quant, itemsize, tts_page_tokens)
 
-    shapes = duplex_stream_shapes(topology, graph_fn, ref_mel_frames=ref_mel_frames)
+    shapes = duplex_stream_shapes(
+        topology, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path, audio_cfg=audio_cfg,
+    )
     stream_bytes = _duplex_stream_cache_bytes(
         duplex, shapes, graph_fn, itemsize, audio_encoder_dtype=audio_encoder_dtype, n_timesteps=n_timesteps,
     )
+    comp_bytes = {
+        backbone: tts_kv_bytes,
+        duplex.components.audio_encoder: stream_bytes["audio_encoder_kv_bytes"],
+        duplex.components.flow_encoder: stream_bytes["flow_encoder_cache_bytes"],
+        duplex.components.flow_decoder: stream_bytes["flow_decoder_cache_bytes"] + stream_bytes["noise_table_bytes"],
+        duplex.components.vocoder: stream_bytes["vocoder_buffer_bytes"],
+    }
     non_primary = tts_kv_bytes + sum(stream_bytes.values())
     return {
         "llm_window_tokens": llm_window, "llm_kv_bytes": llm_kv_bytes, "tts_kv_bytes": tts_kv_bytes,
         **stream_bytes, "non_primary_kv_bytes": non_primary, "total_bytes": llm_kv_bytes + non_primary,
+        "component_state_bytes": comp_bytes,
     }
 
 
@@ -766,6 +877,9 @@ def duplex_request_breakdown(
     kv_quant: str,
     sequences: int,
     max_context: Optional[int],
+    tts_dtype: Optional[str] = None,
+    audio_encoder_dtype: Optional[str] = None,
+    tts_page_tokens: int = 1,
 ) -> Optional[Dict[str, Any]]:
     """Return `duplex_session_state_bytes` when `input_config` requests duplex on a duplex container, else None."""
     import json
@@ -775,20 +889,25 @@ def duplex_request_breakdown(
     resolved = getattr(input_config, "resolved", None) or {}
     if not resolved.get("global.duplex") or not has_duplex_contract(topology):
         return None
+    cache_path = getattr(container, "cache_path", None)
     loader = getattr(container, "load_graph", None)
     graph_fn = (
         loader if callable(loader)
-        else lambda n: json.loads((Path(container.cache_path) / "components" / n / "graph.json").read_text(encoding="utf-8"))
+        else lambda n: json.loads((Path(cache_path) / "components" / n / "graph.json").read_text(encoding="utf-8"))
     )
+    ref_mel = duplex_ref_mel_frames(topology, cache_path, graph_fn, resolved)
     return duplex_session_state_bytes(
         topology, graph_fn, itemsize, llm_dtype=llm_dtype,
-        tts_dtype=resolved.get("global.duplex_tts_dtype"),
-        audio_encoder_dtype=resolved.get("global.duplex_audio_encoder_dtype"),
+        tts_dtype=resolved.get("global.duplex_tts_dtype") or tts_dtype,
+        audio_encoder_dtype=resolved.get("global.duplex_audio_encoder_dtype") or audio_encoder_dtype,
         kv_quant=kv_quant, sequences=sequences,
         window_mode=resolved.get("global.duplex_window"),
         half_duplex=bool(resolved.get("global.half_duplex", False)),
         max_context=max_context,
         prompt_margin=prompt_margin_of(container, defaults),
-        ref_mel_frames=int(resolved.get("global.duplex_ref_mel_frames") or 0),
+        ref_mel_frames=ref_mel,
         n_timesteps=resolved.get("global.duplex_n_timesteps"),
+        tts_page_tokens=tts_page_tokens,
+        cache_path=cache_path,
+        half_max_tokens=getattr(input_config, "max_tokens", None),
     )
