@@ -77,11 +77,10 @@ def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes:
     for uid in graph.get("execution_order", []):
         op = ops.get(uid, {})
         ins, at = op.get("input_tensor_ids") or [], op.get("attributes") or {}
-        if ("convolution" not in op.get("op_type", "") or len(ins) < 2 or any(t not in tensors for t in ins[:2])
-                or op_argument(at, "transposed", 6, op="aten::convolution", when_none=False)):
+        if "convolution" not in op.get("op_type", "") or len(ins) < 2 or any(t not in tensors for t in ins[:2]):
             continue
         x, w = (profiler._resolve_shape(tensors[t], symbols) for t in ins[:2])
-        if len(w) != 5 or len(x) != 5:
+        if len(w) != 5 or len(x) != 5 or op_argument(at, "transposed", 6, op="aten::convolution", when_none=False):
             continue
         stride, padding, dilation, _groups = (op_argument(at, n, pos, op="aten::convolution", when_none=d) for n, pos, d in _ARGUMENTS)
         need, _frame = conv3d_need(x, w, stride, padding, dilation, dtype_bytes, dtype_bytes)
@@ -103,3 +102,62 @@ def of_tiled_components(op_plans: Mapping[str, Any], tilings: Mapping[str, Any],
             for uid in uids:
                 plan.add_conv3d_chunk(uid)
     return kept
+
+
+def try_rung1_parity(self, candidates, strategies, profile, container, neural_components,
+                     input_config, component_dtypes, shard_sizes):
+    """Echelon 1 (Order 504): tried ONLY after all Echelon 0 rungs (base cascade, guidance split,
+    token-axis split, parked values) produced no all-accelerator candidate. Restores full solver
+    state if Echelon 1 does not yield an all-accelerator candidate."""
+    import os
+    devs = getattr(profile, "devices", None) or ()
+    if (os.environ.get("NBX_FORCE_STRATEGY") or not devs
+            or all(str(getattr(d, "device_string", "")).startswith("cpu") for d in devs)
+            or any(self._holds_on_accelerator(c) for c in candidates)
+            or getattr(self, "_pre_declared", None) is None):
+        return None
+    import copy
+    saved = {k: copy.deepcopy(self.__dict__[k]) for k in self._RUNG_STATE if k in self.__dict__}
+    absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
+    saved_meta = (
+        list(self._cfg_split), self._cfg_split_reason, self._token_split, self._swap_values,
+        getattr(self, "_regions_beyond_walls", False), getattr(self, "_outputs_on_host", False),
+        copy.deepcopy(getattr(self, "_later_rung_refusals", {})), copy.deepcopy(self.__dict__.get("_cut_basis")),
+    )
+    raw_mem, raw_ic = self._pre_declared
+    self._rung1_parity, self._token_split, self._swap_values = True, False, False
+    self._regions_beyond_walls, self._outputs_on_host, self._later_rung_refusals = False, False, {}
+    self._cfg_split, self._cfg_split_reason = [], ""
+    self._strategies_tried, self._layer_streaming_declined, self._rejected = [], {}, []
+    self._component_tiling, self._component_stream, self._component_tails = {}, {}, {}
+    self._tiling_exactness, self._tiling_declined, self._stream_declined = {}, {}, {}
+    self._input_config = raw_ic
+    mem = copy.deepcopy(raw_mem)
+    self._declared_streams(container, mem, profile)
+    ranked = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
+    devs = self._prepare_devices(profile)
+    cands = self._evaluate_all_strategies(strategies, ranked, mem, devs, shard_sizes, profile, container)
+    ic = raw_ic
+    for rung_fn in (self._split_guidance_batch, self._split_token_axis):
+        res = rung_fn(cands, container, neural_components, ic, profile, component_dtypes, strategies, devs, shard_sizes)
+        if res is not None:
+            cands, mem, ic, devs = res
+            ranked = sorted(mem.items(), key=lambda x: -x[1].total_bytes)
+    if not any(self._holds_on_accelerator(c) for c in cands):
+        _rungs = [{}, {"beyond_walls": True}, {"beyond_walls": True, "host_outputs": True}]
+        for _r in _rungs[:2] if any(d.has_unified_memory for d in profile.devices) else _rungs:
+            _p = self._park_values_between_pieces(cands, strategies, ranked, mem, devs, shard_sizes, profile, container, **_r)
+            if _p is not None:
+                cands = _p
+                break
+    if any(self._holds_on_accelerator(c) for c in cands):
+        return cands, mem, ic, devs
+    self.__dict__.update(saved)
+    for k in absent:
+        self.__dict__.pop(k, None)
+    (self._cfg_split, self._cfg_split_reason, self._token_split, self._swap_values,
+     self._regions_beyond_walls, self._outputs_on_host, self._later_rung_refusals, _cb) = saved_meta
+    if _cb is not None:
+        self._cut_basis = _cb
+    self._rung1_parity = False
+    return None

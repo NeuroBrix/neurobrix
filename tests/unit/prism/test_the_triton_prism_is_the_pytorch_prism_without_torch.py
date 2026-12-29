@@ -113,10 +113,8 @@ def _members(path: Path):
 
 
 # Under owner VISION §8, the Triton and PyTorch Prism branches need not have identical internal helper
-# modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
-# that PyTorch Prism does not carry; conv3d_chunks.py reads what nbxtensor declares a 3-D convolution holds, whole or in
-# chunks of frames: torch runs its own, and its plans fit the tiles of the creators' largest requests without it.
-TRITON_ONLY_MODULES = {"conv3d_chunks.py"}
+# modules; currently every Triton Prism module has its PyTorch twin.
+TRITON_ONLY_MODULES = set()
 # ... and the PyTorch Prism prices what only the compiled engine holds: the captured decode steps' sequence graphs
 # (sequence_graph_reserve.py; the Triton engine captures none), through torch's caching allocator replayed
 # (caching_pool_replay.py; the Triton engine allocates through the library, whose pool its Prism replays).
