@@ -25,7 +25,7 @@ Covers:
    crossfade, optional PCM16 round-trip + left zero-padding to 1.0 s.
 4. Half-duplex streaming manager (`HalfDuplexSessionManager`,
    `HalfDuplexSession`): named sessions with `reset_session(reset_token2wav_cache)`,
-   `extra_frames = 0` + `is_last_chunk` padding to 16000 samples, `11 + 10k`
+   `extra_frames = 0` + `is_last_chunk` padding to `chunk_samples`, `11 + 10k`
    chunking, asymmetric sign-aware repetition and length penalties, round-based
    sliding window active by default, `teacher_forcing`, and speculative
    snapshots (`enable_speculative_snapshot` / `restore_speculative_snapshot`).
@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 import numpy as np
 
+from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.config.duplex_contract import (
     DuplexContract,
     FullDuplexRunOptions,
@@ -141,23 +142,31 @@ class MelChunkPlan:
 
 
 class StreamingMelExtractor:
-    """Exact NumPy implementation of creator `StreamingMelProcessorExact` +
-    `MiniCPMAAudioProcessor` + `get_audio_embedding_streaming` cache/frame rules.
+    """Exact NumPy streaming log-mel front end and audio-encoder cache/frame
+    planner (Contract 2.6.1 point 3). All audio front-end facts
+    (`sample_rate`, `n_fft`, `hop_length`, `n_mels`) are required explicitly
+    from the container's `modules/processor/preprocessor_config.json :: audio`.
     """
 
     def __init__(
         self,
         contract: DuplexContract,
         *,
+        sample_rate: int,
+        n_fft: int,
+        hop_length: int,
+        n_mels: int,
         unit_ms: Optional[int] = None,
         first_unit_ms: Optional[int] = None,
         extra_frames: Optional[int] = None,
-        sample_rate: int = 16000,
-        n_fft: int = 400,
-        hop_length: int = 160,
-        n_mels: int = 80,
         enable_sliding_window: bool = True,
     ) -> None:
+        for _k, _v in (("sample_rate", sample_rate), ("n_fft", n_fft), ("hop_length", hop_length), ("n_mels", n_mels)):
+            if isinstance(_v, bool) or not isinstance(_v, int) or _v <= 0:
+                raise ContractRefusal(
+                    f"ZERO FALLBACK (red line 23): StreamingMelExtractor requires positive int {_k!r} "
+                    f"from modules/processor/preprocessor_config.json :: audio, got {_v!r}."
+                )
         h = contract.hearing
         self.unit_ms = int(h.unit_ms if unit_ms is None else unit_ms)
         self.first_unit_ms = int(h.first_unit_ms if first_unit_ms is None else first_unit_ms)
@@ -343,11 +352,11 @@ class StreamingMelExtractor:
 
     # CALLER PENDING: 4095 2026-12-27
     def push_duplex_audio(self, audio_waveform: np.ndarray) -> Optional[MelChunkPlan]:
-        """Push one full-duplex audio waveform slice (16 kHz mono).
+        """Push one full-duplex mono audio waveform slice at `self.sample_rate`.
 
-        On chunk 0: left-pads with zeros to `first_unit_ms` (16560 samples) and
-        consumes `first_chunk_samples` (16480 samples). On chunk > 0: consumes
-        `chunk_samples` (16000 samples). Returns None if buffer has not yet
+        On chunk 0: left-pads with zeros to `raw_first_samples` (`first_unit_ms`)
+        and consumes `first_chunk_samples`. On chunk > 0: consumes
+        `chunk_samples` (`unit_ms`). Returns None if buffer has not yet
         accumulated enough samples.
         """
         wave = np.asarray(audio_waveform, dtype=np.float32).reshape(-1)
@@ -393,7 +402,7 @@ class StreamingMelExtractor:
         """Push one half-duplex audio chunk (`extra_frames = 0`, no crop).
 
         When `is_last_chunk=True`, pads the tail with zeros up to `chunk_samples`
-        (16000 samples) if shorter.
+        if shorter.
         """
         wave = np.asarray(audio_waveform, dtype=np.float32).reshape(-1)
         if is_last_chunk and len(wave) < self.chunk_samples:
@@ -424,7 +433,7 @@ def sample_voice_code(
     repetition_window: int,
     rng: Optional[Union[np.random.Generator, Callable[[np.ndarray], int]]] = None,
 ) -> int:
-    """Single step of creator `MiniCPMTTS.generate_chunk` (M:4814-4847).
+    """Single step of streaming speech-code generation (Contract 2.6.1 point 5).
 
     Applies temperature first, then `CustomRepetitionPenaltyLogitsProcessorRepeat`
     (frequency-powered `penalty ** count` on the last `repetition_window` codes
@@ -514,7 +523,7 @@ class Token2WavStreamState:
         pcm16: Optional[bool] = None,
         min_seconds: Optional[float] = None,
         chunk_tokens: Optional[int] = None,
-        mel_bins: int = 80,
+        mel_bins: Optional[int] = None,
         rng: Optional[np.random.Generator] = None,
     ) -> None:
         v = contract.voice
@@ -532,7 +541,7 @@ class Token2WavStreamState:
         self.source_cache_len: int = self.mel_cache_len * self.samples_per_frame
         self.attention_tail_frames: int = int(vc.attention_tail_frames)
         self.noise_frames: int = int(vc.noise_frames)
-        self.mel_bins: int = int(mel_bins)
+        self.mel_bins: int = int(contract.mel_bins if mel_bins is None else mel_bins)
 
         # Hamming crossfade window of length 2 * mel_frames * samples_per_frame (7680)
         self.speech_window: np.ndarray = np.hamming(2 * self.source_cache_len).astype(np.float64)
@@ -954,7 +963,7 @@ class FullDuplexUnitResult:
 
 class FullDuplexSession:
     """Pure-Python + NumPy state machine for full-duplex conversation
-    matching `MiniCPMODuplex` + `StreamDecoder` (Contract 2.6.1 points 4 & 5).
+    (Contract 2.6.1 points 4 & 5).
     """
 
     def __init__(
@@ -962,15 +971,23 @@ class FullDuplexSession:
         contract: DuplexContract,
         overrides: Optional[Mapping[str, Any]] = None,
         *,
+        sample_rate: int,
+        n_fft: int,
+        hop_length: int,
+        n_mels: int,
         special_token_ids: Iterable[int] = (),
         previous_marker_token_ids: Sequence[int] = (),
-        mel_bins: int = 80,
+        mel_bins: Optional[int] = None,
         rng: Optional[np.random.Generator] = None,
     ) -> None:
         self.contract = contract
         self.options = resolve_full_duplex_options(contract, overrides)
         self.mel_extractor = StreamingMelExtractor(
             contract,
+            sample_rate=sample_rate,
+            n_fft=n_fft,
+            hop_length=hop_length,
+            n_mels=n_mels,
             unit_ms=self.options.unit_ms,
             first_unit_ms=self.options.first_unit_ms,
             extra_frames=self.options.extra_frames,
@@ -1213,7 +1230,7 @@ class FullDuplexSession:
         unit_type: str = "audio",
         rng: Optional[Union[np.random.Generator, Callable[[np.ndarray], int]]] = None,
     ) -> FullDuplexUnitResult:
-        """Run one full-duplex unit generation step matching `MiniCPMODuplex.streaming_generate`
+        """Run one full-duplex unit generation step (Contract 2.6.1 point 4)
         (M:3151-3405).
         """
         if self.session_stop or self.break_event:
@@ -1365,7 +1382,11 @@ class HalfDuplexSession:
         contract: DuplexContract,
         overrides: Optional[Mapping[str, Any]] = None,
         *,
-        mel_bins: int = 80,
+        sample_rate: int,
+        n_fft: int,
+        hop_length: int,
+        n_mels: int,
+        mel_bins: Optional[int] = None,
         rng: Optional[np.random.Generator] = None,
     ) -> None:
         self.session_id = str(session_id)
@@ -1373,6 +1394,10 @@ class HalfDuplexSession:
         self.options = resolve_half_duplex_options(contract, overrides)
         self.mel_extractor = StreamingMelExtractor(
             contract,
+            sample_rate=sample_rate,
+            n_fft=n_fft,
+            hop_length=hop_length,
+            n_mels=n_mels,
             extra_frames=contract.half_duplex.extra_frames,
         )
         # Half-duplex returns raw float32 waveform (no PCM16, no 1s padding)
@@ -1513,8 +1538,20 @@ class HalfDuplexSession:
 class HalfDuplexSessionManager:
     """Registry of named half-duplex streaming sessions (`session_id`)."""
 
-    def __init__(self, contract: DuplexContract) -> None:
+    def __init__(
+        self,
+        contract: DuplexContract,
+        *,
+        sample_rate: int,
+        n_fft: int,
+        hop_length: int,
+        n_mels: int,
+    ) -> None:
         self.contract = contract
+        self.sample_rate = sample_rate
+        self.n_fft = n_fft
+        self.hop_length = hop_length
+        self.n_mels = n_mels
         self._sessions: Dict[str, HalfDuplexSession] = {}
 
     # CALLER PENDING: 4095 2026-12-27
@@ -1524,7 +1561,15 @@ class HalfDuplexSessionManager:
         overrides: Optional[Mapping[str, Any]] = None,
     ) -> HalfDuplexSession:
         if session_id not in self._sessions:
-            self._sessions[session_id] = HalfDuplexSession(session_id, self.contract, overrides)
+            self._sessions[session_id] = HalfDuplexSession(
+                session_id,
+                self.contract,
+                overrides,
+                sample_rate=self.sample_rate,
+                n_fft=self.n_fft,
+                hop_length=self.hop_length,
+                n_mels=self.n_mels,
+            )
         elif overrides:
             self._sessions[session_id].options = resolve_half_duplex_options(self.contract, overrides)
         return self._sessions[session_id]

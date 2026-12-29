@@ -227,6 +227,7 @@ class DuplexContract:
     window: DuplexWindowContract
     half_duplex: HalfDuplexContract
     output_sample_rate: int
+    mel_bins: int
 
 
 def has_duplex_contract(topology: Mapping[str, Any]) -> bool:
@@ -400,6 +401,7 @@ def read_duplex_contract(
     speech = read_fact(flow, "speech", where=f"{where} flow", kind=dict)
     vocoder = read_fact(speech, "vocoder", where=f"{where} flow.speech", kind=dict)
     output_sample_rate = read_count(vocoder, "sample_rate", f"{where} flow.speech.vocoder")
+    mel_bins = read_count(vocoder, "mel_bins", f"{where} flow.speech.vocoder")
     base = f"{where} flow.duplex"
     return DuplexContract(
         components=_read_components(duplex, base),
@@ -414,6 +416,7 @@ def read_duplex_contract(
         window=_read_window(duplex, base),
         half_duplex=_read_half_duplex(duplex, base),
         output_sample_rate=output_sample_rate,
+        mel_bins=mel_bins,
     )
 
 
@@ -429,6 +432,7 @@ _FULL_DUPLEX_IMMUTABLE_KEYS = frozenset({
     "scaled_token_id",
     "vocoder_cache",
     "output_sample_rate",
+    "mel_bins",
     "silence_prefix",
     "pcm16",
     "min_seconds",
@@ -449,6 +453,7 @@ _HALF_DUPLEX_IMMUTABLE_KEYS = frozenset({
     "components",
     "tokens",
     "output_sample_rate",
+    "mel_bins",
 })
 
 
