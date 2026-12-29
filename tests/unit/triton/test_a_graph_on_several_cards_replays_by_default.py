@@ -84,7 +84,7 @@ class _Machine:
         self.slabs_made.append({device_idx: home, **rest})
         return home, rest
 
-    def record(self, run, slab, others):
+    def record(self, run, slab, others, arena=None, input_slots=()):
         self.recorded += 1
         self.recording, self.records, failed = {slab.dev_idx: slab, **others}, [], None
         try:

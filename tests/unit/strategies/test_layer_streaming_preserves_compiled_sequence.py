@@ -296,6 +296,8 @@ def test_triton_layer_streaming_preserves_compiled_sequence_and_retires_replay(m
             fake_plan.slab = fake_slab
             fake_plan.other_slabs = {}
             fake_plan.graph = None
+            fake_plan.arena_snapshot = []
+            fake_plan.frozen_inputs = {}
             seg0._triton_seq._replay_plans = {sig: fake_plan}
             seg0._triton_seq._deferred_weight_bind = {"stale": "weights"}
             orig_sig = triton_replay.signature

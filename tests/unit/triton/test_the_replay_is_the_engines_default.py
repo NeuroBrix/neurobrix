@@ -51,9 +51,9 @@ def test_an_idle_slab_is_released_when_its_card_needs_the_room(monkeypatch, engi
             freed.append((self.dev_idx, self.size))
 
     plan = replay.FrozenPlan.__new__(replay.FrozenPlan)
-    plan.slab, plan.other_slabs, plan.graph = Slab(1, 64 << 20), {}, None
+    plan.slab, plan.other_slabs, plan.graph, plan.arena_snapshot, plan.frozen_inputs = Slab(1, 64 << 20), {}, None, [], {}
     other = replay.FrozenPlan.__new__(replay.FrozenPlan)
-    other.slab, other.other_slabs, other.graph = Slab(0, 32 << 20), {}, None
+    other.slab, other.other_slabs, other.graph, other.arena_snapshot, other.frozen_inputs = Slab(0, 32 << 20), {}, None, [], {}
 
     class Seq:
         pass

@@ -2,7 +2,7 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 7a75acb00cab322cf13a239e9e4db928d3c2f6fa
+# nbxtensor: 48afa0148574db272a80979898ba94431ea8e258
 # engine_lines: 143294
 # findings: 118
 kind	path	symbol	why it stays
