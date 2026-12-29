@@ -56,7 +56,7 @@ def _plan(mod, weight_mb, activation_mb):
 
 
 _PROFILE = SimpleNamespace(devices=[SimpleNamespace(index=0, has_unified_memory=False)])
-_DEV = SimpleNamespace(device_string="cuda:0", get_cost_multiplier=lambda d: 1.0)
+_DEV = SimpleNamespace(device_string="cuda:0", spec=SimpleNamespace(brand=None, architecture=None), get_cost_multiplier=lambda d: 1.0)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)

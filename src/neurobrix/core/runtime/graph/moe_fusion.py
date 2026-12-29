@@ -22,7 +22,7 @@ from .moe_choice_fusion import (
     parse_moe_activation_op, read_moe_activation, resolve_one_layer_routing_tids,
     select_one_layer_routing_seeds, split_halves_from_graph, stamp_one_layer_routing_attrs, topk_k,
 )
-from .indexed_experts_fusion import fuse_indexed_bmm_pairs, gathers_stacked_experts
+from .indexed_experts_fusion import fuse_gathered_stacked_layer, fuse_indexed_bmm_pairs, gathers_stacked_experts
 import re
 import os
 
@@ -101,7 +101,13 @@ def _fuse_plain_router_layer(
                 declared_norm=norm_topk_prob if declared else None, tok=tok)
             if not isinstance(gmm_result, Declined):
                 return gmm_result, swept_whole
-            reason = f"{stacked_reason}; grouped_mm: {gmm_result.reason}"
+            gathered = fuse_gathered_stacked_layer(
+                dag, ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
+                declared_norm=norm_topk_prob if declared else None, tok=tok,
+                declined_cls=Declined, stacked_fused_op_fn=_stacked_fused_op)
+            if not isinstance(gathered, Declined):
+                return gathered, swept_whole
+            reason = f"{stacked_reason}; grouped_mm: {gmm_result.reason}; gathered: {gathered.reason}"
             declined[topk_uid] = reason
             if refusals is not None:
                 refusals[topk_uid] = reason
@@ -1493,6 +1499,28 @@ _STACKED_SPEC_FIELDS = ("input_linear_tid", "output_linear_tid", "ffn_dim",
                         "output_linear_in_axis")
 
 
+def stacked_geometry(attrs: Dict[str, Any]) -> Tuple[int, int, int, int, int]:
+    """(experts E, ffn dim F, input slab in-axis, gate offset, output slab in-axis) of a stacked fused op, from the
+    spec the matcher read off the graph; a spec that lacks a field or holds one out of range is refused by name."""
+    st = attrs["stacked_experts"]
+    missing = [f for f in _STACKED_SPEC_FIELDS if f not in st]
+    if missing:
+        raise RuntimeError(
+            f"ZERO FALLBACK: stacked expert spec lacks {missing} - the slab "
+            "geometry is read from the graph by the matcher, never assumed "
+            "by the reader.")
+    F = int(st["ffn_dim"])
+    in_axis = int(st["input_linear_in_axis"])
+    out_in_axis = int(st["output_linear_in_axis"])
+    g_off = int(st["gate_offset"])
+    if in_axis not in (0, 1) or out_in_axis not in (0, 1) or g_off not in (0, F):
+        raise RuntimeError(
+            f"ZERO FALLBACK: stacked expert spec out of range: in_axis="
+            f"{in_axis}, output_in_axis={out_in_axis}, gate_offset={g_off} "
+            f"(F={F}).")
+    return int(attrs["num_experts"]), F, in_axis, g_off, out_in_axis
+
+
 def expert_weight_lists(attrs: Dict[str, Any], fetch):
     """Resolve the fused op's per-expert (gate, up, down) weight lists.
 
@@ -1514,12 +1542,7 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
         return ([fetch(t) for t in attrs["expert_gate_weight_ids"]],
                 [fetch(t) for t in attrs["expert_up_weight_ids"]],
                 [fetch(t) for t in attrs["expert_down_weight_ids"]])
-    missing = [f for f in _STACKED_SPEC_FIELDS if f not in st]
-    if missing:
-        raise RuntimeError(
-            f"ZERO FALLBACK: stacked expert spec lacks {missing} - the slab "
-            "geometry is read from the graph by the matcher, never assumed "
-            "by the reader.")
+    E, F, in_axis, g_off, out_in_axis = stacked_geometry(attrs)
     w_in = fetch(st["input_linear_tid"])
     w_out = fetch(st["output_linear_tid"])
     if w_in is None or w_out is None:
@@ -1528,16 +1551,6 @@ def expert_weight_lists(attrs: Dict[str, Any], fetch):
             f"{st['input_linear_tid']!r} / {st['output_linear_tid']!r} not "
             "loaded - the fused op declared them as inputs; a loader that "
             "dropped them is a defect, not a fallback.")
-    F = int(st["ffn_dim"])
-    E = int(attrs["num_experts"])
-    in_axis = int(st["input_linear_in_axis"])
-    out_in_axis = int(st["output_linear_in_axis"])
-    g_off = int(st["gate_offset"])
-    if in_axis not in (0, 1) or out_in_axis not in (0, 1) or g_off not in (0, F):
-        raise RuntimeError(
-            f"ZERO FALLBACK: stacked expert spec out of range: in_axis="
-            f"{in_axis}, output_in_axis={out_in_axis}, gate_offset={g_off} "
-            f"(F={F}).")
     u_off = F - g_off
     proj_axis = 1 - in_axis
 
@@ -1581,23 +1594,18 @@ def _stacked_fused_op(tensors, fused_uid, *, top_k, num_experts, F, H,
                       topk_weights_tid: Optional[str] = None):
     """The ONE emission of a stacked-expert custom::moe_fused op, whichever
     built form the matcher recognised. The per-expert entries carry the
-    slab's own dtype - a parameter the graph describes."""
+    slab's own dtype - a parameter the graph describes - and the name an
+    expert store holds that expert's slice of the slab under."""
     sdt = tensors[in_tid]["dtype"]
     syn = lambda half, e: f"{in_tid}::stacked::{half}::{e}"
     syn_down = lambda e: f"{out_tid}::stacked::down::{e}"
     gate_ids = [syn("gate", e) for e in range(num_experts)]
     up_ids = [syn("up", e) for e in range(num_experts)]
     down_ids = [syn_down(e) for e in range(num_experts)]
-    for e in range(num_experts):
-        tensors.setdefault(gate_ids[e], {
-            "tensor_id": gate_ids[e], "shape": [F, H], "dtype": sdt,
-            "is_parameter": True})
-        tensors.setdefault(up_ids[e], {
-            "tensor_id": up_ids[e], "shape": [F, H], "dtype": sdt,
-            "is_parameter": True})
-        tensors.setdefault(down_ids[e], {
-            "tensor_id": down_ids[e], "shape": [H, F], "dtype": sdt,
-            "is_parameter": True})
+    for ids, shape in ((gate_ids, [F, H]), (up_ids, [F, H]), (down_ids, [H, F])):
+        for tid in ids:
+            tensors.setdefault(tid, {"tensor_id": tid, "shape": list(shape), "dtype": sdt,
+                                     "weight_name": tid.removeprefix("param::"), "is_parameter": True})
     if activation not in SUPPORTED_MOE_ACTIVATIONS:
         raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
     if topk_indices_tid is not None and topk_weights_tid is not None:

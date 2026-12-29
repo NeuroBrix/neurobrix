@@ -606,6 +606,8 @@ def _bind_expert_weights(self, attrs: dict, store: dict, cb_tid) -> None:
     gate_weight_ids, up_weight_ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"]
     down_weight_ids = attrs["expert_down_weight_ids"]
     _stacked = attrs.get("stacked_experts")
+    if _stacked and tensors_meta.get(gate_weight_ids[0], {}).get("weight_name") in weights:
+        _stacked = None                 # cut under each expert's name (`strategies/expert_store.pin_with_stacked_experts`)
     _resolve_ids = ([_stacked["input_linear_tid"], _stacked["output_linear_tid"]] if _stacked
                     else list(gate_weight_ids) + list(up_weight_ids) + list(down_weight_ids)) \
         + ([cb_tid] if cb_tid is not None else [])

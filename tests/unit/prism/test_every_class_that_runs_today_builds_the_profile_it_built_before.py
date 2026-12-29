@@ -4,7 +4,7 @@ ampere, ada, hopper, blackwell; every amd, intel and apple file), every shipped 
 a10-24g, rtx3060-12g, rtx3080-10g and rtx3090-24g, included: they name ampere, as on main), and every NVIDIA
 capability that resolved before, what the engine builds is byte-identical to main's (engine 9787ac25, library 50597afc):
 - the merged vendor profile (the engine's half and the library's, `get_vendor_config`), its file by capability
-  (`vendor_profile_for_device`) and its Triton arena factor with its source (`declared_arena_factor`);
+  (`vendor_profile_for_device`) and its Triton arena factor with its source (`declared_memory_fact`);
 - the device each twin's detector makes of one nvidia-smi line;
 - the devices of each shipped hardware profile as the engine's loader reads them.
 cc 8.6 is the one capability that did not run when auto-detected: main's detector named it `ampere_consumer`, which had
@@ -159,7 +159,7 @@ def _vendor_resolution_on(branch, vendor, arch):
     import copy
     import importlib
     from neurobrix import branch_door
-    from neurobrix.core.config.loader import declared_arena_factor, get_vendor_config, vendor_profile_for_device
+    from neurobrix.core.config.loader import declared_memory_fact, get_vendor_config, vendor_profile_for_device
     twin = importlib.import_module(f"neurobrix.{branch}.prism.hardware_facts")
     before, branch_door._CHOSEN[0] = branch_door._CHOSEN[0], branch
     try:
@@ -177,7 +177,7 @@ def _vendor_resolution_on(branch, vendor, arch):
             cfg = copy.deepcopy(get_vendor_config(vendor, arch))
         finally:
             twin.forget()
-        by_capability, arena = vendor_profile_for_device(vendor, arch, cc), declared_arena_factor(vendor, arch, cc)
+        by_capability, arena = vendor_profile_for_device(vendor, arch, cc), declared_memory_fact("triton_arena_activation_factor", vendor, arch, cc)
     finally:
         branch_door._CHOSEN[0] = before
     return cfg, by_capability, arena

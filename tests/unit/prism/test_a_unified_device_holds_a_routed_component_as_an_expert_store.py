@@ -16,7 +16,8 @@ its whole weights, and `_zero3_resident_budgets` grants the rest of the room as 
 What these tests would do if the code were wrong: the old placement returns None for the routed
 component (red); a plan that keeps pricing the whole fused op prices 58 GB on the device (red); a
 cache granted beyond the room, or not granted at all, fails the grant figures (red); a stacked slab
-or a discrete card placed as a unified store fails the inertia cells (red).
+stored (in x out), whose experts are no run of a page the card can bind, or a discrete card placed as a unified
+store fails the inertia cells (red), and so does a row-major slab left without its store.
 """
 from __future__ import annotations
 
@@ -58,11 +59,17 @@ def _expert_names(layer):
                  for p in ("ffn_gate", "up", "down") for e in range(EXPERTS))
 
 
-def _topology(stacked=False):
+def _slabs(layer):
+    return tuple(f"block.{layer}.ffn.{p}_linear.weight" for p in ("input", "output"))
+
+
+def _topology(stacked=False, transposed=False):
     return {"model": ExpertTopology("model", [
         RoutedLayer(op_uid=f"m{i}", block=i, n_experts=EXPERTS, top_k=TOP_K, norm_topk_prob=True,
                     expert_bytes=EXPERT, shared_bytes=0, stacked=stacked,
-                    expert_weight_names=() if stacked else _expert_names(i)) for i in range(LAYERS)])}
+                    expert_weight_names=() if stacked else _expert_names(i),
+                    slab_weight_names=_slabs(i) if stacked else (),
+                    transposed_slabs=dict.fromkeys(_slabs(i), EXPERTS * EXPERT // 2) if transposed else {}) for i in range(LAYERS)])}
 
 
 def _indexed(tmp_path, dtype="bfloat16"):
@@ -85,12 +92,12 @@ def _model_mem():
                            activation_bytes=ACT_MB * MB, overhead_bytes=0)
 
 
-def _solver(stacked=False):
+def _solver(stacked=False, transposed=False):
     s = PrismSolver.__new__(PrismSolver)          # no machine probing
     from neurobrix.core.config.system import PRISM_DEFAULTS
     s.oom_reserve_mb = PRISM_DEFAULTS["oom_reserve_mb"]
     s._mode = "compiled"
-    s._expert_topology = _topology(stacked)
+    s._expert_topology = _topology(stacked, transposed)
     s._component_dtypes = {"model": "bfloat16"}      # what the solve resolves before it places
     return s
 
@@ -198,8 +205,15 @@ def test_a_room_below_the_floor_after_the_kv_cache_is_refused_by_name(tmp_path):
         s._zero3_resident_budgets(_indexed(tmp_path), plan, [dev], profile)
 
 
-def test_a_stacked_slab_on_a_unified_device_is_not_a_store():
+def test_a_row_major_stacked_slab_on_a_unified_device_is_a_store():
     s = _solver(stacked=True)
+    profile, dev = _device("mps:0", unified=True)
+    assert _place(s, profile, dev)[0] == "mps:0"
+    assert s._unified_expert_stores == {"model": DENSE_MB + FLOOR_MB}
+
+
+def test_a_transposed_stacked_slab_on_a_unified_device_is_not_a_store():
+    s = _solver(stacked=True, transposed=True)
     profile, dev = _device("mps:0", unified=True)
     result = _place(s, profile, dev)
     assert result is None or not getattr(s, "_unified_expert_stores", {})

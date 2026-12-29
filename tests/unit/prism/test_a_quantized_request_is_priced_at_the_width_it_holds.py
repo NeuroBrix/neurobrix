@@ -324,7 +324,7 @@ def _priced(branch, mode, solver_mode, monkeypatch=None, routed=()):
     comp.name = "lm"
     if routed:      # an expert store's routed experts, as `read_expert_topology` names them
         import neurobrix.triton.prism.expert_topology as ET
-        topo = SimpleNamespace(layers=[SimpleNamespace(expert_weight_names=tuple(routed))])
+        topo = SimpleNamespace(layers=[SimpleNamespace(stored_names=tuple(routed))])
         monkeypatch.setattr(ET, "read_expert_topology", lambda *a, **k: topo)
     solver = S.PrismSolver()
     solver._mode = solver_mode

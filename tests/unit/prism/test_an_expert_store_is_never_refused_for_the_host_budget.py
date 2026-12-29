@@ -253,14 +253,14 @@ def test_m1_n_experts_mismatch_in_routing_stats_is_refused_by_name(tmp_path):
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
 def test_m3_discrete_non_compute_stored_dtype_over_host_budget_declines_cleanly(solver_mod, topo_mod, mode, tmp_path):
-    """m3: a discrete MoE stored in bfloat16 under a float16 plan past host budget declines cleanly at Prism
+    """m3: a discrete MoE stored in float32 under a float16 plan past host budget declines cleanly at Prism
     entry instead of raising ZERO FALLBACK during settling."""
     import json
     s, prof, devs = _solver(solver_mod, topo_mod, mode, host_mb=HOST_MB)
     # Restore real dtype check (do not stub _refuse_unheld_expert_files)
     comp = tmp_path / "components" / "lm"
     comp.mkdir(parents=True, exist_ok=True)
-    tensors = {n: {"shard": "shard_000.safetensors", "dtype": "bfloat16"}
+    tensors = {n: {"shard": "shard_000.safetensors", "dtype": "float32"}
                for l in s._expert_topology["lm"].layers for n in l.expert_weight_names}
     (comp / "weights_index.json").write_text(json.dumps({"tensors": tensors}))
     container = SimpleNamespace(cache_path=tmp_path)
@@ -514,13 +514,16 @@ def test_host_ledger_checks_resolved_compute_dtype(solver_mod, topo_mod, mode, m
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
     s, prof, devs = _solver(solver_mod, topo_mod, mode)
-    # Stored in bfloat16, computed in float16 (a V100)
-    container = _write_weights_index(tmp_path, s._expert_topology["lm"], "bfloat16")
+    # Stored in float16, computed in bfloat16: no rule of the engine holds the one for the other
+    container = _write_weights_index(tmp_path, s._expert_topology["lm"], "float16")
     s._get_component_dtype = lambda c, n: s._component_dtypes[n]
-    s._component_dtypes = {"lm": "float16"}
+    s._component_dtypes = {"lm": "bfloat16"}
     assert s._try_zero3([("lm", _mem(solver_mod, WEIGHT_MB))], {}, devs, {}, prof, container) is None
     # Matching resolved compute dtype on the same index is accepted
-    s._component_dtypes = {"lm": "bfloat16"}
+    s._component_dtypes = {"lm": "float16"}
+    assert s._try_zero3([("lm", _mem(solver_mod, WEIGHT_MB))], {}, devs, {}, prof, container) is not None
+    # So is BF16 under a float16 plan (a card without BF16): the copy into the slot converts it, at the same width
+    container = _write_weights_index(tmp_path, s._expert_topology["lm"], "bfloat16")
     assert s._try_zero3([("lm", _mem(solver_mod, WEIGHT_MB))], {}, devs, {}, prof, container) is not None
 
 
@@ -719,7 +722,7 @@ def test_compulsory_host_weights_reserved_before_optional_pinning(
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
     # Two 4000 MB MoEs (2000 dense + 2000 routed) on 8000 MB host:
-    # A is file-compatible (float16 stored & compute); B is bf16 stored / f16 compute (must pin all 4000 MB!).
+    # A is file-compatible (float16 stored & compute); B is f32 stored / f16 compute (must pin all 4000 MB!).
     dense_mb = 2_000.0
     routed = {"a": 10_000.0, "b": 2_000.0}
     s, prof, devs = _solver(solver_mod, topo_mod, mode, usable_mb=16_000.0, host_mb=8_000.0)
@@ -739,7 +742,7 @@ def test_compulsory_host_weights_reserved_before_optional_pinning(
     t_b = _topo_for("b")
     s._expert_topology = {"a": t_a, "b": t_b}
     s._component_dtypes = {"a": "float16", "b": "float16"}
-    for comp_name, topo, dtype in (("a", t_a, "float16"), ("b", t_b, "bfloat16")):
+    for comp_name, topo, dtype in (("a", t_a, "float16"), ("b", t_b, "float32")):
         comp = tmp_path / "components" / comp_name
         comp.mkdir(parents=True, exist_ok=True)
         tensors = {n: {"shard": "s.safetensors", "dtype": dtype}
@@ -963,7 +966,7 @@ def test_spread_experts_preserves_fractional_cache_and_validates_floor(
         dev1 = SimpleNamespace(
             device_string="cuda:1", capacity_mb=4.0, budget_mb=4.0, free_mb=4.0,
             recommended_mb=4.0, tile_rung_mb=0.0, get_cost_multiplier=lambda d: 1.0,
-            spec=SimpleNamespace(has_unified_memory=False),
+            spec=SimpleNamespace(has_unified_memory=False, brand=None, architecture=None),
         )
         alloc = solver_mod.ComponentAllocation(
             name="lm", devices=["cuda:0"], dtype="float16", memory_mb=2.0,
@@ -1166,7 +1169,7 @@ def test_peer_store_charges_preceding_zero3_streaming_window(
     dev1 = SimpleNamespace(
         device_string="cuda:1", capacity_mb=16_000.0, budget_mb=16_000.0, free_mb=16_000.0,
         recommended_mb=16_000.0, tile_rung_mb=0.0, get_cost_multiplier=lambda d: 1.0,
-        spec=SimpleNamespace(has_unified_memory=False),
+        spec=SimpleNamespace(has_unified_memory=False, brand=None, architecture=None),
     )
     profc.devices.append(SimpleNamespace(index=1, has_unified_memory=False))
     plan_c = _make_plan(["a", "b"], {"a": 14_000.0, "b": 14_000.0}, devices={"a": "cuda:0", "b": "cuda:1"})

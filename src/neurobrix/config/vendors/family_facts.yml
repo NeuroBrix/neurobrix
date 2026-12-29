@@ -14,3 +14,7 @@ triton_arena_activation_factor:    # what the Triton arena holds over the walked
   intel:
     value: 1.35
     source: "family default, not measured: the NVIDIA value until an Intel card measures its own"
+pinned_host_page_table_share:      # what a card gives up to map pinned host memory, as a share of the pinned bytes
+  nvidia:
+    value: 0.001953125             # 8 bytes of page table per 4 KiB page
+    source: "measured on a V100-SXM2-16GB (2026-12-29): 8 MB of the card per 4 GiB pinned, from 4 to 16 GiB, by torch's pinned allocator and by cudaHostRegister alike, given back when unregistered, in no process's figure"

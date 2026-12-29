@@ -58,6 +58,9 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
         # torch.pin_memory() needed. Mark as handled.
         comp_strategy = self._get_component_strategy(component_name)
         if comp_strategy in ("zero3", "expert_store"):
+            if comp_strategy == "expert_store" and component_name not in self._pinned_components:
+                from .expert_store import pin_with_stacked_experts
+                pin_with_stacked_experts(executor, lambda: None)
             self._pinned_components.add(component_name)
 
         # Ensure inputs on the component's EXECUTION device (no-op when

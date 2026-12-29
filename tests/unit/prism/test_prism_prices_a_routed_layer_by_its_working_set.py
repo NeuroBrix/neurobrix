@@ -75,9 +75,9 @@ def test_the_device_cost_multiplier_scales_both_figures():
     assert s._expert_store_budget("lm", w, 2 * DENSE_MB + 144, 2.0) == (2 * DENSE_MB, 144.0)
 
 
-def test_a_stacked_slab_or_a_dense_component_is_never_a_store():
+def test_a_stacked_layer_is_a_store_as_any_other_and_a_dense_component_never():
     s = _solver(stacked=True)
-    assert s._expert_store_budget("lm", _weight_mb(s), USABLE_MB, 1.0) is None
+    assert s._expert_store_budget("lm", _weight_mb(s), USABLE_MB, 1.0) == (DENSE_MB, USABLE_MB - DENSE_MB)
     assert _solver()._expert_store_budget("other", 10_000.0, 5_000.0, 1.0) is None
 
 

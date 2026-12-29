@@ -29,6 +29,7 @@ against (byte identity: the same bytes land in the slots, the experts compute in
 from __future__ import annotations
 
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
 #: The fused op the runtime's MoE recogniser emits (`moe_fusion.detect_and_fuse_moe`).
@@ -254,24 +255,64 @@ def expert_host_homes(layers: Dict[Hashable, int],
     return homes
 
 
+def weight_name(tid: str) -> str:
+    """The name a graph's parameter is held under in the executor's weights: its tensor id without `param::`."""
+    return tid.removeprefix("param::")
+
+
+@dataclass(frozen=True)
+class StackedSlabs:
+    """One fused layer whose experts are slices of two stacked parameters (`moe_fusion.stacked_geometry`): the names of
+    both slabs, their geometry, and the per-expert weight ids the fused op lists."""
+    w_in: str
+    w_out: str
+    n_experts: int
+    ffn: int
+    gate_offset: int
+    in_axis: int
+    out_in_axis: int
+    ids: Tuple[List[str], List[str], List[str]]
+
+    @property
+    def transposed(self) -> Tuple[str, ...]:
+        """The slabs whose expert matrices are stored (in x out): one expert's rows are the slab's columns, so an expert
+        is a contiguous host slice only once its slab is transposed."""
+        return tuple(n for n, axis in ((self.w_in, self.in_axis), (self.w_out, self.out_in_axis)) if axis == 0)
+
+    def expert_names(self, e: int) -> Tuple[str, str, str]:
+        """The (gate, up, down) names expert `e`'s slices are held under."""
+        g, u, d = self.ids
+        return weight_name(g[e]), weight_name(u[e]), weight_name(d[e])
+
+    def slices(self, hidden: int) -> Dict[str, Tuple[str, int, Tuple[int, int]]]:
+        """{slice name: (its slab, its first element, its shape)} over the (out x in) layout, where w_in is
+        [E, 2F, H] and w_out is [E, H, F]: every slice is one contiguous run of its slab."""
+        f, out = self.ffn, {}
+        for e in range(self.n_experts):
+            gate, up, down = self.expert_names(e)
+            out[gate] = (self.w_in, (e * 2 * f + self.gate_offset) * hidden, (f, hidden))
+            out[up] = (self.w_in, (e * 2 * f + f - self.gate_offset) * hidden, (f, hidden))
+            out[down] = (self.w_out, e * hidden * f, (hidden, f))
+        return out
+
+
+def _fused_ops(dag: Dict[str, Any]):
+    ops = dag.get("ops") or {}
+    for uid in (dag.get("execution_order") or list(ops)):
+        op = ops.get(uid) or {}
+        if op.get("op_type") == FUSED_OP:
+            yield uid, op.get("attributes") or {}
+
+
 def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], List[str]]]:
     """{layer key: (gate, up, down expert weight ids)} for every fused routed op of `dag` (the graph
     as executed, after the MoE fusion). The layer key is the first expert's gate weight id - the
     same string every engine's dispatch reads from the op's attributes, so the three dispatchers
     (compiled, triton, triton-sequential) name a layer identically without an op uid.
 
-    A stacked expert slab (one [E, ...] parameter per projection) has no per-expert host tensor
-    to copy into a slot; it is refused by name - Prism leaves such a component on zero3."""
+    A layer of stacked slabs lists the ids of its experts' slices (`stacked_layers`)."""
     out: Dict[str, Tuple[List[str], List[str], List[str]]] = {}
-    for uid in (dag.get("execution_order") or list((dag.get("ops") or {}).keys())):
-        op = (dag.get("ops") or {}).get(uid) or {}
-        if op.get("op_type") != FUSED_OP:
-            continue
-        a = op.get("attributes") or {}
-        if a.get("stacked_experts"):
-            raise RuntimeError(
-                f"ZERO FALLBACK: fused MoE op {uid} stores its experts as a stacked slab - the expert "
-                "store copies per-expert matrices and cannot serve it (Prism keeps it on zero3)")
+    for uid, a in _fused_ops(dag):
         ids = tuple(list(a.get(f) or []) for f in
                     ("expert_gate_weight_ids", "expert_up_weight_ids", "expert_down_weight_ids"))
         n = int(a["num_experts"])
@@ -279,4 +320,28 @@ def routed_layers(dag: Dict[str, Any]) -> Dict[str, Tuple[List[str], List[str], 
             raise RuntimeError(f"ZERO FALLBACK: fused MoE op {uid} lists {[len(x) for x in ids]} expert "
                                f"weights for {n} experts")
         out[ids[0][0]] = ids
+    return out
+
+
+def stacked_slabs(attrs: Dict[str, Any], ids: Tuple[List[str], List[str], List[str]] = ((), (), ())) -> StackedSlabs:
+    """The two slabs of one fused op that stacks its experts, its per-expert weight ids being `ids`."""
+    from neurobrix.core.runtime.graph.moe_fusion import stacked_geometry
+    st = attrs["stacked_experts"]
+    n, ffn, in_axis, gate_offset, out_in_axis = stacked_geometry(attrs)
+    return StackedSlabs(weight_name(st["input_linear_tid"]), weight_name(st["output_linear_tid"]), n, ffn,
+                        gate_offset, in_axis, out_in_axis, ids)
+
+
+def stacked_layers(dag: Dict[str, Any]) -> Dict[str, StackedSlabs]:
+    """{layer key: its slabs} for the routed layers of `dag` stored as stacked slabs, keyed as `routed_layers`."""
+    layers = routed_layers(dag)
+    out: Dict[str, StackedSlabs] = {}
+    for uid, a in _fused_ops(dag):
+        if not a.get("stacked_experts"):
+            continue
+        key = a["expert_gate_weight_ids"][0]
+        slabs = stacked_slabs(a, layers[key])
+        if out.setdefault(key, slabs) != slabs:
+            raise RuntimeError(f"ZERO FALLBACK: fused MoE op {uid} reads the slabs of {key!r} in another layout than the "
+                               "op before it: one expert name would hold two matrices")
     return out

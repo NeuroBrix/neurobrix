@@ -83,11 +83,22 @@ def test_the_experts_are_views_of_their_stored_bytes_not_loaded_copies(tmp_path)
 
 
 def test_an_expert_stored_in_another_dtype_than_it_computes_in_is_refused_by_name(tmp_path):
+    tensors = _tensors(torch.float16)
+    root = _write_component(tmp_path, tensors)
+    spans = locate(root, "language_model", expert_loader_keys(_dag(), None, tensors))
+    with pytest.raises(RuntimeError, match="stored F16 and this engine computes it as F32"):
+        bind_views(spans, lambda sf: "F32", _torch_build, ShardMaps)
+
+
+def test_an_expert_stored_bf16_and_computed_in_fp16_is_viewed_as_it_is_stored(tmp_path):
+    """The two halves have one size: the view keeps the stored dtype and the store converts at the copy."""
     tensors = _tensors(torch.bfloat16)
     root = _write_component(tmp_path, tensors)
     spans = locate(root, "language_model", expert_loader_keys(_dag(), None, tensors))
-    with pytest.raises(RuntimeError, match="stored BF16 and this engine computes it as F16"):
-        bind_views(spans, lambda sf: "F16", _torch_build, ShardMaps)
+    views = bind_views(spans, lambda sf: "F16", _torch_build, ShardMaps)
+    views = views[0] if isinstance(views, tuple) else views
+    assert set(views) == set(spans)
+    assert all(v.dtype == torch.bfloat16 and torch.equal(v, tensors[k]) for k, v in views.items())
 
 
 def test_an_expert_the_load_set_or_the_index_does_not_hold_is_refused(tmp_path):

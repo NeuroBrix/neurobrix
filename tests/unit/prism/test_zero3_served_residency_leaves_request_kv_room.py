@@ -53,7 +53,7 @@ def _make_solver(branch: str, *, defaults: dict, window: int = 131072,
 
 
 def _card(name: str = "cuda:0", unified: bool = False):
-    return SimpleNamespace(device_string=name, spec=SimpleNamespace(has_unified_memory=unified),
+    return SimpleNamespace(device_string=name, spec=SimpleNamespace(has_unified_memory=unified, brand=None, architecture=None),
                            get_cost_multiplier=lambda dtype: 1.0)
 
 
@@ -677,7 +677,7 @@ def test_real_solver_declines_crushed_whole_gpu_for_zero3_and_pads_stage_reserve
     comp_mem = {"model.language_model": SimpleNamespace(weight_bytes=int(1900 * MIB), activation_bytes=int(200 * MIB), overhead_bytes=0, total_bytes=int(2100 * MIB))}
     allocs = {"model.language_model": ("zero3:cuda:0", {})}
     container = SimpleNamespace(cache_path=None, topology={"flow": {}})
-    profile = SimpleNamespace(devices=[SimpleNamespace(has_unified_memory=False)], cpu=SimpleNamespace(ram_mb=65536))
+    profile = SimpleNamespace(devices=_twin(branch, "loader").load_profile("v100-16g").devices[:1], cpu=SimpleNamespace(ram_mb=65536))
 
     res = s._candidate_cache("zero3", allocs, [dev], container, comp_mem, profile)
     kv_plan = res[0]

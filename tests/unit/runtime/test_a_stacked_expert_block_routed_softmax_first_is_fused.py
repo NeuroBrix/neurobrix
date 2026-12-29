@@ -248,6 +248,7 @@ def compiled_engine(uid, op, env):
     cs = CompiledSequence.__new__(CompiledSequence)
     cs._tensor_id_to_slot, cs._slot_to_tensor_id = {}, {}
     cs._next_slot, cs._num_intermediates = 0, 0
+    cs._expert_store = cs._expert_cards = None
     for tid in op["input_tensor_ids"]:
         cs._tensor_id_to_slot[tid] = cs._next_slot
         cs._slot_to_tensor_id[cs._next_slot] = tid

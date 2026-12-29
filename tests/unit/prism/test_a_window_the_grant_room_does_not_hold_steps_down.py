@@ -50,7 +50,7 @@ def _solver(branch, usable_mb, routed=False):
         layers = [NS(stacked=False, top_k=2, expert_bytes=int(100 * MB), n_experts=40, block=i) for i in range(3)]
         s._expert_topology = {"lm": NS(layers=layers, routed_bytes=int(3000 * MB))}
     profile = NS(devices=[NS(index=0, has_unified_memory=False)])
-    dev = NS(device_string="cuda:0", get_cost_multiplier=lambda d: 1.0)
+    dev = NS(device_string="cuda:0", spec=NS(brand=None, architecture=None), get_cost_multiplier=lambda d: 1.0)
     return s, mod, profile, [dev]
 
 

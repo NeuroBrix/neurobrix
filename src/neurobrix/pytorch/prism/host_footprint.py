@@ -92,10 +92,12 @@ def _on_host(device) -> bool:
     return str(device).startswith("cpu")
 
 
-def _steady(plan, shard_sizes, dtype_bytes) -> Dict[str, int]:
+def _steady(plan, shard_sizes, dtype_bytes, file_held_bytes=None) -> Dict[str, int]:
     """{component: the host bytes it holds for as long as it is loaded} (the module's `steady` rules): a host-computed
     or host-sharded component's weights, and the streamed pieces Prism holds in host memory between runs
-    (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them."""
+    (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them. The routed
+    experts a discrete store leaves in the container's files (`file_held_bytes`) are not held: their pages are the page
+    cache's."""
     steady: Dict[str, int] = {}
     host_held = getattr(plan, "layer_stream_host_held", None) or {}
     for name, alloc in plan.components.items():
@@ -111,7 +113,8 @@ def _steady(plan, shard_sizes, dtype_bytes) -> Dict[str, int]:
         elif host_shards and mem is not None:
             total = sum(shards.values())
             on_host = sum(shards.get(s, 0) for s in host_shards)
-            held += mem.weight_bytes * on_host // total if total else mem.weight_bytes
+            on_host_bytes = mem.weight_bytes * on_host // total if total else mem.weight_bytes
+            held += max(0, on_host_bytes - int((file_held_bytes or {}).get(name, 0)))
         if held:
             steady[name] = int(held)
     return steady
@@ -124,7 +127,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                    resident_bytes: int = 0, output_bytes: int = 0, device_bytes: int = 0,
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
                    load_workers: int = 0, pinned_in_flight: int = 0, read_chunk_bytes: Optional[int] = None,
-                   file_backed: Optional[Mapping[str, Collection[str]]] = None) -> Dict:
+                   file_backed: Optional[Mapping[str, Collection[str]]] = None, file_held_bytes: Optional[Mapping[str, int]] = None, transposition_bytes: Optional[Mapping[str, int]] = None) -> Dict:
     """The host bytes `plan` holds on the compiled engine: {total, resident, base, steady (+ per component), transient}.
 
     key_sizes    {component: {weight key: stored bytes}}  (the weights index)
@@ -143,8 +146,12 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                  load, with its largest tensor (`core.workspace.direct_read_bound`)
     file_backed  {component: weight keys} its loads never read: an expert store's routed experts, mapped
                  from the container's files on a unified device; every one must be sized by the index
+    file_held_bytes {component: bytes at the plan's dtype} of the routed experts a discrete store leaves in the
+                 container's files (`expert_topology.file_held_expert_bytes`): never part of its steady host bytes
+    transposition_bytes {component: host bytes its expert store holds for a moment, once loaded, to lay its slabs out}
+                 (`expert_topology.transposition_bytes`): a transient beside the loads, never their sum
     """
-    steady = _steady(plan, shard_sizes, dtype_bytes)
+    steady = _steady(plan, shard_sizes, dtype_bytes, file_held_bytes)
     steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
                     else sum(steady.values()))
     def _at_plan(name, stored_bytes):
@@ -212,7 +219,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
         _loaded(name, 0)                       # refuses a file-backed key the index does not size
         skipped = set((file_backed or {}).get(name) or ())
         return set(key_sizes.get(name) or {}) - skipped
-    held, kept = [], []
+    held, kept = list((transposition_bytes or {}).values()), []
     for name, sh in shard_sizes.items():
         if not sh or key_sizes.get(name) == {}:      # every weight it reads is held by the component it is tied to
             continue

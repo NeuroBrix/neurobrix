@@ -203,12 +203,14 @@ def triton_loads_unified(plan, devices) -> bool:
     return bool(cards) and all(getattr(getattr(d, "spec", None), "has_unified_memory", False) for d in cards)
 
 
-def _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified: bool) -> int:
-    """The plan's Triton load (`triton_load_transient_bytes`): the keys it places whole and the pairs its components'
-    dtypes convert."""
+def _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified: bool,
+                      transposition_bytes: Optional[Mapping[str, int]] = None) -> int:
+    """The larger of the plan's Triton load (`triton_load_transient_bytes`: the keys it places whole and the pairs its
+    components' dtypes convert) and of the slabs its expert stores lay out once loaded (`transposition_bytes`)."""
     computes = {name: str(alloc.dtype) for name, alloc in plan.components.items() if getattr(alloc, "dtype", None)}
-    return triton_load_transient_bytes(key_sizes, unified, triton_whole_placed_keys(plan, streamed_loads, krsc_keys),
+    load = triton_load_transient_bytes(key_sizes, unified, triton_whole_placed_keys(plan, streamed_loads, krsc_keys),
                                        triton_conversions(stored_dtypes or {}, computes))
+    return max(load, *(transposition_bytes or {}).values(), 0)
 
 
 def triton_whole_placed_keys(plan, streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]],
@@ -261,10 +263,12 @@ def krsc_weight_keys(components, devices) -> Dict[str, set]:
     return out
 
 
-def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key) -> Dict[str, int]:
+def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key, file_held_bytes=None) -> Dict[str, int]:
     """{component: the host bytes it holds for as long as it is loaded} (the module's `steady` rules): a host-computed
     or host-sharded component's weights, and the streamed pieces Prism holds in host memory between runs
-    (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them."""
+    (`plan.layer_stream_host_held`, `layer_partition.hold_on_host`) at the bytes the partition priced them. The routed
+    experts a discrete store leaves in the container's files (`file_held_bytes`) are not held: their pages are the page
+    cache's."""
     steady: Dict[str, int] = {}
     host_held = getattr(plan, "layer_stream_host_held", None) or {}
     for name, alloc in plan.components.items():
@@ -273,6 +277,7 @@ def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key
         shards = shard_sizes.get(name) or {}
         host_shards = {s for s, d in (alloc.shard_map or {}).items() if _on_host(d)}
         held = int((host_held.get(name) or {}).get("bytes", 0))
+        in_files = int((file_held_bytes or {}).get(name, 0))
         if engine == "compiled":
             if _on_host(alloc.device):
                 if mem is None:
@@ -282,9 +287,9 @@ def _steady(plan, key_sizes, shard_sizes, engine: str, dtype_bytes, is_block_key
             elif host_shards and mem is not None:
                 total = sum(shards.values())
                 on_host = sum(shards.get(s, 0) for s in host_shards)
-                held += mem.weight_bytes * on_host // total if total else mem.weight_bytes
+                held += max(0, (mem.weight_bytes * on_host // total if total else mem.weight_bytes) - in_files)
         elif host_shards or _on_host(alloc.device):
-            held += sum(n for k, n in keys.items() if is_block_key(k))
+            held += max(0, sum(n for k, n in keys.items() if is_block_key(k)) - in_files)
         if held:
             steady[name] = int(held)
     return steady
@@ -298,7 +303,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                    streamed_loads: Optional[Mapping[str, Sequence[Collection[str]]]] = None,
                    load_workers: int = 0, pinned_in_flight: int = 0, file_backed: Optional[Mapping[str, Collection[str]]] = None,
                    device_weight_bytes: Optional[int] = None, unified: bool = False,
-                   krsc_keys: Optional[Mapping[str, Collection[str]]] = None) -> Dict:
+                   krsc_keys: Optional[Mapping[str, Collection[str]]] = None, file_held_bytes: Optional[Mapping[str, int]] = None, transposition_bytes: Optional[Mapping[str, int]] = None) -> Dict:
     """The host bytes `plan` holds on `engine`: {total, resident, base, steady (+ per component), transient}.
 
     key_sizes    {component: {weight key: stored bytes}}  (the weights index)
@@ -315,6 +320,10 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
                  (core.workspace), required when a component is streamed on the compiled engine
     file_backed  {component: weight keys} its loads never read: an expert store's routed experts, mapped
                  from the container's files on a unified device; every one must be sized by the index
+    file_held_bytes {component: bytes at the plan's dtype} of the routed experts a discrete store leaves in the
+                 container's files (`expert_topology.file_held_expert_bytes`): never part of its steady host bytes
+    transposition_bytes {component: host bytes its expert store holds for a moment, once loaded, to lay its slabs out}
+                 (`expert_topology.transposition_bytes`): a transient beside the loads, never their sum
     device_weight_bytes  on a unified device under a plan that loads on demand: the weights its dearest phase holds
                  (the KV cache that outlives its owner included). A Triton load's tensors in flight sit beside the
                  weights already landed, never beside the activations of the compute that follows the load, so the
@@ -328,7 +337,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
     """
     if engine not in ENGINES:
         raise ValueError(f"ZERO FALLBACK: no host rules for engine {engine!r} (known: {ENGINES})")
-    steady = _steady(plan, key_sizes, shard_sizes, engine, dtype_bytes, is_block_key)
+    steady = _steady(plan, key_sizes, shard_sizes, engine, dtype_bytes, is_block_key, file_held_bytes)
     steady_bytes = (max(steady.values(), default=0) if plan.loading_mode == "lazy"
                     else sum(steady.values()))
     if engine == "compiled":
@@ -408,7 +417,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
             _loaded(name, 0)                       # refuses a file-backed key the index does not size
             skipped = set((file_backed or {}).get(name) or ())
             return set(key_sizes.get(name) or {}) - skipped
-        held, kept = [], []
+        held, kept = list((transposition_bytes or {}).values()), []
         for name, sh in shard_sizes.items():
             if not sh or key_sizes.get(name) == {}:      # every weight it reads is held by the component it is tied to
                 continue
@@ -426,7 +435,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
         else:
             transient = max(held + kept, default=0)
     else:
-        transient = _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified)
+        transient = _triton_transient(plan, key_sizes, stored_dtypes, streamed_loads, krsc_keys, unified, transposition_bytes)
     base = int(base_mb) << 20 if base_mb is not None else 0
     if engine == "triton" and device_weight_bytes is not None:
         loaded_or_peak = max(int(device_bytes), int(device_weight_bytes) + transient)

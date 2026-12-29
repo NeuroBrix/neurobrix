@@ -267,7 +267,12 @@ class Zero3Strategy(ExecutionStrategy):
                          f"already={component_name in self._installed}")
         if component_name in self._installed:
             return
-        self._pin_cpu_weights(component_name, executor)
+        alloc = self.context.allocations.get(component_name)
+        if isinstance(alloc, dict) and alloc.get('strategy') == "expert_store":
+            from .expert_store import pin_with_stacked_experts
+            pin_with_stacked_experts(executor, lambda: self._pin_cpu_weights(component_name, executor))
+        else:
+            self._pin_cpu_weights(component_name, executor)
         self._pinned_components.add(component_name)
         # The ratchet installs on any GPU, using the same accelerator set
         # `_get_exec_device` above already resolves against. Written as

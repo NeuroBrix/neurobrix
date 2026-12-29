@@ -2512,7 +2512,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if added or chunks:
         _write_first(path, data, devices, first, measured_of, added, q, chunks)
     # the Triton arena's factor is never measured at a user's first run (the maintainer 2026-11-07 12:00): its vendor
-    # file or its family declares it (core/config/loader.declared_arena_factor); a probe on whatever the user imported
+    # file or its family declares it (core/config/loader.declared_memory_fact); a probe on whatever the user imported
     # measured 1.4 to 28 and swept uncertified kernels for 40 minutes. The bounded probe (census shapes) is 0.6.2's.
     if engine == "triton" and "expert_copy" not in first and devices[0].get("unified_memory"):
         # a unified device maps the host's experts in place (Prism's Strategy 2.5, core/runtime/expert_files.py): the

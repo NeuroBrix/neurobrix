@@ -163,7 +163,7 @@ def test_an_rtx30_triton_plan_reads_amperes_values(monkeypatch, tmp_path):
     cliff is the policy's fraction of the card's memory and its pressure floor, owed by a measure, is absent: the plan
     leaves no floor (0, logged uncertified once, as on Ada: memory_budget.deferred_drain_floor_of)."""
     import types
-    from neurobrix.core.config.loader import declared_arena_factor
+    from neurobrix.core.config.loader import declared_memory_fact
     from neurobrix.triton.prism import hardware_facts
     (spec,) = _triton_profile(monkeypatch, tmp_path, "8.6").devices
     assert spec.architecture == "ampere"
@@ -173,7 +173,7 @@ def test_an_rtx30_triton_plan_reads_amperes_values(monkeypatch, tmp_path):
     assert solver._deferred_drain_mb(dev) == pytest.approx(cliff)
     assert solver._deferred_drain_floor_mb(dev) == 0
     assert solver._triton_arena_factor(types.SimpleNamespace(spec=spec)) == pytest.approx(
-        declared_arena_factor("nvidia", "ampere", "8.6")[0])
+        declared_memory_fact("triton_arena_activation_factor", "nvidia", "ampere", "8.6")[0])
 
 
 def test_an_rtx50_triton_plan_runs_on_the_drain_policy_without_refusal(monkeypatch, tmp_path):
@@ -205,9 +205,9 @@ def test_a_maxwell_or_pascal_triton_plan_is_refused_with_the_remedy(monkeypatch,
 def test_no_first_launch_probe_is_added_for_the_new_classes():
     """The new classes read the family's arena factor; the first launch measures none (the 2026-11-07 rule,
     held by tests/unit/prism/test_the_arena_factor_is_measured_where_no_vendor_declares_it.py)."""
-    from neurobrix.core.config.loader import declared_arena_factor
+    from neurobrix.core.config.loader import declared_memory_fact
     for cc, (_card, arch, _d) in CARDS.items():
         if arch == "ampere":
             continue                                     # ampere's own factor, unchanged (the fingerprint test)
-        value, why = declared_arena_factor("nvidia", arch, cc)
+        value, why = declared_memory_fact("triton_arena_activation_factor", "nvidia", arch, cc)
         assert value == pytest.approx(1.35) and "the nvidia family" in why, (arch, why)

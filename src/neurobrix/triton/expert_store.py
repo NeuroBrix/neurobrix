@@ -24,12 +24,36 @@ class NBXExpertStore(ExpertSlotStore):
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         self.hosts = {}       # layer -> host expert reader, registered by its call
         self.host_homes = {}  # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
+        self._held_dtypes = tuple(t.nbx_dtype for t in like)
+        self._file_gates = {}  # {layer: its expert 0's gate as the files store it} (`gates_read_in_held_dtype`)
         super().__init__(residency, device_idx, like, in_place=in_place)
+
+    def gates_read_in_held_dtype(self, layer, gates):
+        """`gates`, the first of them of the dtype the slots hold: `fused_moe` reads the dtype it computes in and the
+        gate's shape from that one before it asks the store for the routed experts. Expert 0 stored otherwise in the
+        files is kept aside for its copy (`_held`), a slot of the same shape and the held dtype standing in the list."""
+        if gates[0].nbx_dtype == self._held_dtypes[0]:
+            return gates
+        self._file_gates[layer] = gates[0]
+        return [self.slots[0][0], *gates[1:]]
+
+    def _held(self, layer, host):
+        """The host reader `host`, each expert in the slots' dtypes: one read from the container's files in the stored
+        half (BF16 on a card that holds FP16) is converted here, at its copy. The converted tensor may go once the copy
+        is issued: the driver stages a copy from pageable memory before the call returns."""
+        from neurobrix.triton.strategies.expert_store import held_host_copy
+
+        def read(e):
+            trip = host(e)
+            if e == 0 and layer in self._file_gates:
+                trip = (self._file_gates[layer], *trip[1:])
+            return tuple(t if t.nbx_dtype == d else held_host_copy(t, d) for t, d in zip(trip, self._held_dtypes))
+        return read
 
     def _acquire(self, layer, routed, n_experts: int, host):
         if self.trace is not None:
             self.trace.note(layer, routed)      # the routing reuse curve (core/runtime/routing_reuse.py)
-        return super()._acquire(layer, routed, n_experts, host)
+        return super()._acquire(layer, routed, n_experts, self._held(layer, host))
 
     def decodes_on_card(self, layer) -> bool:
         return self.trace is None and super().decodes_on_card(layer)    # a recorded routing is read on the host
@@ -54,7 +78,7 @@ class NBXExpertStore(ExpertSlotStore):
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
             return 0
-        return self.prefetch(nxt, experts, self.hosts[nxt], protect)
+        return self.prefetch(nxt, experts, self._held(nxt, self.hosts[nxt]), protect)
 
     def release(self) -> None:
         if self.trace is not None:
@@ -63,5 +87,6 @@ class NBXExpertStore(ExpertSlotStore):
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
         self.hosts.clear()
+        self._file_gates.clear()
         self.host_homes = {}
         super().release()

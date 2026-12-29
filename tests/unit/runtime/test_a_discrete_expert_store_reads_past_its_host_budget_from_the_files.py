@@ -65,6 +65,13 @@ def test_the_loader_splits_its_load_set_by_the_plans_pinned_budget(tmp_path):
     assert ex._expert_homes == {LAYER: {0: "pinned", 1: "pinned", 2: "pinned", 3: "file"}}
 
 
+def _say_their_library_dtype(weights):
+    """The Triton twin reads a weight's `nbx_dtype`: these stand-ins say the one they are stored in."""
+    from nbxtensor import DType
+    for t in weights.values():
+        t.nbx_dtype = DType.bfloat16
+
+
 def test_a_plan_that_pins_every_expert_splits_nothing(tmp_path):
     tensors = _tensors(torch.bfloat16, N)
     ex = SimpleNamespace(_dag=_dag(N), _expert_files=False, expert_host_pinned_mb=None)
@@ -85,8 +92,7 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
     prof.write_text(json.dumps({"routing_reuse": {"frequency": {LAYER: [1, 8, 3, 10]}}}))
 
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.mode = "compiled"
-    ex.dtype = "bfloat16"
+    ex.mode, ex.dtype = "compiled", "bfloat16"
     ex._dag, ex._pending_weight_binding = _dag(N), None
     ex._expert_files, ex.expert_host_pinned_mb = False, 2 * ONE_EXPERT / 2 ** 20
     ex._component_name, ex._cache_path = "language_model", str(root)
@@ -142,6 +148,7 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
     import neurobrix.triton.expert_store as tr_mod
     monkeypatch.setattr(tr_mod, "NBXExpertStore", _FakeNBXStore)
     monkeypatch.setattr(tr_es, "card_residency_applies", lambda *a: False)
+    _say_their_library_dtype(ex._weights)
     seq_tr = SimpleNamespace()
     tr_es.build_expert_store_state(_Z3(), "language_model", ex, seq_tr, True, blocks, 0, 0, None)
     assert seq_tr._expert_store.host_homes == store.host_homes
@@ -167,7 +174,7 @@ def test_m2_loader_and_store_reuse_prisms_decision_without_rereading_disk(tmp_pa
     freq = {LAYER: [1, 8, 3, 10]}
 
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.mode = "compiled"
+    ex.mode, ex.dtype = "compiled", "bfloat16"
     ex._dag, ex._pending_weight_binding = _dag(N), None
     ex._expert_files = False
     ex.expert_host_pinned_mb = 2 * ONE_EXPERT / 2 ** 20
@@ -245,13 +252,13 @@ def test_m9_multicard_priming_skips_layers_held_on_other_cards(monkeypatch):
                 weights[f"block.{i}.mlp.experts.{e}.{p}_proj.weight"] = torch.randn(4, 3, dtype=torch.bfloat16)
 
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.mode = "compiled"
+    ex.mode, ex.dtype = "compiled", "bfloat16"
     ex._dag, ex._weights = dag, weights
     ex._component_name = "language_model"
     ex.expert_frequency = {L0: [100, 90], L1: [10, 5]}   # L0 is hotter, but L0 is held whole on cuda:1!
 
     class _FakeHeld:
-        def __init__(self, card, lay):
+        def __init__(self, card, lay, held_dtype_fn):
             self.layers = {k: ([t[0] for t in ts], [t[1] for t in ts], [t[2] for t in ts]) for k, ts in lay.items()}
         bytes = 0
         def release(self): pass
@@ -299,6 +306,7 @@ def test_m9_multicard_priming_skips_layers_held_on_other_cards(monkeypatch):
     import neurobrix.triton.strategies.expert_store as tr_es_mod
     monkeypatch.setattr(tr_es_mod, "_hold_experts_on_cards",
                         lambda z3, cn, ex_, sq, it, lays: (setattr(sq, "_expert_cards", {L0: ("cuda:1", None)}) or []))
+    _say_their_library_dtype(ex._weights)
     seq_tr = SimpleNamespace()
     tr_es.build_expert_store_state(_Z3(), "language_model", ex, seq_tr, True, blocks, 0, 0, None)
     assert seq_tr._expert_store.residency.slot_of(L0, 0) is None
@@ -325,7 +333,7 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     root = _write_component(tmp_path, tensors)
 
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.mode = "compiled"
+    ex.mode, ex.dtype = "compiled", "bfloat16"
     ex.dtype = "float32"
     ex._dag, ex._pending_weight_binding = _dag(E_C), None
     ex._expert_files = False
@@ -413,7 +421,7 @@ def test_mixed_expert_load_uses_extracted_cache_path_from_nbx_archive(tmp_path, 
     (root / ".cache_meta.json").write_text(json.dumps({"source": str(archive.resolve())}))
 
     ex = GraphExecutor.__new__(GraphExecutor)
-    ex.mode = "compiled"
+    ex.mode, ex.dtype = "compiled", "bfloat16"
     ex.device = "cpu"
     ex.dtype = "bfloat16"
     dag = _dag(N)
