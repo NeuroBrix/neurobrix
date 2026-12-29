@@ -58,6 +58,9 @@ class LoadingEngine(FakeEngine):
     def unload(self):
         pass
 
+    def context_line(self):
+        return "This machine holds 8 of the model's 16 tokens of context"
+
     def get_status(self):
         return {"model": self.model_name, "loaded": True}
 
@@ -102,6 +105,7 @@ def test_ready_is_said_once_the_listener_accepts_on_stdout_and_on_the_pipe(insta
     rec = seen["record"]
     assert rec["state"] == "ready" and rec["pid"] == os.getpid()
     assert rec["model"] == "fake" and rec["family"] == "llm" and rec["serving"] == "warm"
+    assert rec["context"] == LoadingEngine().context_line()
     assert rec["protocol_range"] == list(PROTOCOL_RANGE)
     assert rec["endpoint"] == {"kind": "unix", "path": str(instance.socket_path)}
     assert seen["eof"], "the ready fd stayed open after the record"

@@ -76,16 +76,17 @@ def _make_compiled_wrapper(ctx, executor, plan: dict, dec_name: str, kv, kv_plan
         "core.runtime.graph.kv_cache_wrapper", "", "KVCacheAttentionWrapper", "KVCacheConfig", mode="compiled"
     )
     dtype_name = str(ctx.compute_dtype(dec_name)).removeprefix("torch.")
+    kv_quant = str(getattr(ctx, "kv_quant", "none") or "none")
     paged_params = branch_door.module("core", "module.cache.factory", mode="compiled").paged_params
     page_tokens, async_release = paged_params(
         kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, dtype_name,
-        (getattr(executor, "vendor", None), getattr(executor, "arch", None)), kv_plan)
+        (getattr(executor, "vendor", None), getattr(executor, "arch", None)), kv_plan, kv_quant)
     config = KVCacheConfig(
         num_layers=kv.num_layers, num_kv_heads=kv.num_kv_heads,
         k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
         max_cache_len=ceiling, dtype=dtype_name, initial_cache_len=initial,
         ceiling_is_window=ceiling_is_window, page_tokens=page_tokens, async_release=async_release,
-        kv_quant=str(getattr(ctx, "kv_quant", "none") or "none"))
+        kv_quant=kv_quant)
     return KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
                                    masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
 

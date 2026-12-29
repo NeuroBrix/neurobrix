@@ -54,7 +54,8 @@ def test_the_summary_complete_turn_asks_for_is_never_seen_by_the_requests_listen
         return {"text": "the summary"}
     monkeypatch.setattr(engine, "_generate_from_token_ids", decode, raising=False)
 
-    def fit(messages, render, reach, source, asked, summarize, policy):
+    def fit(messages, render, reach, source, asked, summarize, policy, compact):
+        assert compact is True
         assert summarize([{"role": "user", "content": "SUMMARISE"}], 6) == "the summary"
         raise _Stop()
     monkeypatch.setattr(engine_mod, "fit_conversation", fit)

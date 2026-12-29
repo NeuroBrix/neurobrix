@@ -38,8 +38,8 @@ def quantize_kv_slot(
     dim = int(t.shape[-1])
     if dim % 2 != 0:
         raise ValueError(f"ZERO FALLBACK: int4_asymmetric requires even head_dim, got {dim}")
-    t_min = t_f.amin(dim=-1, keepdim=True)
-    t_max = t_f.amax(dim=-1, keepdim=True)
+    t_min = t_f.amin(dim=-1, keepdim=True).clamp_max(0)     # 0.0 stays in the range: the zero point is one of the 16 codes
+    t_max = t_f.amax(dim=-1, keepdim=True).clamp_min(0)
     scale = ((t_max - t_min) / 15.0).clamp_min(1e-8)
     zp = torch.clamp(torch.round(-t_min / scale), 0, 15)
     q4 = torch.clamp(torch.round(t_f / scale + zp), 0, 15).to(torch.uint8)

@@ -16,9 +16,10 @@ if TYPE_CHECKING:
     from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper, KVCacheConfig
 
 
-def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan):
+def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan, kv_quant="none"):
     """(page_tokens, async_release) of the compiled paged KV cache on the executing card `hardware` = (vendor,
-    architecture): core/state/price.paged_cache_params with that card's vendor file and the plan's cache bytes. A cache
+    architecture): core/state/price.paged_cache_params with that card's vendor file, the plan's cache bytes and the
+    format its rows are stored in. A cache
     placed on no hardware is refused by name."""
     if not hardware or not all(hardware):
         raise RuntimeError("ZERO FALLBACK: the KV cache's executor names no hardware (vendor, architecture) - its page "
@@ -30,7 +31,7 @@ def paged_params(num_kv_heads, k_head_dim, v_head_dim, dtype, hardware, kv_plan)
     dtype_name = str(dtype).replace("torch.", "")
     return paged_cache_params(num_kv_heads, k_head_dim, v_head_dim, dtype_name,
                               get_vendor_config(*hardware).get("memory"),
-                              int(getattr(kv_plan, "memory_bytes", 0) or 0), page_tile_candidates(), itemsize)
+                              int(getattr(kv_plan, "memory_bytes", 0) or 0), page_tile_candidates(), itemsize, kv_quant)
 
 
 class StateCacheFactory:
@@ -106,8 +107,9 @@ class StateCacheFactory:
                 initial = initial or max_len
                 max_len = window
                 ceiling_is_window = True
+            kv_quant = str(getattr(ctx, "kv_quant", "none") or "none")
             page_tokens, async_release = paged_params(kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
-                                                      kv_plan.dtype, hardware, kv_plan)
+                                                      kv_plan.dtype, hardware, kv_plan, kv_quant)
             config = KVCacheConfig(
                 num_layers=kv_plan.num_layers,
                 num_kv_heads=kv_plan.num_kv_heads,
@@ -119,7 +121,7 @@ class StateCacheFactory:
                 ceiling_is_window=ceiling_is_window,
                 page_tokens=page_tokens,
                 async_release=async_release,
-                kv_quant=str(getattr(ctx, "kv_quant", "none") or "none"),
+                kv_quant=kv_quant,
             )
             return config
 

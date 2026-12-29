@@ -103,6 +103,10 @@ class InputConfig:
     # validated where it is read): the planner prices the weights the cast takes at the width the run holds them in
     # (triton/prism/quant_price.py). None or "none": the weights at their own width.
     quantize_weights: Optional[str] = None
+    # The format the user keeps the decode cache in (`--kv-quant`): "int8", "fp8" or "int4_asymmetric" - Prism prices a
+    # cached position, its page and its staging buffer at that format's bytes, scales included
+    # (`price.kv_row_bytes`). None or "none": the cache at its compute dtype.
+    kv_quant: Optional[str] = None
     # User LoRA file(s) requested (`--lora-path`): Prism prices the original-weight backup copy
     # kept alongside fused weights for every targeted weight of each component. None: no user LoRA.
     lora_path: Optional[Any] = None

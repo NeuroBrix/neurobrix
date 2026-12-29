@@ -21,7 +21,7 @@ def _load_v100_16g_profile():
 
 
 def _make_plan(*, kv_bpp: int, weight_bytes: int, dtype: str = "float16", dense_arena_bytes: int = 0):
-    kv_plan = SimpleNamespace(per_token_bytes=kv_bpp, dtype=dtype, max_cache_len=4096)
+    kv_plan = SimpleNamespace(per_token_bytes=kv_bpp, dtype=dtype, kv_quant="none", max_cache_len=4096)
     comp = SimpleNamespace(kv_bytes=1 << 20, weight_bytes=weight_bytes, dense_arena_bytes=dense_arena_bytes)
     return SimpleNamespace(
         kv_cache_plan=kv_plan,

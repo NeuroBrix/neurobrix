@@ -99,7 +99,7 @@ def _solver(branch, monkeypatch, serve=True, page=1 << 20):
     s._serve_mode = serve
     s._kv_declared = lambda container: ("lm", {"layers": 8, "kv_heads": 2, "k_dim": 64, "v_dim": 64})
     s._kv_dtype = lambda declared: "float16"
-    monkeypatch.setattr(P, "kv_page_bytes", lambda entry, dtype, dev, cache_bytes: (page, page))   # a layer's K, V page
+    monkeypatch.setattr(P, "kv_page_bytes", lambda entry, dtype, dev, cache_bytes, kv_quant: (page, page))   # a layer's K, V page
     return S, P, s
 
 

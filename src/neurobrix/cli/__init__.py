@@ -124,6 +124,9 @@ def _add_kv_cache_flags(p):
                    help="Directory for L3 disk KV prefix cache (optional)")
     p.add_argument("--chunked-prefill-tokens", type=int, default=0, dest="chunked_prefill_tokens",
                    help="Chunk size in tokens for chunked prefill (0 = off)")
+    p.add_argument("--no-compact", action="store_true", dest="no_compact",
+                   help="Refuse a conversation that reaches the context limit, with a clear error, instead of "
+                        "replacing its oldest messages with a summary")
 
 
 def _add_accel_flags(p):

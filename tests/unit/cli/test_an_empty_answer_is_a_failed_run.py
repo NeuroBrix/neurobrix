@@ -110,7 +110,7 @@ def _turns(monkeypatch, capsys, text):
 
     class _Session:
         def __init__(self, **kw):
-            self.messages = []
+            self.messages, self.compact = [], kw["compact"]
     monkeypatch.setattr(S, "ConversationSession", _Session)
     monkeypatch.setattr(S, "play_turn", lambda session, message, max_tokens, generate: {
         **generate([1, 2], None, max_tokens),

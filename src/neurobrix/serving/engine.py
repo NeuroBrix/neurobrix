@@ -110,7 +110,8 @@ class InferenceEngine:
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
                  hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
-                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
+                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False,
+                 no_compact: bool = False):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self._one_name: Optional[str] = None     # the served name, bound to the artefact this engine loads (one_name)
@@ -124,7 +125,7 @@ class InferenceEngine:
             raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
         _branch_door.choose(mode)               # the daemon runs one branch: common code asks the door for its side
         from neurobrix.core.state.price import validate_kv_runtime_options
-        self._kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        self._kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens, no_compact=no_compact)
         from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         self._speculative = validate_speculative_option(speculative, execution_mode=mode)
         self._quantize_weights = validate_weight_quant_option(quantize_weights)
@@ -315,6 +316,7 @@ class InferenceEngine:
             # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
             # captured decode steps a speculating session keeps
             max_context=self.max_context, rope_factor=getattr(self, '_rope_factor', None), quantize_weights=self._quantize_weights, speculative=self._speculative,
+            kv_quant=self._kv_opts["kv_quant"],
         )
 
     def load(self) -> None:
@@ -413,6 +415,8 @@ class InferenceEngine:
         if self.holds_decode_session():
             reach, source = self.session_reach()
             _log.info(f"[NeuroBrix] served context: up to {reach} positions a session ({source})")
+            if self.context_line():
+                _log.info(f"[NeuroBrix] {self.context_line()}")
 
         # Set persistent mode BEFORE setup/execute so GraphExecutors get the flag
         if self._warm_serving:
@@ -973,6 +977,18 @@ class InferenceEngine:
         return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier,
                             (self._window(rope_factor=rope_factor) if rope_factor is not None else self._window()))
 
+    def _compacts(self) -> bool:
+        """A conversation past the session's reach is compacted (the default), or refused (`--no-compact`)."""
+        return not self.__dict__.get("_kv_opts", {}).get("no_compact", False)
+
+    def context_line(self) -> Optional[str]:
+        """What the user reads at start-up of the context this machine serves (serving/session.context_line); None for a
+        model that keeps no conversation."""
+        if not self.holds_decode_session() or not ((self._pkg.defaults or {}).get("context") or {}).get("keeps"):
+            return None
+        from neurobrix.serving.session import context_line
+        return context_line(self.session_reach()[0], self._window(), self._compacts())
+
     def _has_live_requests(self) -> bool:
         return bool(self.__dict__.get("_live_step_requests", 0) > 0 or getattr(self._executor, "has_live_requests", False))
 
@@ -1010,7 +1026,8 @@ class InferenceEngine:
         render = lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs)   # noqa: E731
         messages, _ = reuse_folds(list(messages), self.__dict__.get("_agent_folds", []))
         _, pending = fit_conversation(messages, render, reach, source, self._max_tokens(decode), None,
-                                      lambda: compaction_policy(self._pkg.defaults, self._family))
+                                      lambda: compaction_policy(self._pkg.defaults, self._family),
+                                      compact=self._compacts())
         if pending is not None:                   # the turn compacts first: its note comes with its result
             return None
         rendered = len(render(messages))
@@ -1205,7 +1222,7 @@ class InferenceEngine:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                                 policy=lambda: compaction_policy(self._pkg.defaults, self._family),
-                                                chat_template_kwargs=ctk)
+                                                chat_template_kwargs=ctk, compact=self._compacts())
             if system_prompt:
                 self._session.messages.append({"role": "system", "content": system_prompt})
         else:
@@ -1298,7 +1315,7 @@ class InferenceEngine:
             messages, lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
             self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode),
             lambda request, bound: self._summary_text(request, bound, decode, chat_template_kwargs),
-            lambda: compaction_policy(self._pkg.defaults, self._family))
+            lambda: compaction_policy(self._pkg.defaults, self._family), compact=self._compacts())
         if compaction is not None:
             folds.append(compaction)
         compaction = compaction or reused
@@ -1385,7 +1402,7 @@ class InferenceEngine:
             fitted, compaction = fit_conversation(
                 messages, lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs),
                 ceiling, source, self._max_tokens(decode), _no_summary,
-                lambda: compaction_policy(self._pkg.defaults, self._family))
+                lambda: compaction_policy(self._pkg.defaults, self._family), compact=self._compacts())
         except _NeedsAgentPath:
             return self.complete_turn(messages, tools=tools, grammar=grammar, chat_template_kwargs=chat_template_kwargs, **kwargs)
         token_ids = self._rendered(fitted, tools, chat_template_kwargs=chat_template_kwargs)
@@ -1487,6 +1504,8 @@ class InferenceEngine:
             "speculative": getattr(self, "_speculative", "none"),
             "quantize_weights": getattr(self, "_quantize_weights", "none"),
             "drop_original_weights": bool(getattr(self, "_drop_original_weights", False)),
+            "kv_quant": self.__dict__.get("_kv_opts", {}).get("kv_quant", "none"),
+            "no_compact": not self._compacts(),
             "defaults": dict(self._pkg.defaults) if isinstance(getattr(getattr(self, "_pkg", None), "defaults", None), dict) else None,
             **daemon_identity(),
         }

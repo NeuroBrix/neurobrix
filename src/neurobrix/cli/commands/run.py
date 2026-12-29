@@ -170,6 +170,11 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
                   f"Try --ephemeral or inspect: neurobrix status")
         sys.exit(1)
 
+    ignored = [flag for flag, asked in (("--hicache-l2-mb", getattr(args, "hicache_l2_mb", 0)),
+                                        ("--hicache-l3-dir", getattr(args, "hicache_l3_dir", None))) if asked]
+    if ignored:
+        log.info(f"[NeuroBrix] {' and '.join(ignored)} ignored: a one-shot run keeps no prefix cache after its answer; "
+                 f"the serving daemon does (run without --ephemeral, or serve).")
     from neurobrix.serving.client import DaemonClient
     if (DaemonClient.another_is_running()
             and not getattr(args, "explain_plan", False)
@@ -721,7 +726,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
     if turns_use_messages(args, pkg, inputs):
         return play_vlm_turns(args, turns, executor, pkg, execution_plan, inputs, drain, cache_path=cache_path,
                               replan_turn=replan_turn, turn_max_tokens_fn=_turn_max_tokens, empty_answer_fn=_empty_answer)
-    from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
+    from neurobrix.serving.session import ConversationSession, compaction_policy, context_line, play_turn, session_ceiling
+    from neurobrix.core.runtime.long_context import max_long_context_window
     from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
@@ -735,12 +741,15 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain, *, cac
     ctk = _session_template_kwargs(args, tokenizer, defaults=pkg.defaults)
     session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                   policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")),
-                                  chat_template_kwargs=ctk)
+                                  chat_template_kwargs=ctk, compact=not getattr(args, "no_compact", False))
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
     max_tokens = _turn_max_tokens(args, pkg.defaults, ceiling)
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
+    window = max_long_context_window(pkg.defaults, getattr(args, "max_context", None),
+                                     rope_factor=getattr(args, "rope_factor", None)) or 0
+    print(f"[Turns] {context_line(ceiling, window, session.compact)}")
 
     from neurobrix.cli.commands.vlm_turns import validate_turns_output, write_turns_output
     out_path = validate_turns_output(args, pkg.manifest.get("family", ""), inputs.get("global.mode") or getattr(args, "mode", None))
@@ -1167,7 +1176,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         max_tokens=request_decode_bound(args, cached_defaults, _flow, _mode, seq_len),
         rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
-        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None), lora_path=getattr(args, "lora_path", None),
+        max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None), kv_quant=getattr(args, "kv_quant", None), lora_path=getattr(args, "lora_path", None),
         decode_tokens=_request_decode_tokens(args, _flow, _mode),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
@@ -1421,6 +1430,7 @@ def _attach_serving_kv_runtime(executor, args, execution_mode: str) -> None:
     from neurobrix.cli.commands.serve import accel_runtime_kwargs_from, kv_runtime_kwargs_from
     kv_kw = kv_runtime_kwargs_from(args)
     accel_kw = accel_runtime_kwargs_from(args)
+    kv_kw.pop("no_compact", None)            # the conversation's choice (serving/session.py), nothing the executor runs
     if kv_kw:
         if not hasattr(executor, "kv_quant"):
             raise ValueError(

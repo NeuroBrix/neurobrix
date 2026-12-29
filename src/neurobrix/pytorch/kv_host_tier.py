@@ -201,33 +201,93 @@ class HostPages:
         return buf[i * self.page_bytes:(i + 1) * self.page_bytes]
 
 
-def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: int, v_dim: int) -> int:
-    """Host bytes one spilled position costs across all layers (float32 K and V)."""
-    return 4 * int(kv_heads) * (int(k_dim) + int(v_dim)) * int(num_layers)
+_FLOATS = {"float32": np.float32, "float16": np.float16, "bfloat16": np.uint16}      # bfloat16: its bits
+_CODES = {"int8": np.int8, "fp8": np.uint8, "int4_asymmetric": np.uint8}
 
 
-def _host_decode_partial(
-    q: np.ndarray,
-    k: np.ndarray,
-    v: np.ndarray,
-    n_tokens: int,
-    groups: int,
-    scale: float,
-    scores_bytes: Optional[int] = None,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute split-KV attention partial (acc, m, l) over host-spilled float32 K/V."""
+class _SpillFormat:
+    """How a spill keeps a row of K or V: float values of `dtype`, or the codes of `kv_quant` with one float32 scale a
+    row and, for `int4_asymmetric`, one float32 zero point - what the card's pools hold, byte for byte."""
+
+    def __init__(self, dtype: str = "float32", kv_quant: str = "none"):
+        from neurobrix.core.state.price import ALLOWED_KV_QUANT_MODES
+        self.dtype, self.quant = str(dtype).removeprefix("torch."), str(kv_quant)
+        if self.dtype not in _FLOATS:
+            raise ValueError(f"ZERO FALLBACK: a host spill in {dtype!r}; it keeps float32, float16 or bfloat16")
+        if self.quant not in ALLOWED_KV_QUANT_MODES:
+            raise ValueError(f"ZERO FALLBACK: unsupported kv_quant={kv_quant!r}; expected one of {ALLOWED_KV_QUANT_MODES}")
+        self.name = self.dtype if self.quant == "none" else self.quant
+        self.kept = _FLOATS[self.dtype] if self.quant == "none" else _CODES[self.quant]
+        self.has_zp = self.quant == "int4_asymmetric"
+
+    def row_bytes(self, dim: int) -> int:
+        """Bytes of one row of `dim` values: one position of one KV head, K or V."""
+        from neurobrix.core.state.price import kv_row_bytes
+        return kv_row_bytes(int(dim), self.dtype, self.quant, itemsize)
+
+    def parts(self, pages, scales=None, zps=None) -> Tuple[Optional[np.ndarray], ...]:
+        """(rows as kept, scales or None, zero points or None) of pages already in this format or of float pages."""
+        pages = np.asarray(pages)
+        if scales is not None:
+            if self.quant == "none" or pages.dtype != self.kept or (zps is not None) != self.has_zp:
+                raise ValueError(f"ZERO FALLBACK: {pages.dtype} codes with scales {'and' if zps is not None else 'without'}"
+                                 f" zero points handed to a host spill that keeps {self.name}")
+            for a in (scales, zps):
+                if a is not None and a.shape != pages.shape[:-1]:
+                    raise ValueError(f"HostSpill: scales {a.shape} for codes {pages.shape}; one a row")
+            return pages, scales.astype(np.float32, copy=False), None if zps is None else zps.astype(np.float32, copy=False)
+        if zps is not None:
+            raise ValueError("HostSpill: zero points without scales")
+        if self.name == "bfloat16" and pages.dtype == np.uint16:
+            return pages, None, None
+        if pages.dtype.kind != "f":
+            raise ValueError(f"ZERO FALLBACK: {pages.dtype} pages without scales handed to a host spill that keeps "
+                             f"{self.name}; it takes float pages, or its own format")
+        if self.quant == "none" and self.dtype != "bfloat16":
+            return pages.astype(self.kept, copy=False), None, None
+        return host_rows(*self._encode(torch.from_numpy(np.ascontiguousarray(pages))))
+
+    def _encode(self, rows: torch.Tensor):
+        if self.quant == "none":
+            return rows.to(torch.bfloat16), None, None
+        from neurobrix.pytorch.core.flow.kv_quant import quantize_kv_slot
+        return quantize_kv_slot(rows, self.quant)
+
+    def decode(self, rows: np.ndarray, scales=None, zps=None) -> np.ndarray:
+        """Rows as kept, widened to float32 `[..., D]`: the array itself when it is float32."""
+        if self.quant == "none" and self.dtype != "bfloat16":
+            return rows.astype(np.float32, copy=False)
+        t = torch.from_numpy(np.ascontiguousarray(rows))
+        if self.quant == "none":
+            return t.view(torch.bfloat16).float().numpy()
+        from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
+        t = t.view(torch.float8_e4m3fn) if self.quant == "fp8" else t
+        scales, zps = (None if a is None else torch.from_numpy(np.ascontiguousarray(a)) for a in (scales, zps))
+        return dequantize_kv_slot(t, scales, zps, self.quant, torch.float32).numpy()
+
+
+def host_rows(*rows: Optional[torch.Tensor]) -> Tuple[Optional[np.ndarray], ...]:
+    """Tensors of a KV pool as host arrays of the same bits: numpy has no bfloat16 and no float8, so the first crosses
+    as uint16 and the second as uint8. None stays None."""
+    bits = {torch.bfloat16: torch.uint16, torch.float8_e4m3fn: torch.uint8}
+    return tuple(None if t is None else (t.view(bits[t.dtype]) if t.dtype in bits else t).cpu().numpy() for t in rows)
+
+
+def spill_bytes_per_position(num_layers: int, kv_heads: int, k_dim: int, v_dim: int, *, dtype: str = "float32",
+                             kv_quant: str = "none") -> int:
+    """Host bytes one spilled position costs across all layers, K and V in the format the spill keeps: `dtype`
+    (float32, float16, bfloat16), or the codes, scales and zero points of `kv_quant` in place of it."""
+    fmt = _SpillFormat(dtype, kv_quant)
+    return int(kv_heads) * (fmt.row_bytes(k_dim) + fmt.row_bytes(v_dim)) * int(num_layers)
+
+
+def _host_decode_partial(q: np.ndarray, read, kv_heads: int, d_v: int, n_tokens: int, groups: int, scale: float,
+                         scores_bytes: Optional[int] = None, slice_positions: Optional[int] = None):
+    """Compute split-KV attention partial (acc, m, l) over `n_tokens` host-spilled positions, read as float32 K / V
+    `[H_kv, n, D]` by `read(a, b)`. `slice_positions`: the most one read may widen at once."""
     heads, d = q.shape
-    kv_heads, cap, d_k = k.shape
-    d_v = v.shape[2]
     if heads != kv_heads * groups:
         raise ValueError(f"host_decode_partial: {heads} query heads are not {kv_heads} KV heads x {groups}")
-    if d_k != d or v.shape[:2] != k.shape[:2] or k.dtype != np.float32 or v.dtype != np.float32:
-        raise ValueError(
-            f"host_decode_partial: q {q.shape} against k {k.shape} {k.dtype} / v {v.shape} {v.dtype} "
-            f"(float32, [H_kv, positions, D])"
-        )
-    if not 0 <= n_tokens <= cap:
-        raise ValueError(f"host_decode_partial: {n_tokens} positions but the host pages hold {cap}")
     if n_tokens == 0:
         return (
             np.zeros((heads, d_v), np.float32),
@@ -247,11 +307,15 @@ def _host_decode_partial(
                 f"{scores_bytes} bytes are left in the host budget"
             )
 
+    if slice_positions is not None:
+        block = slice_positions if block is None else min(block, slice_positions)
+
     def _one(a: int, b: int):
-        s = np.matmul(qg, k[:, a:b].transpose(0, 2, 1)) * sc
+        k, v = read(a, b)
+        s = np.matmul(qg, k.transpose(0, 2, 1)) * sc
         m_part = s.max(axis=2)
         p = np.exp(s - m_part[..., None])
-        return np.matmul(p, v[:, a:b]), m_part, p.sum(axis=2)
+        return np.matmul(p, v), m_part, p.sum(axis=2)
 
     if block is None or n_tokens <= block:
         acc, m, l_acc = _one(0, n_tokens)
@@ -268,18 +332,21 @@ def _host_decode_partial(
 
 
 class HostSpill:
-    """Host-memory storage for KV cache pages spilled mid-decode on the PyTorch branch."""
+    """Host-memory storage for KV cache pages spilled mid-decode on the PyTorch branch, kept in the cache's own format:
+    float `dtype`, or the codes, scales and zero points of `kv_quant`. A reader widens one bounded slice at a time."""
 
-    def __init__(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int, budget_bytes):
+    def __init__(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int, budget_bytes, *, dtype: str = "float32",
+                 kv_quant: str = "none"):
+        self.format = _SpillFormat(dtype, kv_quant)
+        self.dtype, self.kv_quant = self.format.dtype, self.format.quant
         self.num_layers, self.kv_heads = int(num_layers), int(kv_heads)
         self.k_dim, self.v_dim = int(k_dim), int(v_dim)
         self._budget = budget_bytes if callable(budget_bytes) else (lambda b=int(budget_bytes): b)
-        self.k: List[Optional[np.ndarray]] = [None] * self.num_layers
-        self.v: List[Optional[np.ndarray]] = [None] * self.num_layers
-        self.held = [0] * self.num_layers
+        self.clear()
 
     def position_bytes(self) -> int:
-        return spill_bytes_per_position(self.num_layers, self.kv_heads, self.k_dim, self.v_dim)
+        return spill_bytes_per_position(self.num_layers, self.kv_heads, self.k_dim, self.v_dim, dtype=self.dtype,
+                                        kv_quant=self.kv_quant)
 
     @property
     def budget_bytes(self) -> int:
@@ -292,11 +359,33 @@ class HostSpill:
     def length(self) -> int:
         return self.held[0]
 
-    def nbytes(self) -> int:
-        return sum(a.nbytes for a in self.k + self.v if a is not None)
+    def _arrays(self) -> Tuple[List[Optional[np.ndarray]], ...]:
+        """Every per-layer list of host arrays, positions on axis 1."""
+        return self.k, self.v, self.k_scales, self.v_scales, self.k_zps, self.v_zps
 
-    def append(self, layer: int, k_pages: np.ndarray, v_pages: np.ndarray) -> None:
-        """Append spilled pages `[pages, H_kv, page_tokens, D]` for `layer` as float32 `[H_kv, pos, D]`."""
+    def nbytes(self) -> int:
+        """Host bytes of every array the spill holds: K, V, scales and zero points, grown room included."""
+        return sum(a.nbytes for arrs in self._arrays() for a in arrs if a is not None)
+
+    def holds(self, dtype: str, kv_quant: str = "none") -> bool:
+        """Whether a cache of `dtype` and `kv_quant` hands its pages over as they are (True), or widened to float32
+        because that is what this spill keeps (False). Any other pair of formats is refused by name."""
+        theirs = _SpillFormat(dtype, kv_quant)
+        if theirs.name == self.format.name:
+            return True
+        if self.format.name == "float32":
+            return False
+        raise RuntimeError(f"ZERO FALLBACK: a cache in {theirs.name} spills to a host spill that keeps "
+                           f"{self.format.name}; make the spill in the cache's format, or in float32")
+
+    def append(self, layer: int, k_pages: np.ndarray, v_pages: np.ndarray, *, k_scales: Optional[np.ndarray] = None,
+               v_scales: Optional[np.ndarray] = None, k_zps: Optional[np.ndarray] = None,
+               v_zps: Optional[np.ndarray] = None) -> None:
+        """Append spilled pages `[pages, H_kv, page_tokens, D]` for `layer` as `[H_kv, pos, D]` in the kept format: float
+        pages are converted to it, pages already in it (`uint16` bits in bfloat16, codes with their scales and zero
+        points `[pages, H_kv, page_tokens]`) are kept bit for bit, anything else is refused by name."""
+        k_new = self.format.parts(k_pages, k_scales, k_zps)
+        v_new = self.format.parts(v_pages, v_scales, v_zps)
         n = int(k_pages.shape[0]) * int(k_pages.shape[2])
         end = self.held[layer] + n
         if end > self.reach():
@@ -306,48 +395,49 @@ class HostSpill:
                 f"{self.num_layers} layers) holds {self.reach()} - the request is past the cache's reach"
             )
         cap = 0 if self.k[layer] is None else self.k[layer].shape[1]
-        if end > cap:
-            new_cap = min(max(end, 2 * cap), self.reach())
-            for arrs, d in ((self.k, self.k_dim), (self.v, self.v_dim)):
-                grown = np.zeros((self.kv_heads, new_cap, d), np.float32)
+        new_cap = min(max(end, 2 * cap), self.reach()) if end > cap else cap
+        for arrs, pages in zip(self._arrays(), (k_new[0], v_new[0], k_new[1], v_new[1], k_new[2], v_new[2])):
+            if pages is None:
+                continue
+            if end > cap:
+                grown = np.zeros((self.kv_heads, new_cap, *pages.shape[3:]), pages.dtype)
                 if arrs[layer] is not None:
                     grown[:, :self.held[layer]] = arrs[layer][:, :self.held[layer]]
                 arrs[layer] = grown
-        for arrs, pages in ((self.k, k_pages), (self.v, v_pages)):
-            flat = np.asarray(pages).transpose(1, 0, 2, 3).reshape(self.kv_heads, n, pages.shape[3])
-            arrs[layer][:, self.held[layer]:end] = flat
+            arrs[layer][:, self.held[layer]:end] = pages.swapaxes(0, 1).reshape(self.kv_heads, n, *pages.shape[3:])
         self.held[layer] = end
 
     def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
         """Return `(acc, m, l)` attention partial over `layer`'s spilled positions from `first` on (none at or past it:
         the merge's neutral partial)."""
-        if self.k[layer] is None:
-            return _host_decode_partial(
-                q,
-                np.zeros((self.kv_heads, 0, self.k_dim), np.float32),
-                np.zeros((self.kv_heads, 0, self.v_dim), np.float32),
-                0,
-                groups,
-                scale,
-            )
         a = min(max(int(first), 0), self.held[layer])
-        return _host_decode_partial(
-            q,
-            self.k[layer][:, a:],
-            self.v[layer][:, a:],
-            self.held[layer] - a,
-            groups,
-            scale,
-            max(0, self.budget_bytes - self.nbytes()),
-        )
+        left = max(0, self.budget_bytes - self.nbytes()) if self.held[layer] else None
+        if q.shape[1] != self.k_dim:
+            raise ValueError(f"HostSpill: q {q.shape} against keys {self.k_dim} wide")
+        # one widened slice stays within a staging buffer's bytes; a float32 spill is read in place, uncut
+        at_once = None if self.format.name == "float32" else max(
+            1, KV_STAGE_BYTES // (4 * self.kv_heads * (self.k_dim + self.v_dim)))
+        return _host_decode_partial(q, lambda x, y: self._read(layer, a + x, a + y), self.kv_heads, self.v_dim,
+                                    self.held[layer] - a, groups, scale, left, at_once)
 
-    def blocks(self, layer: int, positions: int):
-        """Yield `(k, v)` float32 views `[H_kv, n, D]` of at most `positions` positions."""
+    def _slice(self, layer: int, a: int, b: int) -> Tuple[Optional[np.ndarray], ...]:
+        """Positions `[a, b)` of each of the layer's arrays as they are kept, in the order of `_arrays`."""
+        return tuple(None if arrs[layer] is None else arrs[layer][:, a:b] for arrs in self._arrays())
+
+    def _read(self, layer: int, a: int, b: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Positions `[a, b)` as float32 (k, v): views of a float32 spill, else widened copies."""
+        k, v, ks, vs, kz, vz = self._slice(layer, a, b)
+        return self.format.decode(k, ks, kz), self.format.decode(v, vs, vz)
+
+    def blocks(self, layer: int, positions: int, *, stored: bool = False):
+        """Yield `(k, v)` float32 `[H_kv, n, D]` of at most `positions` positions each. `stored`: the block as it is
+        kept instead, `(k, v, k_scales, v_scales, k_zps, v_zps)`, None where the format has none; `append` takes them
+        back bit for bit."""
         if int(positions) <= 0:
             raise ValueError(f"HostSpill.blocks: blocks of {positions} positions")
         for a in range(0, self.held[layer], int(positions)):
             b = min(a + int(positions), self.held[layer])
-            yield self.k[layer][:, a:b], self.v[layer][:, a:b]
+            yield self._slice(layer, a, b) if stored else self._read(layer, a, b)
 
     def truncate(self, length: int) -> None:
         if length > self.length:
@@ -355,27 +445,27 @@ class HostSpill:
         self.held = [min(h, int(length)) for h in self.held]
 
     def clear(self) -> None:
-        self.k = [None] * self.num_layers
-        self.v = [None] * self.num_layers
+        self.k, self.v, self.k_scales, self.v_scales, self.k_zps, self.v_zps = (
+            [None] * self.num_layers for _ in range(6))
         self.held = [0] * self.num_layers
 
 
 class L3PageStore:
     """Disk-backed L3 KV page store for evicted `KVTier` pages (`evict_path_pages` keeps OS cache clean)."""
 
-    def __init__(self, root_dir: str):
+    def __init__(self, root_dir: str, kept: str = ""):
         import os
+        self.kept = str(kept)                       # the format its pages hold, part of each page's key
         self.root_dir = str(root_dir)
         os.makedirs(self.root_dir, exist_ok=True)
         self._files: dict = {}
 
-    @staticmethod
-    def _key(prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
+    def _key(self, prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
         import hashlib
         import json
         regime_tag = json.dumps(rope_regime, separators=(",", ":"))
         tokens_tag = ",".join(str(int(x)) for x in prefix_ids)
-        return hashlib.sha256(f"{regime_tag}|{tokens_tag}".encode("utf-8")).hexdigest()
+        return hashlib.sha256(f"{self.kept}|{regime_tag}|{tokens_tag}".encode("utf-8")).hexdigest()
 
     def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray, rope_regime: Any = ("native",)) -> None:
         import os
@@ -435,6 +525,7 @@ __all__ = [
     "KV_STAGE_BYTES",
     "L3PageStore",
     "PrefixIndex",
+    "host_rows",
     "host_tier_pages",
     "itemsize",
     "kv_stage_bytes",
