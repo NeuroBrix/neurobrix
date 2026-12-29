@@ -185,7 +185,6 @@ _MEMORY_FACTS = (
     "memory/slab.py",
     "memory/slot_stores.py",
     "memory/step_stabilizer.py",
-    "memory/to_device_census.py",
     "memory/trace_replay.py",
     "memory/vmm.py")
 FACT_MODULES = ("dtype", "shape") + _MEMORY_FACTS + ("backend/device_facts.py", "ops/_cost.py")
