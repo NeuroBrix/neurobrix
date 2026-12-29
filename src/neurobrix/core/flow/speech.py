@@ -35,6 +35,9 @@ model names, no literals (ZERO FALLBACK on missing contract keys).
 import functools
 from typing import Any, Dict
 
+import numpy as np
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.dtype import calibration
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.shared_steps import require_contract
@@ -45,9 +48,41 @@ log = logging.getLogger(__name__)
 require = functools.partial(require_contract, "speech")   # this leg's contract block
 
 
+def codec_suppressed_ids(sp: dict, codec_eos: int) -> np.ndarray:
+    """Return sorted 1-D int64 codec ids suppressed at talker c0 draws: [start, end) minus codec_eos."""
+    bounds = read_fact(sp, "codec_suppress_range", where="topology.json flow.speech", kind=list)
+    if (
+        len(bounds) != 2
+        or any(not isinstance(b, int) or isinstance(b, bool) for b in bounds)
+        or not (0 <= bounds[0] <= bounds[1])
+    ):
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): topology.json flow.speech.codec_suppress_range = {bounds!r}; "
+            f"expected [start, end) with two ints satisfying 0 <= start <= end."
+        )
+    eos = int(codec_eos)
+    return np.array([i for i in range(bounds[0], bounds[1]) if i != eos], dtype=np.int64)
+
+
+def suppress_codec_logits(z: np.ndarray, suppressed: np.ndarray) -> np.ndarray:
+    """Mask suppressed talker c0 logits to -inf without hiding NaN/+inf or truncating out-of-range bounds."""
+    if suppressed.size == 0:
+        return z
+    hi = int(suppressed[-1])
+    if hi >= z.shape[0]:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): topology.json flow.speech.codec_suppress_range "
+            f"reaches index {hi} outside codec_head vocab size {z.shape[0]}."
+        )
+    if np.isnan(z).any() or np.isposinf(z).any():
+        return z
+    out = z.copy()
+    out[suppressed] = -np.inf
+    return out
+
+
 def mm_token_ids(defaults: dict) -> set:
     """Multimodal placeholder token ids declared in `defaults.lm_config` via `read_fact`."""
-    from neurobrix.core.config.container_contract import read_fact
     lm_cfg = (
         read_fact(defaults, "lm_config", where="runtime/defaults.json", kind=dict)
         if "lm_config" in defaults else {}

@@ -38,7 +38,7 @@ from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.triton.flow.table_gather import TokenRows
-from neurobrix.core.flow.speech import MeasuredSpeechLeg   # the measured runs of the leg, both branches
+from neurobrix.core.flow.speech import MeasuredSpeechLeg, codec_suppressed_ids, suppress_codec_logits   # the measured runs of the leg, both branches
 from neurobrix.core.flow.three_planes import of_a_talker
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -103,6 +103,7 @@ class SpeechLeg(MeasuredSpeechLeg):
 
         num_groups = int(_require(sp, "num_code_groups", "codec groups"))
         codec_eos = int(_require(sp, "codec_eos_token_id", "codec eos"))
+        suppressed = codec_suppressed_ids(sp, codec_eos)
         talker_s = _require(sp, "talker_sampling", "talker contract")
         pred_s = _require(sp, "predictor", "predictor contract")
         voc = _require(sp, "vocoder", "vocoder contract")
@@ -289,8 +290,7 @@ class SpeechLeg(MeasuredSpeechLeg):
             # bf16 has no numpy dtype (raw void bytes) - cast to fp32
             # FIRST (exact into fp64: the shared-draw contract holds;
             # next_token_diffusion precedent). fp32 short-circuits.
-            z = logits.to(DType.float32).numpy() \
-                .reshape(-1).astype(np.float64)
+            z = suppress_codec_logits(logits.to(DType.float32).numpy().reshape(-1).astype(np.float64), suppressed)
             c0 = stream.draw(z, temperature=t_temp, top_k=t_topk,
                              top_p=t_topp, seen_ids=seen_codes,
                              repetition_penalty=t_pen)
