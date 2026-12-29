@@ -459,7 +459,7 @@ class ChunkedPiece:
                         whole = whole_shape(part.shape, lay.axis, total, length)
                         done[tid] = (torch.empty(whole, dtype=part.dtype, device="cpu",
                                                  pin_memory=bool(self._chunk.get("pinned", True)) and torch.cuda.is_available())
-                                     if (self._chunk.get("host_outputs") or tid in on_host)
+                                     if tid in on_host
                                      else part.new_empty(whole))
                     put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:

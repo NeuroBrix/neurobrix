@@ -76,12 +76,26 @@ def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], fina
             values[n] if n in final else (to_host(values[n]) if pinned else to_host(values[n], pinned=False)))
 
 
+def _prepare_piece_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str],
+                          swapped: bool, pinned: bool, host_staged: bool = False) -> None:
+    """Place piece inputs on device; park non-needed values when `swapped`, else bring host-staged inputs."""
+    if swapped:
+        _place_values(values, seg_exec, needed, final, pinned=pinned)
+        return
+    if not host_staged:
+        return
+    from neurobrix.pytorch.strategies.value_parking import is_parked, to_device
+    dev = getattr(seg_exec, "device", None)
+    by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
+    for n in needed:
+        if n in values and n not in by_slice and is_parked(values[n], dev):
+            values[n] = to_device(values[n], dev)
+
+
 def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[str, Any],
-                      values: Dict[str, Any]) -> Dict[str, Any]:
+                      values: Dict[str, Any], *, device: Any = None) -> Dict[str, Any]:
     """The component's outputs out of the values its pieces left; one no piece returned is refused by name."""
-    # The component's declared outputs, keyed as a whole run keys them (`output_name`,
-    # else the tid) - not the last piece's dict, which holds only what the last piece
-    # produced and, in the triton engine, the protected tids beside them.
+    from neurobrix.pytorch.strategies.value_parking import is_parked, to_device
     result: Dict[str, Any] = {}
     for tid in declared:
         key = output_key(tensors.get(tid), tid)
@@ -89,7 +103,8 @@ def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[st
             raise RuntimeError(
                 f"layer_streaming: '{component_name}' declares output {key!r} and no "
                 f"piece returned it")
-        result[key] = values[key]
+        val = values[key]
+        result[key] = to_device(val, device) if is_parked(val, device) else val
     return result
 
 
@@ -787,8 +802,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
             for i, (seg_exec, produced) in enumerate(zip(pieces, produced_by)):
                 sub = seg_exec._dag
                 needed = sub.get("segment_input_names") or []
-                if swapped:
-                    _place_values(values, seg_exec, needed, final, pinned=bool((getattr(self.context, "layer_swapped_pinned", None) or {}).get(component_name, True)))
+                swapped_pinned = bool((getattr(self.context, "layer_swapped_pinned", None) or {}).get(component_name, True))
+                _prepare_piece_values(values, seg_exec, needed, final, swapped, swapped_pinned, bool((getattr(self.context, "layer_host_staged", None) or {}).get(component_name)))
                 feed = self._piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
@@ -851,7 +866,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 for n in [n for n, j in last_read.items() if j == i and n in values and n not in final]:
                     del values[n]
 
-        return _declared_outputs(component_name, declared, tensors, values)
+        return _declared_outputs(component_name, declared, tensors, values, device=getattr(base, "device", None) if (getattr(self.context, "layer_host_staged", None) or {}).get(component_name) else None)
 
     @staticmethod
     def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str,
@@ -867,10 +882,12 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
         """The stretch run in slices that failed, said while its piece still holds its weights: what is live at a refusal
         less these is what it ran."""
-        if getattr(seg_exec, "_chunk", None):
+        rec = getattr(seg_exec, "_chunk", None) or getattr(seg_exec, "_spec", None)
+        if rec:
+            rec_dict = rec.to_dict() if hasattr(rec, "to_dict") else rec
             on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
             self.failed_pieces[component_name] = {
-                **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
+                **stretch_bounds(rec_dict, sub), "weight_bytes": tensor_bytes_on(
                     [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], seg_exec.device)}
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
