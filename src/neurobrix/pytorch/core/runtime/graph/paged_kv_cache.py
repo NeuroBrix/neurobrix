@@ -452,6 +452,127 @@ class PagedKVCache:
             self.lens[layer] = min(self.lens[layer], length)
         self._seq_len = length
 
+    def _layer_k_dim(self, layer_idx: int) -> int:
+        kp = self.k_pools.get(layer_idx)
+        if kp is not None:
+            return int(kp.shape[3]) * (2 if self.kv_quant == "int4_asymmetric" else 1)
+        return int(self.config.k_head_dim)
+
+    @staticmethod
+    def _rotate_keys_f32(keys: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, interleaved: bool) -> torch.Tensor:
+        n = int(cos.shape[0])
+        out = keys.clone()
+        if interleaved:
+            x, y = keys[..., 0:2 * n:2], keys[..., 1:2 * n:2]
+            out[..., 0:2 * n:2] = x * cos - y * sin
+            out[..., 1:2 * n:2] = y * cos + x * sin
+        else:
+            x, y = keys[..., :n], keys[..., n:2 * n]
+            out[..., :n] = x * cos - y * sin
+            out[..., n:2 * n] = y * cos + x * sin
+        return out
+
+    def _turn_spilled(self, layer_idx: int, start: int, turn, shift: int) -> None:
+        """Rotate layer `layer_idx`'s spilled keys from `start` onward by `shift` positions in place."""
+        cache_dt = str(self.config.dtype).removeprefix("torch.")
+        plain = self.host_spill.kv_quant == "none" and (self.kv_quant == "none" or cache_dt == "float16")
+        round_dtype = cache_dt if plain else "float32"
+        for a in range(start, self.spilled, self.page_tokens):
+            b = min(a + self.page_tokens, self.spilled)
+            self.host_spill.turn_keys(layer_idx, a, b, turn, shift, round_dtype)
+
+    def _shift_k_chunk(self, layer_idx: int, sp, ss, dp, ds, cos: torch.Tensor, sin: torch.Tensor, interleaved: bool) -> None:
+        kp = self.k_pools[layer_idx]
+        raw = kp[sp, :, ss]
+        if self.kv_quant == "none":
+            rot = self._rotate_keys_f32(raw.float(), cos, sin, interleaved)
+            kp[dp, :, ds] = rot.to(kp.dtype)
+            return
+        from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot, quantize_kv_slot
+        ks = self.k_scales[layer_idx][sp, :, ss]
+        kz = self.k_zps[layer_idx][sp, :, ss] if self.kv_quant == "int4_asymmetric" else None
+        rot = self._rotate_keys_f32(dequantize_kv_slot(raw, ks, kz, self.kv_quant, torch.float32), cos, sin, interleaved)
+        kq, ks_new, kz_new = quantize_kv_slot(rot, self.kv_quant)
+        kp[dp, :, ds] = kq
+        self.k_scales[layer_idx][dp, :, ds] = ks_new
+        if self.kv_quant == "int4_asymmetric":
+            self.k_zps[layer_idx][dp, :, ds] = kz_new
+
+    def _shift_card(self, layer_idx: int, source: int, target: int, held: int, turn, shift: int) -> None:
+        """Shift card positions `[source, held)` to `target` in ascending bounded chunks, turning K if `turn` is set."""
+        moves = source != target
+        if source >= held or not (moves or turn is not None):
+            return
+        kp = self.k_pools[layer_idx]
+        device, tpp = kp.device, self.page_tokens
+        plain = []
+        if moves:
+            plain.extend([self.v_pools[layer_idx], self.v_scales.get(layer_idx), self.v_zps.get(layer_idx)])
+            if turn is None:
+                plain.extend([kp, self.k_scales.get(layer_idx), self.k_zps.get(layer_idx)])
+            plain = [buf for buf in plain if buf is not None]
+        cos_t = sin_t = None
+        interleaved = False
+        if turn is not None:
+            cos_np, sin_np = turn.angles(shift)
+            cos_t = torch.from_numpy(cos_np).to(device=device, dtype=torch.float32)
+            sin_t = torch.from_numpy(sin_np).to(device=device, dtype=torch.float32)
+            interleaved = str(turn.layout).strip().lower() == "interleaved"
+        chunk = max(tpp, min(held - source, 4096))
+        for a in range(source, held, chunk):
+            b = min(a + chunk, held)
+            to = target + a - source
+            src_pos = torch.arange(a, b, device=device)
+            dst_pos = torch.arange(to, to + b - a, device=device)
+            for b_idx, table in enumerate(self.tables):
+                pages = self._device_pages(b_idx, table, device)
+                sp, ss = pages[src_pos // tpp], src_pos % tpp
+                dp, ds = pages[dst_pos // tpp], dst_pos % tpp
+                for buf in plain:
+                    buf[dp, :, ds] = buf[sp, :, ss]
+                if turn is not None:
+                    self._shift_k_chunk(layer_idx, sp, ss, dp, ds, cos_t, sin_t, interleaved)
+
+    @torch.inference_mode()
+    def evict(self, start: int, count: int, rotary=None) -> None:
+        """Drop positions `[start, start + count)` of every sequence and layer, shifting later positions down by
+        `count` and rotating later keys by `-count` when `rotary` is provided. Pool addresses stay fixed."""
+        start, count = int(start), int(count)
+        end = start + count
+        if start < 0 or count <= 0 or end > self._seq_len:
+            raise RuntimeError(
+                f"ZERO FALLBACK: evicting {count} positions from {start} of a KV cache that holds {self._seq_len}"
+            )
+        turns = list(rotary) if isinstance(rotary, (list, tuple)) else [rotary] * self.config.num_layers
+        if len(turns) != self.config.num_layers:
+            raise ValueError(f"PagedKVCache.evict: {len(turns)} rotations for {self.config.num_layers} layers")
+        for i, turn in enumerate(turns):
+            if turn is not None:
+                turn.check(self._layer_k_dim(i), f"PagedKVCache.evict, layer {i}")
+        self.holder = None
+        if self.pool is not None:
+            spilled = self.spilled
+            if end <= spilled:
+                self.host_spill.evict(start, count)
+                self.spilled = spilled - count
+            elif start < spilled:
+                self.host_spill.truncate(start)
+                self.spilled = start
+            source = max(end, spilled) - spilled
+            target = max(start, self.spilled) - self.spilled
+            held = self._seq_len - spilled
+            for i, turn in enumerate(turns):
+                if turn is not None and start < self.spilled:
+                    self._turn_spilled(i, start, turn, -count)
+                if i in self.k_pools:
+                    self._shift_card(i, source, target, held, turn, -count)
+        self._seq_len -= count
+        for layer in list(self.lens):
+            self.lens[layer] = max(0, self.lens[layer] - count)
+        for t in self.tables:
+            t.length = max(0, self._seq_len - self.spilled)
+        self._slots_on_device.clear()
+
     def whole_pages(self, layer_idx: int, positions: int) -> Tuple[torch.Tensor, torch.Tensor]:
         """Layer `layer_idx`'s K / V `[B, H_kv, positions, D]` over its first `positions` positions, a whole number of
         pages, gathered through the page tables (the positions past the layer's length are whatever the slots hold:

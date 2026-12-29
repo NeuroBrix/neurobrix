@@ -430,6 +430,7 @@ class KVCachePlan:
     stage_reserve: Dict[str, int] = field(default_factory=dict)
     # The format the cache's rows are stored in (`--kv-quant`), the one `per_token_bytes` is counted at.
     kv_quant: str = "none"
+    duplex_state_bytes: int = 0
 
     @property
     def head_dim(self) -> int:
@@ -4838,18 +4839,18 @@ class PrismSolver:
         """The dtype of the decode cache: the one its decoder computes in (`declared`: `_kv_declared`'s entry)."""
         return self._run_dtype(declared[0])
 
-    def _estimate_kv_cache_bytes(self, container) -> int:
-        """The KV bytes a strategy is priced for before the cache is sized (core/state/price.py): max_tokens + margin
-        positions, else the declared window, at the compute dtype, across every sequence. 0 when the flow decodes
-        nothing. The cache itself is sized later by `_compute_kv_cache_plan`, within the remaining budget."""
-        from neurobrix.core.state.price import kv_estimate_tokens, prompt_margin_of
+    def _duplex_state_breakdown(self, container) -> Optional[Dict[str, Any]]:
+        from neurobrix.core.state.price import duplex_request_breakdown
         declared = self._kv_declared(container)
-        if declared is None:
+        return duplex_request_breakdown(self._flow_topology(container), container, self._read_defaults(container) or {}, getattr(self, "_input_config", None), _itemsize.itemsize, llm_dtype=self._kv_dtype(declared) if declared is not None else None, kv_quant=chosen_kv_quant(self), sequences=self._kv_sequences(container), max_context=self._max_context())
+
+    def _estimate_kv_cache_bytes(self, container) -> int:
+        from neurobrix.core.state.price import kv_estimate_tokens, prompt_margin_of
+        if (declared := self._kv_declared(container)) is None:
             return 0
         defaults = self._read_defaults(container) or {}
-        prompt_margin = prompt_margin_of(container, defaults)
-        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, self._max_context(), self._request_prompt_rows())
-        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
+        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin_of(container, defaults), self._max_context(), self._request_prompt_rows())
+        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared)) + int((self._duplex_state_breakdown(container) or {}).get("non_primary_kv_bytes", 0))
 
     def _kv_min_tokens(self, container, answer: int = 1) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
@@ -4882,9 +4883,9 @@ class PrismSolver:
         return 0 if ((getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False)) and not getattr(ic, "decode_tokens", None)) else int(getattr(ic, "seq_len", None) or 0)
 
     def _kv_min_bytes(self, container, answer: int = 1) -> int:
-        """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
         declared = self._kv_declared(container)
-        return 0 if declared is None else self._kv_min_tokens(container, answer) * self._kv_token_bytes(container, self._kv_dtype(declared))
+        base = 0 if declared is None else self._kv_min_tokens(container, answer) * self._kv_token_bytes(container, self._kv_dtype(declared))
+        return base + int((self._duplex_state_breakdown(container) or {}).get("non_primary_kv_bytes", 0))
 
     def _state_policy_for(self, container, room_bytes: int, discrete: bool = False,
                           host_bytes: int = 0):
@@ -4927,45 +4928,34 @@ class PrismSolver:
             loads_on_demand=self._loads_on_demand("zero3"), phase_peak_fn=self._phase_peak,
         )
 
-    def _compute_kv_cache_plan(
-        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None,
-    ) -> Optional[KVCachePlan]:
-        """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
-        budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
-        beyond the window. None when the flow decodes nothing; refused by name below the minimum. ZERO FALLBACK."""
+    def _compute_kv_cache_plan(self, container, remaining_vram_bytes: int, profile=None, kv_devices=None) -> Optional[KVCachePlan]:
         from neurobrix.core.state.price import kv_cache_size, prompt_margin_of
-        declared = self._kv_declared(container)
-        if declared is None:
+        if (declared := self._kv_declared(container)) is None:
             return None
-        decoder, entry = declared
-        defaults = self._read_defaults(container) or {}
-        kv_dtype = self._kv_dtype(declared)
+        _, entry = declared
+        defaults, kv_dtype = self._read_defaults(container) or {}, self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
-        prompt_margin = prompt_margin_of(container, defaults)
-        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
-        room = {"remaining_bytes": remaining_vram_bytes}
+        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin_of(container, defaults))
+        duplex = self._duplex_state_breakdown(container)
+        duplex_extra = int(duplex["non_primary_kv_bytes"]) if duplex is not None else 0
+        llm_remaining = int(remaining_vram_bytes) - duplex_extra
+        room = {"remaining_bytes": llm_remaining}
         cap = self._max_context()
+        if duplex is not None:
+            cap = min(cap, int(duplex["llm_window_tokens"])) if cap is not None else int(duplex["llm_window_tokens"])
         size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
-        # what a serving session would hold in the same room: a reach past what a served cache
-        # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
-        # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:
-        # None, stated by the record, never a guess.
         session_reach = None
         if entry.get("window"):
             try:
                 session_reach = int(kv_cache_size(*common, True, max_context=cap, **room)["max_cache_len"])
-            except RuntimeError:            # StateUndeclared included: it is a RuntimeError
+            except RuntimeError:
                 session_reach = None
+        mem_bytes = kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self)) + duplex_extra
         plan = KVCachePlan(
-            max_cache_len=size["max_cache_len"],
-            num_layers=int(entry["layers"]),
-            num_kv_heads=int(entry["kv_heads"]),
-            k_head_dim=int(entry["k_dim"]),
-            v_head_dim=int(entry["v_dim"]),
-            dtype=kv_dtype,
-            memory_bytes=kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, remaining_vram_bytes, chosen_kv_quant(self)),
+            max_cache_len=size["max_cache_len"], num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]),
+            k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype, memory_bytes=mem_bytes,
             per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
-            session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
+            session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)), duplex_state_bytes=duplex_extra,
         )
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)
         return plan

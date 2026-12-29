@@ -1184,7 +1184,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         flow=_flow, speculative=getattr(args, "speculative", None), scoring=scoring_request(args),
         guidance_passes=guidance_passes, mode=_mode, inputs=inputs_carried(args),
         vae_scale=vae_scale, num_frames=num_frames, vace_num_refs=vace_num_refs, told_frames=told_frames, temporal_compression=temporal_compression,
-        resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
+        resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature", "duplex", "duplex_window") if getattr(args, k, None) is not None}},
     )
 
     # The loop must keep its state's shape at THIS request, read from its graph - refused by name before anything

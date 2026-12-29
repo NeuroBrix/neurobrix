@@ -179,7 +179,6 @@ class DuplexVocoderCacheContract:
     def source_cache_len(self) -> int:
         return self.mel_frames * self.samples_per_frame
 
-    # CALLER PENDING: 4095 2026-12-27
     @property
     def crossfade_samples(self) -> int:
         return 2 * self.mel_frames * self.samples_per_frame
@@ -388,7 +387,6 @@ def _read_half_duplex(duplex: Mapping[str, Any], base: str) -> HalfDuplexContrac
     )
 
 
-# CALLER PENDING: 4095 2026-12-27
 def read_duplex_contract(
     topology: Mapping[str, Any],
     *,

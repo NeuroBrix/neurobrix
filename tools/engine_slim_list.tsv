@@ -126,8 +126,6 @@ wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.tri
 wrapper	src/neurobrix/triton/vision_resize.py	bicubic	the resize the shared image code is handed by each branch: the Triton one is the library's, under the name both branches give it
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
 ## never by hand; not a finding; EMPTY at the release gate: --release). pending, path, symbol, hand-in, date
-pending	src/neurobrix/core/config/duplex_contract.py	DuplexVocoderCacheContract.crossfade_samples	4095	2026-12-27
-pending	src/neurobrix/core/config/duplex_contract.py	read_duplex_contract	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	DuplexWindowManager.register_system_prompt	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.advance_tts_state	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.build_unit_prefill_plan	4095	2026-12-27
@@ -153,3 +151,5 @@ pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.set_base_
 pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.slice_flow_noise	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.truncate_flow_caches	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	score_half_duplex_logits	4095	2026-12-27
+pending	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	KVCacheAttentionWrapper.evict_span	4095	2026-12-29
+pending	src/neurobrix/triton/kv_cache.py	TritonAttentionInterceptor.evict_span	4095	2026-12-29
