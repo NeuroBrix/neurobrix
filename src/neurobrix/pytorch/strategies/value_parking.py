@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 
-def to_host(value: Any) -> Any:
+def to_host(value: Any, *, pinned: bool = True) -> Any:
     """`value` on the host (itself when it already is, or is no tensor)."""
     # torch.Tensor on ANY accelerator: `is_cuda` is False on MPS, and a value "parked" by it stayed in Metal's pool -
     # mochi-1-preview's VAE at an 8 GB rung held three whole 2 981 MB maps on the device the plan had put on the host
@@ -17,7 +17,10 @@ def to_host(value: Any) -> Any:
     dev = getattr(value, "device", None)
     kind = getattr(dev, "type", None) or str(dev or "cpu").split(":", 1)[0]
     if hasattr(value, "to") and dev is not None and kind != "cpu":
-        return value.to("cpu")
+        out = value.to("cpu")
+        if pinned and kind == "cuda" and hasattr(out, "pin_memory"):
+            return out.pin_memory()
+        return out
     return value
 
 

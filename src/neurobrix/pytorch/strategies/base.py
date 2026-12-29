@@ -70,8 +70,12 @@ class StrategyContext:
     # [{"first_op", "last_op", "symbol", "slice", "count", "passes", "peak_bytes"}, ...]. Each is
     # one of `layer_segments`' pieces, run by `ChunkedPiece`. Empty for every other plan.
     layer_chunks: Dict[str, Any] = field(default_factory=dict)
+    # component -> host-staged slice stretches (rung 3, HostStagedPiece). Empty unless requested by plan.
+    layer_host_staged: Dict[str, Any] = field(default_factory=dict)
     # Streamed components whose values between pieces wait on the host (Prism `layer_stream_swapped`).
     layer_swapped: Any = frozenset()
+    # component -> whether swapped inter-piece values use pinned host memory (default True when absent).
+    layer_swapped_pinned: Dict[str, bool] = field(default_factory=dict)
     # component -> indices of its pieces held loaded between the component's runs (Prism `layer_stream_resident`).
     layer_resident: Dict[str, Any] = field(default_factory=dict)
     # component -> how many of its streamed pieces hold their weights at once (Prism `layer_stream_prefetch`): the

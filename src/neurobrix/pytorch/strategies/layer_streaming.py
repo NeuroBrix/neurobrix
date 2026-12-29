@@ -61,7 +61,8 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
     return cur
 
 
-def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str]) -> None:
+def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str],
+                  *, pinned: bool = True) -> None:
     """Bring what a piece reads to its device and park every other value on the host, the component's own outputs
     (`final`) excepted."""
     from neurobrix.pytorch.strategies.value_parking import to_device, to_host
@@ -72,7 +73,7 @@ def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], fina
     reads = set(needed) - by_slice
     for n in list(values):
         values[n] = to_device(values[n], dev) if n in reads else (
-            values[n] if n in final else to_host(values[n]))
+            values[n] if n in final else (to_host(values[n]) if pinned else to_host(values[n], pinned=False)))
 
 
 def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[str, Any],
@@ -483,6 +484,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                and f"input::{n}" in (sub.get("input_tensor_ids") or ()))
             executors.append(self._piece_executor(base, sub, component_name, base, consumed_inputs=handed))
         pieces = self._slice_stretches(component_name, base, dag, bounds, executors)
+        pieces = self._host_stage_stretches(component_name, base, dag, bounds, pieces)
         self._forward_operation_split(component_name, base, pieces)
         return pieces
 
@@ -594,6 +596,25 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     f"is not one of its pieces")
             executors[i] = ChunkedPiece(
                 dag, executors[i], chunk,
+                lambda sub, lender: self._piece_executor(base, sub, component_name, lender))
+        return executors
+
+    def _host_stage_stretches(self, component_name: str, base: Any, dag: Dict[str, Any],
+                              bounds: List[List[str]], executors: List[Any]) -> List[Any]:
+        """Wrap segments listed in `layer_host_staged[component_name]` in a `HostStagedPiece`."""
+        specs = (getattr(self.context, "layer_host_staged", None) or {}).get(component_name) or []
+        if not specs:
+            return executors
+        from neurobrix.pytorch.core.module.operation_split_host import HostStagedPiece
+        at = {(f, l): i for i, (f, l) in enumerate(bounds)}
+        for spec in specs:
+            i = at.get((spec["first_op"], spec["last_op"]))
+            if i is None:
+                raise RuntimeError(
+                    f"layer_streaming: '{component_name}'s plan host-stages "
+                    f"{spec['first_op']!r}..{spec['last_op']!r}, which is not one of its pieces")
+            executors[i] = HostStagedPiece(
+                dag, executors[i], spec,
                 lambda sub, lender: self._piece_executor(base, sub, component_name, lender))
         return executors
 
@@ -767,7 +788,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 sub = seg_exec._dag
                 needed = sub.get("segment_input_names") or []
                 if swapped:
-                    _place_values(values, seg_exec, needed, final)
+                    _place_values(values, seg_exec, needed, final, pinned=bool((getattr(self.context, "layer_swapped_pinned", None) or {}).get(component_name, True)))
                 feed = self._piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
@@ -1201,8 +1222,9 @@ class LayerStreamingStrategy(ExecutionStrategy):
 def _evict_piece_weights(seg_exec: Any) -> None:
     """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
     from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.pytorch.core.module.operation_split_host import HostStagedPiece
     from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece
-    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece)):
+    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece, HostStagedPiece)):
         seg_exec.unload_weights(keep_compiled=True)
     else:
         seg_exec.unload_weights()

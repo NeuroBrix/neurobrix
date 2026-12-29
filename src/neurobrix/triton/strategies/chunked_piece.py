@@ -480,7 +480,8 @@ class ChunkedPiece:
                         part = _axis_slices.take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
                     if start == 0:
                         whole = _axis_slices.whole_shape(part.shape, lay.axis, total, length)
-                        done[tid] = (Tensor.empty_host(whole, part.dtype, pinned=True) if tid in on_host
+                        done[tid] = (Tensor.empty_host(whole, part.dtype, pinned=bool(self._chunk.get("pinned", True)))
+                                     if (self._chunk.get("host_outputs") or tid in on_host)
                                      else part.new_empty(whole))
                     _axis_slices.put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:
