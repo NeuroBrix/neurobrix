@@ -4,6 +4,7 @@ and Triton replay size-cache retirement on device OOM (card #3636).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from types import SimpleNamespace
 import pytest
 
@@ -47,6 +48,27 @@ def test_persisted_observed_demand_roundtrip_and_monotonic(tmp_path, monkeypatch
     raised = od.record_persisted("gemma-4-31B-it", "triton", "volta", "model.language_model", 4900.5)
     assert raised == pytest.approx(4900.5)
     assert od.load_persisted("gemma-4-31B-it", "triton", "volta") == {"model.language_model": 4900.5}
+
+
+def test_a_v2_record_on_disk_is_ignored_and_replaced_by_the_v3_measure(tmp_path, monkeypatch):
+    """A v2 floor counted in the experts other components held on the card: it prices nothing, and the next measure
+    replaces it even when it is smaller."""
+    monkeypatch.setattr("neurobrix.core.dtype.calibration.STORE_ROOT", str(tmp_path))
+    model, engine, arch, comp = "gemma-4-31B-it", "triton", "volta", "model.language_model"
+    od.record_persisted(model, engine, arch, comp, 24289.8)
+    path = od.path(model, engine)
+    with open(path, encoding="utf-8") as f:
+        stored = json.load(f)
+    assert stored[arch][comp]["method"] == "oom-component-activation-floor-v3"
+    stored[arch][comp]["method"] = "oom-component-activation-floor-v2"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(stored, f)
+
+    assert od.load_persisted(model, engine, arch) == {}
+    assert od.record_persisted(model, engine, arch, comp, 900.0) == pytest.approx(900.0)
+    assert od.load_persisted(model, engine, arch) == {comp: 900.0}
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)[arch][comp]["method"] == "oom-component-activation-floor-v3"
 
 
 def test_zero3_activation_floor_works_when_demand_below_full_weight_bytes():

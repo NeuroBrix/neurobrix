@@ -2,7 +2,7 @@
 
 `PrismSolver.solve_smart(observed=)` carries {component: MB or dict}, the demand the executor
 recorded at an out-of-memory (`RuntimeExecutor._observed_demand_mb`, each engine's from its own allocator).
-Two origins are kept strictly separate in memory and on disk (`observed_demand.json`, method v2):
+Two origins are kept strictly separate in memory and on disk (`observed_demand.json`, method v3):
   - full guidance batch: `activation_mb`, `demand_mb`, `tried_mb`
   - split guidance (1 branch per pass): `split_activation_mb`, `split_demand_mb`, `split_tried_mb`
 
@@ -29,8 +29,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 MB = 1024 * 1024
 
-#: measuring method for persisted per-component OOM activation floors; v1 records without origin are ignored.
-OBSERVED_METHOD = "oom-component-activation-floor-v2"
+#: measuring method for persisted per-component OOM activation floors; a record of an earlier
+#: method (v1: no origin; v2: the experts other components hold on the card counted in) is ignored and measured again.
+OBSERVED_METHOD = "oom-component-activation-floor-v3"
 
 
 #: what names one measured stretch: two measures that differ in any of these are two stretches

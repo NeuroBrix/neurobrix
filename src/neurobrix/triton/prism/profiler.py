@@ -913,7 +913,7 @@ class ActivationProfiler:
 
 
     def _attention_scratch_of(self, op_uid: str, op, symbol_map, attention_scratch, cached_keys: Optional[int] = None,
-                              key_dtype: Optional[str] = None) -> int:
+                              key_dtype: Optional[str] = None, widths=None) -> int:
         """The scores an attention op writes, from its query [B, H, Tq, D] (or [B, Tq, D]) and value at the request.
 
         `cached_keys`: the keys a serving session's prefill chunk attends beside its own rows (`InputConfig.
@@ -923,7 +923,13 @@ class ActivationProfiler:
         at the dearest of them (`attention_scratch(..., keys_upto=, key_dtype=)`), never at its own rows: priced so,
         Qwen3-Coder-30B-A3B's 1 024-row chunk on a V100-32GB wrote 256 MB scores at 2 048 cached keys where the plan
         held room for those of 1 024. Only a SELF-attention reads the cache: a cross-attention attends the encoder's
-        states (`decoder_kv.attention_kinds`), at its own key length."""
+        states (`decoder_kv.attention_kinds`), at its own key length.
+
+        `widths`: the runtime's (`ExecutedWidths`). The wrapper brings the query, key and value to one dtype and returns
+        its output at it, so the dtype they run at is the output's: fp32 for an attention the precision contract runs
+        in fp32, or fed by operations that store fp32. Widths that state no dtype price at the component's."""
+        from neurobrix.triton.prism.runtime_widths import ExecutedWidths
+        run = {"operand_dtype": widths.dtypes[op["output_tensor_ids"][0]]} if isinstance(widths, ExecutedWidths) else {}
         ins = op.get("input_tensor_ids") or []
         q = self._resolve_shape(self.tensors.get(ins[0], {}), symbol_map) if len(ins) >= 3 else []
         v = self._resolve_shape(self.tensors.get(ins[2], {}), symbol_map) if len(ins) >= 3 else []
@@ -939,17 +945,18 @@ class ActivationProfiler:
         has_mask = len(ins) >= 4 and bool(ins[3])          # an explicit additive mask, made dense beside the scores
         if cached_keys and op_uid not in self._cross_attention_uids():
             return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]),
-                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys), key_dtype=key_dtype))
+                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys), key_dtype=key_dtype,
+                                         **run))
         return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]), Hk=kv_heads,
-                                     mask=has_mask))
+                                     mask=has_mask, **run))
 
     def add_attention_scratch(self, extra: Dict[str, int], symbol_map, attention_scratch, cached_keys: Optional[int] = None,
-                              key_dtype: Optional[str] = None) -> None:
+                              key_dtype: Optional[str] = None, widths=None) -> None:
         """What each attention of the graph writes while it runs (`_attention_scratch_of`), added to `extra`
         ({op uid: bytes} an op holds beside its inputs and outputs)."""
         for uid, op in (self.dag.get("ops") or {}).items():
             if _is_attention(op.get("op_type")):
-                held = self._attention_scratch_of(uid, op, symbol_map, attention_scratch, cached_keys, key_dtype)
+                held = self._attention_scratch_of(uid, op, symbol_map, attention_scratch, cached_keys, key_dtype, widths)
                 if held:
                     extra[uid] = extra.get(uid, 0) + int(held)
 
@@ -1487,7 +1494,7 @@ class ActivationProfiler:
             if isinstance(widths, ExecutedWidths) and not op_is_zero_alloc:
                 in_op += widths.held_beside(op_uid, lambda t: math.prod(_shape_of(t)))
             if attention_scratch is not None and _is_attention(op.get("op_type")):
-                in_op += self._attention_scratch_of(op_uid, op, symbol_map, attention_scratch, cached_keys, input_config.prefill_key_dtype)
+                in_op += self._attention_scratch_of(op_uid, op, symbol_map, attention_scratch, cached_keys, input_config.prefill_key_dtype, widths)
             if events is not None and in_op > current_bytes:
                 events.insert(events_at, ("alloc", ("in_op", op_uid), in_op - current_bytes))
                 events.append(("free", ("in_op", op_uid), 0))

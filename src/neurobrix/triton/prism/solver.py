@@ -1692,7 +1692,6 @@ class PrismSolver:
     def _triton_attention_scratch(self, profile, dtype: str):
         if profile is None or not profile.devices:
             return None
-        from nbxtensor import DType
         from neurobrix.triton.prism.attention_scratch import vendor_memory
         # the route the wrappers take on EACH card the plan may run on (`wrappers._sdpa_math_scores_budget_bytes_for`:
         # the executing device's budget, `tiling_sizes.sdpa_math_scores_budget`), priced at the dearest of them: on a
@@ -1715,7 +1714,7 @@ class PrismSolver:
         # `dtype`: the dtype the component runs at (`_run_dtype`, the DtypeEngine's resolution the executor receives); the
         # run's bf16 flag is the profile's (`set_hardware_profile`)
         from neurobrix.triton.prism.attention_scratch import triton_scratch
-        return triton_scratch(routes, DType[dtype], [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
+        return triton_scratch(routes, [bool(profile.has_native_bf16)] * len(profile.devices), dtype)
 
     def _op_workspace(self, profile):
         """(op_type, x_shape, x_width, out_width) -> the bytes the compiled engine's implementation of an op holds beside
@@ -8654,7 +8653,7 @@ class PrismSolver:
                 if _scr is not None:
                     _ic = getattr(self, "_input_config", None)
                     ActivationProfiler(graph).add_attention_scratch(_extra, _sizing[0], _scr, self._cached_keys(container, comp_name, _ic),
-                                                                    getattr(_ic, "prefill_key_dtype", None))
+                                                                    getattr(_ic, "prefill_key_dtype", None), _sizing[2])
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],
                                            compute_dtype_bytes=_sizing[1], widths=_sizing[2],
                                            op_extra=_extra or None, cached_keys=_decoder is not None and _decoder[0] == comp_name,
