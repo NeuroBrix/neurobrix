@@ -494,10 +494,15 @@ def test_triton_sequential_and_compiled_require_activation_and_forward_it(monkey
     from neurobrix.triton.core.runtime.graph_executor_triton import _execute_moe_fused_triton_sequential
     from neurobrix.triton.sequence import TritonSequence
     import neurobrix.triton.moe as tr_moe
+    from neurobrix.core.runtime.streamed_weights import StreamedWeights
+
+    class _Executor(StreamedWeights):
+        """What the op reads of its executor: no expert store, and the weights a strategy streams."""
+        _expert_cards = _expert_store = None
 
     # Missing activation -> ValueError in triton sequential
     with pytest.raises(ValueError, match="activation"):
-        _execute_moe_fused_triton_sequential(SimpleNamespace(_expert_cards=None, _expert_store=None), {
+        _execute_moe_fused_triton_sequential(_Executor(), {
             "gate_scores_tid": None, "topk_indices_tid": "i", "topk_weights_tid": "w",
             "hidden_states_tid": "h", "expert_gate_weight_ids": ["g0"], "expert_up_weight_ids": ["u0"],
             "expert_down_weight_ids": ["d0"], "top_k": 2, "num_experts": 1, "norm_topk_prob": False,
@@ -507,7 +512,7 @@ def test_triton_sequential_and_compiled_require_activation_and_forward_it(monkey
     captured = {}
     monkeypatch.setattr(tr_moe, "execute_moe_fused", lambda **kw: captured.update(kw) or "SEQ_OK")
     res = _execute_moe_fused_triton_sequential(
-        SimpleNamespace(_expert_cards=None, _expert_store=None),
+        _Executor(),
         {
             "gate_scores_tid": None, "topk_indices_tid": "i", "topk_weights_tid": "w",
             "hidden_states_tid": "h", "expert_gate_weight_ids": ["g0"], "expert_up_weight_ids": ["u0"],
@@ -517,6 +522,7 @@ def test_triton_sequential_and_compiled_require_activation_and_forward_it(monkey
         {"i": "ti", "w": "tw", "h": "th", "g0": "wg", "u0": "wu", "d0": "wd"},
     )
     assert res == "SEQ_OK" and captured["activation"] == "gelu_tanh"
+    assert captured["weights_per_call"] is False
 
     # Missing activation -> ValueError in TritonSequence._compile_moe_fused_op
     seq = TritonSequence.__new__(TritonSequence)
