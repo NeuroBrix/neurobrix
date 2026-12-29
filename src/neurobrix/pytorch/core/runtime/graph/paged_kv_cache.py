@@ -22,6 +22,7 @@ import torch
 import torch.nn.functional as F
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.pytorch.core.runtime.graph.attention_mask import readable_keys
+from neurobrix.pytorch.kv_host_tier import host_rows
 from neurobrix.pytorch.kv_pages import PagePool, PageTable
 
 #: the most new positions one `decode_rows` step may bring when the config names none: the Triton twin's library bound
@@ -128,13 +129,14 @@ class PagedKVCache:
             self._pages_on_device[(b, device)] = held
         return held[1]
 
-    def _storage_dtype_and_dim(self, dim: int):
+    def _storage_dtype_and_dim(self, dim: int, device):
         if self.kv_quant == "none":
             return get_torch_dtype(self.config.dtype), dim
         if self.kv_quant == "int8":
             return torch.int8, dim
         if self.kv_quant == "fp8":
-            return torch.float8_e4m3fn, dim
+            from neurobrix.pytorch.core.flow.kv_quant import fp8_storage_dtype
+            return fp8_storage_dtype(device), dim
         if dim % 2 != 0:
             raise ValueError(f"ZERO FALLBACK: int4_asymmetric requires even head_dim, got {dim}")
         return torch.uint8, dim // 2
@@ -150,8 +152,8 @@ class PagedKVCache:
                 f"ZERO FALLBACK: layer {layer_idx} head dims ({kd}, {vd}) exceed planned KV cache "
                 f"({self.config.k_head_dim}, {self.config.v_head_dim})"
             )
-        k_dtype, k_dim = self._storage_dtype_and_dim(kd)
-        v_dtype, v_dim = self._storage_dtype_and_dim(vd)
+        k_dtype, k_dim = self._storage_dtype_and_dim(kd, device)
+        v_dtype, v_dim = self._storage_dtype_and_dim(vd, device)
         kp, vp = self.k_pools.get(layer_idx), self.v_pools.get(layer_idx)
         if kp is None:
             kp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, k_dim), dtype=k_dtype, device=device)
@@ -239,8 +241,9 @@ class PagedKVCache:
 
     @torch.inference_mode()
     def _spill(self, pages: int) -> None:
-        """Move the sequence's `pages` oldest pages to the host spill (every layer, float32 there); their ids are reused
-        for the newest positions and the card's positions shift by the spilled count."""
+        """Move the sequence's `pages` oldest pages to the host spill (every layer, in the format the spill keeps:
+        this cache's own, bit for bit, or float32); their ids are reused for the newest positions and the card's
+        positions shift by the spilled count."""
         if self.host_spill is None:
             raise RuntimeError(f"ZERO FALLBACK: the sequence needs more than the card's {self.card_pages} pages of "
                                f"{self.page_tokens} positions and this cache has no host spill - past the cache's reach")
@@ -250,15 +253,18 @@ class PagedKVCache:
         moved = table.pages[:pages]
         for layer, kp in self.k_pools.items():
             idx = torch.tensor(moved, device=kp.device, dtype=torch.long)
-            if self.kv_quant == "none":
-                k_sp, v_sp = kp[idx], self.v_pools[layer][idx]
-            else:
+            pools = (kp, self.v_pools[layer])
+            if self.kv_quant != "none":
+                pools += (self.k_scales[layer], self.v_scales[layer])
+            if self.kv_quant == "int4_asymmetric":
+                pools += (self.k_zps[layer], self.v_zps[layer])
+            rows = [p[idx] for p in pools] + [None] * (6 - len(pools))
+            if not self.host_spill.holds(str(self.config.dtype), self.kv_quant):
                 from neurobrix.pytorch.core.flow.kv_quant import dequantize_kv_slot
-                kz = self.k_zps[layer][idx] if self.kv_quant == "int4_asymmetric" else None
-                vz = self.v_zps[layer][idx] if self.kv_quant == "int4_asymmetric" else None
-                k_sp = dequantize_kv_slot(kp[idx], self.k_scales[layer][idx], kz, self.kv_quant, torch.float32)
-                v_sp = dequantize_kv_slot(self.v_pools[layer][idx], self.v_scales[layer][idx], vz, self.kv_quant, torch.float32)
-            self.host_spill.append(layer, k_sp.float().cpu().numpy(), v_sp.float().cpu().numpy())
+                rows = [dequantize_kv_slot(rows[i], rows[2 + i], rows[4 + i], self.kv_quant, torch.float32) for i in (0, 1)]
+                rows += [None] * 4
+            k, v, ks, vs, kz, vz = host_rows(*rows)
+            self.host_spill.append(layer, k, v, k_scales=ks, v_scales=vs, k_zps=kz, v_zps=vz)
         table.pages = table.pages[pages:] + moved
         table.length = max(table.length - pages * self.page_tokens, 0)
         self.spilled += pages * self.page_tokens
@@ -414,8 +420,9 @@ class PagedKVCache:
                     f"ZERO FALLBACK: cloning a KV branch with {spilled} spilled positions into a cache without host_spill"
                 )
             for layer_idx in range(self.config.num_layers):
-                for kb, vb in src.host_spill.blocks(layer_idx, self.page_tokens):
-                    self.host_spill.append(layer_idx, kb[None, ...], vb[None, ...])
+                for kept in src.host_spill.blocks(layer_idx, self.page_tokens, stored=True):
+                    k, v, ks, vs, kz, vz = (None if a is None else a[None] for a in kept)
+                    self.host_spill.append(layer_idx, k, v, k_scales=ks, v_scales=vs, k_zps=kz, v_zps=vz)
             self.spilled = spilled
             self._seq_len = spilled
             for layer_idx in range(self.config.num_layers):

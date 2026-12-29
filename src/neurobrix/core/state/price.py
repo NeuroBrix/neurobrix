@@ -40,11 +40,30 @@ def kv_declaration(topology: Mapping[str, Any]) -> Optional[Tuple[str, Dict[str,
     return decoder, entry
 
 
-def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int, itemsize: Callable[[str], int]) -> int:
+def kv_row_bytes(width: int, dtype: str, kv_quant: str, itemsize: Callable[[str], int]) -> int:
+    """Bytes one head's row of `width` values takes in the cache at the format the user chose (`--kv-quant`): "none" at
+    the cache's `dtype`; "int8" and "fp8" one byte a value and the row's float32 scale; "int4_asymmetric" half a byte a
+    value, the row's float32 scale and its float32 zero point. The same row costs the same bytes on the card and in the
+    host tier, which keeps the format."""
+    mode = str(kv_quant or "none")
+    if mode == "none":
+        return int(width) * itemsize(dtype)
+    if mode in ("int8", "fp8"):
+        return int(width) + QUANT_SCALE_BYTES
+    if mode == "int4_asymmetric":
+        if int(width) % 2:
+            raise ValueError(f"ZERO FALLBACK: --kv-quant=int4_asymmetric stores two values a byte and this decoder's "
+                             f"head dim {width} is odd")
+        return int(width) // 2 + 2 * QUANT_SCALE_BYTES
+    raise ValueError(f"ZERO FALLBACK: unsupported kv_quant mode {kv_quant!r}; allowed={ALLOWED_KV_QUANT_MODES}")
+
+
+def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int, itemsize: Callable[[str], int],
+                   kv_quant: str = "none") -> int:
     """Bytes one cached position costs across the `sequences` the cache holds at once:
-    layers x key-value heads x (k + v head dims) x the compute dtype's width (the caller's `itemsize`) x sequences."""
-    return (int(entry["layers"]) * int(entry["kv_heads"]) * (int(entry["k_dim"]) + int(entry["v_dim"]))
-            * itemsize(dtype) * int(sequences))
+    layers x key-value heads x (a K row + a V row, `kv_row_bytes` at the cache's format) x sequences."""
+    row = sum(kv_row_bytes(entry[d], dtype, kv_quant, itemsize) for d in ("k_dim", "v_dim"))
+    return int(entry["layers"]) * int(entry["kv_heads"]) * row * int(sequences)
 
 
 #: the prompt positions a cache is sized for beside the generated tokens when the package declares no `prompt_margin`
@@ -176,7 +195,7 @@ def page_tokens(token_bytes_per_layer: int, tile_candidates, granule_bytes: int,
       backend). The page starts at the largest, so every candidate divides it and a tile never straddles two pages; the
       tile is then the read's certified configuration among them.
     - `granule_bytes`: the backend's allocation granule (a cited vendor fact per backend).
-    - `token_bytes_per_layer`: kv_heads x (k_dim + v_dim) x itemsize of the declared KV, one layer's position.
+    - `token_bytes_per_layer`: kv_heads x (a K row + a V row, `kv_row_bytes`) of the declared KV, one layer's position.
     The page is that largest tile doubled until one layer's page reaches the granule; refused by name when one page of
     every layer exceeds the rung."""
     tiles = [int(c) for c in tile_candidates]
@@ -196,10 +215,11 @@ def page_tokens(token_bytes_per_layer: int, tile_candidates, granule_bytes: int,
 
 
 def paged_cache_params(num_kv_heads: int, k_head_dim: int, v_head_dim: int, dtype: str, vendor_memory,
-                       cache_bytes: int, tile_candidates, itemsize: Callable[[str], int]) -> Tuple[int, bool]:
+                       cache_bytes: int, tile_candidates, itemsize: Callable[[str], int],
+                       kv_quant: str = "none") -> Tuple[int, bool]:
     """(positions per page, whether a released page waits for a fence) of a paged KV cache - the one derivation both
-    engines take (step 2): one layer's position bytes from the declared geometry and the compute dtype (its width
-    read by the caller's `itemsize`), the paged read's
+    engines take (step 2): one layer's position bytes from the declared geometry and the cache's format
+    (`kv_row_bytes`: the compute dtype, its width read by the caller's `itemsize`, or `kv_quant`), the paged read's
     tile candidates, the card's page granule (vendor file memory.state_page_granule_bytes) and the cache's bytes as the
     bound; the release rule is the vendor file's memory.async_release. A key the vendor file does not state is refused
     by name."""
@@ -209,7 +229,7 @@ def paged_cache_params(num_kv_heads: int, k_head_dim: int, v_head_dim: int, dtyp
         raise StateUndeclared(f"ZERO FALLBACK: the executing card's vendor file states no memory."
                               f"{', memory.'.join(missing)} - the paged KV cache's page size and release rule are vendor "
                               f"facts, never assumed")
-    token_bytes = int(num_kv_heads) * (int(k_head_dim) + int(v_head_dim)) * itemsize(dtype)
+    token_bytes = int(num_kv_heads) * sum(kv_row_bytes(d, dtype, kv_quant, itemsize) for d in (k_head_dim, v_head_dim))
     tokens = page_tokens(token_bytes, tile_candidates, int(memory["state_page_granule_bytes"]), int(cache_bytes))
     return tokens, bool(memory["async_release"])
 
@@ -295,9 +315,10 @@ def validate_kv_runtime_options(
     hicache_l2_mb: int = 0,
     hicache_l3_dir: object = None,
     chunked_prefill_tokens: int = 0,
+    no_compact: bool = False,
     execution_mode: Optional[str] = None,
 ) -> dict:
-    """Validate KV quantization, HiCache L2/L3, and chunked prefill options (`ZERO FALLBACK`). With the request's
+    """Validate KV quantization, HiCache L2/L3, chunked prefill and `--no-compact` options (`ZERO FALLBACK`). With the request's
     `execution_mode` a KV mode the branch cannot store is refused here, by name, before any weight is loaded (the
     Triton branch's pool holds `ALLOWED_TRITON_KV_QUANT_MODES`; the library would refuse it only when the cache is built)."""
     norm_q = str(kv_quant or "none").strip().lower()
@@ -326,6 +347,7 @@ def validate_kv_runtime_options(
         "hicache_l2_mb": l2_mb,
         "hicache_l3_dir": l3_dir,
         "chunked_prefill_tokens": cp_tokens,
+        "no_compact": bool(no_compact),
     }
 
 

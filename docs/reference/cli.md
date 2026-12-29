@@ -72,6 +72,7 @@ neurobrix run [options]
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
+| `--no-compact` | off | Refuse a conversation that reaches the context limit, with a clear error, instead of replacing its oldest messages with a summary |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
@@ -422,6 +423,7 @@ neurobrix serve [options]
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
+| `--no-compact` | off | Refuse a conversation that reaches the context limit, with a clear error, instead of replacing its oldest messages with a summary |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
@@ -471,6 +473,7 @@ neurobrix chat [options]
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
+| `--no-compact` | off | Refuse a conversation that reaches the context limit, with a clear error, instead of replacing its oldest messages with a summary |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
@@ -698,6 +701,7 @@ neurobrix calibrate [options]
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
+| `--no-compact` | off | Refuse a conversation that reaches the context limit, with a clear error, instead of replacing its oldest messages with a summary |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
@@ -946,6 +950,7 @@ neurobrix drift [options]
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
 | `--hicache-l3-dir` `HICACHE_L3_DIR` | - | Directory for L3 disk KV prefix cache (optional) |
 | `--chunked-prefill-tokens` `CHUNKED_PREFILL_TOKENS` | `0` | Chunk size in tokens for chunked prefill (0 = off) |
+| `--no-compact` | off | Refuse a conversation that reaches the context limit, with a clear error, instead of replacing its oldest messages with a summary |
 | `--speculative` `SPECULATIVE` | `none` | Lossless speculative decoding mode: none or ngram (default: none) |
 | `--quantize-weights` `QUANTIZE_WEIGHTS` | `none` | Runtime 2D linear weight quantization: none, int8, int4, int4_hadamard (default: none) |
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |

@@ -24,18 +24,18 @@ _log = logging.getLogger(__name__)
 class L3PageStore:
     """SSD-backed L3 KV page store using short-lived `ShardMaps(no_cache=True)` + `advise_no_cache`."""
 
-    def __init__(self, root_dir: str | Path):
+    def __init__(self, root_dir: str | Path, kept: str = ""):
+        self.kept = str(kept)                       # the format its pages hold, part of each page's key
         self._base_dir = str(root_dir)
         self.root_dir = os.path.join(self._base_dir, f"store_{os.getpid()}_{uuid.uuid4().hex[:8]}")
         os.makedirs(self.root_dir, exist_ok=False)
         self._files: Dict[str, str] = {}
         self._gen: int = 0
 
-    @staticmethod
-    def _key(prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
+    def _key(self, prefix_ids: Sequence[int], rope_regime: Any = ("native",)) -> str:
         regime_tag = json.dumps(rope_regime, separators=(",", ":"))
         tokens_tag = ",".join(str(int(t)) for t in prefix_ids)
-        raw = f"{regime_tag}|{tokens_tag}".encode("utf-8")
+        raw = f"{self.kept}|{regime_tag}|{tokens_tag}".encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
     def put(self, prefix_ids: Sequence[int], page_bytes: np.ndarray, rope_regime: Any = ("native",)) -> None:

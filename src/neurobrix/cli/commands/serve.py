@@ -314,6 +314,7 @@ def kv_runtime_kwargs_from(obj) -> dict:
         hicache_l2_mb=getattr(obj, "hicache_l2_mb", 0),
         hicache_l3_dir=getattr(obj, "hicache_l3_dir", None),
         chunked_prefill_tokens=getattr(obj, "chunked_prefill_tokens", 0),
+        no_compact=getattr(obj, "no_compact", False),
     )
     return {k: v for k, v in opts.items() if v not in ("none", 0, None, "")}
 
@@ -362,12 +363,13 @@ def _daemon_swap_reason(
         reasons.append(f"hardware {st.get('hardware')} -> {hardware_id}")
     if max_context is not None and st.get("max_context") != max_context:
         reasons.append(f"max_context {st.get('max_context')} -> {max_context}")
-    for key in ("quantize_weights", "speculative"):
+    for key in ("kv_quant", "quantize_weights", "speculative"):
         cur_v, req_v = st.get(key) or "none", kv_kwargs.get(key) or "none"
         if cur_v != req_v:
             reasons.append(f"{key} {cur_v} -> {req_v}")
-    if bool(st.get("drop_original_weights", False)) != bool(kv_kwargs.get("drop_original_weights", False)):
-        reasons.append("drop_original_weights changed")
+    for key in ("drop_original_weights", "no_compact"):
+        if bool(st.get(key, False)) != bool(kv_kwargs.get(key, False)):
+            reasons.append(f"{key} changed")
     if st.get("mode") != resolved_mode:
         reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
     if rope_factor is not None and (st.get("rope_factor") is None or float(st["rope_factor"]) != float(rope_factor)):
@@ -376,7 +378,8 @@ def _daemon_swap_reason(
 
 
 def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict, rope_factor=None) -> bool:
-    """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
+    """True when the running daemon matches model, mode, hardware, context, KV format and accel flags in both
+    directions."""
     req_qw = kv_kwargs.get("quantize_weights") or "none"
     req_spec = kv_kwargs.get("speculative") or "none"
     req_drop = bool(kv_kwargs.get("drop_original_weights", False))
@@ -389,6 +392,8 @@ def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context,
         and req_qw == (st.get("quantize_weights") or "none")
         and req_spec == (st.get("speculative") or "none")
         and req_drop == bool(st.get("drop_original_weights", False))
+        and (kv_kwargs.get("kv_quant") or "none") == (st.get("kv_quant") or "none")
+        and bool(kv_kwargs.get("no_compact", False)) == bool(st.get("no_compact", False))
     )
 
 

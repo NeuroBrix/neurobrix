@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from neurobrix.cli import create_parser
+from neurobrix.cli.commands.serve import kv_runtime_kwargs_from
 from neurobrix.serving.server import ServingDaemon
 
 from test_the_daemon_answers_while_it_generates import FakeEngine
@@ -57,3 +58,10 @@ def test_a_model_given_by_its_path_is_given_again_by_that_path(tmp_path):
     args = create_parser().parse_args(d._foreground_command()[3:])
     assert args.model == str(entry)
     assert d.served_name() == "Model_1B"
+
+
+@pytest.mark.parametrize("kv", [{}, {"kv_quant": "int8"}, {"no_compact": True}, {"kv_quant": "fp8", "no_compact": True}])
+def test_the_child_serves_the_context_that_was_asked(kv):
+    d = ServingDaemon("fake", "m4-pro-48g", mode="compiled", idle_timeout=60.0,
+                      engine=AskedEngine("m4-pro-48g", "compiled"), **kv)
+    assert kv_runtime_kwargs_from(create_parser().parse_args(d._foreground_command()[3:])) == kv

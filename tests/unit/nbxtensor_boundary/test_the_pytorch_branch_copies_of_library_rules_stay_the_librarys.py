@@ -55,7 +55,7 @@ BODY_PAIRS = [
     ((neurobrix.pytorch.kernels.ops.tiles_torch, "TileBlend.__init__"),
      (nbxtensor.tuning.TileBlend, "TileBlend.__init__")),
     ((neurobrix.pytorch.kv_host_tier, "_host_decode_partial._one"),
-     (nbxtensor.host_ops.host_decode_partial, "_piece.one")),
+     (nbxtensor.host_ops.host_decode_partial, "_walk.one")),
 ]
 
 
@@ -143,9 +143,9 @@ def test_the_host_decode_partial_is_the_librarys(scores_bytes):
     q = rng.standard_normal((heads, d), dtype=np.float32)
     k = rng.standard_normal((kv_heads, cap, d), dtype=np.float32)
     v = rng.standard_normal((kv_heads, cap, d), dtype=np.float32)
-    args = (q, k, v, 80, heads // kv_heads, d ** -0.5, scores_bytes)
-    mine = neurobrix.pytorch.kv_host_tier._host_decode_partial(*args)
-    theirs = nbxtensor.host_ops.host_decode_partial(*args)
+    rest = (80, heads // kv_heads, d ** -0.5, scores_bytes)
+    mine = neurobrix.pytorch.kv_host_tier._host_decode_partial(q, lambda a, b: (k[:, a:b], v[:, a:b]), kv_heads, d, *rest)
+    theirs = nbxtensor.host_ops.host_decode_partial(q, k, v, *rest)
     assert len(mine) == len(theirs) == 3                 # (acc, m, l), the contract both answer
     for a, b in zip(mine, theirs):
         np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-6, atol=1e-6)

@@ -164,7 +164,7 @@ def _chunk(cards, devices, *, serve, tiles={}, seq_len=None, mode="triton", time
         mp.setattr("neurobrix.core.config.loader.get_vendor_config", lambda vendor, arch: {"memory": arch})
         mp.setattr(P, "paged_cache_params", lambda *a: (tiles.get(a[4], 64), False))
         mp.setattr(P, "session_prefill_rows", lambda defaults: 256)
-        kv = N(session_reach=4096, num_kv_heads=1, k_head_dim=8, v_head_dim=8, dtype="fp16", memory_bytes=1)
+        kv = N(session_reach=4096, num_kv_heads=1, k_head_dim=8, v_head_dim=8, dtype="fp16", kv_quant="none", memory_bytes=1)
         return s._prefill_chunk(N(cache_path="/x"), kv, None, N(devices=[N(index=i) for i in cards]), devices)
 
 

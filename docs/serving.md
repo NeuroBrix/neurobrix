@@ -409,6 +409,15 @@ gets there, and says so (over HTTP the header `X-NeuroBrix-Note`, on a JSON answ
 `400 context_length_exceeded`, before it runs), with the ceiling and the plan fact it comes from; the conversation is
 left as it was.
 
+Both `serve` and `run --turns` say at the start how much of the model's context this machine holds, and that a longer
+conversation is compacted. With `--no-compact` (`serve`, `chat`, `run --turns`) nothing is ever summarised: every message
+stays as written, and a conversation that reaches the ceiling is refused by name, with the ceiling and what to do.
+
+`--kv-quant` chooses the format the context is held in, and the choice counts in the plan: `int8` and `fp8` take one byte
+a value and a scale a row, `int4_asymmetric` half a byte and two scales a row, so the same memory holds about two or four
+times the tokens of a 16-bit cache. The pages that move to host memory keep that format, 16-bit included. A running daemon
+is restarted when the format asked for is not the one it serves.
+
 ### The `/context` figure
 
 `/context` (the reply's and `status`'s `context` record) shows:

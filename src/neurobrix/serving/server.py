@@ -206,8 +206,10 @@ class ServingDaemon:
         quantize_weights: str = "none",
         drop_original_weights: bool = False,
         max_concurrent: int = 1,
+        no_compact: bool = False,
     ):
-        from neurobrix.core.state.price import validate_max_context, validate_ssd_stream_budget_mb
+        from neurobrix.core.state.price import (validate_kv_runtime_options, validate_max_context, validate_speculative_option,
+                                                validate_ssd_stream_budget_mb, validate_weight_quant_option)
         max_context = validate_max_context(max_context)
         self._keep_alive = validate_keep_alive(keep_alive)
         self._watchdog_exit_fn = watchdog_exit_fn or os._exit
@@ -215,10 +217,8 @@ class ServingDaemon:
         # without a model); the daemon builds its InferenceEngine.
         self._accept_slow, self._rope_factor = bool(accept_slow), rope_factor
         self._ssd_stream_budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
-        from neurobrix.core.state.price import validate_kv_runtime_options
-        _kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
+        _kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens, no_compact=no_compact)
         self._kv_runtime_kw = {k: v for k, v in _kv_opts.items() if v not in ("none", 0, None, "")}
-        from neurobrix.core.state.price import validate_speculative_option, validate_weight_quant_option
         _spec = validate_speculative_option(speculative, execution_mode=mode)
         _qw = validate_weight_quant_option(quantize_weights)
         if _spec != "none":
@@ -424,6 +424,7 @@ class ServingDaemon:
                  if "hicache_l3_dir" in getattr(self, "_kv_runtime_kw", {}) else []),
                *(["--chunked-prefill-tokens", str(self._kv_runtime_kw["chunked_prefill_tokens"])]
                  if "chunked_prefill_tokens" in getattr(self, "_kv_runtime_kw", {}) else []),
+               *(["--no-compact"] if "no_compact" in getattr(self, "_kv_runtime_kw", {}) else []),
                *(["--speculative", str(self._kv_runtime_kw["speculative"])]
                  if "speculative" in getattr(self, "_kv_runtime_kw", {}) else []),
                *(["--quantize-weights", str(self._kv_runtime_kw["quantize_weights"])]
@@ -593,6 +594,7 @@ class ServingDaemon:
             rec["name"] = self._engine.one_name()     # the model's one name, what a user reads
             rec["family"] = self._engine.family or "unknown"
             rec["serving"] = "warm" if self._engine._warm_serving else "cold"
+            rec["context"] = self._engine.context_line()
             if self._door is not None:
                 rec["http"] = self._door.endpoint()
         return rec
@@ -1335,6 +1337,8 @@ def _announce(record: Dict[str, Any]) -> bool:
         return False
     _log.info(f"Serving {record['name']} ({record['family']}, {record['serving']} serving) - neurobrix chat to talk, "
               f"neurobrix stop to end.")
+    if record.get("context"):
+        _log.info(record["context"])
     if record.get("http"):
         _log.info(f"OpenAI-compatible API: {record['http']['base_url']}")
     return True

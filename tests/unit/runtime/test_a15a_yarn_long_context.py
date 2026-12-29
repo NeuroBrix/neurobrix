@@ -445,7 +445,7 @@ def test_a15a_play_turn_conversation_crosses_native_without_compaction_and_repre
             self.messages = []
             self.kv = _FakeKV()
             self.chat_template_kwargs = {}
-            self.last_compaction = None
+            self.last_compaction, self.compact = None, True
             self.policy = {"keep_recent_turns": 1, "reply_room_tokens": 128, "summary_tokens": 64, "ask": "s", "header": "h"}
 
         def render(self, msgs):

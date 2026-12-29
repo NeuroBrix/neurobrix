@@ -258,7 +258,8 @@ def test_a_served_cache_spills_past_the_plan_s_cache_only_when_the_window_is_lon
     tier's share when the model's window is longer; off, said, without a tier or when the plan reaches the window."""
     from types import SimpleNamespace
     from neurobrix.core.state.kv_tier import attach_spill
-    plan = SimpleNamespace(max_cache_len=100, num_layers=LAYERS, num_kv_heads=H, k_head_dim=D, v_head_dim=D)
+    plan = SimpleNamespace(max_cache_len=100, num_layers=LAYERS, num_kv_heads=H, k_head_dim=D, v_head_dim=D,
+                           dtype="float16", kv_quant="none")
     tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
     off = FakeCache()
     assert "off" in attach_spill(off, None, plan, 1000) and not hasattr(off, "host_spill")
@@ -278,9 +279,9 @@ def test_the_served_reach_is_the_card_then_the_host_spill_within_the_window():
     from nbxtensor.memory.host_spill import spill_bytes_per_position
     from neurobrix.core.state.kv_tier import served_reach
     plan = SimpleNamespace(max_cache_len=100, session_reach=90, num_layers=LAYERS, num_kv_heads=H, k_head_dim=D,
-                           v_head_dim=D)
+                           v_head_dim=D, dtype="float16", kv_quant="none")
     tier = KVTier(budget_mb=1, pinned=False, source="test", slice_positions=2 * TPP, backend=_nbxt_tier_backend())
-    host = tier.spill_budget() // spill_bytes_per_position(LAYERS, H, D, D)
+    host = tier.spill_budget() // spill_bytes_per_position(LAYERS, H, D, D, dtype="float16", kv_quant="none")
     assert served_reach(plan, None, 10 ** 6)[0] == 90                    # no tier: the card's reach
     assert served_reach(plan, tier, 80)[0] == 90                          # the window within the card: no spill
     total, source = served_reach(plan, tier, 10 ** 6)

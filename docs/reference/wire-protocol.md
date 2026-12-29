@@ -145,7 +145,7 @@ the field is refused like any other out-of-range version.
 | `template` | - | `text`: the model's chat template |
 | `new_chat` | - | `{"status": "ok"}` |
 | `cancel` | `op_id` | `outcome` (below) |
-| `status` | - | `model`, `hardware`, `family`, `loaded`, `mode`, `warm_serving`; the identity `neurobrix info --json` prints (`engine`, `protocol`, `protocol_range`, `endpoint`, `operations` = method names) - then `operations` is replaced by the live operations (`op_id`, `method`, `state`, `steps`, `stop_reason`?, `detail`?); `strategy`, `vram_used_gb`, `context` when known |
+| `status` | - | `model`, `hardware`, `family`, `loaded`, `mode`, `warm_serving`; the identity `neurobrix info --json` prints (`engine`, `protocol`, `protocol_range`, `endpoint`, `operations` = method names) - then `operations` is replaced by the live operations (`op_id`, `method`, `state`, `steps`, `stop_reason`?, `detail`?); `strategy`, `vram_used_gb`, `context` when known; `kv_quant` (the format the context is kept in) and `no_compact` (a conversation past the context is refused, not compacted) |
 | `shutdown` | - | `{"status": "ok"}`; the daemon unloads and exits after answering |
 
 ### Cancel
@@ -183,7 +183,10 @@ launcher waits for it instead of retrying connections:
 `state` is `ready` or `failed`; a failed daemon exits after saying it. The
 identity fields are those of `neurobrix info --json`. A daemon started with
 `--http` adds `"http": {"host", "port", "base_url", "auth"}` to its ready
-record and to `status` (an addition: the protocol version is unchanged). The record is delivered:
+record and to `status` (an addition: the protocol version is unchanged).
+The ready record of a model that keeps a conversation also carries `context`: one sentence stating how much of
+the model's window this machine holds and what happens to a longer conversation (compacted, or refused under
+`--no-compact`). The record is delivered:
 
 | to | how | for |
 |---|---|---|

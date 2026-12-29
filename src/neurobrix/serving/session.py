@@ -108,7 +108,7 @@ def _asking(messages: Messages, ask: str) -> Messages:
 
 def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]], reach: int, source: str,
                      asked: Optional[int], summarize: Optional[Callable[[Messages, int], str]],
-                     policy: PolicySource) -> Tuple[Messages, Optional[Compaction]]:
+                     policy: PolicySource, compact: bool = True) -> Tuple[Messages, Optional[Compaction]]:
     """`messages` (its last one the current user message) as the next turn may run them within `reach` positions: as
     they are when the rendered conversation and the reply's room fit (the room: the policy's `reply_room_tokens`, or
     `asked`, the request's or the container's decode bound, when it is smaller); else COMPACTED: the oldest messages are folded into
@@ -120,7 +120,8 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     With nothing older than the current message there is nothing to compact: the messages come back as they are and
     the caller's own check refuses them by name. Refused here, by name, only what no compaction makes room for: the
     system messages and the current message alone. `summarize=None` (the serving door's check before the work) runs
-    nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact.
+    nothing: it answers (messages, COMPACTS_PENDING) when the turn will compact. `compact=False` (`--no-compact`): the
+    user keeps every message as written, so a conversation that would compact is refused by name instead.
     `policy` may be what resolves it: it is read only when the decision needs it (a turn whose rendered conversation
     and whole asked bound fit never reads it), so a family without the block fails no request that needs no
     compaction."""
@@ -139,6 +140,9 @@ def fit_conversation(messages: Messages, render: Callable[[Messages], List[int]]
     users = [i for i, m in enumerate(body) if m.get("role") == "user"]
     if len(users) < 2 and (not users or users[-1] == 0):
         return messages, None                          # nothing before the current message: the caller refuses it
+    if not compact:
+        refuse_past_reach("the conversation needs", rendered, room, "the session", reach, source + ". --no-compact keeps "
+                          "every message as written: start a new conversation, or serve without --no-compact")
     refuse_past_reach("even compacted, the system messages and this message need", len(render(lead + body[users[-1]:])),
                       room, "the session", reach, source + ". Shorten the message or the system prompt, or ask for "
                       "fewer tokens")
@@ -196,6 +200,14 @@ def session_ceiling(kv_plan) -> Tuple[int, str]:
                                         "fit the room)")
 
 
+def context_line(reach: int, window: int, compact: bool) -> str:
+    """The context a session holds on this machine against the model's own window, and what happens past it."""
+    held = (f"This machine holds {reach:,} of the model's {window:,} tokens of context" if 0 < reach < window
+            else f"This machine holds the model's whole context, {reach:,} tokens")
+    return held + ("; a longer conversation is compacted: its oldest messages become a summary (--no-compact refuses it "
+                   "instead)." if compact else "; a longer conversation is refused (--no-compact).")
+
+
 class ConversationSession:
     """
     Multi-turn conversation state for LLM models: the messages, and the KV cache record the flows keep between turns.
@@ -204,7 +216,7 @@ class ConversationSession:
     """
 
     def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: PolicySource,
-                 chat_template_kwargs: Optional[Dict[str, Any]] = None):
+                 chat_template_kwargs: Optional[Dict[str, Any]] = None, compact: bool = True):
         if not callable(getattr(tokenizer, "apply_chat_template", None)):
             raise RuntimeError("ZERO FALLBACK: a chat session renders the conversation with the model's chat "
                                "template, and this tokenizer has no apply_chat_template()")
@@ -215,6 +227,7 @@ class ConversationSession:
         KVSession = branch_door.names("kv_session", "", "KVSession")[0]
         self.kv = KVSession(ceiling, ceiling_source)
         self.policy = policy                          # compaction_policy(...), or what resolves it when first needed
+        self.compact = bool(compact)                  # False (--no-compact): refused at the ceiling, never summarised
         self.last_compaction: Optional[Dict[str, Any]] = None
 
     @property
@@ -296,7 +309,8 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
     try:
         fitted, compaction = fit_conversation(
             session.messages, session.render, session.kv.ceiling, session.kv.source, max_tokens,
-            lambda request, bound: _summary(generate, session, request, bound), session.policy)
+            lambda request, bound: _summary(generate, session, request, bound), session.policy,
+            compact=session.compact)
         session.messages[:] = fitted
         token_ids = session.build_token_ids()
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, bound_note, decode_bound

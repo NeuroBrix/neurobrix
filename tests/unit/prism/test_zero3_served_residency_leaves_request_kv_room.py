@@ -658,7 +658,7 @@ def test_real_solver_declines_crushed_whole_gpu_for_zero3_and_pads_stage_reserve
     )
     stage_bytes = 100 * MIB
     pkv_mod = _twin(branch, "per_card_kv")
-    _fake_stage = lambda serve, decl, dt, strat, cards, pck, room_of, rem: (max(rem - stage_bytes, 0), {"cuda:0": stage_bytes})
+    _fake_stage = lambda serve, decl, dt, strat, cards, pck, room_of, rem, kv_quant: (max(rem - stage_bytes, 0), {"cuda:0": stage_bytes})
     monkeypatch.setattr(solver_mod, "served_stage_reserve", _fake_stage)
     monkeypatch.setattr(pkv_mod, "served_stage_reserve", _fake_stage)
     s._mode = "compiled" if branch == "pytorch" else "triton"

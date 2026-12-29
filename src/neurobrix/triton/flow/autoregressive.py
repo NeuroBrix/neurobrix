@@ -146,7 +146,7 @@ def paged_kv_cache(kv_params: Dict[str, Any], kv_plan, hardware=None):
     tokens, async_release = paged_cache_params(
         kv_params["num_kv_heads"], kv_params["k_head_dim"], kv_params["v_head_dim"], kv_params["dtype"].name,
         vendor_memory, int(getattr(kv_plan, "memory_bytes", 0) or 0),
-        PAGED_DECODE_TILE_CANDIDATES, itemsize)
+        PAGED_DECODE_TILE_CANDIDATES, itemsize, str(kv_params.get("kv_quant") or "none"))
     cache = PagedKVCache(page_tokens=tokens, async_release=async_release, **kv_params)
     cache.on_reallocate = retire_replay_plans
     return cache

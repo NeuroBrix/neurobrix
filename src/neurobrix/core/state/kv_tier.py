@@ -371,11 +371,12 @@ class KVTier:
                 "l3_spilled": self.l3_spilled_pages, "l3_restored": self.l3_restored_pages, "source": self.source,
                 **prefix}
 
-    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
-        """Create a HostSpill sharing this tier's single host budget across all live decode branches."""
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int, dtype="float32", kv_quant: str = "none"):
+        """Create a HostSpill sharing this tier's single host budget across all live decode branches, its positions
+        kept in `dtype` and `kv_quant`: the format of the cache it takes them from."""
         if self._spill_group is None:
             self._spill_group = _SpillGroup(self.spill_budget, self.backend.HostSpill)
-        return self._spill_group.new_spill(num_layers, kv_heads, k_dim, v_dim)
+        return self._spill_group.new_spill(num_layers, kv_heads, k_dim, v_dim, dtype, kv_quant)
 
     def close(self) -> None:
         if self.l3_store is not None:
@@ -394,12 +395,18 @@ def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, st
     if tier is None or not window or window <= card:
         return card, source
     spill_bpp = tier.backend.spill_bytes_per_position(
-        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
+        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim,
+        **_kept_format(kv_plan)
     )
     host = tier.spill_budget() // spill_bpp
     total = min(int(window), card + host)
     return total, (f"{card} positions on the card ({source}) + {total - card} in host memory (the mid-decode spill on "
                    f"the KV host tier's share of {tier.budget_bytes / 2 ** 20:.0f} MB), the model's window {window}")
+
+
+def _kept_format(kv_plan) -> dict:
+    """`{dtype, kv_quant}` of the plan's cache: the format its positions keep on the card and in host memory."""
+    return {"dtype": str(kv_plan.dtype), "kv_quant": str(kv_plan.kv_quant)}
 
 
 def session_chunk_reserve(kv_plan, itemsize) -> Optional[int]:
@@ -430,7 +437,7 @@ class _SpillGroup:
         self._spills.add(spill)
         _SPILL_GROUPS[spill] = self
 
-    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int):
+    def new_spill(self, num_layers: int, kv_heads: int, k_dim: int, v_dim: int, dtype="float32", kv_quant: str = "none"):
         holder: list = []
 
         def _budget() -> int:
@@ -438,7 +445,7 @@ class _SpillGroup:
             others = sum(s.nbytes() for s in list(self._spills) if s is not me)
             return max(0, int(self._base_budget()) - others)
 
-        spill = self._cls(num_layers, kv_heads, k_dim, v_dim, _budget)
+        spill = self._cls(num_layers, kv_heads, k_dim, v_dim, _budget, dtype=dtype, kv_quant=kv_quant)
         holder.append(weakref.ref(spill))
         self.track(spill)
         return spill
@@ -454,6 +461,7 @@ def spill_binding_key(kv_plan, tier: Optional[KVTier], window: int) -> tuple:
         int(kv_plan.num_layers), int(kv_plan.num_kv_heads),
         int(kv_plan.k_head_dim), int(kv_plan.v_head_dim),
         str(getattr(kv_plan, "dtype", "")),
+        str(getattr(kv_plan, "kv_quant", "none") or "none"),
         bool(getattr(kv_plan, "served", False)),
         weakref.ref(tier) if tier is not None else None,
         int(window),
@@ -474,7 +482,8 @@ def clone_spill_policy(src_cache, dst_cache) -> None:
         group = _SpillGroup(lambda b=base: b, type(src_spill))
         group.track(src_spill)
     dst_cache.host_spill = group.new_spill(
-        src_spill.num_layers, src_spill.kv_heads, src_spill.k_dim, src_spill.v_dim
+        src_spill.num_layers, src_spill.kv_heads, src_spill.k_dim, src_spill.v_dim,
+        src_spill.dtype, src_spill.kv_quant
     )
 
 
@@ -493,7 +502,7 @@ def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:
         return f"KV mid-decode spill: off (the plan's cache of {card} positions reaches the model's window {window})"
     cache.card_pages = -(-card // cache.page_tokens)
     cache.host_spill = tier.new_spill(
-        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim
+        kv_plan.num_layers, kv_plan.num_kv_heads, kv_plan.k_head_dim, kv_plan.v_head_dim, **_kept_format(kv_plan)
     )
     on_card = cache.card_pages * cache.page_tokens
     return (f"KV mid-decode spill: on - {on_card} positions on the card, then up to "
@@ -659,7 +668,8 @@ def kv_tier_for(plan, profile, *, backend: Any, hicache_l2_mb: Optional[int] = N
         )
         if not pays_off:
             return None, f"KV host tier: off by default ({why}; pass --hicache-l2-mb to force on){_stage_kept(plan)}"
-    l3_store = backend.L3PageStore(str(hicache_l3_dir)) if hicache_l3_dir else None
+    l3_store = backend.L3PageStore(
+        str(hicache_l3_dir), "/".join(_kept_format(plan.kv_cache_plan).values())) if hicache_l3_dir else None
     l3_note = f", L3={hicache_l3_dir}" if l3_store is not None else ""
     tier_kind = "page-locked" if pinned else "pageable"
     return KVTier(budget, pinned, source, plan.kv_cache_plan.max_cache_len, backend=backend, l3_store=l3_store), (

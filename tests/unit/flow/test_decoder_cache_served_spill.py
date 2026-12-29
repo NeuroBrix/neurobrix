@@ -60,7 +60,8 @@ def _kv_plan(
     initial_cache_len: int = 0,
     session_reach: int = 0,
     max_context: Optional[int] = None,
-    dtype: str = "float16",
+    dtype: str = "float32",
+    kv_quant: str = "none",
     memory_bytes: int = 64 * 1024 * 1024,
     prefill_chunk: Optional[int] = 256,
     served: bool = True,
@@ -75,6 +76,7 @@ def _kv_plan(
         session_reach=session_reach,
         max_context=max_context,
         dtype=dtype,
+        kv_quant=kv_quant,
         memory_bytes=memory_bytes,
         prefill_chunk=prefill_chunk,
         served=served,
@@ -616,7 +618,7 @@ def test_triton_consecutive_spills_and_guided_branches_release_budget_without_gc
 
     # Budget for 40 spilled positions; each branch spills 12 (2 branches = 24 <= 40).
     # Without weakref in _SpillGroup.new_spill, dropped branches leak into the budget and request 2 fails.
-    bpp = triton_backend.spill_bytes_per_position(2, 4, 32, 32)
+    bpp = triton_backend.spill_bytes_per_position(2, 4, 32, 32, dtype="float32")
     tier = _triton_tier(budget_mb=40 * bpp / (2 ** 20), slice_positions=8)
     kv = _kv_plan(num_layers=2, num_kv_heads=4, k_head_dim=32, v_head_dim=32, max_cache_len=8, served=True)
 
@@ -695,7 +697,7 @@ def test_pytorch_consecutive_guided_requests_and_beam_reorders_without_gc():
     from neurobrix.pytorch import kv_host_tier as pt_backend
 
     # Budget for 40 spilled positions; each guided request spills 12 per branch (24 <= 40).
-    bpp = pt_backend.spill_bytes_per_position(2, 4, 32, 32)
+    bpp = pt_backend.spill_bytes_per_position(2, 4, 32, 32, dtype="float32")
     tier = _pytorch_tier(budget_mb=40 * bpp / (2 ** 20), slice_positions=8)
     cfg = KVCacheConfig(
         num_layers=2, num_kv_heads=4, k_head_dim=32, v_head_dim=32,

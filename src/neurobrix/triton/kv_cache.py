@@ -157,8 +157,9 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
                     )
                 pt = src.cache.page_tokens
                 for layer_idx in range(src.cache.num_layers):
-                    for kb, vb in src.cache.host_spill.blocks(layer_idx, pt):
-                        dst.cache.host_spill.append(layer_idx, kb[None, ...], vb[None, ...])
+                    for kept in src.cache.host_spill.blocks(layer_idx, pt, stored=True):
+                        k, v, ks, vs, kz, vz = (None if a is None else a[None] for a in kept)
+                        dst.cache.host_spill.append(layer_idx, k, v, k_scales=ks, v_scales=vs, k_zps=kz, v_zps=vz)
                 dst.cache.spilled = spilled
                 dst.cache.length = spilled
             card_len = length - spilled

@@ -992,7 +992,7 @@ def test_qa_mutants_engine_chat_notes_without_thinking_and_multimodal_5_flags(tm
             self.messages = []
             self.kv = _FakeKV()
             self.chat_template_kwargs = dict(ctk or {})
-            self.last_compaction = None
+            self.last_compaction, self.compact = None, True
             self.policy = {"keep_recent_turns": 2, "reply_room_tokens": 32, "summary_tokens": 32, "ask": "s", "header": "h"}
 
         def render(self, msgs):

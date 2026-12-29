@@ -40,7 +40,7 @@ from neurobrix.core.runtime.lm_facts import kv_mb_by_block
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
-    compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
+    chosen_kv_quant, compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
     finalize_rung_kv_room, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import candidate_cuts as CC, owed_facts as OF
@@ -428,6 +428,8 @@ class KVCachePlan:
     # (`per_card_kv.kv_stage_reserve`): served plans only, while `serving.kv_host_tier_mb` is not 0. It stays reserved
     # when the tier then holds back (`kv_tier_for` says so); empty for a run, which never pays it.
     stage_reserve: Dict[str, int] = field(default_factory=dict)
+    # The format the cache's rows are stored in (`--kv-quant`), the one `per_token_bytes` is counted at.
+    kv_quant: str = "none"
 
     @property
     def head_dim(self) -> int:
@@ -1088,14 +1090,14 @@ class PrismSolver:
         # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
         # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
         if getattr(self, "_serve_mode", False):
-            _stage_pad = served_stage_pad_bytes(True, strat_allocs, lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), max(total_capacity - total_allocated, 0))
+            _stage_pad = served_stage_pad_bytes(True, strat_allocs, lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), max(total_capacity - total_allocated, 0), chosen_kv_quant(self))
             total_allocated += self._served_residency_bytes(container, strat_allocs, component_memory, strat_devices, profile, total_allocated + _stage_pad)
         remaining = max(total_capacity - total_allocated, 0)
         _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, capacity_fn, strat_name, strat_allocs, component_memory, cards, profile, kv_already_counted, container, remaining, _bounded)
         if strat_name in ("single_gpu", "single_gpu_lifecycle"):
             remaining = self._kv_room_past_the_margin(strat_name, container, cards[0], remaining, total_allocated)
         try:
-            remaining, stage = served_stage_reserve(getattr(self, "_serve_mode", False), lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d, _bounded) - _per_card_kv[0][d.device_string], remaining)
+            remaining, stage = served_stage_reserve(getattr(self, "_serve_mode", False), lambda: self._kv_declared(container), self._kv_dtype, strat_name, cards or list(strat_devices[:1]), _per_card_kv, lambda d: capacity_fn(d, _bounded) - _per_card_kv[0][d.device_string], remaining, chosen_kv_quant(self))
             kv_plan = plan_beside_the_stage(lambda room: self._compute_kv_cache_plan(container, room, profile=profile, kv_devices=kv_cards), remaining, stage)
         except RuntimeError as exc:
             # The whole-precision cache does not fit this rung: the state engine's policies are scored
@@ -4616,7 +4618,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container), _itemsize.itemsize)
+        return kv_token_bytes(declared[1], dtype_str, self._kv_sequences(container), _itemsize.itemsize, chosen_kv_quant(self))
 
 
     #: How a declared symbol's NAME maps onto the request that will be run.
@@ -4977,8 +4979,7 @@ class PrismSolver:
             v_head_dim=int(entry["v_dim"]),
             dtype=kv_dtype,
             memory_bytes=size["memory_bytes"],
-            per_token_bytes=per_token_bytes,
-            initial_cache_len=size["initial_cache_len"],
+            per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
             session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
         )
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)
@@ -5023,7 +5024,7 @@ class PrismSolver:
         # each card's page is the same tile doubled up to its granule, so the largest is whole pages of every card
         page = max(P.paged_cache_params(kv.num_kv_heads, kv.k_head_dim, kv.v_head_dim, str(kv.dtype),
                                         get_vendor_config(vendor, arch).get("memory"), int(kv.memory_bytes),
-                                        _ts.PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize)[0]
+                                        _ts.PAGED_DECODE_TILE_CANDIDATES, _itemsize.itemsize, kv.kv_quant)[0]
                    for vendor, arch, _cls in cards)
         rows = P.session_prefill_rows(defaults)
         if why is None:
@@ -8877,7 +8878,7 @@ class PrismSolver:
         # serve plan re-solved on the cold budget is still served (`_kv_min_tokens` reads the same two flags).
         _served = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
         _stage = sum(served_stage_reserve(_served, lambda: self._kv_declared(container), self._kv_dtype, "layer_streaming",
-                                          [target], None, lambda _d: budget_bytes, budget_bytes)[1].values())
+                                          [target], None, lambda _d: budget_bytes, budget_bytes, chosen_kv_quant(self))[1].values())
         _lm = self._lm_component_name
         _lm_beside = 0
         if _lm is not None and _lm not in streamed:
