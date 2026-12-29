@@ -230,13 +230,13 @@ def compile_execution_sequence(self) -> None:
             self._compiled_seq.register_op_uid_interceptor(op_uid, interceptor)
 
     self._compiled_seq._consumed_input_tids = self._consumed_input_tids
+    known_rewire = getattr(self, "_compiled_detach_rewire", {})
+    self._compiled_seq.keep_tensors(known_rewire.get(t, t) for t in self._persistent_tensor_ids)
     self._compiled_seq.compile()
     self._interceptors_dirty = False
 
-    detach_rewire = {
-        **getattr(self, "_compiled_detach_rewire", {}),
-        **(getattr(self._compiled_seq, "detach_rewire", None) or {}),
-    }
+    new_rewire = getattr(self._compiled_seq, "detach_rewire", None) or {}
+    detach_rewire = {**{gone: new_rewire.get(kept, kept) for gone, kept in known_rewire.items()}, **new_rewire}
     if detach_rewire:
         self._compiled_detach_rewire = detach_rewire
         self._compiled_seq.detach_rewire = dict(detach_rewire)

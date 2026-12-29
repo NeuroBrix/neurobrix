@@ -48,8 +48,8 @@ The two branch halves cannot merge: each imports its own branch's fusion store a
 (`pytorch.prism.runtime_widths` / `triton.prism.runtime_widths`), and a Triton run must never load the PyTorch
 folder. `branch_door.module("core.optim.passes", "normalize", mode=...)` picks the half a mode reads.
 
-Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored by either half:
-`NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
+One OPT-IN load-time pass rewrites the execution order and is NOT mirrored by either half:
+`NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With it on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
 fingerprint check - a refusal, not a wrong cut.
 """

@@ -52,7 +52,6 @@ def _make_stub_executor(component_name: str = "language_model", cache_path: str 
     ex._plan_fp32_pins = frozenset()
     ex._enrolled_measurement = None
     ex._dtype_engine = None
-    ex._plan_aliased_ops = lambda: None
     ex._drop_compiled_sequences_and_caches = lambda **kw: None
     return ex
 

@@ -453,11 +453,15 @@ def test_reload_from_source_graph_keeps_weights_and_restores_triton_fp32_pre_bin
         w_orig = torch.zeros((4, 4), dtype=torch.float32)
         ex_pt._weights["proj.weight"] = w_orig
         ex_pt._weights_loaded = True
-        ex_pt._contract_at_first_compile = {"float16": (False, frozenset(), frozenset())}
+        stale = {str(ex_pt._dtype_engine.compute_dtype): (True, frozenset({"stale.op"}), frozenset())}
+        ex_pt._contract_at_first_compile = stale
         ex_pt.reload_from_source_graph()
         assert ex_pt._weights["proj.weight"] is w_orig
         assert ex_pt._weights_loaded is True
-        assert "_contract_at_first_compile" not in ex_pt.__dict__
+        # the reload resolves on the source graph and keeps that contract, never the one before it
+        assert ex_pt._contract_at_first_compile is not stale
+        assert all("stale.op" not in pins for _safe, pins, _narrow in ex_pt._contract_at_first_compile.values())
+        assert "stale.op" not in ex_pt._dtype_engine.precision_contract()[1]
 
     if HAS_NBXTENSOR:
         ex_tr = GraphExecutor(device="cpu", dtype="float16", mode="triton", family="diffusion", vendor="nvidia", arch="volta")

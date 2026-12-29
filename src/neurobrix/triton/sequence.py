@@ -253,13 +253,13 @@ class TritonSequence(SequenceSteps):
         # `activations_fp16_safe` (the calibration record, resolved in
         # core/runtime/precision_contract). Default False = conservative
         # (under fp16, an AMP_FP32 op's output stays fp32; under bf16 it is
-        # cast back whatever the flag). Set via set_store_contract()
+        # cast back whatever the flag). Set via set_precision_contract()
         # after construction, before compile/run, by graph_executor.
         self._activations_fp16_safe: bool = False
         self._compiled = False
 
         # Multi-device support (pipeline_parallel)
-        self._is_multi_device = False
+        self._is_multi_device = self._has_host_weights = self._several_cards = False
 
         # Op interceptors: op_type → callable (for KV cache injection)
         self._op_interceptors: Dict[str, Callable] = {}
@@ -282,10 +282,12 @@ class TritonSequence(SequenceSteps):
         # because the compiled op list is immutable after compile().
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
-        # const_fold partition (optim Phase 2): set at compile from
-        # dag["_optim_const_fold"], executed at bind_weights when the
-        # partition's external inputs actually changed (identity sig).
-        # R30 mirror of CompiledSequence.
+        # What the executor binds on this sequence once it is compiled, (by op
+        # uid, by op type): the exact passes keep those ops apart.
+        self.interceptors_to_come: tuple = ({}, {})
+
+        # const_fold partition: planned at the graph's first compile, executed
+        # at bind_weights when its outside inputs changed (identity sig).
         self._const_fold_plan: Optional[Dict[str, Any]] = None
         self._const_fold_sig: Optional[tuple] = None
 
@@ -296,22 +298,6 @@ class TritonSequence(SequenceSteps):
         Set after construction, before compile()."""
         self._activations_fp16_safe = bool(safe)
         self._dtype_engine.set_precision_contract(safe, fp32_op_uids, narrow_op_uids)
-
-    def set_store_contract(self, safe: bool) -> None:
-        """The component's contract flag WITHOUT its islands (a const-fold sub-sequence of a component under
-        contract): its stores follow the flag, its operand casts stay those of a component without a record.
-
-        Resolved from the component's calibration record at init
-        (precision_contract.resolve, flag only). Under an fp16 compute
-        dtype, when True, every AMP_FP32 op (and the fp16 `div`) casts its
-        output back to compute_dtype after the fp32 internal compute and a
-        product may store half (the DtypeEngine's store contract, bound into
-        each call at compile); the conservative default (False) keeps fp32
-        stores. Under bf16 the output is cast back whatever the flag
-        (triton/dtype.py `amp_fp32_output_dtype`).
-        """
-        self._activations_fp16_safe = bool(safe)
-        self._dtype_engine.set_store_contract(safe)
 
     def register_op_interceptor(self, op_type: str, interceptor: Callable):
         """Register an interceptor for a specific op type (e.g., SDPA for KV cache)."""
@@ -404,15 +390,10 @@ class TritonSequence(SequenceSteps):
         # the pass CompiledSequence applies at the same phase). 6 ops per layer.
         eliminate_dead_causal_mask_ops(ops_by_uid, exec_order)
 
-        # Phase -0.35: const_fold partition (optim Phase 2) - R30 mirror
-        # of CompiledSequence Phase -0.4: the planner-annotated partition
-        # leaves the hot sequence; bind_weights() executes it once
-        # through THIS engine's own op machinery (Tensor + Triton).
+        # Phase -0.35: const_fold partition: what weights alone give leaves the
+        # hot sequence; bind_weights() computes it once through THIS engine's
+        # own op machinery (Tensor + Triton).
         self._extract_const_fold_partition(tensors, exec_order)
-
-        # Phase -0.33: cse (optim Phase 3) - R30 mirror of
-        # CompiledSequence Phase -0.38.
-        self._apply_cse_plan(tensors, exec_order)
 
         # Phase -0.3: Triton Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm).
         apply_sequence_fusion_passes(self.dag, tensors, ops_by_uid, exec_order, self._dtype_engine.fp32_op_uids)
@@ -437,6 +418,12 @@ class TritonSequence(SequenceSteps):
         # the fused op against the chain the op-by-op path runs.
         apply_sequence_rope_fusion(self.dag.get("component_name"), tensors, ops_by_uid, exec_order,
                                    self._dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
+
+        # Phase -0.1: identities and repeated computations (algebraic, cse)
+        # leave the sequence; their readers read the tensor that holds the value.
+        # AFTER the fusions: a chain whose links two layers share is no longer
+        # the private chain a fusion looks for.
+        self._alias_repeated_ops(tensors, exec_order, self._dtype_engine)
 
         # Phase 1: Categorize tensors and assign slots
         self._categorize_and_assign_slots(tensors, ops_by_uid, set(self.dag.get("output_tensor_ids", [])))
@@ -593,68 +580,9 @@ class TritonSequence(SequenceSteps):
                 if out_meta.get("output_name") and not in_meta.get("output_name"):
                     in_meta["output_name"] = out_meta["output_name"]
 
-    def _apply_cse_plan(
-        self,
-        tensors: Dict[str, Any],
-        execution_order: List[str],
-    ) -> None:
-        """R30 mirror of CompiledSequence._apply_cse_plan.
-
-        Same plan, same mechanism: consumers of a dropped output are
-        rewritten to read the kept output, then the dropped ops leave
-        execution_order. Nothing engine-specific happens here - the
-        equivalence was proven engine-neutrally by the planner.
-        """
-        # One mechanism for every alias-shaped plan: cse merges a
-        # recomputation onto its first computation, algebraic drops an
-        # operation whose output IS its input. Both reduce to "this tid
-        # is another name for that one, and this op leaves the
-        # sequence", so they share this lowering rather than growing a
-        # second copy of it.
-        rename: Dict[str, str] = {}
-        drop_uids: set = set()
-        for key in ("_optim_cse", "_optim_algebraic"):
-            plan = self.dag.get(key)
-            if not plan:
-                continue
-            for m in plan["merges"]:
-                for dropped, kept in m["alias"]:
-                    rename[dropped] = kept
-                drop_uids.add(m["drop"])
-        if not rename:
-            return
-        # Chase alias chains: algebraic can rename A->B while another
-        # entry renames B->C, and a consumer must land on C.
-        for tid in list(rename):
-            seen = {tid}
-            tgt = rename[tid]
-            while tgt in rename and tgt not in seen:
-                seen.add(tgt)
-                tgt = rename[tgt]
-            rename[tid] = tgt
-
-        from neurobrix.core.optim.passes.cse import rename_tensor_refs
-        ops = self.dag.get("ops", {})
-        for uid in execution_order:
-            if uid in drop_uids:
-                continue
-            op = ops.get(uid)
-            if op:
-                rename_tensor_refs(op, rename)
-
-        for tid in self.dag.get("output_tensor_ids") or []:
-            if tid in rename:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} - the positional output contract is frozen")
-
-        new_order = [u for u in execution_order if u not in drop_uids]
-        removed = len(execution_order) - len(new_order)
-        execution_order.clear()
-        execution_order.extend(new_order)
-        if removed:
-            _log.debug(f"[Optim] alias lowering (triton): {removed} ops left "
-                       f"the hot sequence")
+    def _known_interceptors(self) -> tuple:
+        by_uid, by_type = self.interceptors_to_come
+        return {**by_uid, **self._op_uid_interceptors}, {**by_type, **self._op_interceptors}
 
     def _plan_invariant_state(self) -> None:
         """R30 mirror of CompiledSequence._plan_invariant_state: the invariant partition of this sequence
@@ -698,33 +626,8 @@ class TritonSequence(SequenceSteps):
         if not plan:
             return
 
-        # External inputs of the partition, resolved against the OUTER
-        # arena (bound just above). R30 mirror of the compiled lowering.
-        produced: set = set()
-        for u in plan["op_uids"]:
-            produced.update(self.dag["ops"][u].get("output_tensor_ids") or [])
-        ext_tids: list = []
-        seen: set = set()
-        ext_missing = []
-        for u in plan["op_uids"]:
-            for tid in self.dag["ops"][u].get("input_tensor_ids") or []:
-                if tid in produced or tid in seen:
-                    continue
-                seen.add(tid)
-                ext_tids.append(tid)
-                s = self._tid_to_slot.get(tid)
-                if s is None or self._arena[s] is None:
-                    ext_missing.append(tid)
-        if ext_missing:
-            # Streaming-placement guard (gardien M3): name the real
-            # cause when a streaming placement leaves partition params
-            # unbound at bind time, instead of failing downstream.
-            raise RuntimeError(
-                f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) - streaming "
-                f"placement (zero3/lazy) provides weights per block, which "
-                f"this fold does not support yet. Run this placement with "
-                f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
+        # The partition's inputs, resolved against the OUTER arena (bound just above).
+        ext_tids = self._outside_inputs_of_the_fold(self._tid_to_slot)
 
         # Fold-once idempotence: warm serving rebinds the SAME weight
         # objects every request - re-folding there charged ~0.2 s per
@@ -735,31 +638,17 @@ class TritonSequence(SequenceSteps):
         if sig == self._const_fold_sig:
             return
 
-        frontier = set(plan["frontier_tids"])
-        all_tensors = self.dag.get("tensors", {})
-        # The nested sequence must COMPUTE the frontier, not wait for
-        # it as a weight - strip the stamps in its tensors view.
-        tensors_view = {
-            tid: ({k: v for k, v in meta.items() if k != "folded_const"}
-                  if tid in frontier and isinstance(meta, dict) else meta)
-            for tid, meta in all_tensors.items()
-        }
-        sub_dag = {
-            "ops": {u: self.dag["ops"][u] for u in plan["op_uids"]},
-            "execution_order": list(plan["op_uids"]),
-            "tensors": tensors_view,
-            "output_tensor_ids": list(plan["frontier_tids"]),
-            "torch_dtype": self.dag.get("torch_dtype", ""),
-        }
-        seq = TritonSequence(sub_dag, self.device_idx, self._compute_dtype,
+        from neurobrix.core.optim.passes.const_fold import partition_dag
+        seq = TritonSequence(partition_dag(self.dag, plan), self.device_idx, self._compute_dtype,
                              stores_fp64=self._dtype_engine.stores_fp64,
                              drain_cliff_bytes=self._planned_drain_cliff)
-        seq.set_store_contract(self._activations_fp16_safe)
+        seq.set_precision_contract(self._activations_fp16_safe, self._dtype_engine.fp32_op_uids,
+                                   self._dtype_engine.narrow_op_uids)
         seq.compile()
         seq.bind_weights(weights)
         seq.run()
         folded = seq.gather_outputs(list(plan["frontier_tids"]))
-        missing = [t for t in frontier if folded.get(t) is None]
+        missing = [t for t in plan["frontier_tids"] if folded.get(t) is None]
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
@@ -1359,7 +1248,7 @@ class TritonSequence(SequenceSteps):
         """
         arena = self._arena
         devices_seen = set()
-        has_cpu_weight = False
+        has_cpu_weight, cards = False, set()
 
         # Phase 1: assign device to weighted ops. Scan ALL weight slots (NOT
         # just the first): under weight_sharding an op can read weights on
@@ -1393,6 +1282,8 @@ class TritonSequence(SequenceSteps):
                     devices_seen.add(tensor.device.index)
                     if tensor.device.kind == 'cpu':
                         has_cpu_weight = True
+                    else:
+                        cards.add(tensor.device.index)
                     _numel = tensor.numel() if hasattr(tensor, 'numel') else 0
                     if _numel > best_numel:
                         best_numel = _numel
@@ -1405,6 +1296,9 @@ class TritonSequence(SequenceSteps):
         # at least one CPU-backed weight (the CPU/GPU split that zero3
         # introduces is invisible to device_idx alone).
         self._is_multi_device = len(devices_seen) > 1 or has_cpu_weight
+        # what the replay reads: a host tensor's placeholder index is no card
+        self._has_host_weights = has_cpu_weight
+        self._several_cards = len(cards | ({self.device_idx} - {None})) > 1
         if not self._is_multi_device:
             return
 
@@ -2086,7 +1980,7 @@ class TritonSequence(SequenceSteps):
             for idx, (kind, a, b, boundary, skip) in enumerate(self._expert_segments()):
                 self._run_skip = skip
                 if kind == "direct":
-                    self._run_multi_device(skip_kills, pre_op_callback)
+                    self._run_directly(skip_kills, pre_op_callback)
                     continue
                 self._tail_replay, self._replay_extra_scan = True, boundary
                 self._replay_segment = idx
@@ -2097,12 +1991,11 @@ class TritonSequence(SequenceSteps):
                 if pre_op_callback is not None:    # a replayed stretch runs no op: the ratchet re-installs its blocks here
                     pre_op_callback(a, self._ops[a])
                 if not _replay.maybe_run(self, skip_kills, None):
-                    self._run_multi_device(skip_kills, pre_op_callback)
+                    self._run_directly(skip_kills, pre_op_callback)
                 self._the_replayed_weights_are_the_bound_ones()
         finally:
-            self._run_skip = None
-            self._tail_replay = False
-            self._replay_segment = None
+            self._run_skip = self._replay_segment = None
+            self._tail_replay, self._replay_extra_scan = False, ()
 
     def defer_inputs(self, providers) -> None:
         """Bind each input of `providers` ({tensor id: () -> tensor}) only right before the FIRST op that reads it, for
@@ -2130,14 +2023,20 @@ class TritonSequence(SequenceSteps):
         if self._symbol_resolver:
             self._symbol_resolver.bind_from_inputs(inputs)
 
+    def _run_directly(self, skip_kills: bool, pre_op_callback) -> None:
+        """The hot loop of this sequence, from its own card: the run or the segment before may have left another one
+        selected, and the loop on several cards selects one only when it changes."""
+        _replay.select_home(self)
+        if self._is_multi_device:
+            self._run_multi_device(skip_kills, pre_op_callback)
+        else:
+            self._run_single_device(skip_kills, pre_op_callback)
+
     def _run_op_by_op(self, skip_kills: bool, pre_op_callback, inv) -> None:
         """Run every op of the sequence in order, keeping the invariant state's frontier (`inv`) when this run evaluated
         it and releasing it when the run fails."""
         try:
-            if self._is_multi_device:
-                self._run_multi_device(skip_kills, pre_op_callback)
-            else:
-                self._run_single_device(skip_kills, pre_op_callback)
+            self._run_directly(skip_kills, pre_op_callback)
             if inv is not None and self._run_skip is None:
                 inv.end(self._arena)
         except BaseException:
@@ -2229,13 +2128,9 @@ class TritonSequence(SequenceSteps):
                   and self._expert_tail_cut() is not None):
                 self._run_expert_tail(skip_kills, pre_op_callback)
                 _tail_ran = True
-            elif _replay.ENABLED and (not self._is_multi_device
-                                      or _replay.MULTIDEV_PROOF):
+            elif _replay.ENABLED:
                 if _replay.maybe_run(self, skip_kills, pre_op_callback):
                     return self._the_replayed_weights_are_the_bound_ones()
-            elif _replay.ENABLED:
-                _replay._decline(self, "its ops run on several devices (host-held weights or several cards) and a "
-                                       "multi-device replay is proven only for an expert store's card-held tail")
             if not _tail_ran:
                 if _parked is not None:
                     # The executor skipped bind_weights on the strength of

@@ -44,6 +44,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Seq
 from neurobrix.core.aten_names import STORAGE_SHARERS, VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX, ViewStorage
 from neurobrix.core.runtime.operand_layout import OperandLayouts
+from neurobrix.core.runtime.sequence_steps import SEQUENCE_KEYS
 from neurobrix.pytorch.prism.operand_rules import TorchRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
@@ -1906,7 +1907,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
 
     out = {k: v for k, v in graph.items()
            if k not in ("tensors", "ops", "execution_order",
-                        "input_tensor_ids", "output_tensor_ids")}
+                        "input_tensor_ids", "output_tensor_ids", *SEQUENCE_KEYS)}
     out["tensors"] = seg_tensors
     out["ops"] = seg_ops
     out["execution_order"] = inside

@@ -16,14 +16,14 @@ the fusion store, vertical fusion) need weights, planner annotations or a built 
 plan time there are no weights, and running one would plan against a graph the executor cannot reproduce. A Triton
 mode is refused by name: its plan is normalized by the Triton branch's own normalizer.
 
-Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
-`NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
+One OPT-IN load-time pass rewrites the execution order and is NOT mirrored here:
+`NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With it on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
 fingerprint check - a refusal, not a wrong cut.
 
-That is a real limit and it is stated rather than hidden: a boundary removed by one of those
+That is a real limit and it is stated rather than hidden: a boundary it removed
 would still go absent. The gate asserts the INVARIANT - every boundary present in the graph that
-will run - so if one of them ever takes a boundary, the gate says so instead of passing.
+will run - so if it ever takes a boundary, the gate says so instead of passing.
 """
 from __future__ import annotations
 from typing import Any, Dict, FrozenSet, Optional
