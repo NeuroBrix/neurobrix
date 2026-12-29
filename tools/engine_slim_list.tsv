@@ -144,7 +144,6 @@ pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.save_specula
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.teacher_forcing_chunks	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.drop_session	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.get_or_create	4095	2026-12-27
-pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.get_chunk_size	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_duplex_audio	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_half_duplex_audio	4095	2026-12-27
 pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.apply_vocoder_crossfade	4095	2026-12-27
