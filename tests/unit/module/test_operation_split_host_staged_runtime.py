@@ -98,7 +98,7 @@ def test_operation_split_plan_all_and_host_staged_chains():
     assert core_splitter.__all__ == ["OperationSplitPlan"]
     plan = core_splitter.OperationSplitPlan("comp0")
     assert plan.is_empty()
-    plan.add_host_staged_chain({"first_op": "op0", "last_op": "op2", "op_uids": ["op0", "op1", "op2"]})
+    plan.host_staged_chains.append({"first_op": "op0", "last_op": "op2", "op_uids": ["op0", "op1", "op2"]})
     assert not plan.is_empty()
     assert len(plan.host_staged_chains) == 1
     dropped = plan.drop_ops({"op1"})

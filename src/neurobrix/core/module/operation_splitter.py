@@ -85,9 +85,6 @@ class OperationSplitPlan:
         if op_uid not in self.conv3d_chunks:
             self.conv3d_chunks.append(op_uid)
 
-    def add_host_staged_chain(self, spec: Dict[str, Any]) -> None:
-        self.host_staged_chains.append(dict(spec))
-
     def drop_ops(self, uids) -> int:
         """Remove every PLANNED entry touching an op of `uids` (a fusion pair or a residual
         chain as a whole: their interceptors hand each other a value); returns how many entries

@@ -255,7 +255,7 @@ def _op_output_tids(op: Mapping[str, Any]) -> List[str]:
     return [str(t) for t in (op.get("output_tensor_ids") or ()) if isinstance(t, str)]
 
 
-def _tensor_nbytes(tid: str, shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int]) -> int:
+def _span_bytes(tid: str, shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int]) -> int:
     """Return byte size of `tid` from `shapes` and `widths` (default 4 if absent)."""
     sh = shapes.get(tid)
     if not sh:
@@ -390,8 +390,8 @@ def _slice_device_peak(
     peak = 0
     for uid in chain_uids:
         op = ops[uid]
-        in_b = sum(_tensor_nbytes(t, shapes, widths) for t in _op_input_tids(op))
-        out_b = sum(_tensor_nbytes(t, shapes, widths) for t in _op_output_tids(op))
+        in_b = sum(_span_bytes(t, shapes, widths) for t in _op_input_tids(op))
+        out_b = sum(_span_bytes(t, shapes, widths) for t in _op_output_tids(op))
         peak = max(peak, int(math.ceil((in_b + out_b) * ratio)))
     return max(peak, 1)
 
@@ -468,7 +468,7 @@ def plan_host_staged_stretch(
     type0 = str(op0.get("op_type") or "")
     cls0 = _op_class_of(type0)
     if cls0 < 0 or not can_split_host_staged(type0, op0, shapes):
-        req = int(weight_bytes_of(uid0)) + sum(_tensor_nbytes(t, shapes, widths) for t in _op_input_tids(op0) + _op_output_tids(op0))
+        req = int(weight_bytes_of(uid0)) + sum(_span_bytes(t, shapes, widths) for t in _op_input_tids(op0) + _op_output_tids(op0))
         return HostStagedRefusal(uid0, type0, req, int(budget_bytes), f"unsupported or refused op '{_canonical_op(type0)}'")
     eff_cls = cls0 if cls0 > 0 else 1
     split_axis, total_extent = _choose_axis_and_extent(op0, eff_cls, shapes)
@@ -489,8 +489,8 @@ def plan_host_staged_stretch(
         return HostStagedRefusal(uid0, type0, w_total + min_peak, int(budget_bytes), "exceeds budget even at slice_len=1")
     num_slices, slice_len, slice_peak = fit
     ext_in, ext_out = _stretch_io_tids(chain, ops, dag)
-    in_b = sum(_tensor_nbytes(t, shapes, widths) for t in ext_in)
-    out_b = sum(_tensor_nbytes(t, shapes, widths) for t in ext_out)
+    in_b = sum(_span_bytes(t, shapes, widths) for t in ext_in)
+    out_b = sum(_span_bytes(t, shapes, widths) for t in ext_out)
     two_pass = eff_cls == 3 and _canonical_op(type0) in (_CLASS3_GN | _CLASS3_SOFTMAX)
     return HostStagedSpec(
         first_op=chain[0], last_op=chain[-1], op_uids=chain, op_class=eff_cls,
@@ -505,7 +505,7 @@ def plan_host_staged_stretch(
     )
 
 
-class _PinnedTransitBuffer:
+class _HostTransitStage:
     """Single reusable pinned host transit buffer for pageable (`pinned=False`) slabs."""
 
     def __init__(self) -> None:
@@ -556,7 +556,7 @@ def _write_slice_host(
     axis: int,
     start: int,
     length: int,
-    transit: Optional[_PinnedTransitBuffer],
+    transit: Optional[_HostTransitStage],
 ) -> None:
     """Copy a device slice `src_dev` into host `dst[start:start+length]` along `axis`."""
     ax = axis + dst.ndim if axis < 0 else axis
@@ -567,7 +567,7 @@ def _write_slice_host(
         target.copy_(src_dev)
 
 
-def _stage_input(t: torch.Tensor, device: Any, transit: Optional[_PinnedTransitBuffer]) -> torch.Tensor:
+def _stage_input(t: torch.Tensor, device: Any, transit: Optional[_HostTransitStage]) -> torch.Tensor:
     """Move a host slice `t` to `device`, using `transit` if pageable."""
     if t.device.type != "cpu" or str(device).startswith("cpu"):
         return to_device(t, str(device))
@@ -709,7 +709,7 @@ class HostStagedSplitter:
         self.device = device
         self._weights = dict(weights or {})
         self._run_slice_fn = run_slice_fn
-        self.transit = _PinnedTransitBuffer() if not self.spec.pinned else None
+        self.transit = _HostTransitStage() if not self.spec.pinned else None
         self._validate_ops()
 
     def _validate_ops(self) -> None:
@@ -1051,6 +1051,9 @@ class HostStagedPiece:
         self._make = make_executor
         self._protected: Set[str] = set()
         self._last_run: Dict[str, Any] = {}
+        self._op_interceptors: Dict[str, Any] = {}
+        self._uid_interceptors: Dict[str, Any] = {}
+        self._loaded: bool = False
 
     @property
     def _dag(self) -> Dict[str, Any]:
@@ -1080,19 +1083,26 @@ class HostStagedPiece:
         self._holder.protect_tensor_id(tid)
 
     def register_op_interceptors(self, interceptors: Dict[str, Any]) -> None:
+        self._op_interceptors.update(interceptors)
         self._holder.register_op_interceptors(interceptors)
 
     def drop_op_interceptors(self, op_types: Any, *, owner: Any = None) -> int:
+        for t in op_types:
+            self._op_interceptors.pop(t, None)
         return self._holder.drop_op_interceptors(op_types, owner=owner)
 
     def register_op_uid_interceptors(self, interceptors: Dict[str, Any], groups: Any = (), planned: Any = ()) -> None:
+        self._uid_interceptors.update(interceptors)
         self._holder.register_op_uid_interceptors(interceptors, groups=groups, planned=planned)
 
     def drop_op_uid_interceptors(self, op_uids: Any) -> int:
+        for u in op_uids:
+            self._uid_interceptors.pop(u, None)
         return self._holder.drop_op_uid_interceptors(op_uids)
 
     def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
         self._holder.load_weights(nbx_path, component, *args, **kwargs)
+        self._loaded = True
 
     def unload_weights(self, *, keep_compiled: bool = False) -> None:
         if keep_compiled and isinstance(self._holder, GraphExecutor):
@@ -1108,7 +1118,8 @@ class HostStagedPiece:
         return {t[7:] if t.startswith("input::") else t for t in self._spec.sliced_input_tids}
 
     def tensors_of_last_run(self, tids: Sequence[str]) -> Dict[str, Any]:
-        return {t: self._last_run[t] for t in tids if t in self._last_run}
+        wanted = set(tids)
+        return {k: v for k, v in self._last_run.items() if k in wanted}
 
     def run(self, feed: Dict[str, Any], *args: Any, **kwargs: Any) -> Dict[str, Any]:
         splitter = HostStagedSplitter(self._spec, self._dag, device=self.device or "cpu", weights=self._weights)
