@@ -87,7 +87,7 @@ def top_k_top_p_filter_1d(
     logits: np.ndarray,
     *,
     top_k: int = 0,
-    top_p: float = 0.0,
+    top_p: Optional[float] = None,
 ) -> np.ndarray:
     """Exact NumPy equivalent of creator `utils.py:top_k_top_p_filtering`."""
     out = np.array(logits, dtype=np.float32, copy=True)
@@ -97,7 +97,7 @@ def top_k_top_p_filter_1d(
         if k < vocab:
             kth = np.partition(out, vocab - k)[vocab - k]
             out[out < kth] = -np.inf
-    if top_p > 0.0 and top_p < 1.0:
+    if top_p is not None and 0.0 <= top_p < 1.0:
         sorted_indices = np.argsort(-out, kind="stable")
         sorted_logits = out[sorted_indices]
         probs = _softmax_1d(sorted_logits)
@@ -209,7 +209,34 @@ class StreamingMelExtractor:
         self.base_T: int = 0
         self.apm_cache_len: int = 0
 
-    # CALLER PENDING: 4095 2026-12-27
+    def get_snapshot(self) -> Dict[str, Any]:
+        """Full streaming mel state snapshot (for speculative rollback)."""
+        return {
+            "audio_buffer": self.audio_buffer.copy(),
+            "mel_buffer": self.mel_buffer.copy(),
+            "last_emitted_T": self.last_emitted_T,
+            "total_samples_processed": self.total_samples_processed,
+            "chunk_count": self.chunk_count,
+            "audio_chunk_idx": self.audio_chunk_idx,
+            "is_first": self.is_first,
+            "left_samples_dropped": self.left_samples_dropped,
+            "base_T": self.base_T,
+            "apm_cache_len": self.apm_cache_len,
+        }
+
+    def restore_snapshot(self, snapshot: Mapping[str, Any]) -> None:
+        """Restore full streaming mel state from `get_snapshot()`."""
+        self.audio_buffer = np.array(snapshot["audio_buffer"], dtype=np.float32, copy=True)
+        self.mel_buffer = np.array(snapshot["mel_buffer"], dtype=np.float32, copy=True)
+        self.last_emitted_T = int(snapshot["last_emitted_T"])
+        self.total_samples_processed = int(snapshot["total_samples_processed"])
+        self.chunk_count = int(snapshot["chunk_count"])
+        self.audio_chunk_idx = int(snapshot["audio_chunk_idx"])
+        self.is_first = bool(snapshot["is_first"])
+        self.left_samples_dropped = int(snapshot["left_samples_dropped"])
+        self.base_T = int(snapshot["base_T"])
+        self.apm_cache_len = int(snapshot["apm_cache_len"])
+
     def get_chunk_size(self) -> int:
         return self.first_chunk_samples if self.is_first else self.chunk_samples
 
@@ -366,11 +393,10 @@ class StreamingMelExtractor:
             if len(self.audio_buffer) < self.raw_first_samples:
                 pad = np.zeros(self.raw_first_samples - len(self.audio_buffer), dtype=np.float32)
                 self.audio_buffer = np.concatenate([pad, self.audio_buffer])
-            need_samples = self.first_chunk_samples
             consumed_samples = self.first_chunk_samples
         else:
-            need_samples = self.chunk_samples
             consumed_samples = self.chunk_samples
+        need_samples = self.get_chunk_size()
 
         if len(self.audio_buffer) < need_samples:
             return None
@@ -405,7 +431,10 @@ class StreamingMelExtractor:
         if shorter.
         """
         wave = np.asarray(audio_waveform, dtype=np.float32).reshape(-1)
-        if is_last_chunk and len(wave) < self.chunk_samples:
+        if self.audio_chunk_idx == 0 and len(wave) < self.raw_first_samples:
+            pad_len = self.raw_first_samples - len(wave)
+            wave = np.concatenate([np.zeros(pad_len, dtype=np.float32), wave])
+        elif is_last_chunk and len(wave) < self.chunk_samples:
             wave = np.pad(wave, (0, self.chunk_samples - len(wave)), mode="constant", constant_values=0.0)
         mel_out, info = self.process_mel_chunk(wave, is_last_chunk=is_last_chunk, extra_frames_override=0)
         self.audio_chunk_idx += 1
@@ -1091,6 +1120,8 @@ class FullDuplexSession:
                 )
             )
 
+        if has_images and not has_audio and not has_text:
+            self.mel_extractor.audio_chunk_idx += 1
         return ops
 
     def decode_next_token(
@@ -1234,10 +1265,6 @@ class FullDuplexSession:
         (M:3151-3405).
         """
         if self.session_stop or self.break_event:
-            self.current_turn_ended = True
-            self.tts_text_start_pos = 0
-            self.token2wav.reset_for_new_turn()
-            self.pending_logits = None
             return self._silence_result(end_of_turn=True)
 
         logits = pending_logits if pending_logits is not None else self.pending_logits
@@ -1302,8 +1329,8 @@ def score_half_duplex_logits(
     length_penalty: float,
     temperature: float,
     do_sample: bool,
-    top_k: int = 100,
-    top_p: float = 0.8,
+    top_k: Optional[int],
+    top_p: Optional[float],
     rng: Optional[Union[np.random.Generator, Callable[[np.ndarray], int]]] = None,
 ) -> Tuple[int, np.ndarray]:
     """Exact NumPy implementation of creator `ChunkPrefillChunkGenerate.chunk_generate`
@@ -1344,7 +1371,7 @@ def score_half_duplex_logits(
         scores = scores / float(temperature)
 
     if do_sample:
-        filtered = top_k_top_p_filter_1d(scores, top_k=top_k, top_p=top_p)
+        filtered = top_k_top_p_filter_1d(scores, top_k=0 if top_k is None else top_k, top_p=top_p)
         tok = _sample_from_probs(_softmax_1d(filtered), rng=rng)
     else:
         tok = int(np.argmax(scores))
@@ -1371,6 +1398,12 @@ class HalfDuplexSnapshot:
     cache_len: int
     generated_token_ids: List[int]
     audio_chunk_idx: int
+    mel_snapshot: Dict[str, Any]
+    audio_cache_state: Any
+    tts_last_turn_tokens: List[int]
+    new_user_msg: bool
+    pending_round: Optional[Dict[str, Any]]
+    rng_state: Optional[Dict[str, Any]]
 
 
 class HalfDuplexSession:
@@ -1391,7 +1424,9 @@ class HalfDuplexSession:
     ) -> None:
         self.session_id = str(session_id)
         self.contract = contract
-        self.options = resolve_half_duplex_options(contract, overrides)
+        self._overrides: Dict[str, Any] = dict(overrides or {})
+        self._rng: Optional[np.random.Generator] = rng
+        self.options = resolve_half_duplex_options(contract, self._overrides)
         self.mel_extractor = StreamingMelExtractor(
             contract,
             sample_rate=sample_rate,
@@ -1411,6 +1446,14 @@ class HalfDuplexSession:
         )
         self.reset(reset_token2wav_cache=True)
 
+    def update_overrides(self, overrides: Mapping[str, Any]) -> None:
+        """Merge new request overrides onto this session and keep token2wav chunk size in sync."""
+        merged = dict(self._overrides)
+        merged.update(overrides)
+        self.options = resolve_half_duplex_options(self.contract, merged)
+        self._overrides = merged
+        self.token2wav.chunk_tokens = self.options.audio_chunk_tokens
+
     def reset(self, *, reset_token2wav_cache: bool = False) -> None:
         self.mel_extractor.reset()
         self.round_history: List[Dict[str, Any]] = []
@@ -1418,6 +1461,10 @@ class HalfDuplexSession:
         self.system_preserve_length: int = 0
         self.cache_len: int = 0
         self.generated_token_ids: List[int] = []
+        self.audio_cache_state: Any = None
+        self.tts_last_turn_tokens: List[int] = []
+        self.new_user_msg: bool = True
+        self.pending_round: Optional[Dict[str, Any]] = None
         self._snapshot: Optional[HalfDuplexSnapshot] = None
         if reset_token2wav_cache:
             self.token2wav.reset_for_new_turn()
@@ -1510,6 +1557,7 @@ class HalfDuplexSession:
 
     # CALLER PENDING: 4095 2026-12-27
     def save_speculative_snapshot(self) -> HalfDuplexSnapshot:
+        rng_state = copy.deepcopy(self._rng.bit_generator.state) if self._rng is not None else None
         snap = HalfDuplexSnapshot(
             round_history=copy.deepcopy(self.round_history),
             next_round_id=self.next_round_id,
@@ -1517,6 +1565,12 @@ class HalfDuplexSession:
             cache_len=self.cache_len,
             generated_token_ids=list(self.generated_token_ids),
             audio_chunk_idx=self.mel_extractor.audio_chunk_idx,
+            mel_snapshot=self.mel_extractor.get_snapshot(),
+            audio_cache_state=copy.deepcopy(self.audio_cache_state),
+            tts_last_turn_tokens=list(self.tts_last_turn_tokens),
+            new_user_msg=self.new_user_msg,
+            pending_round=copy.deepcopy(self.pending_round),
+            rng_state=rng_state,
         )
         self._snapshot = snap
         return snap
@@ -1530,7 +1584,13 @@ class HalfDuplexSession:
         self.system_preserve_length = snap.system_preserve_length
         self.cache_len = snap.cache_len
         self.generated_token_ids = list(snap.generated_token_ids)
-        self.mel_extractor.audio_chunk_idx = snap.audio_chunk_idx
+        self.mel_extractor.restore_snapshot(snap.mel_snapshot)
+        self.audio_cache_state = copy.deepcopy(snap.audio_cache_state)
+        self.tts_last_turn_tokens = list(snap.tts_last_turn_tokens)
+        self.new_user_msg = snap.new_user_msg
+        self.pending_round = copy.deepcopy(snap.pending_round)
+        if self._rng is not None and snap.rng_state is not None:
+            self._rng.bit_generator.state = copy.deepcopy(snap.rng_state)
         self._snapshot = None
         return True
 
@@ -1571,7 +1631,7 @@ class HalfDuplexSessionManager:
                 n_mels=self.n_mels,
             )
         elif overrides:
-            self._sessions[session_id].options = resolve_half_duplex_options(self.contract, overrides)
+            self._sessions[session_id].update_overrides(overrides)
         return self._sessions[session_id]
 
     def reset_session(self, session_id: str, *, reset_token2wav_cache: bool = False) -> bool:
