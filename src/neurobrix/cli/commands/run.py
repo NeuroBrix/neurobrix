@@ -389,7 +389,8 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('stg_scale', 'stg_scale'), ('stg_layers', 'stg_layers'),
                       ('step_spacing', 'step_spacing'), ('motion_score', 'motion_score'), ('lora_scale', 'lora_scale'),
                       ('style', 'style'), ('cfg_normalization', 'cfg_normalization'),
-                      ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval')):
+                      ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval'),
+                      ('duplex', 'duplex'), ('duplex_window', 'duplex_window')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = _said_of(key, val)

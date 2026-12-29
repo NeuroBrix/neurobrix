@@ -3,7 +3,7 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 4fd56d42269b1eefa626fee20588a832b34e34cb
-# engine_lines: 141345
+# engine_lines: 144153
 # findings: 118
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
@@ -126,3 +126,31 @@ wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.tri
 wrapper	src/neurobrix/triton/vision_resize.py	bicubic	the resize the shared image code is handed by each branch: the Triton one is the library's, under the name both branches give it
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
 ## never by hand; not a finding; EMPTY at the release gate: --release). pending, path, symbol, hand-in, date
+pending	src/neurobrix/core/config/duplex_contract.py	DuplexVocoderCacheContract.crossfade_samples	4095	2026-12-27
+pending	src/neurobrix/core/config/duplex_contract.py	read_duplex_contract	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	DuplexWindowManager.register_system_prompt	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.advance_tts_state	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.build_unit_prefill_plan	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.clear_break_event	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.clear_session_stop	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.set_break_event	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.set_session_stop	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	FullDuplexSession.step_generate	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.chunk_schedule	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.enforce_window	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.finalize_round	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.register_chunk	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.save_speculative_snapshot	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSession.teacher_forcing_chunks	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.drop_session	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	HalfDuplexSessionManager.get_or_create	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.get_chunk_size	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_duplex_audio	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	StreamingMelExtractor.push_half_duplex_audio	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.apply_vocoder_crossfade	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.finalize_unit_waveform	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.pop_token_chunks	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.set_base_caches	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.slice_flow_noise	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	Token2WavStreamState.truncate_flow_caches	4095	2026-12-27
+pending	src/neurobrix/core/flow/duplex_session.py	score_half_duplex_logits	4095	2026-12-27
