@@ -248,6 +248,13 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
                 self.cache, self._is_prefill, self._call_count, self._position_offset)
             b.decode_actual_seq_len = getattr(self, "_decode_actual_seq_len", None)
 
+    # CALLER PENDING: 4095 2026-12-29
+    def evict_span(self, start: int, count: int, rotary=None) -> None:
+        """Drop positions `[start, start + count)` from the KV cache, rotating later keys by `-count`."""
+        self.cache.evict(start, count, rotary=rotary)
+        self._position_offset = self.cache.get_seq_len()
+        self._sync_branch()
+
     def intercept_attention(
         self,
         q: torch.Tensor,

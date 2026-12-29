@@ -10,6 +10,21 @@ from neurobrix.core.runtime.decode_rows import DecodeRows
 from neurobrix.core.runtime.kv_mask_facts import DecoderMasks, reads_every_key, refuse_a_missing_mask
 
 
+def _to_key_rotation(rotary):
+    """Convert a `RotarySpec` (or per-layer sequence) to `nbxtensor.memory.paged_kv.KeyRotation`."""
+    if rotary is None:
+        return None
+    from nbxtensor.memory.paged_kv import KeyRotation
+    if isinstance(rotary, (list, tuple)):
+        return [None if r is None else _to_key_rotation(r) for r in rotary]
+    if isinstance(rotary, KeyRotation):
+        return rotary
+    layout = rotary.nbxtensor_layout() if hasattr(rotary, "nbxtensor_layout") else (
+        "halves" if rotary.layout == "half" else rotary.layout
+    )
+    return KeyRotation(rotary.inv_freq, layout, leading=bool(getattr(rotary, "leading", False)))
+
+
 class KVBranch:
     """One decode context's state on an attention interceptor: its cache and
     the prefill / call / position bookkeeping (see use_branch)."""
@@ -192,6 +207,13 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
         if b is not None:
             b.cache, b.is_prefill, b.call_count, b.position_offset = (
                 self.cache, self._is_prefill, self._call_count, self._position_offset)
+
+    # CALLER PENDING: 4095 2026-12-29
+    def evict_span(self, start: int, count: int, rotary=None) -> None:
+        """Drop positions `[start, start + count)` from the paged KV cache, rotating later keys by `-count`."""
+        self.cache.evict(start, count, rotary=_to_key_rotation(rotary))
+        self._position_offset = self.cache.get_cache_len()
+        self._sync_branch()
 
     def _expanded_heads(self, q, k) -> bool:
         """Whether k carries the query heads (its KV heads repeated, GQA). The group size is learnt on the first
