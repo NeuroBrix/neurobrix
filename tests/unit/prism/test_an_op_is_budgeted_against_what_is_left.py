@@ -69,11 +69,13 @@ def _graph():
         "ops": {
             "aten.mul::0": {"op_type": "aten::mul",
                             "input_tensor_ids": ["input::seed"],
+                            "attributes": {"kwargs": {"other": 2.0}},
                             "output_tensor_ids": ["aten.mul::0::out_0"]},
             # Its own inputs are small. Only the NEIGHBOUR still live on the
             # card -- A -- puts it over, which is the whole point.
             "aten.mul::1": {"op_type": "aten::mul",
                             "input_tensor_ids": ["input::seed"],
+                            "attributes": {"kwargs": {"other": 3.0}},
                             "output_tensor_ids": ["aten.mul::1::out_0"]},
             "aten.add::2": {"op_type": "aten::add",
                             "input_tensor_ids": ["aten.mul::0::out_0",

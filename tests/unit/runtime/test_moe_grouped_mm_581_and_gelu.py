@@ -793,7 +793,6 @@ def test_real_set_moe_config_matches_plain_router_graph_renorm_both_branches(mod
         ex._ctx = None
         ex._resolver = None
         ex._contract_is_short = None
-        ex._plan_aliased_ops = lambda: None
         return ex
 
     # Matching registry declaration -> accepted
@@ -964,7 +963,6 @@ def test_plain_router_softmax_after_topk_sets_norm_true_and_set_moe_config_both_
         ex._ctx = None
         ex._resolver = None
         ex._contract_is_short = None
-        ex._plan_aliased_ops = lambda: None
         return ex
 
     ex_ok = _make_ex()

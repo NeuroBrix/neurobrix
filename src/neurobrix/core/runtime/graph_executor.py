@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
 from neurobrix.core.runtime.input_extents import refuse_other_extents
-from neurobrix.core.optim.passes import const_fold as _const_fold, dead_code as _dead_code
+from neurobrix.core.optim.passes import const_fold as _const_fold
 from neurobrix.core.runtime import held_interceptors as _held_interceptors, position_table as _position_table
 from neurobrix.core.config.container_contract import component_config
 from neurobrix.core.runtime.stored_constants import StoredConstants, computation_specs, place_constants, spec_float32_array
@@ -1051,74 +1051,36 @@ class GraphExecutor(_GraphReloadMixin):
         from .graph.moe_choice_routing import run_moe_and_gdr_fusion
         self._dag = run_moe_and_gdr_fusion(self._dag, self.family, getattr(self, "_moe_norm_topk_prob", True), _branch_door.names("neurotax", "", "moe_tokens")[0](), declared=bool(getattr(self, "_moe_declared", False)) and self._component_from is None, component_name=self._component_name)
 
-        # ORDER MATTERS HERE. fusion_horizontal runs FIRST because it
-        # REWRITES the graph, emitting one `aten::cat` of constant
-        # weights per fused group. Those concats are computable from
-        # parameters alone, which is exactly const_fold's definition of
-        # foldable - so planning const_fold afterwards hoists every one
-        # of them to bind time through machinery both engines already
-        # have. Reversed, the concat would be paid on every forward on
-        # weight-sized tensors and the fusion could cost more than it
-        # saves.
-        # fusion_horizontal (Phase 3, rung 2): OPT-IN
-        # (NBX_OPTIM_FUSION_HORIZONTAL=1) until its full-zoo byte gate
-        # passes. Planner only annotates; each mode lowers by
-        # concatenating the group's constant weights once at bind and
-        # reading column bands of one wider mm. Runs AFTER cse so the
-        # sibling sources are already canonicalised.
-        # fusion_vertical (Phase 3, EXACT gate): ON by default in PASS_REGISTRY
-        # (opt-out via NBX_OPTIM_FUSION_VERTICAL=0 or NBX_DISABLE_FUSION=1). Planner only annotates
-        # (dag["_optim_fusion_vertical"]); the triton engine lowers at
-        # compile Phase -0.28, the compiled engine ignores (D2-legit),
-        # sequential paths are oracles and never lower annotations.
-        # Planning vertical fusion here (before const_fold planning) is
-        # free because neither planner reads the other's annotation
-        # (const_fold.py does not read _optim_fusion_vertical and
-        # plan_fusion_vertical does not read _optim_const_fold), and at
-        # compile the triton emitter lowers on the live ops after the
-        # const_fold partition is extracted.
+        # fusion_horizontal (opt-in, NBX_OPTIM_FUSION_HORIZONTAL=1) REWRITES the
+        # graph, emitting one `aten::cat` of constant weights per fused group.
+        # const_fold, planned at the sequence's first compile, hoists each of
+        # them to bind time.
+        # fusion_vertical (EXACT, on by default; NBX_OPTIM_FUSION_VERTICAL=0 or
+        # NBX_DISABLE_FUSION=1 leaves it out) only annotates
+        # (dag["_optim_fusion_vertical"]); the triton engine lowers it at
+        # compile on the live ops, after const_fold, algebraic and cse
+        # (`SequenceSteps`).
         from neurobrix.core.fusion import FusionEngine
         _fp = FusionEngine().plan(self._dag)
         if _fp.applied_horizontal_removed or _fp.horizontal_groups or _fp.vertical_groups:
             _log.debug(f"[FusionEngine] h={_fp.horizontal_groups} removed={_fp.applied_horizontal_removed} v={_fp.vertical_groups} ({self._component_name})")
 
-        # OptimizationEngine hook (Phase 2, scoping doc D1): THE choke
-        # point where passes annotate the ONE in-memory graph all four
-        # modes consume - after MoE fusion, before any engine-specific
-        # state. const_fold is OPT-IN (NBX_OPTIM_CONST_FOLD=1) until its
-        # full-zoo byte gate passes; the planner only annotates
-        # (dag["_optim_const_fold"]) - each mode lowers at its own
-        # compile/bind step.
-        if os.environ.get("NBX_OPTIM_CONST_FOLD") == "1":
-            _const_fold.annotate(self._dag, self._component_name)
-
         # State engine step 4: the inputs the container declares invariant for this component (topology.json `state`,
         # kind `invariant`), stamped on the dag for both engines' sequences to plan from at compile.
         self._stamp_invariant_inputs()
 
-        # dead_code (Phase 3, rung 4): OPT-IN (NBX_OPTIM_DEAD_CODE=1).
-        # The ENGINE-side counterpart of R19's build-side prune, and not
-        # redundant with it: R19 has only been applied to six rebuilt
-        # models, the loaded graph is post-MoE-fusion, and a build that
-        # arrives from the hub cannot be rebuilt. Same contract as
-        # R19 - side-effecting ops and random draws are ROOTS, because
-        # tid-reachability is not liveness.
-        if os.environ.get("NBX_OPTIM_DEAD_CODE") == "1":
-            _dead_code.leave_out(self._dag, self._component_name)
-
         # Precision contract of THIS component - resolved AFTER every pass
         # that rewrites the graph (attention rescale normalisation, expert
-        # fusion, horizontal fusion, dead code): the calibration record is
+        # fusion, horizontal fusion): the calibration record is
         # signed and its islands walked on the graph the engines execute,
         # not on the build as loaded (doctrine review 2026-09-05: a record
         # signed on the rewritten graph was refused at every later load).
+        self.__dict__.pop("_contract_at_first_compile", None)
         if self._dtype_engine is not None:
             self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = \
                 self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)
             self._dtype_engine.set_precision_contract(
                 self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids)
-
-        self._plan_aliased_ops()
 
         # Pre-compile dispatch table for Triton mode
         # Only needed for Triton mode - native mode bypasses classification entirely
@@ -1135,48 +1097,6 @@ class GraphExecutor(_GraphReloadMixin):
         # Interceptors (KV cache) and persistent tensors (hidden states) are registered
         # after __init__. Compiling here wastes time - it gets recompiled on interceptor
         # registration. Instead, _execute_compiled_graph() handles: _compiled_seq is None → compile.
-
-    def _plan_aliased_ops(self) -> None:
-        """Annotate the graph with the ops whose output another tensor already holds: identities (`algebraic`), then
-        repeated computations (`cse`), each behind its own switch."""
-        from neurobrix.core.optim.passes.algebraic import PLAN_KEY as _ALG_KEY, plan_algebraic
-        from neurobrix.core.optim.passes.cse import PLAN_KEY as _CSE_KEY, plan_cse
-        if isinstance(self._dag, dict):
-            self._dag.pop(_ALG_KEY, None)
-            self._dag.pop(_CSE_KEY, None)
-        # algebraic (Phase 3, rung 3): OPT-IN (NBX_OPTIM_ALGEBRAIC=1)
-        # until its full-zoo byte gate passes. Removes operations whose
-        # output IS their input - full-range slices, views/expands to
-        # the shape the tensor already has. Emits the same alias-shaped
-        # plan as cse so both share one lowering. Floating-point
-        # "identities" (x*1, x/1, x+0) are counted and deliberately NOT
-        # removed: they belong to `cancellation` under a drift gate.
-        if os.environ.get("NBX_OPTIM_ALGEBRAIC") == "1":
-            _alg_plan = plan_algebraic(self._dag)
-            if _alg_plan:
-                self._dag[_ALG_KEY] = _alg_plan
-                _log.debug(f"[Optim] algebraic: {_alg_plan['n_ops']} identity "
-                           f"ops aliased away, "
-                           f"{_alg_plan['floating_identities_seen']} floating "
-                           f"identities left to cancellation "
-                           f"({self._component_name})")
-
-        # cse (Phase 3): OPT-IN (NBX_OPTIM_CSE=1) until its full-zoo
-        # byte gate passes. Planner only annotates (dag["_optim_cse"]);
-        # each mode lowers by skipping the dropped ops and reading the
-        # kept op's outputs in their place. Deferred until now for a
-        # measured reason that EXPIRED: the per-op dispatch tax used to
-        # drown the removed compute, and frozen-plan replay plus
-        # per-bucket graph capture crushed that floor - a removed op is
-        # now removed work AND one fewer captured node.
-        if os.environ.get("NBX_OPTIM_CSE") == "1":
-            _cse_plan = plan_cse(self._dag)
-            if _cse_plan:
-                self._dag[_CSE_KEY] = _cse_plan
-                _log.debug(f"[Optim] cse: {_cse_plan['n_ops']} redundant ops "
-                           f"aliased onto their first computation, "
-                           f"{_cse_plan['barriers']} mutation barriers "
-                           f"({self._component_name})")
 
     def _stamp_invariant_inputs(self) -> None:
         """dag[_state_invariant_inputs] = the input tensor ids the container declares invariant for this component
@@ -1212,8 +1132,8 @@ class GraphExecutor(_GraphReloadMixin):
         ONE entry every engine's resolve site goes through - compiled and sequential at graph
         load, triton and triton-sequential at compile.
 
-        `at_compile` (the Triton sequence's compile): the contract its FIRST compile resolved is kept and served to
-        every later one. The compile rewrites the graph in place (its fusions and eliminations, made idempotent over
+        `at_compile` (the Triton sequence's compile), and every asking of the PyTorch branch, whose first is the graph
+        load: the contract the FIRST one resolved is kept and served to every later one. The compile rewrites the graph in place (its fusions and eliminations, made idempotent over
         a recompile), so a component compiled again after its release resolved on the rewritten graph, whose
         signature no calibration record matches: the conservative contract, fp32 activations (DeepSeek-Coder-V2-Lite's
         second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may change
@@ -1224,7 +1144,8 @@ class GraphExecutor(_GraphReloadMixin):
         else:
             from neurobrix.core.dtype import calibration as _cal
             from neurobrix.core.runtime.precision_contract import is_short_record, resolve
-            kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
+            kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if (
+                at_compile or getattr(self, "mode", None) in _branch_door.PYTORCH_MODES) else None
             key = str(compute_dtype)
             if kept is not None and key in kept:
                 safe, pins, narrow = kept[key]
@@ -2781,7 +2702,10 @@ class GraphExecutor(_GraphReloadMixin):
         was_new = tid not in self._persistent_tensor_ids and triton_tid not in self._persistent_tensor_ids
         self._persistent_tensor_ids.add(tid)
         if self._compiled_seq is not None:
-            self._compiled_seq.protect_tensor(tid)
+            plan = self._dag.get(_const_fold.PLAN_KEY) or {}
+            if not self._compiled_seq.protect_tensor(tid) and any(
+                    tid in (op.get("output_tensor_ids") or ()) for op in plan.get("ops", {}).values()):
+                self._interceptors_dirty = True      # inside the folded partition: the next compile keeps it
         if was_new and getattr(self, "_triton_seq", None) is not None and triton_tid not in (getattr(self._triton_seq, "_output_ids", None) or ()):
             self._drop_triton_sequence()
 
@@ -2810,7 +2734,13 @@ class GraphExecutor(_GraphReloadMixin):
         summed unrounded and the sum is stored once, as the whole op rounds once. Compiled and
         triton rebuild their sequence with the pins; triton-sequential resolves them at each run;
         sequential casts through the same DtypeEngine (`amp_cast_inputs` / `amp_cast_result`)."""
-        pins = frozenset(uids)
+        merged = (self._dag or {}).get("_merged_ops") or {}      # an op merged into another is pinned by the one computed
+        pins = set()
+        for uid in uids:
+            while uid in merged:
+                uid = merged[uid]
+            pins.add(uid)
+        pins = frozenset(pins)
         if pins == self._plan_fp32_pins:
             return
         self._plan_fp32_pins = pins

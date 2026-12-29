@@ -17,7 +17,7 @@ The others are deliberately NOT applied, and the reason is not tidiness:
 * `_eliminate_weight_transpose_ops` calls `_pretranspose_weights` - it MUTATES WEIGHTS. At
   plan time there are no weights (a census shadow never loads any), so running it here would
   either fail or, worse, quietly plan against a graph the executor cannot reproduce.
-* `_eliminate_detach_ops`, `_extract_const_fold_partition`, `_apply_cse_plan` and
+* `_eliminate_detach_ops`, `_extract_const_fold_partition`, `_alias_repeated_ops` and
   `_lower_fusion_vertical` read `self.dag` or planner annotations that exist only once a
   sequence is built.
 
@@ -25,12 +25,12 @@ ONLY `triton` REWRITES. The rewrites below are performed by `TritonSequence.comp
 mode `triton` builds. `triton_sequential` executes the graph as loaded, op by op - the kernel
 oracle - so its plan must cut that graph, not a fused one it never runs.
 
-Two OPT-IN load-time passes rewrite the execution order and are NOT mirrored here:
-`NBX_OPTIM_DEAD_CODE` and `NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With either on, the
+One OPT-IN load-time pass rewrites the execution order and is NOT mirrored here:
+`NBX_OPTIM_FUSION_HORIZONTAL` (`GraphExecutor`). With it on, the
 graph the strategy cuts differs from the one planned and `layer_streaming` refuses at its
 fingerprint check - a refusal, not a wrong cut.
 
-That is a real limit and it is stated rather than hidden: a boundary removed by one of those
+That is a real limit and it is stated rather than hidden: a boundary it removed
 would still go absent. The measured cases all fall to the swiglu fusion, and the gate asserts
 the INVARIANT - every boundary present in the graph that will run - so if one of the others
 ever takes a boundary, the gate says so instead of passing.

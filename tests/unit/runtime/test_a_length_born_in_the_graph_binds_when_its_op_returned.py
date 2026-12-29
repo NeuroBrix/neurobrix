@@ -22,7 +22,6 @@ import pytest
 import yaml
 
 from neurobrix.core.optim.passes.cse import plan_cse
-from neurobrix.core.optim.passes.dead_code import plan_dead_code
 from neurobrix.core.runtime.symbols import (ShapeResolutionError, SymbolResolver, lengths_read, refuse_a_lost_length,
                                             refuse_unknown_sources, size_output_symbols, unbounded_lengths)
 
@@ -259,18 +258,6 @@ def test_no_op_that_makes_a_length_is_shared_with_its_twin():
     plain = copy.deepcopy(dag)                                  # the witness: the twins share where no length is made
     plain["symbolic_context"]["symbols"]["s1"]["source"] = "input::x::dim_0"
     assert MAKER in str(plan_cse(plain))
-
-
-def test_an_op_whose_output_only_gives_a_length_is_not_dead():
-    dag = _graph()
-    dag["ops"]["aten::index_select::1"]["attributes"]["args"][2] = _t("input::k")
-    dag["ops"]["aten::index_select::1"]["input_tensor_ids"][1] = "input::k"
-    dag["tensors"]["input::k"] = copy.deepcopy(dag["tensors"]["t::i"])
-    dag["input_tensor_ids"].append("input::k")
-    assert plan_dead_code(dag) is None or MAKER not in str(plan_dead_code(dag))
-    plain = copy.deepcopy(dag)
-    plain["symbolic_context"]["symbols"]["s1"]["source"] = "input::x::dim_0"
-    assert MAKER in str(plan_dead_code(plain))
 
 
 def test_a_sequence_that_lost_the_op_is_refused_at_compile():

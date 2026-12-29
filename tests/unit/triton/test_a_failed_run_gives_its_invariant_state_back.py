@@ -17,6 +17,7 @@ def test_the_kept_state_follows_the_run(cards, fails):
             raise MemoryError("the card is full")
     seq = TritonSequence.__new__(TritonSequence)
     seq._is_multi_device, seq._run_skip, seq._arena = cards == "several", None, object()
+    seq.device_idx = None
     seq._run_single_device = seq._run_multi_device = run
     kept = SimpleNamespace(end=lambda arena: log.append("kept"), release=lambda: log.append("released"))
     if fails:

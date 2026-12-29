@@ -347,7 +347,7 @@ def test_the_gate_keeps_the_chain_in_the_plan_and_the_sequence(monkeypatch):
     assert normalize_for_branch(dag, "compiled")["execution_order"] == dag["execution_order"]
     seq, _ = _run(dag, _inputs(6, layers=2))
     assert FUSED_OP not in {op.op_type for op in seq._ops}
-    assert dag["execution_order"] == _dag(layers=2)["execution_order"]
+    assert dag["execution_order"] == _less_the_merged(_dag(layers=2), dag)
 
 
 def test_the_triton_plan_fuses_the_same_pairs_and_honours_the_gate(monkeypatch):
@@ -369,6 +369,11 @@ def test_the_fusion_runs_once():
 
 # -- (5) the plan and the sequence ask one rule: same pins, same census, same op ids ------------------------------------
 
+def _less_the_merged(planned, ran):
+    """The plan's order without the ops the sequence found repeated: the toy's layers rotate the same q and k."""
+    return [u for u in planned["execution_order"] if u not in ran["_merged_ops"]]
+
+
 def _sequence_order(dag, pins=frozenset()):
     seq = CompiledSequence(dag, torch.device("cpu"), torch.float32)
     seq.op_resolver.dtype_engine.fp32_op_uids = frozenset(pins)
@@ -379,8 +384,9 @@ def _sequence_order(dag, pins=frozenset()):
 def test_an_fp32_pin_on_a_rope_mul_keeps_the_same_chain_in_the_plan_and_the_sequence():
     pins = frozenset({"aten.mul::k1s"})
     planned = normalize_for_branch(_dag(layers=2), "compiled", component_name="toy", fp32_op_uids=pins)
-    ran = _sequence_order(_dag(layers=2), pins)
-    assert planned["execution_order"] == ran
+    dag = _dag(layers=2)
+    ran = _sequence_order(dag, pins)
+    assert _less_the_merged(planned, dag) == ran
     assert set(_chain_uids(1)) <= set(ran)                 # the pinned pair keeps its chain
     assert not set(_chain_uids(0)) & set(ran)              # the other pair is fused on both sides
 

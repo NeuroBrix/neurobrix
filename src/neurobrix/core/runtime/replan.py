@@ -302,8 +302,13 @@ class GraphReloadMixin:
 
     def _refresh_contract_after_moe_fusion(self) -> None:
         """After late declared MoE fusion rewrote self._dag (and patched norm_topk_prob):
-        discard any unfused measurement enrolled by this load, re-resolve the precision contract
-        on the fused graph, re-plan aliases without stale keys, and drop pre-compiled sequences."""
+        drop pre-compiled sequences with what their compile wrote in the graph, discard any unfused
+        measurement enrolled by this load, then resolve the precision contract on the fused graph. That
+        contract is kept: a later asking comes after a compile has rewritten the graph."""
+        from neurobrix.core.runtime.sequence_steps import SEQUENCE_KEYS
+        for key in SEQUENCE_KEYS:
+            self._dag.pop(key, None)
+        self._drop_compiled_sequences_and_caches()
         enrolled = getattr(self, "_enrolled_measurement", None)
         if enrolled is not None:
             from neurobrix.core.dtype import calibration as _cal
@@ -319,8 +324,6 @@ class GraphReloadMixin:
             self._dtype_engine.set_precision_contract(
                 self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids
             )
-        self._plan_aliased_ops()
-        self._drop_compiled_sequences_and_caches()
 
     def reload_from_source_graph(self) -> None:
         """Reload normally from source graph under current precision contract, keeping weights in VRAM."""

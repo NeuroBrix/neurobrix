@@ -52,9 +52,9 @@ class PassPolicy:
 # (tests/unit/optim/test_pass_registry_matches_files_and_fusions.py).
 # A class the analyzer can only REPORT, with no pass file yet, is not a
 # pass: it lives in ANALYSIS_ONLY below. `default_on` is read as the real
-# default by `core/fusion/registry.py` for the two fusion passes; for the
-# others it states eligibility for the "exact" level, their runtime
-# switch being the one their own hook reads (`GraphExecutor`).
+# default by `core/fusion/registry.py` for the two fusion passes; const_fold,
+# algebraic and cse have no switch: every sequence compile runs them
+# (`core/runtime/sequence_steps.py`), a calibration's census excepted.
 PASS_REGISTRY: dict[str, PassPolicy] = {
     p.name: p
     for p in (
@@ -62,26 +62,20 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             name="algebraic",
             gate_class=GateClass.EXACT,
             provenance="passes/algebraic.py",
-            version=1,
+            version=2,
             default_on=True,
             summary=(
-                "Exact identities (x*1, x+0, x-0, x/1, pow 1, "
-                "transpose-of-transpose, same-shape view/expand, "
-                "full-range slice, same-dtype cast) and exact "
-                "cancelling motifs (+c..-c, *v../v) on integer and "
-                "shape algebra."
+                "Ops whose output is their input, bit for bit: a "
+                "full-range slice, a view, reshape or expand to the "
+                "shape the tensor already has at every size. "
+                "Floating-point identities are counted, not removed."
             ),
         ),
         PassPolicy(
             name="const_fold",
             gate_class=GateClass.EXACT,
             provenance="passes/const_fold.py",
-            version=1,
-            # default_on states ELIGIBILITY for the "exact" level once
-            # the full-zoo byte gate passes. Until then the runtime
-            # hook is env-opt-in (NBX_OPTIM_CONST_FOLD=1,
-            # graph_executor._init_from_dag) - the gate window's single
-            # source of truth is the hook, not this flag.
+            version=2,
             default_on=True,
             summary=(
                 "Values known in advance: ops whose inputs are all "
@@ -94,21 +88,13 @@ PASS_REGISTRY: dict[str, PassPolicy] = {
             name="cse",
             gate_class=GateClass.EXACT,
             provenance="passes/cse.py",
-            version=1,
+            version=2,
             default_on=True,
             summary=(
                 "Common-subexpression elimination: identical op + "
                 "identical inputs + identical attributes computed more "
                 "than once."
             ),
-        ),
-        PassPolicy(
-            name="dead_code",
-            gate_class=GateClass.EXACT,
-            provenance="passes/dead_code.py",
-            version=1,
-            default_on=True,
-            summary="Ops whose outputs never reach a graph output.",
         ),
         PassPolicy(
             name="fusion_vertical",
@@ -218,6 +204,8 @@ ANALYSIS_ONLY: dict[str, GateClass] = {
     # mathematics, not in IEEE-754 (flush-to-zero, -0.0, promotion) -
     # left alone by `algebraic` (passes/algebraic.py header).
     "cancellation": GateClass.FLOATING,
+    # Ops no output reads: none on the graphs of the zoo (0 op on 405, 2026-12-29).
+    "dead_code": GateClass.EXACT,
     # transpose/permute consumed only by elementwise ops: a sink candidate.
     "layout": GateClass.EXACT,
 }

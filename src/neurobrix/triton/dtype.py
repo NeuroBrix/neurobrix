@@ -673,9 +673,8 @@ class TritonDtypeEngine:
     def set_store_contract(self, safe: bool) -> None:
         """Whether this component's half results may be STORED half: the contract's flag as the stores read it - a
         product's (`store_half`, bound into its call) and an fp32-class op's cast back (`_wrap_fp32_internal_compute_
-        dtype_output`). `set_precision_contract` sets it with the islands; a sequence that carries the flag without
-        the islands (a const-fold sub-sequence, `TritonSequence.set_store_contract`) sets it alone, so its
-        stores stay what the flag said while its operand casts stay those of a component without a record. Decided
+        dtype_output`). `set_precision_contract` sets it with the islands (the folded ops' sequence carries both,
+        like the sequence they came from). Decided
         here and handed to the library by argument: nbxtensor reads no contract of its own."""
         self._store_half_contract = bool(safe)
 
@@ -696,6 +695,11 @@ class TritonDtypeEngine:
     def fp32_op_uids(self):
         """Return op UIDs pinned to fp32 computation."""
         return getattr(self, "_fp32_op_uids", set())
+
+    @property
+    def narrow_op_uids(self):
+        """The fp32-class ops the contract narrows back to the compute dtype."""
+        return getattr(self, "_narrow_op_uids", set())
 
     def wrap_op(self, op_name: str, func: Callable, op_uid: Optional[str] = None,
                 op_record: Optional[dict] = None) -> Callable:

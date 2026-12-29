@@ -98,7 +98,7 @@ def _make_segmented_step(monkeypatch, *, num_layers=3, start_len=10):
 
     seq = object.__new__(TritonSequence)
     seq.dag = {"component_name": "model", "output_tensor_ids": []}
-    seq.device_idx = None
+    seq.device_idx, seq._is_multi_device = None, True
     seq._ops = [_op("attn", [], [], "h0"), _op("custom::moe_fused", [], [], "m0"), _op("attn", [], [], "t0")]
     seq._arena = []
     seq._tid_to_slot = {}

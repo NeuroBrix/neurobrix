@@ -1,213 +1,178 @@
 """const_fold - shared planner for load-time constant folding (Phase 2).
 
-EXACT-gate pass (policy.py). This module is the ENGINE-NEUTRAL half of
-the pass (scoping doc D2): pure-dict analysis over the shared in-memory
-graph at the D1 hook (`GraphExecutor._init_from_dag`, after MoE
-fusion). It computes the foldable partition and annotates the dag; it
-never computes a value and never imports torch (R33-compatible).
+EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis of
+the graph a sequence compiles. It finds the operations that read weights
+only and give the same value at every step; it never computes a value
+and never imports torch (R33-compatible). Both sequences plan it at
+their first compile, in the step they share (`core/runtime/
+sequence_steps.SequenceSteps._extract_const_fold_partition`), where the
+interceptors are known.
 
 The PER-ENGINE half executes the partition ONCE through the mode's own
-op machinery at first bind-with-weights and stores the frontier values
+op machinery when the weights are bound and keeps the frontier values
 as constants - byte-identical to the per-forward computation by
 construction, because the same op callables run in the same order on
-the same inputs (see the Phase 2 design section of
-internal documentation).
+the same inputs under the same precision contract.
 
-Deliberate exclusions (evidence-driven, recorded in the design doc):
-  - transpose/permute/detach class: owned by the existing per-engine
-    view-based passes (`pretransposed` contract) - folding would
-    materialize weight-sized copies where a view is free.
+What never folds:
+  - transpose/permute/detach class: owned by the per-engine view-based
+    passes (`pretransposed` contract).
+  - a view the running graph reads: it is free, and keeping it as a
+    constant would keep the whole weight it looks at. It runs in the
+    partition too when a folded computation reads it.
   - symbolic ops: an op whose attributes or output shape carry a
     symbol depends on a runtime extent; folding it would freeze the
     build value (the slice-attrs doctrine).
-  - custom:: consumers: fused ops (e.g. custom::moe_fused) consume
-    tensors through attribute contracts the planner does not model -
-    any tensor they touch stays live and unfolded.
+  - tensors a custom:: op touches: fused ops (custom::moe_fused)
+    consume them through attribute contracts the planner does not model.
+  - tensors that may share storage with one the graph writes into: the
+    producer gave a fresh value at every step, the constant would keep
+    the write.
+  - an op an interceptor holds: its function is not the graph's own.
 """
 
 from __future__ import annotations
 
-import logging
+import copy
+from typing import Any, Callable, Dict, List, Optional, Set
 
-# Mirrors analyzer.py - ops whose output is not a pure function of
-# their inputs. Never foldable.
-_NONDETERMINISTIC = {
-    "aten::rand", "aten::randn", "aten::rand_like", "aten::randn_like",
-    "aten::randint", "aten::multinomial", "aten::bernoulli",
-    "aten::normal", "aten::uniform", "aten::exponential",
-}
+from neurobrix.core.optim.passes.cse import NONDETERMINISTIC, VIEW_CLASS, mutates, written_storage
 
-# Owned by the existing per-engine view-based passes; folding these
-# would trade a free view for a materialized copy.
-_VIEW_OWNED = {"aten::t", "aten::transpose", "aten::permute",
-               "aten::detach"}
-
-_MUTATING_SUFFIX = "_"
-
-_log = logging.getLogger(__name__)
-
-PLAN_KEY = "_optim_const_fold"
 PASS_NAME = "const_fold"
+PLAN_KEY = "_optim_const_fold"
+
+# Owned by the existing per-engine view-based passes.
+_VIEW_OWNED = {"aten::t", "aten::transpose", "aten::permute", "aten::detach"}
 
 
 def _has_symbol(node) -> bool:
     if isinstance(node, dict):
-        if node.get("type") == "symbol":
-            return True
-        return any(_has_symbol(v) for v in node.values())
+        return node.get("type") == "symbol" or any(_has_symbol(v) for v in node.values())
+    return isinstance(node, list) and any(_has_symbol(v) for v in node)
+
+
+def attribute_tensor_ids(node, id_lists: bool = False) -> Set[str]:
+    """Every tensor id an attribute subtree names; `id_lists` adds the plain lists of ids of the custom:: ops."""
+    if isinstance(node, dict):
+        found = {node["tensor_id"]} if isinstance(node.get("tensor_id"), str) else set()
+        found.update(t for t in node.get("tensor_ids") or [] if isinstance(t, str))
+        return found.union(*(attribute_tensor_ids(v, id_lists) for v in node.values()))
     if isinstance(node, list):
-        return any(_has_symbol(v) for v in node)
-    return False
+        found = {x for x in node if isinstance(x, str) and "::" in x} if id_lists else set()
+        return found.union(*(attribute_tensor_ids(v, id_lists) for v in node))
+    return set()
 
 
-def plan_const_fold(dag: dict) -> dict | None:
-    """Compute the foldable partition of `dag` and return the plan.
+def _pinned_tensors(ops: Dict[str, Any], order: List[str], returned: Set[str]) -> Set[str]:
+    """The tensors that must keep their producer: returned, written into, or read by a custom:: op."""
+    pinned = returned | written_storage(ops, order)
+    for uid in order:
+        op = ops[uid]
+        op_type = str(op.get("op_type", ""))
+        if op_type.startswith("aten::") and not mutates(op_type):
+            continue
+        pinned.update(op.get("input_tensor_ids") or [], op.get("output_tensor_ids") or [])
+        if not op_type.startswith("aten::"):
+            pinned |= attribute_tensor_ids(op.get("attributes", {}), id_lists=True)
+    return pinned
 
-    Returns None when nothing is foldable. Otherwise a dict:
-      op_uids            ordered op uids to execute once at bind time
-      frontier_tids      output tensor ids that become load constants
-      releasable_tids    parameter tensor ids consumed ONLY by the
-                         partition (memory credit once folded)
-    The caller stores the plan under dag[PLAN_KEY]; the dag's ops and
-    execution_order are NOT rewritten here - each engine excludes the
-    partition from its hot sequence at compile (per-engine lowering).
+
+def plan_const_fold(dag: dict, intercepted: Optional[Callable[[str], bool]] = None) -> dict | None:
+    """The foldable partition of `dag`, or None when nothing is foldable.
+
+      op_uids        the ops executed once at bind time, in order
+      hot_uids       those of them the running graph keeps too (views it reads)
+      frontier_tids  the tensors that become load constants
+      ops            a copy of the partition's ops: later passes rename the
+                     graph's own, and a dropped producer is not folded away
+    `intercepted(uid)`: whether an interceptor holds the op. The dag is not
+    rewritten here.
     """
     ops: dict = dag.get("ops", {})
     tensors: dict = dag.get("tensors", {})
     order = [u for u in dag.get("execution_order", []) if u in ops]
-    graph_outputs = set(dag.get("output_tensor_ids") or [])
+    pinned = _pinned_tensors(ops, order, set(dag.get("output_tensor_ids") or []))
 
-    def tensor_inputs(op: dict) -> list[str]:
-        return list(op.get("input_tensor_ids") or [])
+    reads = {u: set(ops[u].get("input_tensor_ids") or []) | attribute_tensor_ids(ops[u].get("attributes", {}))
+             for u in order}
+    readers: Dict[str, List[str]] = {}
+    for uid in order:
+        for tid in reads[uid]:
+            readers.setdefault(tid, []).append(uid)
 
-    def consumers(tid: str) -> list[str]:
-        t = tensors.get(tid)
-        cons = list(t.get("consumer_op_uids") or []) if t else []
-        return [c for c in cons if c in ops]
-
-    def out_symbolic(op: dict) -> bool:
-        for tid in op.get("output_tensor_ids") or []:
-            ss = (tensors.get(tid) or {}).get("symbolic_shape")
-            if isinstance(ss, dict) and _has_symbol(ss.get("dims")):
-                return True
-        return False
-
-    # Tensors a custom:: op touches (inputs AND attribute-referenced
-    # ids) are consumed through contracts we do not model - pin them.
-    custom_pinned: set[str] = set()
-
-    def collect_ids(node) -> None:
-        if isinstance(node, dict):
-            tid = node.get("tensor_id")
-            if isinstance(tid, str):
-                custom_pinned.add(tid)
-            for v in node.values():
-                collect_ids(v)
-        elif isinstance(node, list):
-            for v in node:
-                collect_ids(v)
-            if all(isinstance(x, str) for x in node):
-                # id-list attributes (e.g. expert_*_weight_ids)
-                custom_pinned.update(x for x in node if "::" in x)
-
-    for op in ops.values():
-        if not str(op.get("op_type", "")).startswith("aten::"):
-            custom_pinned.update(tensor_inputs(op))
-            collect_ids(op.get("attributes", {}))
-        elif str(op.get("op_type", "")).endswith(_MUTATING_SUFFIX):
-            # In-place aliasing guard (gardien M1): a hot-path mutator
-            # writing into a const-closure tensor would corrupt the
-            # folded constant on forward N>=2 - pre-fold, the producer
-            # re-ran every forward and regenerated a fresh value. Pin
-            # every tensor a mutating op touches out of the closure.
-            custom_pinned.update(tensor_inputs(op))
-            custom_pinned.update(op.get("output_tensor_ids") or [])
-
-    # ---- const closure (concrete only) -------------------------------
-    # Pinned tensors are excluded from the SEEDS too: a param a mutator
-    # writes into is not a constant - a const op reading it re-read the
-    # mutated value at its position in the build order every forward.
-    const_tids: set[str] = {
-        tid for tid, t in tensors.items()
-        if t.get("is_parameter") and tid not in custom_pinned
-    }
-    const_ops: set[str] = set()
+    const_tids = {tid for tid, t in tensors.items() if (t or {}).get("is_parameter") and tid not in pinned}
+    const_ops: Set[str] = set()
     for uid in order:
         op = ops[uid]
-        op_type = op.get("op_type", "")
-        if (
-            op_type in _NONDETERMINISTIC
-            or op_type in _VIEW_OWNED
-            or not op_type.startswith("aten::")
-            or op_type.endswith(_MUTATING_SUFFIX)
-            or _has_symbol(op.get("attributes", {}))
-            or out_symbolic(op)
-        ):
-            continue
+        op_type = str(op.get("op_type", ""))
         outs = op.get("output_tensor_ids") or []
-        tin = tensor_inputs(op)
-        if not tin or not all(t in const_tids for t in tin):
-            continue
-        if any(o in graph_outputs or o in custom_pinned for o in outs):
+        if (not reads[uid] or not reads[uid] <= const_tids or not op_type.startswith("aten::")
+                or op_type in NONDETERMINISTIC or op_type in _VIEW_OWNED or mutates(op_type)
+                or any(o in pinned for o in outs) or _has_symbol(op.get("attributes", {}))
+                or any(_has_symbol(((tensors.get(o) or {}).get("symbolic_shape") or {}).get("dims")) for o in outs)
+                or (intercepted is not None and intercepted(uid))):
             continue
         const_ops.add(uid)
         const_tids.update(outs)
 
-    if not const_ops:
-        return None
-
-    # ---- frontier + ancestors-of-frontier ----------------------------
-    frontier_tids: list[str] = []
-    frontier_ops: set[str] = set()
-    for uid in const_ops:
-        for o in ops[uid].get("output_tensor_ids") or []:
-            if any(c not in const_ops for c in consumers(o)):
-                frontier_ops.add(uid)
-                frontier_tids.append(o)
-
-    if not frontier_ops:
-        return None  # fully dead const chains belong to dead_code
-
-    # Keep only the partition that feeds a frontier (reverse walk);
-    # dead const interior is dead_code's business, not ours.
-    needed: set[str] = set(frontier_ops)
-    producer = {
-        o: uid for uid in const_ops
-        for o in ops[uid].get("output_tensor_ids") or []
-    }
-    stack = list(frontier_ops)
-    while stack:
-        uid = stack.pop()
-        for tid in tensor_inputs(ops[uid]):
-            p = producer.get(tid)
-            if p and p not in needed:
-                needed.add(p)
-                stack.append(p)
-
-    plan_ops = [u for u in order if u in needed]
-
-    # ---- releasable params (all consumers inside the partition) ------
-    releasable: list[str] = []
-    for tid, t in tensors.items():
-        if not t.get("is_parameter"):
+    # From the end: what the running graph reads. An op nobody reads stays in it, as before the fold.
+    hot = {u for u in order if u not in const_ops}
+    partition: Set[str] = set()
+    frontier: List[str] = []
+    for uid in reversed(order):
+        if uid not in const_ops:
             continue
-        cons = consumers(tid)
-        if cons and all(c in needed for c in cons) \
-                and tid not in custom_pinned:
-            releasable.append(tid)
-
+        outs = ops[uid].get("output_tensor_ids") or []
+        read_by = {r for o in outs for r in readers.get(o, ())}
+        if read_by & partition:
+            partition.add(uid)
+        if not read_by:
+            hot.add(uid)
+        elif read_by & hot:
+            if ops[uid]["op_type"] in VIEW_CLASS:
+                hot.add(uid)
+            else:
+                partition.add(uid)
+                frontier.extend(o for o in outs if any(r in hot for r in readers.get(o, ())))
+    if not frontier:
+        return None
+    op_uids = [u for u in order if u in partition]
     return {
         "pass": PASS_NAME,
-        "op_uids": plan_ops,
-        "frontier_tids": sorted(set(frontier_tids)),
-        "releasable_tids": sorted(releasable),
+        "op_uids": op_uids,
+        "hot_uids": [u for u in op_uids if u in hot],
+        "frontier_tids": sorted(frontier),
+        "ops": {u: copy.deepcopy(ops[u]) for u in op_uids},
     }
 
 
-def annotate(dag: dict, component: str) -> None:
-    """The plan written on `dag` for each engine to lower, and said: a gate run must prove its ON arm was on."""
-    plan = plan_const_fold(dag)
-    if plan:
-        dag[PLAN_KEY] = plan
-        _log.debug(f"[Optim] const_fold: {len(plan['op_uids'])} ops -> {len(plan['frontier_tids'])} bind-time "
-                   f"constants ({component})")
+def keep_requested(plan: dict, tids) -> List[str]:
+    """The tensors of `tids` only the partition computes, added to its frontier: asked for after it was planned (a
+    protected tensor), they are read at their own name like the others."""
+    hot = set(plan["hot_uids"])
+    inside = {t for u, op in plan["ops"].items() if u not in hot for t in op.get("output_tensor_ids") or []}
+    added = sorted((inside & set(tids)) - set(plan["frontier_tids"]))
+    plan["frontier_tids"] = sorted([*plan["frontier_tids"], *added])
+    return added
+
+
+def outside_inputs(plan: dict) -> List[str]:
+    """The tensors the partition reads and does not compute, in order of first use."""
+    produced = {t for op in plan["ops"].values() for t in op.get("output_tensor_ids") or []}
+    return list(dict.fromkeys(t for u in plan["op_uids"] for t in plan["ops"][u].get("input_tensor_ids") or []
+                              if t not in produced))
+
+
+def partition_dag(dag: dict, plan: dict) -> dict:
+    """The graph a nested sequence compiles to compute the frontier of `plan`: its own ops (a compile rewrites
+    them), the tensors without their `folded_const` stamp, and no plan of its own."""
+    frontier = set(plan["frontier_tids"])
+    return {
+        "ops": copy.deepcopy(plan["ops"]),
+        "execution_order": list(plan["op_uids"]),
+        "tensors": {tid: ({k: v for k, v in meta.items() if k != "folded_const"} if tid in frontier else meta)
+                    for tid, meta in dag.get("tensors", {}).items()},
+        "output_tensor_ids": list(plan["frontier_tids"]),
+        "torch_dtype": dag.get("torch_dtype", ""),
+        PLAN_KEY: None,
+    }

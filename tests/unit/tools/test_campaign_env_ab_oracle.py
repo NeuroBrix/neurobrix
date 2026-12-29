@@ -65,7 +65,7 @@ def test_paired_interleaves_the_arms_and_times_by_the_median(tmp_path, monkeypat
     for name, fn in (("family_of", lambda m: "tts"), ("weight_gb", lambda m: 1.0),
                      ("request_args", lambda m, fam, extra: ["--prompt", "x"]), ("output_ext", lambda fam, req: ".bin")):
         monkeypatch.setattr(C, name, fn)
-    res = C.env_ab("M", 0, tmp_path, [], 60, {"NBX_OPTIM_ALGEBRAIC": "1"}, "env:alg", src=tmp_path, paired=3)
+    res = C.env_ab("M", 0, tmp_path, [], 60, {"NBX_OPTIM_FUSION_VERTICAL": "0"}, "env:fv", src=tmp_path, paired=3)
     assert order == ["A", "B", "A", "B", "A", "B"], "interleaved, not A A A B B B"
     assert res["A"]["exec_s"] == 6.5 and res["B"]["exec_s"] == 5.0, "medians: the cold 9.0 s first arm does not decide"
     assert res["A"]["repeat_identical"] and res["B"]["repeat_identical"]
@@ -88,6 +88,6 @@ def test_paired_names_a_nondeterministic_arm(tmp_path, monkeypatch):
                      ("request_args", lambda m, fam, extra: ["--prompt", "x"]), ("output_ext", lambda fam, req: ".bin"),
                      ("gate", lambda a, b: {"kind": "audio", "snr_db": 1.0, "pass": False})):
         monkeypatch.setattr(C, name, fn)
-    res = C.env_ab("M", 0, tmp_path, [], 60, {"NBX_OPTIM_ALGEBRAIC": "1"}, "env:alg", src=tmp_path, paired=2)
+    res = C.env_ab("M", 0, tmp_path, [], 60, {"NBX_OPTIM_FUSION_VERTICAL": "0"}, "env:fv", src=tmp_path, paired=2)
     assert res["gate"]["nondeterministic"] == ["A"]
     assert "NONDETERMINISTIC repeats on arm(s) A" in C.verdict(res)
