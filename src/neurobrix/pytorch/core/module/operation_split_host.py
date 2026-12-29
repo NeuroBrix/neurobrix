@@ -1477,7 +1477,7 @@ class HostStagedPiece:
         self._holder.decoded_constants = value
 
     def __getattr__(self, name: str) -> Any:
-        if name.startswith("__") or name in ("_holder",):
+        if name in ("_holder", "_spec") or name.startswith("__"):
             raise AttributeError(name)
         return getattr(self._holder, name)
 
@@ -1529,6 +1529,7 @@ class HostStagedPiece:
             self._holder.unload_weights()
 
     def reload_from_source_graph(self) -> None:
+        self._last_run = {}
         self._holder.reload_from_source_graph()
 
     def sliced_input_names(self) -> Set[str]:
