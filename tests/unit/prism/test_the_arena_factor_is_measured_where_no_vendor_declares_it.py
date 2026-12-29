@@ -58,8 +58,8 @@ def test_a_family_nobody_declares_is_refused_by_name(monkeypatch):
     ("nvidia", "volta", "7.0", "Tesla V100-SXM2-32GB", 1.35),   # Volta's own file
 ])
 def test_every_family_has_a_declared_factor(brand, arch, cc, model, expect):
-    from neurobrix.core.config.loader import declared_arena_factor
-    value, why = declared_arena_factor(brand, arch, cc, model=model)
+    from neurobrix.core.config.loader import declared_memory_fact
+    value, why = declared_memory_fact("triton_arena_activation_factor", brand, arch, cc, model=model)
     assert value == expect, why
 
 

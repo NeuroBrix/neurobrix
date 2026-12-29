@@ -65,13 +65,13 @@ def _fused(uid, ids, stacked=False):
     return {"op_type": "custom::moe_fused", "attributes": a}
 
 
-def test_the_layers_are_keyed_by_their_first_gate_weight_and_a_slab_is_refused():
+def test_the_layers_are_keyed_by_their_first_gate_weight_and_a_stacked_layer_too():
     dag = {"ops": {"a": _fused("a", ["l0e0", "l0e1"]), "b": {"op_type": "aten::mm"},
                    "c": _fused("c", ["l1e0", "l1e1"])}, "execution_order": ["a", "b", "c"]}
     layers = routed_layers(dag)
     assert list(layers) == ["l0e0.g", "l1e0.g"] and layers["l1e0.g"][2] == ["l1e0.d", "l1e1.d"]
-    with pytest.raises(RuntimeError, match="stacked slab"):
-        routed_layers({"ops": {"s": _fused("s", ["x"], stacked=True)}})
+    assert routed_layers({"ops": {"s": _fused("s", ["x", "y"], stacked=True)}}) == {
+        "x.g": (["x.g", "y.g"], ["x.u", "y.u"], ["x.d", "y.d"])}
 
 
 # --------------------------------------------------------------------------- triton (card)

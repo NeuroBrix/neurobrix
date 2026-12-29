@@ -30,12 +30,16 @@ NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/axis_slices.py", "util
 TRITON_ONLY_MODULES = {"async_prefetch.py"}
 #: what only a PyTorch module holds, and why
 PYTORCH_ONLY = {
+    "expert_store.py": {"held_torch_dtype"},       # the torch dtype of a held weight; Triton's is its weight loader's
     "layer_streaming.py": {"_PieceWindow", "_TransferStream"},  # torch second stream and piece-prefetch window; PyTorch-only piece window (no Triton twin yet)
 }
 #: what only a Triton module holds, and why
 TRITON_ONLY = {
     "base.py": {"TritonStrategy"},                 # the base of every Triton strategy (the former triton/strategies/base.py)
     "block_scatter.py": {"_nbx_device_str"},       # a Tensor's device read from `_device_idx`
+    # a unified store binds the files' pages, a host slab is transposed in its own memory, an expert already in its held
+    # dtype is not copied: torch's store copies every expert into a slot and transposes through torch
+    "expert_store.py": {"binds_in_place", "_laid_out_in_place", "in_held_dtype", "_host_bytes_of"},
     "layer_streaming.py": {"_resolve_layer_fp32_op_uids"},      # Triton DTypeEngine per-op fp32 promotion ids loaded from the calibration cache
     "lazy_sequential.py": {"_names_accelerator"},  # a device name read by nbxtensor's accelerator prefixes
     "value_parking.py": {"_refuse_foreign"},       # a tensor that is no Tensor is refused by name

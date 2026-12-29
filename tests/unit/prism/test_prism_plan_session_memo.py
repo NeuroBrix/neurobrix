@@ -116,7 +116,9 @@ def _make_container_dir(tmp_path: Path, *, dtype: str = "float16") -> Path:
 
 
 def _make_topo(et_mod):
-    layer = SimpleNamespace(key="layers.0", n_experts=1, expert_weight_names=("layers.0.experts.0.w",))
+    from neurobrix.triton.prism.expert_topology import RoutedLayer
+    layer = RoutedLayer(op_uid="moe_fused::0", block=0, n_experts=1, top_k=1, norm_topk_prob=True, expert_bytes=1,
+                        shared_bytes=0, key="layers.0", expert_weight_names=("layers.0.experts.0.w",))
     return SimpleNamespace(component="model", layers=(layer,))
 
 

@@ -12,7 +12,9 @@ just before computing that expert, so the copy of expert e+1 overlaps the matmul
 
 Byte identity: a slot is a byte copy of the host weight at the same shape and contiguous layout as
 the `.to(device)` the dispatch performs without a store, and the experts are computed in the same
-ascending order - the output is the zero3 output.
+ascending order - the output is the zero3 output. An expert read from the container's files in bf16 under an fp16
+plan is copied as stored and converted in its slot, in place (the two are the same size): the slot then holds what
+the loader's own conversion gives the host.
 
 On a device without CUDA streams (MPS: the unified expert store, whose host experts are views of the
 container's files, `core/runtime/expert_files.py`) the copies are queued on the device's one queue,
@@ -77,7 +79,8 @@ class TorchExpertStore:
                         w_dtype, compute_dev, output, to_card, activation: str) -> None:
         """Compute one off-card expert on the host from its mapped/pinned triple and release file views."""
         xi = hs_host[token_ids.to("cpu")]
-        eo = (apply_moe_activation(xi @ weights[0].t(), activation) * (xi @ weights[1].t())) @ weights[2].t()
+        gate, up, down = (t.to(w_dtype) for t in weights)
+        eo = (apply_moe_activation(xi @ gate.t(), activation) * (xi @ up.t())) @ down.t()
         self.release_views(weights)
         if not self.cpu_experts:
             logging.getLogger(__name__).debug(
@@ -91,6 +94,11 @@ class TorchExpertStore:
         before the card/host split: the one writer of that record, which is kept for good once written."""
         if self.trace is not None:
             self.trace.note(layer, routed)
+
+    @property
+    def weight_dtype(self) -> torch.dtype:
+        """The dtype the experts compute in: the slots', whatever a host view is stored in."""
+        return self._shape[0][1]
 
     @property
     def slot_bytes(self) -> int:
@@ -157,7 +165,9 @@ class TorchExpertStore:
 
     def _copy(self, layer, e: int, dst: Triple, src: Triple) -> None:
         for i, (d, s) in enumerate(zip(dst, src)):
-            if (tuple(s.shape), s.dtype) != self._shape[i] or not s.is_contiguous():
+            as_stored = s.dtype == torch.bfloat16 and self._shape[i][1] == torch.float16
+            held = torch.float16 if as_stored else s.dtype
+            if (tuple(s.shape), held) != self._shape[i] or not s.is_contiguous():
                 raise RuntimeError(
                     f"ZERO FALLBACK: expert {e} of {layer!r} projection {i} is "
                     f"{tuple(s.shape)} {s.dtype} contiguous={s.is_contiguous()}; the store's "
@@ -171,7 +181,9 @@ class TorchExpertStore:
                 if self._release is not None:
                     self._release(s)
             else:
-                d.copy_(s, non_blocking=True)
+                (d.view(s.dtype) if as_stored else d).copy_(s, non_blocking=True)
+                if as_stored:
+                    d.copy_(d.view(s.dtype))
             self.bytes_in += s.numel() * s.element_size()
 
     def release(self) -> None:
@@ -191,9 +203,10 @@ class TorchHeldExperts:
     """The routed experts of whole blocks held on ANOTHER card (S3, Prism's `ComponentAllocation.expert_cards`), the
     compiled engine's twin of the Triton engine's held experts: every expert of each held layer copied once into
     one buffer on that card, each projection a view of it, so the layer's fused op runs there against resident weights
-    (its hidden state crosses to the card and back). `layers` maps a layer key to its host expert triples."""
+    (its hidden state crosses to the card and back). `layers` maps a layer key to its host expert triples, `held` the
+    dtype of a host view to the one its weight is held in."""
 
-    def __init__(self, device: "torch.device", layers):
+    def __init__(self, device: "torch.device", layers, held: Callable[[torch.dtype], torch.dtype]):
         self.device = torch.device(device)
         align = 256
         total = 0
@@ -214,7 +227,7 @@ class TorchHeldExperts:
                 views = []
                 for t in trip:
                     n = t.numel() * t.element_size()
-                    v = self._buf[off:off + n].view(t.dtype).view(t.shape)
+                    v = self._buf[off:off + n].view(held(t.dtype)).view(t.shape)
                     v.copy_(t)
                     views.append(v)
                     off += -(-n // align) * align
@@ -227,6 +240,8 @@ class TorchHeldExperts:
     def release(self) -> None:
         self.layers = {}
         self._buf = None
+
+
 def apply_moe_activation(x, activation: str):
     """Apply the graph-declared MoE gate activation (`silu`, `gelu`, `gelu_tanh`), refusing unknown values."""
     if activation == "silu":

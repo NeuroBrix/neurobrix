@@ -1375,10 +1375,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
 
         # Resolve all expert weight slots (compile-time, zero-copy lists at runtime)
         stacked = attrs.get("stacked_experts")
-        gate_w_slots = []
-        up_w_slots = []
-        down_w_slots = []
         all_weight_slots = []
+        # an expert store holds every expert under its own name, whatever parameter its container stacks it in
+        # (`strategies/expert_store.pin_with_stacked_experts`)
+        gate_w_slots, up_w_slots, down_w_slots = (
+            tuple(self._tensor_id_to_slot.get(t) for t in ids[:num_experts])
+            for ids in (gate_weight_ids, up_weight_ids, down_weight_ids))
 
         if stacked:
             # Stacked expert parameters (granite): two slots; the dispatch
@@ -1393,29 +1395,13 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             all_weight_slots.extend([_in_slot, _out_slot])
         else:
             _in_slot = _out_slot = None
-            for i in range(num_experts):
-                gs = self._tensor_id_to_slot.get(gate_weight_ids[i])
-                us = self._tensor_id_to_slot.get(up_weight_ids[i])
-                ds = self._tensor_id_to_slot.get(down_weight_ids[i])
+            for i, (gs, us, ds) in enumerate(zip(gate_w_slots, up_w_slots, down_w_slots)):
                 if gs is None or us is None or ds is None:
                     raise RuntimeError(
                         f"[MoE Fusion] Missing weight slot for expert {i} in {op_uid}. "
                         f"gate={gate_weight_ids[i]} up={up_weight_ids[i]} down={down_weight_ids[i]}"
                     )
-                gate_w_slots.append(gs)
-                up_w_slots.append(us)
-                down_w_slots.append(ds)
                 all_weight_slots.extend([gs, us, ds])
-
-        # Freeze slot lists for closure capture
-        gate_w_slots = tuple(gate_w_slots)
-        up_w_slots = tuple(up_w_slots)
-        down_w_slots = tuple(down_w_slots)
-
-        # TEMP DIAG: identify block.1 from the first gate weight id
-        _moe_diag_block1 = ("block.1." in gate_weight_ids[0]
-                            and not any(f"block.1{d}." in gate_weight_ids[0]
-                                        for d in "0123456789"))
 
         # Allocate output slot
         output_slots = []
@@ -1434,15 +1420,13 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         _norm_topk_prob = norm_topk_prob
         _gate_scores_slot, _topk_indices_slot, _topk_weights_slot = gate_scores_slot, topk_indices_slot, topk_weights_slot
         _choice_routing, _choice_bias_slot, _hidden_states_slot = choice_routing, choice_bias_slot, hidden_states_slot
-        _gate_w_slots = gate_w_slots
-        _up_w_slots = up_w_slots
-        _down_w_slots = down_w_slots
+        _gate_w_slots, _up_w_slots, _down_w_slots = gate_w_slots, up_w_slots, down_w_slots
         _stacked_attrs = dict(attrs) if stacked else None
         _in_slot_c, _out_slot_c = _in_slot, _out_slot
         _cached_w_dtype = [None]  # Mutable container for closure - resolved once on first call
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the string the triton and triton-sequential dispatchers pass too.
-        _layer_key = None if stacked else gate_weight_ids[0]
+        _layer_key = gate_weight_ids[0]
         _seq = self
 
         def moe_fused_dispatch(arena):
@@ -1452,7 +1436,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             Replaces ~893 ops with hardcoded slice boundaries.
             All routing computed dynamically from gate_scores.
             """
-            _blended = _gate_scores_slot is None
+            _blended, _store = _gate_scores_slot is None, _seq._expert_store
             gate_scores, choice_bias = (None if _blended else arena[_gate_scores_slot]), (None if _choice_bias_slot is None else arena[_choice_bias_slot])
             pre_indices, pre_scores, hidden_states = (arena[_topk_indices_slot] if _blended else None), (arena[_topk_weights_slot] if _blended else None), arena[_hidden_states_slot]
 
@@ -1487,7 +1471,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             # Stacked expert parameters (granite): per-expert views from the
             # live arena tensors - metadata only, rebuilt each call so a
             # weight rebind is followed.
-            if _stacked_attrs is not None:
+            if _stacked_attrs is not None and _store is None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
                 _st = _stacked_attrs["stacked_experts"]
                 _lut = {_st["input_linear_tid"]: arena[_in_slot_c],
@@ -1499,10 +1483,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             # experts are the card's resident lists, the hidden state and the routing cross to that card, and the
             # result comes back to the hidden state's device.
             _home = None
-            _held = (_seq._expert_cards.get(_layer_key)
-                     if _layer_key is not None and _seq._expert_cards else None)
+            _held = (_seq._expert_cards or {}).get(_layer_key)
             if _held is not None:
-                _gv, _uv, _dv = _held[1]
+                _store, (_gv, _uv, _dv) = None, _held[1]
                 _card_dev = _gv[0].device
                 if hidden_states.device != _card_dev:
                     _home = hidden_states.device
@@ -1516,8 +1499,9 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             # DTYPE CONTRACT: resolve weight dtype once, cache for all subsequent calls
             w_dtype = _cached_w_dtype[0]
             if w_dtype is None:
-                w_dtype = (_gv[0] if _gv is not None
-                           else arena[_gate_w_slots[0]]).dtype
+                w_dtype = (_gv[0].dtype if _gv is not None
+                           else _store.weight_dtype if _store is not None
+                           else arena[_gate_w_slots[0]].dtype)
                 _cached_w_dtype[0] = w_dtype
             if hidden_states.dtype != w_dtype:
                 hidden_states = hidden_states.to(w_dtype)
@@ -1576,7 +1560,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             # expert, waited just before that expert computes. A call routing to more distinct
             # experts than the store holds acquires them in ascending runs of `n_slots` - the
             # loop below computes the experts in the same ascending order either way.
-            _store = _seq._expert_store if _gv is None else None
             if _store is not None:
                 _routed = [e for e in range(_num_experts)
                            if boundaries_cpu[e] != (boundaries_cpu[e - 1] if e else 0)]

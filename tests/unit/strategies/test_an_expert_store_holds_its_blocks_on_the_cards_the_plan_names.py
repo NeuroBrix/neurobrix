@@ -21,6 +21,11 @@ class _Holder:
         _Holder.made.append(self)
 
 
+class _Host(str):
+    """A host copy already in the dtype the engine holds."""
+    nbx_dtype = "float16"
+
+
 def _setup(monkeypatch, cards):
     import nbxtensor.memory.expert_slots as TS
     monkeypatch.setattr(TS, "HeldExperts", _Holder)
@@ -33,8 +38,8 @@ def _setup(monkeypatch, cards):
                 tensors[t] = {"weight_name": t[len("param::"):]}
         layers[ids[0][0]] = ids
     z3 = SimpleNamespace(context=SimpleNamespace(allocations={"model": {"expert_cards": cards}}),
-                         _snapshot_cpu_originals=lambda ex, blocks: {t: f"host:{t}" for t in blocks[0]["weight_tensor_ids"]})
-    ex, seq = SimpleNamespace(_dag={"tensors": tensors}), SimpleNamespace()
+                         _snapshot_cpu_originals=lambda ex, blocks: {t: _Host(f"host:{t}") for t in blocks[0]["weight_tensor_ids"]})
+    ex, seq = SimpleNamespace(_dag={"tensors": tensors}, dtype="float16"), SimpleNamespace()
     return z3, ex, seq, layers
 
 

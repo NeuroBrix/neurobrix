@@ -179,11 +179,11 @@
     5
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op": [
-    262,
+    247,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_moe_fused_op.moe_fused_dispatch": [
-    160,
+    159,
     3
    ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py::CompiledSequence._compile_op": [
@@ -399,8 +399,8 @@
     3
    ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
-    98,
-    3
+    84,
+    1
    ],
    "src/neurobrix/pytorch/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
     77,
@@ -695,7 +695,7 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._compile_moe_fused_op": [
-    136,
+    129,
     3
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence._eliminate_weight_transpose_ops": [
@@ -715,8 +715,8 @@
     6
    ],
    "src/neurobrix/triton/strategies/expert_store.py::build_expert_store_state": [
-    92,
-    3
+    83,
+    1
    ],
    "src/neurobrix/triton/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
     78,
@@ -732,12 +732,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2037,
+   "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2022,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5009,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5526,
-   "src/neurobrix/triton/sequence.py": 1716
+   "src/neurobrix/triton/prism/solver.py": 5525,
+   "src/neurobrix/triton/sequence.py": 1709
   },
   "mute": [],
   "private": [
@@ -760,7 +760,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 293,
+  "reach": 292,
   "sep_c_copy": {
    "functions": {}
   },

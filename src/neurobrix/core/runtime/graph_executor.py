@@ -1737,16 +1737,28 @@ class GraphExecutor(_GraphReloadMixin):
 
     def _expert_file_views(self, nbx_path, component, keys, compute_dtype):
         """{loader key: a host view of its stored bytes} for the routed experts `keys`, in this
-        engine's tensor type (`expert_files.bind_views`)."""
-        from neurobrix.core.runtime.expert_files import build_expert_file_views
-        view_builder_fn, = _branch_door.names("strategies", "expert_store", "expert_file_view_builder", mode=self.mode)
+        engine's tensor type (`expert_files.bind_views`), and {slice name: a host copy in its held dtype} for the
+        experts the plan pins in a slab left in the files."""
+        from neurobrix.core.runtime.expert_files import build_expert_file_views, experts_brought_into_ram
+        view_builder_fn, held_host_copy = _branch_door.names(
+            "strategies", "expert_store", "expert_file_view_builder", "held_host_copy", mode=self.mode)
         view_builder, note_pages = view_builder_fn(compute_dtype)
+        dag = getattr(self, "_dag", None) or {}
+        homes = getattr(self, "_expert_homes", None)
+        pinned = experts_brought_into_ram(dag, homes) if homes else set()
         views, maps, spans, view_ids = build_expert_file_views(
-            nbx_path, getattr(self, "_cache_path", None), component, keys, view_builder, note_pages=note_pages)
+            nbx_path, getattr(self, "_cache_path", None), component, set(keys) | pinned, view_builder,
+            note_pages=note_pages, dag=dag, binding=getattr(self, "_pending_weight_binding", None))
         self._expert_maps, self._expert_view_ids = maps, view_ids
+        left = [s.nbytes for k, s in spans.items() if k not in pinned and len(s.shape) == 2]
+        for name in pinned:
+            view = views[name]
+            views[name] = held_host_copy(view, compute_dtype)
+            self.release_mapped_expert_pages(view)
+            view_ids.discard(id(view))
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] '{component}': "
-                   f"{len(views)} routed expert weights mapped from {len(maps)} shard(s), "
-                   f"{sum(s.nbytes for s in spans.values()) / 2**20:.0f} MB left in the files")
+                   f"{len(left)} routed expert weights mapped from {len(maps)} shard(s), "
+                   f"{sum(left) / 2**20:.0f} MB left in the files")
         return views
 
     def _release_expert_pages(self, view) -> None:

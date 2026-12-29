@@ -31,7 +31,7 @@ def _strategy(monkeypatch, alloc):
 
 
 def _executor(calls):
-    ex = SimpleNamespace(mode="triton", _triton_seq=None, _triton_device_index=lambda: 2)
+    ex = SimpleNamespace(mode="triton", _weights={}, _triton_seq=None, _triton_device_index=lambda: 2)
 
     def compile_(dev):
         calls.append(("compile", dev))

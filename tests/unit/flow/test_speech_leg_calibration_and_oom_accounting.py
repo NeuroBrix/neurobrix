@@ -213,8 +213,8 @@ def test_pytorch_counts_what_the_others_hold_on_the_failing_card_once(branch_sid
         like = (tensor(2), tensor(2), tensor(2))
         return {"gpu_cache": {0: {"w": tensor(20)}, 1: {"w": tensor(400, "meta")}},
                 "expert_store": TorchExpertStore(SimpleNamespace(n_slots=5), "cpu", like, host_compute_max_tokens=0),
-                "held_experts": [TorchHeldExperts("cpu", {"block.0": [like, like]}),
-                                 TorchHeldExperts("meta", {"block.1": [like]})]}
+                "held_experts": [TorchHeldExperts("cpu", {"block.0": [like, like]}, lambda d: d),
+                                 TorchHeldExperts("meta", {"block.1": [like]}, lambda d: d)]}
 
     ratchets = {"lm": state(), "lm::head": {"gpu_cache": {0: {"w": tensor(5)}}}, "backbone": state()}
     lm = SimpleNamespace(_weights_loaded=True, _weights={"near": tensor(10), "far": tensor(700, "meta")})

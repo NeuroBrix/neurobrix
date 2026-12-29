@@ -1,9 +1,9 @@
 """Prism refuses, at plan time and by name, a unified expert store whose experts are not stored in
-the dtype their engine computes them in.
+a dtype their engine's store reads.
 
-A unified expert store (0a90722c) binds each routed expert to a view of its STORED bytes and copies
-them into cache slots unconverted, so the load refuses an expert stored in another dtype than the
-one its engine holds it in (core/runtime/expert_files.py `bind_views`). Prism checked nothing of the
+A unified expert store (0a90722c) binds each routed expert to a view of its STORED bytes. The copy into a
+cache slot converts one pair, BF16 computed in FP16 (same size), and the load refuses an expert stored in
+any other dtype than the one its engine holds it in (core/runtime/expert_files.py `bind_views`). Prism checked nothing of the
 kind: the plan was accepted and the run died at load. The plan now reads the same rule
 (`expert_files.held_dtype`, which both engines' views call) from the same two sources - the stored
 dtype from the component's weights index, the compute dtype from the plan's per-component dtype -
@@ -21,6 +21,8 @@ import json
 from types import SimpleNamespace
 
 import pytest
+
+pytest.importorskip("torch")            # the plans below are the PyTorch branch's Prism
 
 from neurobrix.core.runtime.expert_files import held_dtype
 from nbxtensor import DType
@@ -56,12 +58,18 @@ def test_experts_stored_in_the_compute_dtype_are_held_as_a_store(tmp_path, mode)
 
 
 @pytest.mark.parametrize("mode", ["compiled", "triton"])
-def test_experts_stored_bf16_under_an_fp16_plan_are_refused_by_name(tmp_path, mode):
+def test_experts_stored_bf16_under_an_fp16_plan_are_served_from_the_files(tmp_path, mode):
+    a = _plan_store(tmp_path, stored="bfloat16", plan_dtype="float16", mode=mode)
+    assert a.strategy == "expert_store" and a.expert_files and a.expert_cache_mb > 0
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton"])
+def test_experts_stored_fp16_under_a_bf16_plan_are_refused_by_name(tmp_path, mode):
     with pytest.raises(RuntimeError) as e:
-        _plan_store(tmp_path, stored="bfloat16", plan_dtype="float16", mode=mode)
+        _plan_store(tmp_path, stored="float16", plan_dtype="bfloat16", mode=mode)
     msg = str(e.value)
-    assert "'model'" in msg and "stored bfloat16 held as float16" in msg, msg
-    assert "block.0.ffn.expert.0." in msg and "converts none" in msg, msg
+    assert "'model'" in msg and "stored float16 held as bfloat16" in msg, msg
+    assert "block.0.ffn.expert.0." in msg and "or from BF16 to FP16" in msg, msg
 
 
 def test_the_rule_is_the_engines_not_a_constant(tmp_path):

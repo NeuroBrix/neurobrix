@@ -1223,11 +1223,29 @@ def _resolve_sequential_arg(self, arg, store, sym_resolver, dispatcher, slot=Non
     return arg
 
 
+def _routed_expert_weights(executor, attrs: dict, store: dict, expert_store):
+    """`(gates, ups, downs, per_call)` of a fused routed layer: the slabs promoted whole when nothing holds its stacked
+    experts one by one; an expert store holds each under its own name, whatever parameter its container stacks it in."""
+    from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists
+    if attrs.get("stacked_experts") and expert_store is None:
+        hidden = store.get(attrs["hidden_states_tid"])
+        if hidden is None:
+            raise RuntimeError("MoE fused (triton-sequential): hidden_states is None "
+                               f"({attrs['hidden_states_tid']})")
+        promo = StackedSlabPromotion(store.get, hidden.device.index)
+        return (*expert_weight_lists(attrs, promo), promo.per_call)
+    gates, ups, downs = expert_weight_lists({**attrs, "stacked_experts": None}, store.get)
+    ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"], attrs["expert_down_weight_ids"]
+    if expert_store is not None:
+        gates = expert_store.gates_read_in_held_dtype(ids[0][0], gates)
+    return gates, ups, downs, executor.streams_weights(*ids)
+
+
 def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
     """Execute MoE fused op in triton sequential mode - delegates to triton/moe.py (the library's `fused_moe`)."""
     from neurobrix.triton.moe import execute_moe_fused
 
-    from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists, read_moe_activation
+    from neurobrix.core.runtime.graph.moe_fusion import read_moe_activation
     activation = read_moe_activation(attrs)
 
     # Multi-gate blend: routing was computed in-graph by N gates and a
@@ -1238,22 +1256,12 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
     choice_routing = attrs.get("choice_routing")
     cb_tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
 
-    if attrs.get("stacked_experts"):
-        hidden = store.get(attrs["hidden_states_tid"])
-        if hidden is None:
-            raise RuntimeError("MoE fused (triton-sequential): hidden_states is None "
-                               f"({attrs['hidden_states_tid']})")
-        promo = StackedSlabPromotion(store.get, hidden.device.index)
-        gate_ws, up_ws, down_ws = expert_weight_lists(attrs, promo)
-        per_call = promo.per_call
-    else:
-        gate_ws, up_ws, down_ws = expert_weight_lists(attrs, store.get)
-        per_call = self.streams_weights(attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"],
-                                        attrs["expert_down_weight_ids"])
+    _layer = attrs["expert_gate_weight_ids"][0]
+    expert_store = getattr(self, "_expert_store", None)
+    gate_ws, up_ws, down_ws, per_call = _routed_expert_weights(self, attrs, store, expert_store)
 
     cache_key = f"triton_seq_{idx_tid if blended else attrs['gate_scores_tid']}"
-    _layer = None if attrs.get("stacked_experts") else attrs["expert_gate_weight_ids"][0]
-    _held = (self._expert_cards or {}).get(_layer) if _layer is not None else None
+    _held = (self._expert_cards or {}).get(_layer)
     if _held is not None:
         # A block whose experts another card holds whole (S3, `expert_store._hold_experts_on_cards`): the op runs
         # on that card against them (no store), its inputs crossing there and its result coming back.
@@ -1292,8 +1300,7 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
         weights_per_call=per_call,
         # Strategy `expert_store` (pytorch/strategies/expert_store.py): the routed experts are
         # served from the component's store, named by the layer's first gate weight id.
-        expert_store=None if attrs.get("stacked_experts") else getattr(self, "_expert_store", None),
-        expert_layer=None if attrs.get("stacked_experts") else attrs["expert_gate_weight_ids"][0],
+        expert_store=expert_store, expert_layer=_layer,
         choice_routing=choice_routing, choice_bias=store.get(cb_tid) if cb_tid else None,
         activation=activation,
     )

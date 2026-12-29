@@ -143,21 +143,21 @@ def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], mode
     return family
 
 
-def declared_arena_factor(vendor: str, architecture: Optional[str], compute_capability: Optional[str],
-                          model: Optional[str] = None) -> Tuple[Optional[float], str]:
-    """(the Triton arena's activation factor of a device, where it comes from): its vendor file's
-    `memory.triton_arena_activation_factor` (the architecture or chip), else its family's (`vendors/family_facts.yml`),
+def declared_memory_fact(key: str, vendor: str, architecture: Optional[str], compute_capability: Optional[str],
+                         model: Optional[str] = None) -> Tuple[Optional[float], str]:
+    """(the memory figure `key` of a device, where it comes from): its vendor file's `memory.<key>` (the architecture or
+    chip), else its family's (`vendors/family_facts.yml`),
     else (None, why). Never measured at a user's first run (the maintainer 2026-11-07 12:00)."""
     import yaml
     try:
         own = (vendor_config_for_device(vendor, architecture, compute_capability, model=model).get("memory") or {})
-        value = own.get("triton_arena_activation_factor")
+        value = own.get(key)
     except UnsupportedArchitectureError:
         value = None
     if value is not None:
         return float(value), f"vendors/{vendor}/{architecture}"
     fam = ((yaml.safe_load((CONFIG_ROOT / "vendors" / "family_facts.yml").read_text(encoding="utf-8")) or {})
-           .get("triton_arena_activation_factor") or {}).get(str(vendor))
+           .get(key) or {}).get(str(vendor))
     if fam and fam.get("value") is not None:
         return float(fam["value"]), f"the {vendor} family: {fam.get('source')}"
     return None, f"neither the vendor file of {vendor}/{architecture} nor the {vendor} family declares it"

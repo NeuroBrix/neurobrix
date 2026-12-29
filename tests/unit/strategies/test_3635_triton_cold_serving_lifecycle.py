@@ -83,6 +83,7 @@ def test_lazy_sequential_uninstall_releases_zero3_expert_store_across_five_cycle
             store.hosts = {0: object()}
             plan_host_homes = {0: {0: "file", 1: "file"}}
             store.host_homes = plan_host_homes
+            store._file_gates = {}
 
             ex = SimpleNamespace(
                 _persistent_pre_op_callback=lambda *a: None,

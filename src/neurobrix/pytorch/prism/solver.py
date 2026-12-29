@@ -30,7 +30,7 @@ from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb
 from neurobrix.pytorch.prism.expert_topology import (
     can_read_discrete_expert_files, expert_store_budget, expert_store_floor,
     expert_store_record,
-    explain_expert_store, file_backed_experts, host_held_weight_mb, pin_experts_to_host_budget, refuse_unheld_expert_files,
+    explain_expert_store, expert_host_terms, experts_are_file_runs, file_backed_experts, host_held_weight_mb, host_lays_slabs_out, pin_experts_to_host_budget, refuse_unheld_expert_files,
 )
 from neurobrix.pytorch.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
@@ -42,7 +42,7 @@ from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (
     chosen_kv_quant, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve,
+    finalize_rung_kv_room, kv_paged_bytes, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve,
 )
 from neurobrix.pytorch.prism import candidate_cuts as CC, owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -1368,7 +1368,8 @@ class PrismSolver:
                 self._refuse_unheld_expert_files(container, name, alloc)
                 apply_unified_expert_files(alloc, plan, name, store, self._usable_mb(dev), held_mb, room_mb,
                                            self._graph_constants_mb(container, name, dev), mib)
-            if store is not None:
+            if store is not None and (unified or host_lays_slabs_out(getattr(self, "_expert_topology", None), self._expert_store_floor,
+                                                                     self._host_held_beside(container, devices, profile), self._host_budget_mb, plan, name, profile)):
                 # The component routes and its working set fits where every weight does not: the
                 # dense part resident, the routed experts through a cache on the card - no block
                 # streams, so no window is held.
@@ -1466,7 +1467,7 @@ class PrismSolver:
         return None if None in held else max(held, default=0) / (1024 * 1024)
 
     def _refuse_unheld_expert_files(self, container, name: str, alloc) -> None:
-        """Refuses, at plan time and by name, a unified expert store whose routed experts cannot be mapped unconverted."""
+        """Refuses, at plan time and by name, a unified expert store whose routed experts cannot be read from its files."""
         topo = (getattr(self, "_expert_topology", None) or {}).get(name)
         refuse_unheld_expert_files(topo, container, name, alloc)
 
@@ -1492,8 +1493,7 @@ class PrismSolver:
         is served in runs of cached experts by both engines, so one layer's full expert set is
         never required. Selected when that minimum fits and every weight does not (where every
         weight fits, zero3 keeps them all resident). The cache takes the rest of the room, capped
-        at every routed expert. Stacked expert slabs have no per-expert host tensor to copy and stay
-        zero3."""
+        at every routed expert."""
         return expert_store_budget(getattr(self, "_expert_topology", None), name, weight_mb, room_mb, mult)
 
     def _expert_store_floor(self, name: str, weight_mb: float,
@@ -1516,17 +1516,18 @@ class PrismSolver:
             exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
             stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None))
 
+    def _host_held_beside(self, container, devices, profile):
+        """fn(plan, name): the host MB `plan` holds beside its routed component `name`."""
+        return lambda p, name: self._host_ram_ledger(
+            p.components, p.component_memory, devices, profile, container, strategy=p.strategy, exclude=name,
+            holding=name, layer_stream_host_held=getattr(p, "layer_stream_host_held", None)).total_mb
+
     def _place_discrete_experts(self, container, plan, name: str, alloc, devices, mult: float, profile) -> None:
-        topo = (getattr(self, "_expert_topology", None) or {}).get(name)
-        others = lambda p, comp: self._host_ram_ledger(
-            p.components, p.component_memory, devices, profile, container, strategy=p.strategy, exclude=comp,
-            holding=comp, layer_stream_host_held=getattr(p, "layer_stream_host_held", None)).total_mb
-        can_read = discrete_store_can_read_files(
-            container, getattr(self, "_expert_topology", None) or {}, name, alloc, can_read_discrete_expert_files,
-        )
+        topos = getattr(self, "_expert_topology", None) or {}
+        can_read = discrete_store_can_read_files(container, topos, name, alloc, can_read_discrete_expert_files)
         pin_experts_to_host_budget(self._expert_store_floor, self._host_budget_mb, _device_is_unified,
                                    self._refuse_unheld_expert_files, container, plan, name, alloc, profile,
-                                   topo=topo, others_mb_fn=others, can_read_files=can_read)
+                                   topo=topos.get(name), others_mb_fn=self._host_held_beside(container, devices, profile), can_read_files=can_read)
         self._spread_experts(plan, name, alloc, devices, mult, container)
 
     def _attention_budget(self, profile):
@@ -2778,7 +2779,7 @@ class PrismSolver:
         _kw = dict(resident_bytes=process_footprint_now(), output_bytes=self._output_bytes(container),
                    device_bytes=unified_device_bytes(plan, profile, self._peak_loaded_bytes(container, plan, devices)),
                    file_backed=self._file_backed_experts(plan, profile, container),
-                   **self._streamed_loads(plan))
+                   **expert_host_terms(getattr(self, "_expert_topology", None), plan, profile, _device_is_unified, container), **self._streamed_loads(plan))
         # the weight reader's ceiling (its parallel reads grow by their own measure up to it, core.workspace): the most
         # reads in flight whose host bytes this plan can hold, priced here as the loader would hold them
         _price = lambda k: host_footprint(*_args, **_kw, load_workers=k)
@@ -4393,7 +4394,7 @@ class PrismSolver:
             k_head_dim=int(entry["k_dim"]),
             v_head_dim=int(entry["v_dim"]),
             dtype=kv_dtype,
-            memory_bytes=size["memory_bytes"],
+            memory_bytes=kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, remaining_vram_bytes, chosen_kv_quant(self)),
             per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
             session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
         )
@@ -6439,7 +6440,7 @@ class PrismSolver:
         # reads (Qwen3-30B-A3B-Thinking-2507 on Apple silicon's M4 Pro, 2026-10-12: segments re-read from
         # disk per token, or refused where one layer's 1 152 MB exceeds a segment). The cache beyond
         # the floor is granted with the plan (`_zero3_resident_budgets`), after the KV cache.
-        if _device_is_unified(largest.device_string, profile) and can_drop_pages():
+        if _device_is_unified(largest.device_string, profile) and can_drop_pages() and experts_are_file_runs(getattr(self, "_expert_topology", None), comp_name):
             # The graph's constants are loaded beside the store (`_graph_constant_bytes`) and the
             # store's cache takes the rest of the room: unpriced, they sat over the usable rung -
             # DeepSeek-Coder-V2-Lite's 1 080 MB of RoPE tables beside a store granted to the byte.

@@ -241,14 +241,26 @@ def _dealt_on(alloc, where: str) -> bool:
     return len(cards) >= 2 and where in cards
 
 
+def pinned_tables_mb(mem, dev, dtype: str) -> float:
+    """The MB of `dev` the driver takes to map the host copy a streamed component pins: the page-table share of the
+    pinned bytes, at the width `dtype` is held in, that its vendor file or family states
+    (`memory.pinned_host_page_table_share`), held under no process's name; 0 where neither states one."""
+    from neurobrix.core.config.loader import declared_memory_fact
+    spec = dev.spec
+    share, _why = declared_memory_fact("pinned_host_page_table_share", getattr(spec.brand, "value", spec.brand),
+                                       spec.architecture, getattr(spec, "compute_capability", None),
+                                       model=getattr(spec, "name", None))
+    return (share or 0.0) * mem.weight_mb * dev.get_cost_multiplier(dtype)
+
+
 def zero3_device_costs(
     plan, by_name: Mapping[str, Any], dev, profile, granted: Mapping[str, int],
     lm: Optional[str], kv_priced: int, kv_planned: int, *,
-    is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, dealt_mb: Callable, container,
+    is_unified: Callable, live_act_mb: Callable, graph_constants_mb: Callable, comp_dtype: Callable, dealt_mb: Callable, container,
 ) -> Dict[str, int]:
     """Per-component device byte costs while settling a zero3/expert_store component: a zero3 component or
-    an expert store its activations and overhead, its grant when it came first, an expert store on a unified device its
-    graph constants; a component dealt over several cards the part `dev` holds, its share of the planned cache in it
+    an expert store its activations and overhead, the page tables of its pinned host copy, its grant when it came first,
+    an expert store on a unified device its graph constants; a component dealt over several cards the part `dev` holds, its share of the planned cache in it
     (`dealt_mb`); any other component its whole cost."""
     mib = 1024 * 1024
     costs: Dict[str, int] = {}
@@ -259,7 +271,9 @@ def zero3_device_costs(
             continue
         if a is not None and a.strategy in ("zero3", "expert_store"):
             c = int(live_act_mb(m, by_name.get(a.device, dev)) * mib) + int(m.overhead_bytes) + granted.get(n, 0)
-            if a.strategy == "expert_store" and is_unified(a.device, profile):
+            if not is_unified(a.device, profile):
+                c += int(pinned_tables_mb(m, by_name.get(a.device, dev), comp_dtype(container, n)) * mib)
+            elif a.strategy == "expert_store":
                 c += int(graph_constants_mb(container, n, by_name.get(a.device) or dev) * mib)
         else:
             c = int(m.total_bytes)
@@ -470,7 +484,8 @@ def held_with_grants_mb(ops: Mapping[str, Callable], plan, container, dev, held_
             windows[n] = _zw_window_mb(ops["zero3_blocks"](container, n), resident)
     costs = zero3_device_costs(
         on_card, {where: dev}, dev, None, granted, lm, kv_priced, kv_planned, is_unified=lambda _where, _profile: unified,
-        live_act_mb=ops["live_act_mb"], graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+        live_act_mb=ops["live_act_mb"], graph_constants_mb=ops["graph_constants_mb"], comp_dtype=ops["comp_dtype"],
+        dealt_mb=ops["dealt_mb"], container=container,
     )
     costs.update({n: int(held_mb[n] * mib) for n in cut})
     window_bytes = {n: int(math.ceil(w * mib)) for n, w in windows.items()}
@@ -487,7 +502,8 @@ def zero3_device_room(
     costs = zero3_device_costs(
         plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], comp_dtype=ops["comp_dtype"],
+        dealt_mb=ops["dealt_mb"], container=container,
     )
     windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows)
     ungranted = _ungranted_peer_windows(ops, plan, dev, profile, container, granted, name)
@@ -521,7 +537,8 @@ def _peer_held_mb(
     p_costs = zero3_device_costs(
         plan, by_name, dev, profile, p_granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], comp_dtype=ops["comp_dtype"],
+        dealt_mb=ops["dealt_mb"], container=container,
     )
     windows = _resolve_granted_windows(ops, plan, dev, profile, container, granted, granted_windows) if include_peer_windows else {}
     if include_peer_windows:
@@ -620,7 +637,8 @@ def _feasible_peer_routes(
         p_costs = zero3_device_costs(
             plan, by_name, dev, profile, {**granted, **feasible, peer: floor_b}, lm, kv_priced, kv_planned,
             is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-            graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+            graph_constants_mb=ops["graph_constants_mb"], comp_dtype=ops["comp_dtype"],
+            dealt_mb=ops["dealt_mb"], container=container,
         )
         peak_mb = zero3_device_peak_mb(
             ops, plan, container, dev, p_costs, lm, kv_planned, name,
@@ -668,7 +686,8 @@ def zero3_room_with_peers(
     costs = zero3_device_costs(
         plan, by_name, dev, profile, granted, lm, kv_priced, kv_planned,
         is_unified=ops["is_unified"], live_act_mb=ops["live_act_mb"],
-        graph_constants_mb=ops["graph_constants_mb"], dealt_mb=ops["dealt_mb"], container=container,
+        graph_constants_mb=ops["graph_constants_mb"], comp_dtype=ops["comp_dtype"],
+        dealt_mb=ops["dealt_mb"], container=container,
     )
     base_held = zero3_device_peak_mb(ops, plan, container, dev, costs, lm, kv_planned, name)
     if not windows and not extra_windows:
@@ -688,7 +707,7 @@ def discrete_store_can_read_files(
     container, topologies: Mapping,
     mode: str, comp_name: str, comp_alloc, can_read_fn: Callable, engine_of_fn: Callable,
 ) -> bool:
-    """True when `comp_name` can read file-backed experts without conversion."""
+    """True when `comp_name` can read its routed experts from the container's files."""
     topo = (topologies or {}).get(comp_name)
     return bool(can_read_fn(topo, container, comp_alloc.dtype, engine_of_fn(mode)))
 

@@ -448,9 +448,9 @@ def test_triton_execute_moe_fused_delegates_choice_routing_without_torch(monkeyp
 def test_choice_score_gmm_fuses_when_aten_index_uses_tensor_tuple_args():
     """Regression guard for the 0.7.0 refactor bug: the container builder serializes aten::index
     indices as {"type": "tensor_tuple", "tensor_ids": [perm_tid]} inside
-    attributes.args. _in_tids() must unpack tensor_tuple entries and merge
+    attributes.args. op_input_tids() must unpack tensor_tuple entries and merge
     input_tensor_ids so _walk_sorted_hidden_to_2d sees (hidden, perm)."""
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _in_tids
+    from neurobrix.core.runtime.graph.moe_choice_fusion import op_input_tids
 
     op = {
         "op_type": "aten::index",
@@ -463,7 +463,7 @@ def test_choice_score_gmm_fuses_when_aten_index_uses_tensor_tuple_args():
             "kwargs": {},
         },
     }
-    assert _in_tids(op) == ["aten.index::0::out_0", "aten.sort::0::out_1"]
+    assert op_input_tids(op) == ["aten.index::0::out_0", "aten.sort::0::out_1"]
 
 
 def test_real_glm47_flash_graph_fuses_all_46_routers_when_present():

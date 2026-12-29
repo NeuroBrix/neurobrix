@@ -47,6 +47,10 @@ def test_the_residency_says_who_sits_where_least_recently_routed_first():
     assert r.resident() == [(("L1", 2), 2), (("L0", 1), 0), (("L1", 7), 1)]
 
 
+#: One expert's three matrices, of which the store reads the dtype its slots hold.
+LIKE = tuple(SimpleNamespace(nbx_dtype="float16") for _ in range(3))
+
+
 def _store(monkeypatch, residency=None):
     from neurobrix.triton.expert_store import NBXExpertStore
     from nbxtensor.memory.expert_slots import ExpertSlotStore
@@ -55,17 +59,18 @@ def _store(monkeypatch, residency=None):
     monkeypatch.setattr(ExpertSlotStore, "_acquire", lambda self, *a: calls.append(("acquire", a)) or "lists")
     monkeypatch.setattr(ExpertSlotStore, "prefetch", lambda self, *a: calls.append(("prefetch", a)) or len(a[1]))
     monkeypatch.setattr(ExpertSlotStore, "release", lambda self: calls.append(("release",)))
-    s = NBXExpertStore(residency, 0, ("g", "u", "d"), in_place=False)
+    s = NBXExpertStore(residency, 0, LIKE, in_place=False)
     s.residency, s.in_place = residency, False
     return s, calls
 
 
 def test_the_routing_is_noted_before_the_slots_are_acquired(monkeypatch):
     s, calls = _store(monkeypatch)
-    assert s.trace is None and s.hosts == {} and calls[0] == ("init", (None, 0, ("g", "u", "d")), {"in_place": False})
+    assert s.trace is None and s.hosts == {} and calls[0] == ("init", (None, 0, LIKE), {"in_place": False})
     s.trace = SimpleNamespace(note=lambda layer, routed: calls.append(("note", layer, routed)))
-    assert s._acquire("L0", [3, 1], 8, "host") == "lists"
-    assert calls[1:] == [("note", "L0", [3, 1]), ("acquire", ("L0", [3, 1], 8, "host"))]
+    assert s._acquire("L0", [3, 1], 8, lambda e: LIKE) == "lists"
+    assert calls[1] == ("note", "L0", [3, 1]) and calls[2][:1] + calls[2][1][:3] == ("acquire", "L0", [3, 1], 8)
+    assert calls[2][1][3](1) == LIKE and len(calls) == 3
 
 
 def test_the_copy_ahead_is_opt_in_and_plans_through_the_residency(monkeypatch):
@@ -76,12 +81,13 @@ def test_the_copy_ahead_is_opt_in_and_plans_through_the_residency(monkeypatch):
     r.note("L0"), r.note("L1")
     r.last_routed = {"L1": [5]}
     s, calls = _store(monkeypatch, r)
-    s.hosts = {"L1": "reader"}
+    s.hosts = {"L1": lambda e: LIKE}
     monkeypatch.delenv("NBX_EXPERT_PREFETCH", raising=False)
     assert s.on_enqueued("L0", [0, 1]) == 0 and not [c for c in calls if c[0] == "prefetch"]
     monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     assert s.on_enqueued("L0", [0, 1]) == 1
-    assert calls[-1] == ("prefetch", ("L1", [5], "reader", {("L0", 0), ("L0", 1)}))
+    _, (layer, experts, read, protect) = calls[-1]
+    assert (layer, experts, protect) == ("L1", [5], {("L0", 0), ("L0", 1)}) and read(5) == LIKE
     assert s.on_enqueued("L1", [5]) == 0                # the last layer: nothing follows
 
 

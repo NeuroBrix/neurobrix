@@ -240,25 +240,44 @@ def served_stage_reserve(serve_mode: bool, kv_declared, kv_dtype_of, strat_name:
                             kv_stage_bytes)
 
 
-def kv_page_bytes(entry, kv_dtype: str, dev, cache_bytes: int, kv_quant: str = "none") -> Tuple[int, int]:
-    """(K, V) bytes of one layer's page of the decode cache on `dev`, one sequence: the page the cache takes there
+def kv_page_tokens(entry, kv_dtype: str, device: str, spec, cache_bytes: int, kv_quant: str = "none") -> int:
+    """The positions of one page of the decode cache on `device`, whose profile entry is `spec`: the page the cache takes there
     (`price.paged_cache_params`, the card's vendor file) at the format its rows are stored in, refused by name when the profile names no vendor file."""
     from neurobrix.core.state import price as P
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.pytorch import dtype_rules as _dtypes, tiling_sizes as _tiling
     from neurobrix.pytorch.prism import prefill_chunk as PC
-    spec = getattr(dev, "spec", None)
     vendor, arch, _cls = PC.card_tables(spec) if spec is not None else (None, None, None)
     if not vendor or not arch:
-        raise RuntimeError(f"ZERO FALLBACK: the KV host tier's staging buffer on {dev.device_string} is priced in pages "
+        raise RuntimeError(f"ZERO FALLBACK: the decode cache on {device} is priced in pages "
                            f"of its vendor file (memory.state_page_granule_bytes), and the profile names no vendor "
                            f"file for that card")
     heads = int(entry["kv_heads"])
-    page, _ = P.paged_cache_params(heads, int(entry["k_dim"]), int(entry["v_dim"]), str(kv_dtype),
-                                   get_vendor_config(vendor, arch).get("memory"), int(cache_bytes),
-                                   _tiling.page_tile_candidates(), _dtypes().itemsize, kv_quant)
+    return P.paged_cache_params(heads, int(entry["k_dim"]), int(entry["v_dim"]), str(kv_dtype),
+                                get_vendor_config(vendor, arch).get("memory"), int(cache_bytes),
+                                _tiling.page_tile_candidates(), _dtypes().itemsize, kv_quant)[0]
+
+
+def kv_page_bytes(entry, kv_dtype: str, dev, cache_bytes: int, kv_quant: str = "none") -> Tuple[int, int]:
+    """(K, V) bytes of one layer's page of the decode cache on `dev` (`kv_page_tokens`), one sequence."""
+    from neurobrix.core.state import price as P
+    from neurobrix.pytorch import dtype_rules as _dtypes, tiling_sizes as _tiling
+    heads, page = int(entry["kv_heads"]), kv_page_tokens(
+        entry, kv_dtype, dev.device_string, getattr(dev, "spec", None), cache_bytes, kv_quant)
     k_bytes, v_bytes = (page * heads * P.kv_row_bytes(entry[d], str(kv_dtype), kv_quant, _dtypes().itemsize) for d in ("k_dim", "v_dim"))
     return k_bytes, v_bytes
+
+
+def kv_paged_bytes(positions: int, token_bytes: int, entry, kv_dtype: str, kv_devices, profile, room_bytes: int,
+                   kv_quant: str = "none") -> int:
+    """The bytes the decode cache allocates for `positions`: its pools are cut in whole pages (`kv_page_tokens`), the
+    largest among its cards. A cache on the host alone names no card: its positions are what it is priced at. Priced at
+    its positions, a 47-layer cache was planned at 177 MB and held 235 MB beside an expert store sized to the rest of a
+    32 GB card, which ran out of memory (2026-12-29)."""
+    specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
+    page = max((kv_page_tokens(entry, kv_dtype, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), room_bytes, kv_quant)
+                for d in (kv_devices or ()) if specs and ":" in str(d)), default=1)
+    return -(-int(positions) // page) * page * int(token_bytes)
 
 
 def plan_beside_the_stage(plan_kv, remaining: int, stage: Dict[str, int]):

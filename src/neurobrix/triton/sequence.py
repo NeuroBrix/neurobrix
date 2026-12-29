@@ -1072,9 +1072,10 @@ class TritonSequence(SequenceSteps):
         hidden_states_slot = self._tid_to_slot[hidden_states_tid]
 
         stacked = attrs.get("stacked_experts")
-        gate_w_slots = []
-        up_w_slots = []
-        down_w_slots = []
+        # an expert store holds every expert under its own name, whatever parameter its container stacks it in
+        # (`strategies/expert_store.pin_with_stacked_experts`)
+        _gw, _uw, _dw = (tuple(self._tid_to_slot.get(t) for t in ids[:num_experts])
+                         for ids in (gate_weight_ids, up_weight_ids, down_weight_ids))
         if stacked:
             # Stacked expert parameters (granite): two slots, per-expert
             # views built in the dispatch from the LIVE arena tensors so a
@@ -1088,27 +1089,18 @@ class TritonSequence(SequenceSteps):
                     f"out={stacked['output_linear_tid']}")
         else:
             _in_slot = _out_slot = None
-            for i in range(num_experts):
-                gs = self._tid_to_slot.get(gate_weight_ids[i])
-                us = self._tid_to_slot.get(up_weight_ids[i])
-                ds = self._tid_to_slot.get(down_weight_ids[i])
+            for i, (gs, us, ds) in enumerate(zip(_gw, _uw, _dw)):
                 if gs is None or us is None or ds is None:
                     raise RuntimeError(
                         f"[MoE Triton] Missing weight slot for expert {i} in {op_uid}")
-                gate_w_slots.append(gs)
-                up_w_slots.append(us)
-                down_w_slots.append(ds)
 
         # Freeze for closure
         _gs_slot, _ti_slot, _tw_slot = gate_scores_slot, topk_indices_slot, topk_weights_slot
         _choice_routing, _cb_slot, _hs_slot = choice_routing, choice_bias_slot, hidden_states_slot
-        _gw = tuple(gate_w_slots)
-        _uw = tuple(up_w_slots)
-        _dw = tuple(down_w_slots)
         _stacked_attrs = dict(attrs) if stacked else None
         _in_slot_c, _out_slot_c = _in_slot, _out_slot
         _weight_slots = ([_in_slot, _out_slot] if stacked
-                         else list(gate_w_slots) + list(up_w_slots) + list(down_w_slots))
+                         else [*_gw, *_uw, *_dw])
         _k = top_k
         _ne = num_experts
         _norm = norm_topk_prob
@@ -1116,7 +1108,7 @@ class TritonSequence(SequenceSteps):
         _cache_key = f"triton_compiled_{op_uid}"
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the same string the compiled and triton-sequential dispatchers pass.
-        _layer_key = None if stacked else gate_weight_ids[0]
+        _layer_key = gate_weight_ids[0]
         _seq = self
 
         import os as _os_md
@@ -1129,7 +1121,7 @@ class TritonSequence(SequenceSteps):
                 _h0 = arena[_hs_slot]
                 _log.debug(f"[MOE_SLOT] {_cache_key} gw0_slot={_g0_slot} gw0={_inspection.label(_g0)} "
                            f"hs_slot={_hs_slot} hs={_inspection.label(_h0)}")
-            _held = _seq._expert_cards.get(_layer_key) if _seq._expert_cards else None
+            _held = (_seq._expert_cards or {}).get(_layer_key)
             if _held is not None:
                 return _moe_held(
                     _held, arena[_hs_slot],
@@ -1141,7 +1133,8 @@ class TritonSequence(SequenceSteps):
                     cache_key=_cache_key, expert_layer=_layer_key, choice_routing=_choice_routing,
                     restore_dev=_op_ref[0].device_idx if _op_ref else None, activation=_activation,
                 )
-            if _stacked_attrs is not None:
+            _store = _seq._expert_store
+            if _stacked_attrs is not None and _store is None:
                 from neurobrix.core.runtime.graph.moe_fusion import expert_weight_lists as _ewl
                 _st = _stacked_attrs["stacked_experts"]
                 _lut = {_st["input_linear_tid"]: arena[_in_slot_c],
@@ -1158,6 +1151,8 @@ class TritonSequence(SequenceSteps):
                 _u = [arena[s] for s in _uw]
                 _d = [arena[s] for s in _dw]
                 _per_call = _seq.streams_weights(gate_weight_ids, up_weight_ids, down_weight_ids)
+                if _store is not None:
+                    _g = _store.gates_read_in_held_dtype(_layer_key, _g)
             return _moe_exec(
                 gate_scores=None if _gs_slot is None else arena[_gs_slot],
                 hidden_states=arena[_hs_slot],
@@ -1168,7 +1163,7 @@ class TritonSequence(SequenceSteps):
                 cache_key=_cache_key,
                 topk_indices=None if _ti_slot is None else arena[_ti_slot],
                 topk_weights=None if _tw_slot is None else arena[_tw_slot],
-                weights_per_call=_per_call, expert_store=_seq._expert_store, expert_layer=_layer_key,
+                weights_per_call=_per_call, expert_store=_store, expert_layer=_layer_key,
                 choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation,
             )
 

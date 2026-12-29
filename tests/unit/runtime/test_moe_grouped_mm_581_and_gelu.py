@@ -910,7 +910,7 @@ def test_triton_plain_router_numerical_matches_vendor_oracle_on_gpu(T, act_name)
 
 
 def test_emit_and_place_gmm_op_refuses_declared_norm_mismatch_directly():
-    # Kills mutant deleting _emit_and_place_gmm_op declared_norm vs graph_norm check
+    # Kills mutant deleting emit_and_place_moe_op declared_norm vs graph_norm check
     dag_renorm = _make_gemma_plain_router_581_dag(include_renorm=True)
     with pytest.raises(RuntimeError, match="norm_topk_prob=False.*norm_topk_prob=True"):
         detect_and_fuse_moe(dag_renorm, family="llm", norm_topk_prob=False, declared=True, tokens=_MOE_TOKENS)
@@ -1107,7 +1107,7 @@ def _make_plain_router_walk_graph(
     include_dim_key: bool = True,
     include_pos_arg: bool = True,
 ):
-    """Build minimal (ops, tensors, consumer_map) for _walk_plain_router_weights."""
+    """Build minimal (ops, tensors, consumer_map) for walk_plain_router_weights."""
     attrs: Dict[str, Any] = {"args": [{"type": "tensor", "tensor_id": "topk_w"}], "kwargs": {}}
     if include_pos_arg:
         attrs["args"].append({"type": "none"} if sm_dim is None else {"type": "scalar", "value": sm_dim})
@@ -1169,17 +1169,17 @@ class _DeclinedProbe:
     ],
 )
 def test_walk_plain_router_weights_accepts_softmax_on_expert_axis(softmax_op, shape, sm_dim):
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+    from neurobrix.core.runtime.graph.moe_choice_fusion import walk_plain_router_weights
 
     ops, tensors, cmap = _make_plain_router_walk_graph(softmax_op, sm_dim, shape)
-    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    res = walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
     assert res == ("w_norm", True)
 
     # Also verify positional-only dim argument (no top-level "dim" key)
     ops_pos, tensors_pos, cmap_pos = _make_plain_router_walk_graph(
         softmax_op, sm_dim, shape, include_dim_key=False, include_pos_arg=True
     )
-    res_pos = _walk_plain_router_weights(ops_pos, tensors_pos, cmap_pos, "topk_w", "perm_tid", _DeclinedProbe)
+    res_pos = walk_plain_router_weights(ops_pos, tensors_pos, cmap_pos, "topk_w", "perm_tid", _DeclinedProbe)
     assert res_pos == ("w_norm", True)
 
 
@@ -1209,12 +1209,12 @@ def test_walk_plain_router_weights_accepts_softmax_on_expert_axis(softmax_op, sh
 def test_walk_plain_router_weights_refuses_softmax_off_expert_axis(
     softmax_op, shape, sm_dim, include_dim_key, include_pos_arg
 ):
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+    from neurobrix.core.runtime.graph.moe_choice_fusion import walk_plain_router_weights
 
     ops, tensors, cmap = _make_plain_router_walk_graph(
         softmax_op, sm_dim, shape, include_dim_key=include_dim_key, include_pos_arg=include_pos_arg
     )
-    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    res = walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
     assert isinstance(res, _DeclinedProbe)
     assert "is not over the expert axis" in res.reason
     assert softmax_op in res.reason
@@ -1339,35 +1339,35 @@ _OTHER_SUMS = [
 
 @pytest.mark.parametrize("shape,dim", _EXPERT_AXIS_SUMS)
 def test_a_renormalisation_over_the_expert_axis_is_read_at_every_rank(shape, dim):
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, _walk_plain_router_weights
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, walk_plain_router_weights
 
     ops, tensors, cmap = _renorm_walk_graph(dim, True, shape)
     routing: set = set()
     res = _parse_renorm_pair(ops, cmap, "topk_w", cmap["topk_w"], routing, _DeclinedProbe, tensors)
     assert res == ("w_norm", 0.0)
     assert routing == {"router.sum", "router.div"}
-    assert _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe) == ("w_norm", True)
+    assert walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe) == ("w_norm", True)
 
 
 @pytest.mark.parametrize("shape,dim,keepdim", _OTHER_SUMS)
 def test_a_sum_off_the_expert_axis_is_no_renormalisation(shape, dim, keepdim):
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, _walk_plain_router_weights
+    from neurobrix.core.runtime.graph.moe_choice_fusion import _parse_renorm_pair, walk_plain_router_weights
 
     ops, tensors, cmap = _renorm_walk_graph(dim, keepdim, shape)
     routing: set = set()
     res = _parse_renorm_pair(ops, cmap, "topk_w", cmap["topk_w"], routing, _DeclinedProbe, tensors)
     assert isinstance(res, _DeclinedProbe) and "not renormalised" in res.reason
     assert routing == set()
-    walked = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    walked = walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
     assert isinstance(walked, _DeclinedProbe) and "not renormalised" in walked.reason
 
 
 @pytest.mark.parametrize("casts", [("before",), ("after",), ("before", "after")])
 def test_the_router_weights_walk_through_a_cast(casts):
-    from neurobrix.core.runtime.graph.moe_choice_fusion import _walk_plain_router_weights
+    from neurobrix.core.runtime.graph.moe_choice_fusion import walk_plain_router_weights
 
     ops, tensors, cmap = _renorm_walk_graph([-1], True, [2, 4, 8], casts)
-    res = _walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
+    res = walk_plain_router_weights(ops, tensors, cmap, "topk_w", "perm_tid", _DeclinedProbe)
     assert res == ("w_out" if "after" in casts else "w_norm", True)
 
 

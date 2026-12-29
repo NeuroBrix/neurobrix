@@ -31,7 +31,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, Set
 
-from neurobrix.core.runtime.expert_residency import FILE, FUSED_OP, PINNED, ExpertResidency, routed_layers
+from neurobrix.core.runtime.expert_residency import (
+    FILE, FUSED_OP, PINNED, ExpertResidency, routed_layers, stacked_layers)
 from neurobrix.core.workspace import expert_host_compute_max_tokens
 import logging
 _log = logging.getLogger(__name__)
@@ -63,6 +64,56 @@ def card_residency_applies(is_triton: bool, store: Any, like) -> bool:
         raise RuntimeError("ZERO FALLBACK: expert store: the Triton branch's strategies are neurobrix.triton.strategies")
     return False
 
+
+def pin_with_stacked_experts(executor: Any, pin) -> None:
+    """Run `pin()` (the strategy's page-locking of the executor's host weights) with the executor's stacked slabs laid
+    out (out x in) before it and cut after it: every expert is then held under its own name as a view of its slab's
+    pinned memory (`expert_residency.StackedSlabs.slices`), read by the store as any expert. A slab stored (in x out) is
+    laid out one at a time, the stored one dropped with it: the host holds the weights once, plus the slab in hand
+    (`expert_topology.transposition_mb` prices it). The views are put aside while `pin` gathers the weights, which
+    copies each entry it is given: a slab is never pinned twice. An expert left in the files, or pinned on its own
+    from them, is not touched."""
+    weights = executor._weights
+    cut = executor.__dict__.setdefault("_stacked_views", {})      # {expert weight name: its slab}, of the last cut
+    laid_out = set(cut.values())
+    for name in cut:
+        weights.pop(name, None)
+    todo = {}
+    for layer, slabs in stacked_layers(getattr(executor, "_dag", None) or {}).items():
+        wanted = [n for e in range(slabs.n_experts) for n in slabs.expert_names(e) if n not in weights]
+        if not wanted:
+            continue
+        todo[layer] = (slabs, wanted)
+        for name in slabs.transposed:
+            if name not in laid_out:
+                weights[name] = weights[name].transpose(1, 2).contiguous()
+    pin()
+    cut.clear()
+    for layer, (slabs, wanted) in todo.items():
+        w_in, w_out = weights[slabs.w_in], weights[slabs.w_out]
+        hidden = w_in.shape[2]
+        if (tuple(w_in.shape), tuple(w_out.shape)) != ((slabs.n_experts, 2 * slabs.ffn, hidden),
+                                                       (slabs.n_experts, hidden, slabs.ffn)):
+            raise RuntimeError(f"ZERO FALLBACK: the stacked slabs of {layer!r} hold {tuple(w_in.shape)} and "
+                               f"{tuple(w_out.shape)} (out x in), and the graph reads {slabs.n_experts} experts of "
+                               f"ffn {slabs.ffn} in them")
+        slices = slabs.slices(hidden)
+        for name in wanted:
+            slab, first, shape = slices[name]
+            weights[name] = weights[slab].view(-1)[first:first + shape[0] * shape[1]].view(shape)
+            cut[name] = slab
+
+
+def held_host_copy(view, compute_dtype):
+    """A host copy of the mapped expert `view`, in the dtype this engine holds it in under `compute_dtype`."""
+    return view.to(dtype=held_torch_dtype(view.dtype, compute_dtype), copy=True)
+
+
+def held_torch_dtype(stored, compute):
+    """The torch dtype this engine holds a weight stored as `stored` in (`core/dtype/config.compiled_weight_dtype`)."""
+    import torch
+    from neurobrix.core.runtime.expert_files import held_dtype
+    return getattr(torch, held_dtype(stored, compute, expert_dtype_reader()))
 
 
 def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: str, executor: Any,
@@ -109,17 +160,42 @@ def _attach_routing_record(component_name: str, executor: Any, store: Any, layer
         store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
 
 
+def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):
+    """`(geometry, views)`: the `(shape, dtype)` of one expert's gate, up and down in the dtype they are held in
+    (`held_dtype_of(weight)`), which sets the store's slots and which every expert must share, and the host weights of
+    every expert, in order."""
+    layer0 = next(iter(layers))
+    geometry, views = None, []
+    for key, (g, u, d) in layers.items():
+        for e in range(len(g)):
+            trip = snap(executor, {0: {'weight_tensor_ids': [g[e], u[e], d[e]]}})
+            if len(trip) != 3:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
+                    f"executor's weights - the store copies host experts")
+            views.extend(trip[t] for t in (g[e], u[e], d[e]))
+            geo = tuple((tuple(t.shape), held_dtype_of(t)) for t in views[-3:])
+            geometry = geometry or geo
+            if geo != geometry:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: expert {e} of {key!r} is {geo}, expert 0 of {layer0!r} is {geometry} "
+                    f"- the store's slots hold one expert geometry per component")
+    return geometry, views
+
+
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,
                              blocks: Dict[int, Dict[str, Any]], dev_idx: int, transfer_stream: int,
                              transfer_stream_torch: Any) -> Dict[str, Any]:
     """The ratchet state of an `expert_store` component (see the module docstring). `z3` is the
     Zero3Strategy whose helpers (snapshot, byte count, prefetch, install) the state reuses."""
-    layers = routed_layers(getattr(executor, '_dag', None) or {})
+    dag = getattr(executor, '_dag', None) or {}
+    layers = routed_layers(dag)
     if not layers:
         raise RuntimeError(
             f"ZERO FALLBACK: {component_name} is planned `expert_store` but its executed graph holds "
             f"no fused routed layer (custom::moe_fused) - the plan and the graph disagree")
     expert_tids: Set[str] = {t for ids in layers.values() for x in ids for t in x}
+    expert_tids |= {f"param::{w}" for s in stacked_layers(dag).values() for w in (s.w_in, s.w_out)}
     dense = [t for t in dict.fromkeys(t for e in blocks.values() for t in e.get('weight_tensor_ids', []))
              if t not in expert_tids]
     dense_entry = {'first_op': 0, 'last_op': -1, 'weight_tensor_ids': dense}
@@ -132,31 +208,15 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             f"ZERO FALLBACK: {component_name}'s dense part is {dense_bytes / _MIB:.1f} MB on the host and "
             f"the plan keeps {resident_mb:.0f} MB resident - Prism priced a different dense part")
 
-    # One expert's (gate, up, down) host triple sets the slot geometry; every layer must share it.
-    layer0 = next(iter(layers))
-    geometry = None
-    like = None
-    for key, (g, u, d) in layers.items():
-        for e in range(len(g)):
-            trip = snap(executor, {0: {'weight_tensor_ids': [g[e], u[e], d[e]]}})
-            if len(trip) != 3:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: expert {e} of {key!r} has {len(trip)} of its 3 weights in the "
-                    f"executor's weights - the store copies host experts")
-            t3 = (trip[g[e]], trip[u[e]], trip[d[e]])
-            geo = tuple((tuple(t.shape), str(getattr(t, 'dtype', None) if not hasattr(t, '_dtype')
-                                             else t._dtype)) for t in t3)
-            if geometry is None:
-                geometry, like = geo, t3
-            elif geo != geometry:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: expert {e} of {key!r} is {geo}, expert 0 of {layer0!r} is {geometry} "
-                    f"- the store's slots hold one expert geometry per component")
-    slot_bytes = sum(z3._host_bytes({'weight_tensor_ids': ['x']}, {'x': t}) for t in like)
+    import torch
+    compute = executor._placement_torch_dtype()
+    geometry, _views = _expert_geometry(snap, executor, layers, lambda t: held_torch_dtype(t.dtype, compute))
+    like = tuple(torch.empty(s, dtype=d, device="meta") for s, d in geometry)
+    slot_bytes = sum(t.numel() * t.element_size() for t in like)
     cache_mb = expert_cache_mb(z3.context.allocations, component_name)
     n_slots = int(cache_mb * _MIB // slot_bytes) if slot_bytes else 0
     widest = max(len(ids[0]) for ids in layers.values())
-    ops = (getattr(executor, '_dag', None) or {}).get('ops') or {}
+    ops = dag.get('ops') or {}
     top_k = max(int((op.get('attributes') or {}).get('top_k', 0)) for op in ops.values()
                 if op.get('op_type') == FUSED_OP)
     if n_slots < top_k:
@@ -169,7 +229,6 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     if is_triton:
         raise RuntimeError(f"ZERO FALLBACK: {component_name}: the Triton branch's strategies are "
                            f"neurobrix.triton.strategies (this is the PyTorch engine's expert store)")
-    import torch
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     unified = holds_expert_files(z3.context.allocations, component_name)
     rel = (executor._release_expert_pages if unified
@@ -254,9 +313,10 @@ def _hold_experts_on_cards(z3: Any, component_name: str, executor: Any, seq: Any
             f"the graph disagree")
     held: Dict[str, Any] = {}
     holders = []
+    compute = executor._placement_torch_dtype()
     for card, lay in sorted(per_card.items()):
         from neurobrix.pytorch.core.runtime.graph.expert_store import TorchHeldExperts
-        holder = TorchHeldExperts(card, lay)
+        holder = TorchHeldExperts(card, lay, lambda stored: held_torch_dtype(stored, compute))
         holders.append(holder)
         for key in lay:
             held[key] = (card, holder.layers[key])

@@ -55,7 +55,11 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
         # If this component has zero3 sub-strategy, pin CPU weights
         comp_strategy = self._get_component_strategy(component_name)
         if comp_strategy in ("zero3", "expert_store") and component_name not in self._pinned_components:
-            self._pin_cpu_weights(component_name, executor)
+            if comp_strategy == "expert_store":
+                from .expert_store import pin_with_stacked_experts
+                pin_with_stacked_experts(executor, lambda: self._pin_cpu_weights(component_name, executor))
+            else:
+                self._pin_cpu_weights(component_name, executor)
             self._pinned_components.add(component_name)
 
         # Prepare inputs on correct device - required for hybrid CPU+GPU

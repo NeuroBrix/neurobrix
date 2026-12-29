@@ -368,8 +368,9 @@ def test_take_plan_rebuilds_declared_moe_executor_fused_for_expert_store(tmp_pat
     rebuilt.expert_host_pinned_mb = None
     rebuilt.expert_host_homes = None
     rebuilt.expert_frequency = None
+    from nbxtensor import DType
     rebuilt._weights = {
-        tid: SimpleNamespace(shape=(H, F), dtype="float16", nbytes=H * F * 2, element_size=lambda: 2, numel=lambda: H * F)
+        tid: SimpleNamespace(shape=(H, F), dtype="float16", nbx_dtype=DType.float16, nbytes=H * F * 2, element_size=lambda: 2, numel=lambda: H * F)
         for tid in (attrs["expert_gate_weight_ids"] + attrs["expert_up_weight_ids"] + attrs["expert_down_weight_ids"])
     }
     monkeypatch.setattr(es_mod, "expert_cache_mb", lambda *_a, **_kw: 16.0)

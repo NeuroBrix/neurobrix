@@ -40,7 +40,8 @@ def _solver(usable_mb=13_000.0, kv_estimate_mb=600.0, block_mb=400.0, unified=Fa
     s._get_component_dtype = lambda c, n: "float16"
     s._loads_on_demand = lambda strat: False          # the SUM: no phases
     profile = SimpleNamespace(devices=[SimpleNamespace(index=0, has_unified_memory=unified)])
-    dev = SimpleNamespace(device_string="cuda:0", get_cost_multiplier=lambda d: 1.0)
+    dev = SimpleNamespace(device_string="cuda:0", get_cost_multiplier=lambda d: 1.0,
+                          spec=SimpleNamespace(brand=None, architecture=None))      # a family that states no share
     return s, profile, [dev]
 
 
