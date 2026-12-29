@@ -6,8 +6,8 @@ decode step gathered the same rows 44 times, then widened them 44 times for the 
 88 launches a token). The planner keyed every op on its raw input ids, so no two gathers ever met.
 
 What this test does if the code were wrong:
-- the merge cell fails when the second layer's gather is not dropped onto the first's, or when a VIEW is dropped (views
-  are keyed as their twin, never removed: removing them was the measured byte change of 2026-08-19);
+- the merge cell fails when the second layer's gather is not dropped onto the first's, or when a VIEW a
+  kept op still reads is dropped (views are keyed as their twin: removing those was the measured byte change of 2026-08-19);
 - the bytes cell fails when constants of different bytes, or of the same bytes under another dtype or shape, meet;
 - the barrier cell fails when the equality of constants and views outlives a mutation barrier (a write may have reached
   one of them through a view).
@@ -57,7 +57,8 @@ def _same_tables(n, data="QUJD"):
 def test_the_layers_gathers_from_identical_tables_merge_onto_the_first():
     plan = plan_cse(_dag(_same_tables(3), _layer(0), _layer(1), _layer(2)))
     dropped = _dropped(plan)
-    assert dropped == {"index1": "index0", "index2": "index0"}       # the gathers merge; slices, views, muls stay
+    # the gathers merge, and the slices only they read go with them; the views a mul still reads stay
+    assert dropped == {"index1": "index0", "index2": "index0", "slice1": "slice0", "slice2": "slice0"}
     m = next(m for m in plan["merges"] if m["drop"] == "index1")
     assert m["alias"] == [["index1::out_0", "index0::out_0"]]
 

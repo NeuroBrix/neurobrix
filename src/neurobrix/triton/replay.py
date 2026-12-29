@@ -93,20 +93,9 @@ def _decline(seq, reason: str) -> None:
     _log.debug(f"[Replay] {comp}: not replayed - {reason}; the normal path runs")
     return None
 
-# Multi-device replay is LOCKED by default and this flag is how the lock is
-# exercised for its equivalence proof - it is not a feature switch.
-#
-# The lock exists because a replay without the device action ran kernels on
-# whatever card was current, and the slab served the wrong card's memory: both
-# silently wrong rather than errors. Those two capabilities now exist
-# (_SETDEV, per-device slabs), but "the capability exists" is not "the replay
-# is correct". The lock comes off only when a multi-device replay is proven
-# BIT-IDENTICAL to direct execution on a model that actually shards.
-#
-# Until that proof is recorded, this stays opt-in and the default path is
-# unchanged. A lock that guards against a silent wrong answer is worth more
-# than a capability opened early.
-MULTIDEV_PROOF = os.environ.get("NBX_REPLAY_MULTIDEV") == "1"
+# SEVERAL CARDS replay as one does: each launch carries its card (`SETDEV`), each card the run allocates on has its own
+# slab, every copy is issued from the card of what it copies, and the one-step comparison decides as everywhere. Only a
+# sequence whose weights the host holds keeps the normal path (`signature`): its launches read what a ratchet moves.
 
 # E2 (persistable part, v1): per-bucket slab sizes survive the process
 # so a warm restart goes straight to the recording pass with the right
@@ -138,8 +127,10 @@ def _size_cache_path(seq) -> str:
 # the rule a stored slab size was computed by: a size from another rule is not this one's (2026-11-04: sizes measured as
 # the live peak, then grown by a shortfall retry to 31.7 GB, survived every process and kept a 32 GB card full). /2: a
 # runtime sweep inside the measured run is not counted (`nbxtensor.memory.slab.unmeasured`); /1 counted its 256 MiB
-# bench scratch, and a 1 MB plan stored as 269 MB held it for the plan's life in every later process
-_SIZE_RULE = "first-fit-extent/2"
+# bench scratch, and a 1 MB plan stored as 269 MB held it for the plan's life in every later process. /3: a run on several
+# cards stores each card's size ({"own": bytes, "others": {card: bytes}}); /2 kept the sequence's own card's alone, and a
+# warm restart served the other cards' tensors from it
+_SIZE_RULE = "first-fit-extent/3"
 
 
 def _sig_hash(sig: tuple) -> str:
@@ -147,7 +138,8 @@ def _sig_hash(sig: tuple) -> str:
     return hashlib.sha256(repr((_SIZE_RULE, sig)).encode()).hexdigest()[:16]
 
 
-def _load_slab_size(seq, sig: tuple) -> Optional[int]:
+def _load_slab_size(seq, sig: tuple):
+    """The stored size of this bucket's slab: bytes, or {"own", "others"} when its run allocates on several cards."""
     import json
     try:
         with open(_size_cache_path(seq), encoding="utf-8") as f:
@@ -167,7 +159,7 @@ def retire_component_size_cache(comp_name: str) -> bool:
         return False
 
 
-def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
+def _store_slab_size(seq, sig: tuple, nbytes: int, others: Optional[Dict[int, int]] = None) -> None:
     import json
     try:
         os.makedirs(replay_cache_dir(), exist_ok=True)
@@ -178,7 +170,8 @@ def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
-        data[_sig_hash(sig)] = int(nbytes)
+        data[_sig_hash(sig)] = ({"own": int(nbytes), "others": {str(d): int(b) for d, b in others.items()}} if others
+                                else int(nbytes))
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
     except OSError:
@@ -213,7 +206,148 @@ def _stabilize_tick(seq) -> None:
         comp = str((seq.dag or {}).get("component_name", "?"))
         label = f"{comp} (dag {len((seq.dag or {}).get('ops', {}))} ops, seq id {id(seq) & 0xffff:04x})"
         stab = seq.__dict__["_stabilizer"] = StepStabilizer(STATE, label)
+    if _several_cards(seq):
+        # one step slab serves every allocation from ONE card: a sequence on several stays in the stabilizer's
+        # pass-through runs (the allocator serves each card), and another sequence's pending measure is still banked
+        stab.runs = 0
     stab.tick(_nbx_device.current())
+
+
+# --- A sequence on several cards ---------------------------------------------------------------------------------------
+
+#: the least a card's slab holds: a card its ops run on whose measured run allocated nothing there still has its own (an
+#: allocation of a card without a slab is served from the sequence's card's), and a shortfall sizes it at the retry
+_LEAST_SLAB = 2 ** 20
+
+
+def _several_cards(seq) -> bool:
+    """Whether the sequence's own ops run on more than one card (`compute_op_devices`)."""
+    return bool(getattr(seq, "_several_cards", False))
+
+
+def _op_cards(seq) -> List[int]:
+    """The cards the sequence's ops run on, its own first."""
+    cards = [seq.device_idx]
+    if _several_cards(seq):
+        cards += sorted({op.device_idx for op in seq._ops if op.device_idx is not None} - {seq.device_idx})
+    return cards
+
+
+def select_home(seq) -> None:
+    """Make the sequence's card current: a run on several cards, a segment of a decode step, a state owner that rewinds
+    each layer on its card all leave another one selected, and the next launch or copy goes to the card in force."""
+    if getattr(seq, "_is_multi_device", False) and seq.device_idx is not None:
+        _nbx_device.select(seq.device_idx)
+        _nbx_device.select_for_launch(seq.device_idx)
+
+
+def _on_its_card(seq, t):
+    """`t`, with its card made current: a copy is issued on the calling card's stream, in order with that card's launches
+    alone."""
+    if _several_cards(seq):
+        _nbx_device.select(t.device.index)
+        _nbx_device.select_for_launch(t.device.index)
+    return t
+
+
+def _run_normally(seq, skip_kills: bool) -> None:
+    """The normal path of a run the replay handles (measured, recorded, compared)."""
+    select_home(seq)
+    if _several_cards(seq):
+        seq._run_multi_device(skip_kills, None)
+    else:
+        seq._run_single_device(skip_kills, None)
+
+
+def _record_run(seq, skip_kills: bool, slab, others):
+    """The normal run recorded (`FP.record`). The recorder writes a card's selection when it changes, and remembers the
+    last one across recordings: forgotten here, the first launch states its card."""
+    if getattr(seq, "_is_multi_device", False):
+        STATE.rec_dev = None
+    return FP.record(lambda: _run_normally(seq, skip_kills), slab, others)
+
+
+def _segment_slots(seq) -> Tuple[tuple, tuple]:
+    """For a decode step replayed in segments, the intermediates later ops or the graph's outputs still read after this
+    segment: (those it does NOT produce, those it does). The recorded step's arena holds the first ones' OLD values; the
+    second ones are what the segment hands on. Both empty for a whole run."""
+    skip = getattr(seq, "_run_skip", None)
+    if skip is None or not getattr(seq, "_tail_replay", False):
+        return (), ()
+    memo = seq.__dict__.setdefault("_replay_segment_slots", {})
+    ran = [i for i, skipped in enumerate(skip) if not skipped]
+    key = (ran[0], ran[-1], len(ran)) if ran else None
+    if key not in memo:
+        own = {sl for i in ran for sl in (seq._ops[i].output_slots or ())}
+        after = {sl for op in seq._ops[ran[-1] + 1 if ran else 0:] for sl in (op.all_input_slots or ())}
+        after.update(_output_slots(seq))
+        after = sorted(sl for sl in after if sl >= _input_slot_range(seq).stop)
+        memo[key] = tuple(sl for sl in after if sl not in own), tuple(sl for sl in after if sl in own)
+    return memo[key]
+
+
+def _output_slots(seq) -> tuple:
+    """The arena slots of the graph's outputs, in their declared order."""
+    slots = (seq._tid_to_slot.get(tid) for tid in seq.dag.get("output_tensor_ids") or [])
+    return tuple(s for s in slots if s is not None)
+
+
+def _hand_out_outputs(seq, plan) -> None:
+    """The run's outputs as heap copies: the plan's own hand-out, or, on several cards (`output_slots` left empty at the
+    freeze), each one copied from its card."""
+    if not _several_cards(seq):
+        plan.hand_out_outputs(seq._arena)
+        return
+    for slot in _output_slots(seq):
+        t = seq._arena[slot]
+        if t is not None:
+            seq._arena[slot] = _heap_copy(_on_its_card(seq, t))
+
+
+def _refresh_the_other_cards(seq, plan) -> None:
+    """Each weight or constant rebound since the recording on a card that is not the sequence's own (a table sliced again
+    at each step), copied into its frozen buffer from ITS card. The plan's own scan copies from the card in force, the
+    sequence's: that copy would have no order with the launches of the card that reads it. One whose shape or type
+    changed is left to that scan, which refuses it by its slot."""
+    slots = plan.scan_slots if plan.scan_slots is not None else range(_input_slot_range(seq).stop)
+    arena = seq._arena
+    for slot in slots:
+        frozen, new = plan.arena_snapshot[slot], arena[slot]
+        if new is frozen or new is None or frozen is None or frozen.device.index == seq.device_idx:
+            continue
+        if tuple(new.shape) == tuple(frozen.shape) and new.nbx_dtype == frozen.nbx_dtype:
+            _copy_into(_on_its_card(seq, frozen), new)
+            arena[slot] = frozen
+
+
+def _replay_plan(seq, plan) -> None:
+    """Replay `plan` for this run: from the sequence's card, the other segments' live values kept through it."""
+    if _several_cards(seq):
+        _refresh_the_other_cards(seq, plan)
+    select_home(seq)
+    arena = seq._arena
+    kept = {sl: arena[sl] for sl in _segment_slots(seq)[0]}
+    plan.replay(arena)
+    if _several_cards(seq):
+        _hand_out_outputs(seq, plan)
+    for sl, t in kept.items():
+        arena[sl] = t
+
+
+def _room_for_the_plan(seq, sig, slab_bytes: int, others: Dict[int, int]) -> bool:
+    """Whether each card has room for its slab and the verify pass beside it; the first that has not is named."""
+    home = seq.device_idx if seq.device_idx is not None else _nbx_device.current()
+    peak = int((seq.__dict__.get("_replay_live_peak") or {}).get(sig, slab_bytes))
+    for dev, need, verify in [(home, slab_bytes, peak)] + [(d, b, b) for d, b in others.items()]:
+        fits, free = FP.room_for(dev, need, verify)
+        if fits:
+            continue
+        comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
+        _log.debug(f"[Replay] {comp}: not recorded - its slab ({need / 2**20:.0f} MB) and the verify pass beside it "
+                   f"({verify / 2**20:.0f} MB) need more than the {free / 2**20:.0f} MB free on device {dev}; the normal "
+                   f"path keeps this graph")
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -337,16 +471,15 @@ def _output_hashes(seq) -> Dict[str, str]:
     """sha256 of every graph-output tensor's LOGICAL values (its shape, then its elements in order; D2H once - verify
     runs once per bucket per process). Hashed from the storage, a view's bytes matched a scrambled copy of them, and a
     plan whose permuted output came back in the wrong order matched (Allegro-TI2V's encoder, 2026-11-04)."""
+    named = [(tid, seq._tid_to_slot.get(tid)) for tid in seq.dag.get("output_tensor_ids") or []]
+    # a segment is judged on what it hands to the next ones: most hold no graph output
+    named += [(f"slot {sl}", sl) for sl in _segment_slots(seq)[1]]
     out: Dict[str, str] = {}
-    for tid in seq.dag.get("output_tensor_ids") or []:
-        slot = seq._tid_to_slot.get(tid)
+    for name, slot in named:
         if slot is None:
             continue
         t = seq._arena[slot]
-        if t is None:
-            out[tid] = "none"
-            continue
-        out[tid] = FP.values_sha256(t)
+        out[name] = "none" if t is None else FP.values_sha256(_on_its_card(seq, t))
     return out
 
 
@@ -373,8 +506,8 @@ def _sync_verify_rng(seq, seed: Optional[int] = None) -> Optional[int]:
     if not getattr(seq, "_replay_has_nondet", False):
         return None
     chosen = (int.from_bytes(os.urandom(8), "little") & 0x7FFFFFFF) if seed is None else seed
-    dev = f"{_nbx_device.gpu_backend()}:{seq.device_idx}" if seq.device_idx is not None else None
-    nbxtensor.manual_seed(chosen, device=dev)
+    for card in _op_cards(seq):         # each card draws from its own generator
+        nbxtensor.manual_seed(chosen, device=None if card is None else f"{_nbx_device.gpu_backend()}:{card}")
     return chosen
 
 
@@ -408,12 +541,11 @@ def _say_signature_change(seq, sig: tuple, owners: List[Any]) -> None:
 
 
 def signature(seq) -> Optional[tuple]:
-    # A tail replayed after a head that runs directly (`TritonSequence._run_expert_tail`): the sequence is multi-device
-    # for its head's host experts only, the tail's ops run on their own cards and its cross-card copies are recorded.
-    if (getattr(seq, "_is_multi_device", False) and not MULTIDEV_PROOF
+    # A tail replayed after a head that runs directly (`TritonSequence._run_expert_tail`) reads none of its head's host
+    # experts; any other sequence with host-held weights launches on what a ratchet brings to the card at each run.
+    if (getattr(seq, "_is_multi_device", False) and getattr(seq, "_has_host_weights", False)
             and not getattr(seq, "_tail_replay", False)):
-        return _decline(seq, "its ops run on several cards and a multi-device replay is not proven bit-identical yet "
-                             "(only an expert store's card-held tail is)")
+        return _decline(seq, "the host holds some of its weights (they are moved to a card at each run)")
     # Stage-driven sequences (the VibeVoice tokenizers the next_token_diffusion
     # flow marks - formerly the core/flow/stages/ calling convention) live outside the standard
     # flow contract: five falsified byte-divergence mechanisms on the
@@ -622,8 +754,8 @@ def would_replay(seq, pre_op_callback) -> bool:
     the frozen launches would already be invalid.
 
     Deliberately conservative: every path this predicate cannot vouch
-    for (census mode, pre_op callbacks - the zero3 class -, multi-device,
-    stage-driven, unregistered stateful interceptors, no frozen plan
+    for (census mode, pre_op callbacks - the zero3 class -, host-held
+    weights, stage-driven, unregistered stateful interceptors, no frozen plan
     yet) returns False and the caller binds exactly as before. And the
     skip is guarded end-to-end: the caller parks the weights on the
     sequence, and if `maybe_run` then declines for ANY reason, `run()`
@@ -646,16 +778,17 @@ def would_replay(seq, pre_op_callback) -> bool:
 
 
 
-def _outputs_off_the_slab(seq, slab) -> int:
-    """Every graph output of `seq` carved from `slab` replaced in the arena by a heap copy; the count. A retired slab is
-    freed only once nothing carved from it lives, and the caller keeps a run's outputs."""
+def _outputs_off_the_slab(seq, slab, others=()) -> int:
+    """Every graph output of `seq` carved from `slab` (or from another card's, `others`) replaced in the arena by a heap
+    copy; the count. A retired slab is freed only once nothing carved from it lives, and the caller keeps a run's
+    outputs."""
     n = 0
     for tid in (seq.dag.get("output_tensor_ids") or []):
         slot = seq._tid_to_slot.get(tid)
         t = seq._arena[slot] if slot is not None else None
-        if t is None or not FP.carved_from(t, slab):
+        if t is None or not any(FP.carved_from(t, sl) for sl in (slab, *others)):
             continue
-        seq._arena[slot] = _heap_copy(t)
+        seq._arena[slot] = _heap_copy(_on_its_card(seq, t))
         n += 1
     return n
 
@@ -669,6 +802,67 @@ def _unobservable_reason(seq, pre_op_callback):
         return ("a precision calibration census is active for this component, which a frozen launch plan "
                 "cannot observe")
     return None
+
+
+def _verify_every(seq, state, sig, owners, skip_kills: bool) -> None:
+    """Diagnostic mode (NBX_REPLAY_VERIFY_EVERY=1): verify EVERY replay, name each diverging occurrence per bucket."""
+    _replay_plan(seq, state)
+    replayed = _output_hashes(seq)
+    for o in owners:
+        o.replay_restore()
+    _run_normally(seq, skip_kills)
+    normal = _output_hashes(seq)
+    n = seq.__dict__.setdefault("_replay_occurrence", {})
+    n[sig] = n.get(sig, 0) + 1
+    if replayed != normal:
+        _log.debug(f"[Replay][VERIFY_EVERY] DIVERGENCE at "
+                   f"occurrence {n[sig]} of bucket "
+                   f"({state.launches} launches)")
+        if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1":
+            for tid in (seq.dag.get("output_tensor_ids")
+                        or [])[:1]:
+                slot = seq._tid_to_slot.get(tid)
+                frozen = state.arena_snapshot[slot] \
+                    if slot is not None else None
+                if frozen is None:
+                    continue
+                fro, nor = FP.head_values(frozen), FP.head_values(seq._arena[slot])
+                _log.debug(f"[Replay][VERIFY_EVERY] out[:8] "
+                           f"replayed(frozen)={fro[:8].tolist()} "
+                           f"normal={nor[:8].tolist()}")
+
+
+def _recording_failed(seq, sig, slab, others, failed, broken, attempt: int, skip_kills: bool) -> None:
+    """A recording that broke: its outputs handed over, its slabs retired, and the bucket sized again or given up."""
+    reason = broken or f"exception: {failed}"
+    plans = seq.__dict__["_replay_plans"]
+    short = {d: sl.shortfall for d, sl in others.items()}
+    shortfall = slab.shortfall + sum(short.values())
+    # The run's outputs were carved from the slab and the caller keeps them: handed over as heap copies (as a
+    # frozen plan's are), so the retired slab is freed once the run's own tensors die, not held beside the rest of
+    # the run. Kept, a VAE chunk's output pinned a 7.5 GB undersized slab through the next chunks (Allegro triton
+    # on a V100-16GB, 2026-11-01: the 2.5 GB malloc that followed was refused).
+    if failed is None:
+        _outputs_off_the_slab(seq, slab, others.values())
+    slab.retire()  # deferred: frees only after carved tensors die
+    for _o in others.values():
+        _o.retire()
+    if failed is None and shortfall > 0 and attempt < 2:
+        # Data-driven retry: the failed attempt measured the exact
+        # extra bytes needed.
+        plans[sig] = ("MEASURED", slab.size + slab.shortfall, attempt + 1)
+        seq.__dict__.setdefault("_replay_dev_hw", {})[sig] = {d: sl.size + short[d] for d, sl in others.items()}
+        _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB - "
+                   f"will re-record at {(slab.size + slab.shortfall)/1e6:.0f} MB")
+        return  # the recording run still executed correctly
+    plans[sig] = "UNREPLAYABLE"
+    _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) - normal path "
+               f"keeps this graph")
+    if failed is not None:
+        # The failed partial run may have left the arena mid-state:
+        # re-execute normally from the top (ops are deterministic
+        # and slot writes are idempotent across a rerun).
+        _run_normally(seq, skip_kills)
 
 
 def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
@@ -710,34 +904,9 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
 
     if isinstance(state, FrozenPlan):
         if os.environ.get("NBX_REPLAY_VERIFY_EVERY") == "1":
-            # Diagnostic mode: verify EVERY replay, name the first
-            # diverging occurrence per bucket.
-            state.replay(seq._arena)
-            replayed = _output_hashes(seq)
-            for o in owners:
-                o.replay_restore()
-            seq._run_single_device(skip_kills, None)
-            normal = _output_hashes(seq)
-            n = seq.__dict__.setdefault("_replay_occurrence", {})
-            n[sig] = n.get(sig, 0) + 1
-            if replayed != normal:
-                _log.debug(f"[Replay][VERIFY_EVERY] DIVERGENCE at "
-                           f"occurrence {n[sig]} of bucket "
-                           f"({state.launches} launches)")
-                if os.environ.get("NBX_REPLAY_GRAPH_DUMP") == "1":
-                    for tid in (seq.dag.get("output_tensor_ids")
-                                or [])[:1]:
-                        slot = seq._tid_to_slot.get(tid)
-                        frozen = state.arena_snapshot[slot] \
-                            if slot is not None else None
-                        if frozen is None:
-                            continue
-                        fro, nor = FP.head_values(frozen), FP.head_values(seq._arena[slot])
-                        _log.debug(f"[Replay][VERIFY_EVERY] out[:8] "
-                                   f"replayed(frozen)={fro[:8].tolist()} "
-                                   f"normal={nor[:8].tolist()}")
+            _verify_every(seq, state, sig, owners, skip_kills)
             return True
-        state.replay(seq._arena)
+        _replay_plan(seq, state)
         _advance_what_the_recording_moved(state, owners)
         n_r = seq.__dict__.setdefault("_replay_count", {})
         n_r[sig] = n_r.get(sig, 0) + 1
@@ -771,15 +940,15 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
                          or not hasattr(getattr(o, "cache", o), "replay_lens_snapshot") for o in owners):
             plans[sig] = "UNREPLAYABLE"
             _log.debug("[Replay] tail declined: a state owner cannot rewind exactly what the tail advanced")
-            seq._run_single_device(skip_kills, None)
+            _run_normally(seq, skip_kills)
             return True
         _snaps = [(o, o.replay_lens_snapshot()) for o in owners] if _tail else []
         _rng_seed = _sync_verify_rng(seq)
-        plan.replay(seq._arena)
+        _replay_plan(seq, plan)
         replayed = _output_hashes(seq)
         _restore_verify_state(seq, owners, _snaps, _tail, _boundary)
         _sync_verify_rng(seq, _rng_seed)
-        seq._run_single_device(skip_kills, None)
+        _run_normally(seq, skip_kills)
         normal = _output_hashes(seq)
         if replayed == normal:
             plans[sig] = plan
@@ -803,11 +972,13 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
             # Warm restart: size known - skip the measure pass, this
             # run becomes the pre-record warmup (autotune still needs
             # one eager pass per process).
-            plans[sig] = ("MEASURED", int(cached), 1)
-            seq._run_single_device(skip_kills, None)
+            sizes = cached if isinstance(cached, dict) else {"own": cached, "others": {}}
+            plans[sig] = ("MEASURED", int(sizes["own"]), 1)
+            seq.__dict__.setdefault("_replay_dev_hw", {})[sig] = {int(d): int(b) for d, b in sizes["others"].items()}
+            _run_normally(seq, skip_kills)
             return True
         # MEASURE pass: normal run under the watermark counter (the library's `measure`).
-        own, other_cards, peak = FP.measure(lambda: seq._run_single_device(skip_kills, None), seq.device_idx)
+        own, other_cards, peak = FP.measure(lambda: _run_normally(seq, skip_kills), seq.device_idx)
         plans[sig] = ("MEASURED", own, 1)
         seq.__dict__.setdefault("_replay_live_peak", {})[sig] = peak   # what the verify pass holds
         # every OTHER card the run allocated on gets its own slab at recording (a held expert's card, S3): served from
@@ -826,60 +997,33 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     # pass that runs the normal path beside it fit what the card has free - a plan that cannot is the normal path's,
     # never an out-of-memory (Allegro-TI2V's encoder tile, 2026-11-04: the measured run's 9.9 GB stayed cached under a
     # 12.7 GB slab, and the verify pass beside them, with the pipeline's resident weights, overran a 32 GB card).
-    _dev = seq.device_idx if seq.device_idx is not None else _nbx_device.current()
-    _verify = int((seq.__dict__.get("_replay_live_peak") or {}).get(sig, slab_bytes))
-    _fits, _free = FP.room_for(_dev, slab_bytes, _verify)
-    if not _fits:
-        comp = str((getattr(seq, "dag", None) or {}).get("component_name", "?"))
-        _log.debug(f"[Replay] {comp}: not recorded - its slab ({slab_bytes / 2**20:.0f} MB) and the verify pass beside it "
-                   f"({_verify / 2**20:.0f} MB) need more than the {_free / 2**20:.0f} MB free on device {_dev}; the normal "
-                   f"path keeps this graph")
+    sizes = dict(seq.__dict__.get("_replay_dev_hw", {}).get(sig) or {})
+    for card in _op_cards(seq)[1:]:
+        sizes[card] = max(sizes.get(card, 0), _LEAST_SLAB)
+    if not _room_for_the_plan(seq, sig, slab_bytes, sizes):
         plans[sig] = "UNREPLAYABLE"
         return False
     try:
-        slab, others = FP.slabs(slab_bytes, seq.device_idx, seq.__dict__.get("_replay_dev_hw", {}).get(sig) or {})
+        slab, others = FP.slabs(slab_bytes, seq.device_idx, sizes)
     except Exception as e:
         _log.debug(f"[Replay] slab alloc failed ({slab_bytes/1e6:.0f} MB, or on another card): "
                    f"{e} - bucket keeps the normal path")
         plans[sig] = "UNREPLAYABLE"
         return False
     _marks = [o.replay_host_mark() for o in owners]
-    records, failed, broken = FP.record(lambda: seq._run_single_device(skip_kills, None), slab, others)
+    records, failed, broken = _record_run(seq, skip_kills, slab, others)
 
     if failed is not None or broken is not None:
-        reason = broken or f"exception: {failed}"
-        shortfall = slab.shortfall
-        # The run's outputs were carved from the slab and the caller keeps them: handed over as heap copies (as a
-        # frozen plan's are), so the retired slab is freed once the run's own tensors die, not held beside the rest of
-        # the run. Kept, a VAE chunk's output pinned a 7.5 GB undersized slab through the next chunks (Allegro triton
-        # on a V100-16GB, 2026-11-01: the 2.5 GB malloc that followed was refused).
-        if failed is None:
-            _outputs_off_the_slab(seq, slab)
-        slab.retire()  # deferred: frees only after carved tensors die
-        for _o in others.values():
-            _o.retire()
-        if failed is None and shortfall > 0 and attempt < 2:
-            # Data-driven retry: the failed attempt measured the exact
-            # extra bytes needed.
-            plans[sig] = ("MEASURED", slab_bytes + shortfall, attempt + 1)
-            _log.debug(f"[Replay] slab undersized by {shortfall/1e6:.0f} MB - "
-                       f"will re-record at {(slab_bytes+shortfall)/1e6:.0f} MB")
-            return True  # the recording run still executed correctly
-        plans[sig] = "UNREPLAYABLE"
-        _log.debug(f"[Replay] bucket UNREPLAYABLE ({reason}) - normal path "
-                   f"keeps this graph")
-        if failed is not None:
-            # The failed partial run may have left the arena mid-state:
-            # re-execute normally from the top (ops are deterministic
-            # and slot writes are idempotent across a rerun).
-            seq._run_single_device(skip_kills, None)
+        _recording_failed(seq, sig, slab, others, failed, broken, attempt, skip_kills)
         return True
 
-    _skip, _lim = getattr(seq, "_run_skip", None), seq._num_weights + seq._num_inputs
+    _skip, _lim = getattr(seq, "_run_skip", None), _input_slot_range(seq).stop
     _read = None
     if _skip is not None and getattr(seq, "_tail_replay", False):
+        # the request's inputs all of them, what this segment reads or not: the replay leaves its frozen copy of each in
+        # the arena for the next segment, and one it did not rewrite would be the recorded step's
         _read = tuple(sorted({sl for i, op in enumerate(seq._ops) if not _skip[i]
-                              for sl in (op.all_input_slots or ()) if sl < _lim}))
+                              for sl in (op.all_input_slots or ()) if sl < _lim} | set(_input_slot_range(seq))))
     plan = FrozenPlan(records, slab, list(seq._arena),
                       tuple(_input_slot_range(seq)),
                       scan_limit=_lim,
@@ -887,10 +1031,7 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
                       scan_slots=_read)
     plan.other_slabs = others
     plan.advances = {i: (_marks[i], o.replay_host_mark()) for i, o in enumerate(owners)}
-    plan.output_slots = tuple(
-        s for s in (seq._tid_to_slot.get(tid)
-                    for tid in seq.dag.get("output_tensor_ids") or [])
-        if s is not None)
+    plan.output_slots = () if _several_cards(seq) else _output_slots(seq)
     plans[sig] = ("VERIFY", plan)
     # The RECORDING run's own outputs are slab-carved - the caller is
     # about to gather and may RETAIN them, and every later replay
@@ -899,8 +1040,8 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     # by subsequent replays). Hand the caller fresh heap copies NOW
     # (freeze happens inside this run, before gather_outputs); the
     # slab-backed originals stay plan-internal via the snapshot.
-    plan.hand_out_outputs(seq._arena)
-    _store_slab_size(seq, sig, slab.size)
+    _hand_out_outputs(seq, plan)
+    _store_slab_size(seq, sig, slab.size, {d: sl.size for d, sl in others.items()})
     # E2-full: the recording pass just warmed the sanctioned autotuners
     # for every shape in this graph - persist the selected configs into
     # the arch-keyed artifact (seeded back on the next process's
@@ -917,6 +1058,6 @@ def maybe_run(seq, skip_kills: bool, pre_op_callback) -> bool:
     _log.debug(f"[Replay] plan frozen[{comp}]: {plan.launches} launches "
                f"({plan.actions} actions), slab "
                f"{slab.size/1e6:.0f} MB, inputs {len(plan.frozen_inputs)}, "
-               f"outputs {len(plan.output_slots)}")
+               f"outputs {len(_output_slots(seq))}")
     _mem_diag("post-record")
     return True

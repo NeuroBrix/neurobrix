@@ -15,12 +15,11 @@ import pytest
 
 from neurobrix import branch_door
 from neurobrix.core.dtype import calibration as cal
-from neurobrix.core.optim.passes.algebraic import PLAN_KEY as _ALG_KEY
-from neurobrix.core.optim.passes.cse import PLAN_KEY as _CSE_KEY
 from neurobrix.core.optim.passes.normalize import graph_fingerprint
 from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from neurobrix.core.runtime.precision_contract import measured_by_this_run
+from neurobrix.core.runtime.sequence_steps import SEQUENCE_KEYS
 
 COMP = "model.language_model"
 MODEL_NAME = "demo_moe_vlm"
@@ -193,12 +192,11 @@ def test_pytorch_set_moe_config_discards_unfused_census_and_resolves_calibrated(
     assert ex._dtype_engine.precision_contract()[0] is False
     assert cal.census_exists(COMP, str(cdir)) is True
 
-    # Seed stale alias keys, compiled sequence, and contract caches from unfused graph (A2/A3).
+    # Seed what a compile of the unfused graph leaves in it, a compiled sequence, and contract caches from unfused graph (A2/A3).
     dropped_slots = []
-    ex._dag[_ALG_KEY] = {"stale": True}
-    ex._dag[_CSE_KEY] = {"stale": True}
+    ex._dag.update({key: {"stale": True} for key in SEQUENCE_KEYS})
     ex._compiled_seq = SimpleNamespace(drop_slots=lambda weights=False: dropped_slots.append(weights))
-    ex._contract_at_first_compile = {"float16": (False, frozenset(), frozenset())}
+    ex._contract_at_first_compile = {str(ex._dtype_engine.compute_dtype): (True, frozenset({"stale.op"}), frozenset())}
     ex._unpinned = (raw, (False, frozenset(), frozenset()))
     ex._contract_is_short = True
 
@@ -211,11 +209,16 @@ def test_pytorch_set_moe_config_discards_unfused_census_and_resolves_calibrated(
     assert "moe_fused::block.0" in narrow_uids
     assert cal.census_exists(COMP, str(cdir)) is False
     assert rec_path.read_bytes() == rec_bytes_before
-    assert _ALG_KEY not in ex._dag and _CSE_KEY not in ex._dag
+    assert not set(SEQUENCE_KEYS) & set(ex._dag)
     assert dropped_slots == [True] and ex._compiled_seq is None
-    assert "_contract_at_first_compile" not in ex.__dict__
+    # The contract of the fused graph is kept: asked again once a compile has rewritten the graph, it is the same.
+    assert "stale.op" not in fp32_uids
+    whole = ex._dag
+    ex._dag = {**whole, "ops": {}, "execution_order": []}
+    assert ex.precision_contract(ex._dtype_engine.compute_dtype, measure=True) == (safe, fp32_uids, narrow_uids)
+    ex._dag = whole
     assert "_unpinned" not in ex.__dict__
-    assert ex._contract_is_short is None
+    assert ex._contract_is_short is False
 
     # Second set_moe_config is an idempotent no-op (A5): does not drop a newly built sequence.
     second_drops = []
@@ -301,7 +304,7 @@ def test_triton_set_moe_config_drops_precompiled_sequence_and_caches(tmp_path, m
     ex._triton_seq = SimpleNamespace(slot_store=None)
     monkeypatch.setattr(ex, "_drop_triton_sequence", lambda: (dropped_triton.append(True), setattr(ex, "_triton_seq", None)))
     ex._unpinned = (raw, (False, frozenset(), frozenset()))
-    ex._dag[_ALG_KEY] = {"stale": True}
+    ex._dag.update({key: {"stale": True} for key in SEQUENCE_KEYS})
 
     ex.set_moe_config(norm_topk_prob=True)
 
@@ -309,7 +312,7 @@ def test_triton_set_moe_config_drops_precompiled_sequence_and_caches(tmp_path, m
     assert "_contract_at_first_compile" not in ex.__dict__
     assert "_unpinned" not in ex.__dict__
     assert ex._contract_is_short is None
-    assert _ALG_KEY not in ex._dag
+    assert not set(SEQUENCE_KEYS) & set(ex._dag)
     assert cal.census_exists(COMP, str(cdir)) is False
     assert rec_path.read_bytes() == rec_bytes_before
 

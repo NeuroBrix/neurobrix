@@ -18,6 +18,7 @@ from neurobrix.triton.sequence import TritonSequence
 
 def _sequence(segments, order):
     seq = object.__new__(TritonSequence)
+    seq.device_idx, seq._is_multi_device = None, True
     seq._ops = [SimpleNamespace(op_uid=f"op{i}") for i in range(6)]
     seq._expert_segments = lambda: segments
     seq._run_multi_device = lambda skip_kills, cb: order.append(("direct run", cb is not None))

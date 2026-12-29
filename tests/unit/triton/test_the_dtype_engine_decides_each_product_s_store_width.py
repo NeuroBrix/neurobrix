@@ -64,7 +64,7 @@ def test_store_half_is_decided_per_op(compute, contract, uid, record, want):
 
 
 def test_a_store_contract_alone_moves_stores_not_operand_casts():
-    """A const-fold sub-sequence carries the flag without the islands (`TritonSequence.set_store_contract`): its stores
+    """A const-fold sub-sequence carries the flag without the islands (`set_store_contract`): its stores
     follow the flag, the operand casts of its self-managed GEMMs stay those of a component without a record."""
     eng = _engine()
     eng.set_store_contract(True)

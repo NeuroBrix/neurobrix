@@ -218,7 +218,7 @@ def test_the_const_fold_sub_sequence_keeps_its_parent_s_chip_profile(m4_pro_list
     from neurobrix.pytorch.core.runtime.graph import compiled_sequence as CS
     parent = CS.CompiledSequence(dict(_TINY_DAG), torch.device("cpu"), torch.float32, hardware=_M4,
                                  vendor_profile="apple_m4_pro")
-    parent._const_fold_plan = {"op_uids": [], "frontier_tids": []}
+    parent._const_fold_plan = {"op_uids": [], "hot_uids": [], "frontier_tids": [], "ops": {}}
     nested = []
 
     class _Nested(CS.CompiledSequence):

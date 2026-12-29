@@ -584,8 +584,8 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
         else:
             _eng = getattr(self._triton_seq, "_dtype_engine", None)
             self._bind_fp32_constants(
-                narrow=getattr(_eng, "_narrow_op_uids", None),
-                islands=getattr(_eng, "_fp32_op_uids", None),
+                narrow=getattr(_eng, "narrow_op_uids", None),
+                islands=getattr(_eng, "fp32_op_uids", None),
             )
     # Re-bind weights EVERY run - exact mirror of
     # _execute_compiled_graph, which rebuilds its weight_map and calls
@@ -1306,6 +1306,7 @@ def _ensure_triton_compiled(self, device_idx: int):
     """
     if hasattr(self, '_triton_seq') and self._triton_seq is not None:
         return
+    from neurobrix.core.runtime.sequence_steps import SEQUENCE_KEYS
     from neurobrix.triton.sequence import TritonSequence
 
     _nbx_device.select(device_idx)
@@ -1347,7 +1348,13 @@ def _ensure_triton_compiled(self, device_idx: int):
 
     self._triton_seq._consumed_input_tids = self._consumed_input_tids
     self._triton_seq.use_quantized_weights = (str(getattr(self, "quantize_weights", "none") or "none").lower() != "none")
+    self._triton_seq.interceptors_to_come = (
+        {**getattr(self, "_op_uid_interceptors", {}), **getattr(self, "_pending_triton_uid_interceptors", {})},
+        dict(getattr(self, "_pending_triton_interceptors", {})))
     self._triton_seq.compile()
+    for key in SEQUENCE_KEYS:                       # the compile rewrote the executor's graph through a view of it
+        if key in dag_for_triton:
+            self._dag[key] = dag_for_triton[key]
 
     # Record exact declared outputs after compile-time rewiring (e.g.
     # _eliminate_detach_ops), excluding persistent extras appended above so
@@ -1357,7 +1364,8 @@ def _ensure_triton_compiled(self, device_idx: int):
     self._triton_declared_output_ids = compiled_dag_outputs[:n_declared] if n_declared else []
     if n_declared and self._dag.get("output_tensor_ids") != self._triton_declared_output_ids:
         self._dag["output_tensor_ids"] = list(self._triton_declared_output_ids)
-    detach_rewire = {**getattr(self, "_triton_detach_rewire", {}), **(getattr(self._triton_seq, "detach_rewire", None) or {})}
+    new_rewire = getattr(self._triton_seq, "detach_rewire", None) or {}
+    detach_rewire = {**{gone: new_rewire.get(kept, kept) for gone, kept in known_rewire.items()}, **new_rewire}
     if detach_rewire:
         self._triton_detach_rewire = detach_rewire
         self._triton_seq.detach_rewire = dict(detach_rewire)

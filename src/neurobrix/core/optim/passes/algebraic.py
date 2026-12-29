@@ -1,7 +1,8 @@
 """algebraic - exact identity elimination on the executed sequence.
 
-EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis at
-the D1 hook. It finds operations whose output IS their input - a
+EXACT-gate pass (policy.py). Engine-neutral half: pure-dict analysis,
+planned and lowered at compile by the step both sequences share
+(`core/runtime/sequence_steps.SequenceSteps._alias_repeated_ops`). It finds operations whose output IS their input - a
 full-range slice, a view/expand/reshape to the shape the tensor already
 has - and emits an alias plan so every consumer reads the input
 directly and the operation leaves the sequence.
@@ -46,23 +47,34 @@ was inconvenient.
 
 1. IDENTITY MUST BE STRUCTURAL, not inferred from a runtime value. A
    slice qualifies only when its bounds cover the whole axis by
-   construction (sentinel end, or end == the dim it slices); a
-   view/expand/reshape qualifies only when the recorded output shape
-   equals the recorded input shape.
+   construction (sentinel end, or end == a dim that is the same at
+   every size); a view/expand/reshape qualifies only when the recorded
+   output shape equals the recorded input shape, symbols included: an
+   expand of a batch of 1 to `s0`, recorded at a batch of 1, is an
+   identity at that size only (Qwen3-Coder's rope, 2026-12-29). The
+   recorded dtypes are equal too: `view(dtype)` reads the same bytes as
+   another type under the same shape.
 2. NO GRAPH OUTPUT IS ALIASED AWAY. The positional output contract is
    frozen.
-3. TENSORS TOUCHED BY A `custom::` OP ARE OPAQUE, as in cse and
-   const_fold: those contracts are not modelled here.
+3. WHAT A `custom::` OP WRITES, OR NAMES AS A BARE STRING, IS LEFT
+   ALONE (`cse.outside_the_model`): the renaming would not reach it.
 4. MUTATION IS NOT A BARRIER HERE, and that is deliberate. This pass
    does not move or merge anything - it renames one tid to another
    over the whole graph. Whatever writes into that storage keeps
    writing into the same storage; there is no window in which the two
    names could disagree.
+5. AN OP WHOSE OUTPUT GIVES A LENGTH IS KEPT (it is the only one that
+   binds it), and so is one an interceptor or the precision contract
+   names (`distinct`): it is no longer the bare identity.
 """
 
 from __future__ import annotations
 
-PLAN_KEY = "_optim_algebraic"
+from typing import Any, Callable, Optional
+
+from neurobrix.core.optim.passes.cse import outside_the_model
+from neurobrix.core.runtime.symbols import output_symbols
+
 PASS_NAME = "algebraic"
 
 _VIEW_IDENTITY = {
@@ -94,7 +106,7 @@ def _is_identity_slice(op: dict, si) -> bool:
     return end in _SENTINEL_ENDS or (isinstance(end, int) and bool(si) and -len(si) <= dim < len(si) and si[dim] == end)
 
 
-def plan_algebraic(dag: dict) -> dict | None:
+def plan_algebraic(dag: dict, distinct: Optional[Callable[[str], Any]] = None) -> dict | None:
     """Return the identity-elimination plan, or None when there is none.
 
     Plan shape mirrors cse's so the engines reuse one lowering:
@@ -108,14 +120,14 @@ def plan_algebraic(dag: dict) -> dict | None:
     order = [u for u in dag.get("execution_order", []) if u in ops]
     graph_outputs = set(dag.get("output_tensor_ids") or [])
 
-    opaque: set[str] = set()
-    for op in ops.values():
-        if not str(op.get("op_type", "")).startswith("aten::"):
-            opaque.update(op.get("input_tensor_ids") or [])
-            opaque.update(op.get("output_tensor_ids") or [])
+    opaque = outside_the_model(ops)
+
+    makers = {src.op_uid for src in output_symbols(dag).values()}
 
     def shape_of(tid: str):
-        return (tensors.get(tid) or {}).get("shape")
+        """The recorded shape, each dim that follows a size as its symbolic tree."""
+        meta = tensors.get(tid) or {}
+        return (meta.get("symbolic_shape") or {}).get("dims") or meta.get("shape")
 
     merges: list[dict] = []
     n_floating = 0
@@ -128,14 +140,17 @@ def plan_algebraic(dag: dict) -> dict | None:
         if len(ins) < 1 or len(outs) != 1:
             continue
         src, out = ins[0], outs[0]
-        if out in graph_outputs or out in opaque or src in opaque:
+        if out in graph_outputs or out in opaque or src in opaque or uid in makers:
+            continue
+        if distinct is not None and distinct(uid) is not None:
             continue
 
         identity = False
 
         if op_type in _VIEW_IDENTITY:
             si, so = shape_of(src), shape_of(out)
-            identity = (si is not None and si == so)
+            identity = (si is not None and si == so
+                        and (tensors.get(src) or {}).get("dtype") == (tensors.get(out) or {}).get("dtype"))
 
         elif op_type == "aten::slice":
             identity = _is_identity_slice(op, shape_of(src))

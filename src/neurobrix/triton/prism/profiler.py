@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _shape_numel
+from neurobrix.core.optim.repeated_ops import Held, held_by_the_passes
 from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
@@ -680,6 +681,7 @@ class ActivationProfiler:
         self.execution_order = dag.get("execution_order", [])
         self._cross_attention: Optional[frozenset] = None     # `_cross_attention_uids`, read at the first cached keys
 
+        self._held_memo: Optional[tuple] = None         # `_held_by_the_passes`
         # Build liveness analysis
         self.last_uses = self._compute_last_uses()
         # The invariant state this graph's component keeps through a run (state engine step 4): (frontier tids, the
@@ -692,6 +694,25 @@ class ActivationProfiler:
     def _compute_last_uses(self) -> Dict[str, str]:
         """tensor_id -> the op after which it is dead (`dag_last_uses`, the one liveness rule)."""
         return dag_last_uses(self.dag)
+
+    def _held_by_the_passes(self) -> Held:
+        """`held_by_the_passes` of this graph, planned once per plan."""
+        from neurobrix.triton.prism.plan_cache import plan_memo_bucket
+        bucket = plan_memo_bucket("held_by_the_passes")
+        key = (len(self.execution_order), len(self.ops))
+        hit = bucket.get(id(self.dag)) if bucket is not None else self._held_memo
+        if hit is None or hit[0] is not self.dag or hit[1] != key:
+            hit = (self.dag, key, held_by_the_passes(self.dag))
+            self._held_memo = hit
+            if bucket is not None:
+                bucket[id(self.dag)] = hit
+        return hit[2]
+
+    def _held_bytes(self, tid, shape, widths) -> int:
+        """Bytes of a tensor kept through the run: at the plan's width when it states one."""
+        if widths is not None and tid in widths:
+            return math.prod(shape) * widths[tid]
+        return self._compute_size(shape, self.tensors.get(tid, {}))
 
     @staticmethod
     def _raise_missing_axis(name: str) -> None:
@@ -1167,7 +1188,13 @@ class ActivationProfiler:
         # output buffer IS its reused input's buffer. Their combined
         # lifetime extends through the LATER of the two original last-uses.
         # P-PRISM-ACTIVATION-ESTIMATOR-TILING-AWARE 2026-05-11.
-        alias = {}
+        #
+        # A value the exact passes take from another tensor is no buffer either: it lives in that one, to the last
+        # reader of both (`held_by_the_passes`). A value the plan's widths tell apart is computed apart.
+        held = self._held_by_the_passes()
+        alias = {gone: kept for gone, kept in held.renamed.items()
+                 if widths is None or widths.get(gone) == widths.get(kept)}
+        shared = {*alias, *alias.values()}
         last_uses_eff = self.last_uses
         if inplace_adds and widths is not None:
             # An in-place add writes into its reused input's buffer only when that
@@ -1207,7 +1234,7 @@ class ActivationProfiler:
             op_uid_inp, reuse_idx = entry
             inplace_reuse[op_uid_inp] = reuse_idx
         holders = set(source_holding_uids or ())
-        if inplace_reuse or holders:
+        if inplace_reuse or holders or alias:
             for op_uid_a in self.execution_order:
                 if op_uid_a in inplace_reuse:
                     idx = inplace_reuse[op_uid_a]
@@ -1220,6 +1247,8 @@ class ActivationProfiler:
                 out_tids = op_a.get("output_tensor_ids", [])
                 if not out_tids or idx >= len(in_tids):
                     continue
+                if op_uid_a in inplace_reuse and in_tids[idx] in shared:
+                    continue                # others read this buffer: the add makes its own
                 target = in_tids[idx]
                 seen_walk = set()
                 while target in alias and target not in seen_walk:
@@ -1304,28 +1333,19 @@ class ActivationProfiler:
         # The invariant state (state engine step 4, core/state/invariant.py): a run that reuses it holds the whole
         # frontier from its first op, and the state keeps a copy of its invariant inputs - both live through the run,
         # never freed by it; a run that evaluates it holds no more. Priced at the run's own extents.
+        # The constants the fold computed at load are held the same way.
         held_tids: set = set()
-        if self.invariant_held is not None:
-            _frontier, _copies = self.invariant_held
-
-            def _held_size(tid):
-                meta = self.tensors.get(tid, {})
-                shape = _shape_of(tid)
-                if widths is not None and tid in widths:
-                    n = 1
-                    for d in shape:
-                        n *= d
-                    return n * widths[tid]
-                return self._compute_size(shape, meta)
-
+        _frontier, _copies = self.invariant_held or ((), ())
+        _frontier = tuple(dict.fromkeys((*_frontier, *held.constants)))
+        if _frontier or _copies:
             for tid in _frontier:
-                size = _held_size(tid)
+                size = self._held_bytes(tid, _shape_of(tid), widths)
                 live_tensors[tid] = size
                 current_bytes += size
                 held_tids.add(tid)
                 allocation_event((events, events_now), "alloc", tid, size)
             for tid in _copies:
-                copy_size = _held_size(tid)
+                copy_size = self._held_bytes(tid, _shape_of(tid), widths)
                 current_bytes += copy_size
                 allocation_event((events, events_now), "alloc", ("copy", tid), copy_size)
             peak_bytes = max(peak_bytes, current_bytes)
@@ -1410,7 +1430,7 @@ class ActivationProfiler:
                 # at runtime, not a real allocation. Liveness still tracks
                 # the entry (so del live_tensors[tid] works downstream) -
                 # size=0 makes current_bytes -= 0 a no-op when freed.
-                if op_is_zero_alloc:
+                if op_is_zero_alloc or out_tid in alias or out_tid in held.folded:
                     size = 0
 
                 live_tensors[out_tid] = size

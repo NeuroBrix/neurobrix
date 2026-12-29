@@ -974,7 +974,7 @@ def env_ab(model: str, gpu, out: Path, extra: list, timeout: int, env_b: dict, l
            oracle_on_diff: bool = False, paired: int = 1) -> dict:
     """An engine lever behind an environment switch, measured on one model:
     arm A = the request as it is, arm B = the same request with `env_b`
-    set (e.g. NBX_OPTIM_ALGEBRAIC=1), outputs byte-compared, execution
+    set (e.g. NBX_OPTIM_FUSION_VERTICAL=0), outputs byte-compared, execution
     times recorded. The engine is chosen by the request args (`--extra
     --triton` for the Triton engine)."""
     fam = family_of(model)

@@ -50,7 +50,8 @@ def _component(name, symbols, tensors, ops):
         "component_name": name, "tensors": held, "execution_order": [op[0] for op in ops],
         "ops": {uid: {"op_uid": uid, "op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out],
                       "input_shapes": [held[i]["shape"] for i in ins], "output_shapes": [held[out]["shape"]],
-                      "attributes": {"kwargs": {"alpha": 1} if kind == "aten::add" else {}}} for uid, kind, ins, out in ops},
+                      # each op its own computation: equal ones are run once (`cse`) and would hold one tensor, not six
+                      "attributes": {"kwargs": {"alpha": 1} if kind == "aten::add" else {"of": uid}}} for uid, kind, ins, out in ops},
         "input_tensor_ids": [t for t in tensors if t.startswith("input::")], "output_tensor_ids": [ops[-1][3]],
         "symbolic_context": {"symbols": symbols, "expressions": {}}})
 

@@ -353,7 +353,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         '_sdpa_kv_layout',  # op_uid -> (k_pre_transposed, v_pre_transposed), read from the graph at compile
         '_pretranspose_weights',  # Weight tensor IDs that need .t().contiguous() at bind time
         '_op_blocks_cache',  # Cache for get_op_blocks() - immutable post-compile
-        '_const_fold_plan',  # dag["_optim_const_fold"] partition, executed once at bind (Phase 2)
+        '_const_fold_plan',  # the const_fold partition, executed once at bind
         '_const_fold_sig',  # identity signature of the partition's external inputs at last fold
         '_loader_consumers',  # container weights an op reads -> first reader, checked at every bind
         '_expert_store',  # TorchExpertStore under the `expert_store` strategy (set by the zero3 ratchet), else None
@@ -501,9 +501,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # get_op_blocks() cache - immutable after compile(), lazy populated
         self._op_blocks_cache: Optional[Dict[int, Dict[str, Any]]] = None
 
-        # const_fold partition (optim Phase 2): set at compile from
-        # dag["_optim_const_fold"], executed at bind_weights when the
-        # partition's external inputs actually changed (identity sig).
+        # const_fold partition: planned at the graph's first compile, executed
+        # at bind_weights when its outside inputs changed (identity sig).
         self._const_fold_plan: Optional[Dict[str, Any]] = None
         self._const_fold_sig: Optional[tuple] = None
 
@@ -622,18 +621,10 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # dead_causal_mask.py, the pass TritonSequence applies at the same phase).
         eliminate_dead_causal_mask_ops(ops_metadata, execution_order)
 
-        # Phase -0.4: const_fold partition (optim Phase 2). The shared
-        # planner annotated dag["_optim_const_fold"] at the load hook;
-        # here the partition leaves the hot sequence, and bind_weights()
-        # executes it once through this engine's own op machinery.
+        # Phase -0.4: const_fold partition: what weights alone give leaves the
+        # hot sequence; bind_weights() computes it once through this engine's
+        # own op machinery.
         self._extract_const_fold_partition(tensors, execution_order)
-
-        # Phase -0.38: cse (optim Phase 3). The shared planner annotated
-        # dag["_optim_cse"]; here the redundant ops leave the hot
-        # sequence and their outputs are re-pointed at the first
-        # computation's outputs, so every consumer reads the value that
-        # was already produced.
-        self._apply_cse_plan(tensors, execution_order)
 
         # Phase -0.35: PyTorch Kernel Fusion Store (SwiGLU, GeGLU, residual+RMSNorm)
         from neurobrix.pytorch.kernels.ops.fusion_store_torch import apply_sequence_fusion_store, apply_sequence_rope_fusion
@@ -645,6 +636,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # layer, under the one rule the plan-time normalizer asks too (gate,
         # census, fp32 pins, interceptors: `apply_sequence_rope_fusion`).
         apply_sequence_rope_fusion(self.dag.get("component_name"), tensors, ops_metadata, execution_order, self.op_resolver.dtype_engine.fp32_op_uids, self._op_uid_interceptors, self._op_interceptors)
+
+        # Phase -0.15: identities and repeated computations (algebraic, cse)
+        # leave the sequence; their readers read the tensor that holds the value.
+        # AFTER the fusions: a chain whose links two layers share is no longer
+        # the private chain a fusion looks for.
+        self._alias_repeated_ops(tensors, execution_order, self.op_resolver.dtype_engine)
 
         # Phase -0.25: (retired) Windowing symbolization - pad→view num_blocks
         # = ceil(seq/W) - is now emitted at build time, so the graph
@@ -830,83 +827,6 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         new_order = [uid for uid in execution_order if uid not in detach_uids]
         execution_order[:] = new_order
 
-    def _apply_cse_plan(
-        self,
-        tensors: Dict[str, Any],
-        execution_order: List[str],
-    ) -> None:
-        """Drop redundant ops and re-point their outputs at the original.
-
-        The engine-neutral planner (core/optim/passes/cse.py) annotated
-        dag["_optim_cse"] = {merges: [{keep, drop, alias}], ...} at the
-        load hook, having already proven each `drop` recomputes what
-        `keep` produced (equal op_type, input ids, attributes,
-        dtype/device, with every mutating op treated as a full barrier
-        and random draws never value-numbered).
-
-        Lowering is a rename plus a deletion: every consumer that reads
-        a dropped output is rewritten to read the kept output, then the
-        dropped ops leave execution_order. Consumers are rewritten
-        rather than slots aliased so the two engines share one
-        mechanism - the triton mirror does exactly this.
-
-        Idempotent on recompile: after the first pass no op references
-        a dropped tid, so the rename finds nothing and the order filter
-        removes nothing.
-        """
-        # One mechanism for every alias-shaped plan: cse merges a
-        # recomputation onto its first computation, algebraic drops an
-        # operation whose output IS its input. Both reduce to "this tid
-        # is another name for that one, and this op leaves the
-        # sequence", so they share this lowering rather than growing a
-        # second copy of it.
-        rename: Dict[str, str] = {}
-        drop_uids: set = set()
-        for key in ("_optim_cse", "_optim_algebraic"):
-            plan = self.dag.get(key)
-            if not plan:
-                continue
-            for m in plan["merges"]:
-                for dropped, kept in m["alias"]:
-                    rename[dropped] = kept
-                drop_uids.add(m["drop"])
-        if not rename:
-            return
-        # Chase alias chains: algebraic can rename A->B while another
-        # entry renames B->C, and a consumer must land on C.
-        for tid in list(rename):
-            seen = {tid}
-            tgt = rename[tid]
-            while tgt in rename and tgt not in seen:
-                seen.add(tgt)
-                tgt = rename[tgt]
-            rename[tid] = tgt
-
-        from neurobrix.core.optim.passes.cse import rename_tensor_refs
-        ops = self.dag.get("ops", {})
-        for uid in execution_order:
-            if uid in drop_uids:
-                continue
-            op = ops.get(uid)
-            if op:
-                rename_tensor_refs(op, rename)
-
-        # Graph outputs are excluded by the planner, so no output id can
-        # be renamed here; assert rather than trust.
-        for tid in self.dag.get("output_tensor_ids") or []:
-            if tid in rename:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: cse plan would alias graph output "
-                    f"{tid!r} - the positional output contract is frozen")
-
-        new_order = [u for u in execution_order if u not in drop_uids]
-        removed = len(execution_order) - len(new_order)
-        execution_order.clear()
-        execution_order.extend(new_order)
-        if removed:
-            _log.debug(f"[Optim] alias lowering (compiled): {removed} ops left "
-                       f"the hot sequence")
-
     def _execute_const_fold(self, weights: Dict[str, torch.Tensor]) -> None:
         """Run the const_fold partition ONCE and fill the frontier slots.
 
@@ -921,35 +841,8 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         if not plan:
             return
 
-        # External inputs of the partition (consumed but not produced
-        # inside it) - resolved against the OUTER arena, already bound.
-        produced: set = set()
-        for u in plan["op_uids"]:
-            produced.update(self.dag["ops"][u].get("output_tensor_ids") or [])
-        ext_tids: list = []
-        seen: set = set()
-        ext_missing = []
-        for u in plan["op_uids"]:
-            for tid in self.dag["ops"][u].get("input_tensor_ids") or []:
-                if tid in produced or tid in seen:
-                    continue
-                seen.add(tid)
-                ext_tids.append(tid)
-                s = self._tensor_id_to_slot.get(tid)
-                if s is None or self._arena[s] is None:
-                    ext_missing.append(tid)
-        if ext_missing:
-            # Streaming-placement guard (gardien M3): zero3/lazy
-            # placements deliberately leave weight slots unprovided at
-            # bind and stream via rebind_partial - the fold's
-            # precondition (all partition params bound NOW) does not
-            # hold there. Name the real cause.
-            raise RuntimeError(
-                f"const_fold: {len(ext_missing)} partition inputs unbound "
-                f"at bind time (e.g. {ext_missing[:3]}) - streaming "
-                f"placement (zero3/lazy) provides weights per block, which "
-                f"this fold does not support yet. Run this placement with "
-                f"NBX_OPTIM_CONST_FOLD=0 (named limitation, scoping doc).")
+        # The partition's inputs, resolved against the OUTER arena (bound just above).
+        ext_tids = self._outside_inputs_of_the_fold(self._tensor_id_to_slot)
 
         # Fold-once idempotence: warm serving rebinds the SAME weight
         # objects every request - re-folding there charged ~0.2 s per
@@ -961,31 +854,18 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         if sig == self._const_fold_sig:
             return
 
-        frontier = set(plan["frontier_tids"])
-        all_tensors = self.dag.get("tensors", {})
-        # The nested sequence must COMPUTE the frontier, not wait for it
-        # as a weight - present it a tensors view without the stamps.
-        tensors_view = {
-            tid: ({k: v for k, v in meta.items() if k != "folded_const"}
-                  if tid in frontier and isinstance(meta, dict) else meta)
-            for tid, meta in all_tensors.items()
-        }
-        sub_dag = {
-            "ops": {u: self.dag["ops"][u] for u in plan["op_uids"]},
-            "execution_order": list(plan["op_uids"]),
-            "tensors": tensors_view,
-            "output_tensor_ids": list(plan["frontier_tids"]),
-            "torch_dtype": self.dag.get("torch_dtype", ""),
-        }
+        from neurobrix.core.optim.passes.const_fold import partition_dag
+        contract = self.op_resolver.dtype_engine
         seq = CompiledSequence(
-            sub_dag, self.device, self.dtype, amp_enabled=self.op_resolver.dtype_engine.amp_enabled,
-            hardware=self.op_resolver.dtype_engine.hardware, attention_budget=self.op_resolver.attention_budget,
-            vendor_profile=self.op_resolver.vendor_profile)
+            partition_dag(self.dag, plan), self.device, self.dtype, amp_enabled=contract.amp_enabled,
+            activations_fp16_safe=contract.activations_fp16_safe, fp32_op_uids=contract.fp32_op_uids,
+            narrow_op_uids=contract.narrow_op_uids, hardware=contract.hardware,
+            attention_budget=self.op_resolver.attention_budget, vendor_profile=self.op_resolver.vendor_profile)
         seq.compile()
         seq.bind_weights(weights)
         seq.run()
         folded = seq.gather_outputs(list(plan["frontier_tids"]))
-        missing = [t for t in frontier if folded.get(t) is None]
+        missing = [t for t in plan["frontier_tids"] if folded.get(t) is None]
         if missing:
             raise RuntimeError(
                 f"ZERO FALLBACK: const_fold produced no value for "
@@ -3543,6 +3423,10 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if slot is not None and self._arena[slot] is not None:
                 outputs[tensor_id] = self._arena[slot]
         return outputs
+
+    def keep_tensors(self, tensor_ids) -> None:
+        """Name, before `compile()`, the tensors read after a run: the compile keeps each of them readable."""
+        self._persistent_tensor_ids = set(tensor_ids)
 
     def protect_tensor(self, tensor_id: str) -> bool:
         """
