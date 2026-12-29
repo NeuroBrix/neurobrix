@@ -66,7 +66,6 @@ _POLYMORPHIC_ALLOWLIST: Dict[Tuple[str, str], str] = {
     ("flow/latent_conditioning.py", "to"): "latents/noise may be Tensor or numpy array",
     ("flow/next_token_diffusion.py", "numpy"): "conditioning helper accepts Tensor or numpy array",
     ("sequence.py", "data_ptr"): "debug log/fingerprint skips non-Tensor slot values",
-    ("sequence.py", "numel"): "debug log formats mixed Tensor/scalar slot values",
     ("sequence.py", "with_pretransposed"): "weight view helper checks pretransposed Tensor capability",
     ("sequential.py", "contiguous"): "sequential op inputs mix Tensors and non-Tensor values",
     ("sequential.py", "nbx_dtype"): "index dtype check on mixed Tensor/scalar inputs",

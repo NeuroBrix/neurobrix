@@ -64,7 +64,7 @@ def card_of_weights(tensors: Iterable[Any]) -> Tuple[Optional[int], Set[int], bo
             on_host = True
             continue
         cards.add(device.index)
-        numel = tensor.numel() if hasattr(tensor, "numel") else 0
+        numel = tensor.numel()
         if numel > largest:
             largest, card = numel, device.index
     return card, cards, on_host
