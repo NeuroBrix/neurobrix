@@ -44,19 +44,24 @@ class DeclaredWorkspace:
             op_argument(attrs, n, pos, op="aten::convolution", when_none=d) for n, pos, d in _ARGUMENTS
         )
         B, Cin, T, H, W = x_shape
-        _Cout, _Cg, kt, _kh, _kw = w_shape
-        st = int(stride[0]) if isinstance(stride, (list, tuple)) else int(stride)
-        pt = int(padding[0]) if isinstance(padding, (list, tuple)) else int(padding)
-        dt = int(dilation[0]) if isinstance(dilation, (list, tuple)) else int(dilation)
+        Cout, _Cg, kt, kh, kw = w_shape
+        st, sh, sw = (tuple(int(v) for v in stride) if isinstance(stride, (list, tuple)) else (int(stride),) * 3)
+        pt, ph, pw = (tuple(int(v) for v in padding) if isinstance(padding, (list, tuple)) else (int(padding),) * 3)
+        dt, dh, dw = (tuple(int(v) for v in dilation) if isinstance(dilation, (list, tuple)) else (int(dilation),) * 3)
         _need, frame = operation_split_sizes.conv3d_need(x_shape, w_shape, stride, padding, dilation, x_width, out_width)
         t_out = (T + 2 * pt - dt * (kt - 1) - 1) // st + 1
-        if t_out <= 0:
+        oh = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
+        ow = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
+        if t_out <= 0 or oh <= 0 or ow <= 0:
             return conv3d_workspace_bytes(self._memory_cfg, whole_input_bytes, profile_label=self._profile_label)
         tc = operation_split_sizes.chunk_frames(frame)
         n = min(tc, t_out)
         t_in_chunk = (n - 1) * st + (kt - 1) * dt + 1
         chunk_input_bytes = B * Cin * t_in_chunk * H * W * x_width
-        return conv3d_workspace_bytes(self._memory_cfg, chunk_input_bytes, profile_label=self._profile_label)
+        chunk_out_bytes = B * Cout * n * oh * ow * out_width
+        padded_chunk_bytes = chunk_input_bytes if pt > 0 else 0
+        ws_bytes = conv3d_workspace_bytes(self._memory_cfg, chunk_input_bytes, profile_label=self._profile_label)
+        return padded_chunk_bytes + chunk_out_bytes + ws_bytes
 
     def lighter_in_chunks(self, uid: str) -> FrozenSet[str]:
         """The convolutions met that hold as much as `uid` or more when they run whole, and less in chunks; empty when
@@ -125,7 +130,12 @@ def try_rung1_parity(self, candidates, strategies, profile, container, neural_co
     """Echelon 1 (Order 504): tried ONLY after all Echelon 0 rungs (base cascade, guidance split,
     token-axis split, parked values) produced no all-accelerator candidate. Restores full solver
     state if Echelon 1 does not yield an all-accelerator candidate."""
-    if any(self._holds_on_accelerator(c) for c in candidates) or getattr(self, "_pre_declared", None) is None:
+    import os
+    devs = getattr(profile, "devices", None) or ()
+    if (os.environ.get("NBX_FORCE_STRATEGY") or not devs
+            or all(str(getattr(d, "device_string", "")).startswith("cpu") for d in devs)
+            or any(self._holds_on_accelerator(c) for c in candidates)
+            or getattr(self, "_pre_declared", None) is None):
         return None
     import copy
     saved = {k: copy.deepcopy(self.__dict__[k]) for k in self._RUNG_STATE if k in self.__dict__}

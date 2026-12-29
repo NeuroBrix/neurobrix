@@ -77,14 +77,24 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     _need, frame = operation_split_sizes.conv3d_need(tuple(input_tensor.shape), tuple(weight.shape), (st, sh, sw),
                                             (pt, ph, pw), (dt, dh, dw), es, es)
     tc = operation_split_sizes.chunk_frames(frame)
-    x = F.pad(input_tensor, (0, 0, 0, 0, pt, pt)) if pt > 0 else input_tensor
-    t_out = (x.shape[2] - dt * (kt - 1) - 1) // st + 1
-    outs = []
+    B, _Cin, T = input_tensor.shape[0], input_tensor.shape[1], input_tensor.shape[2]
+    t_out = (T + 2 * pt - dt * (kt - 1) - 1) // st + 1
+    out = None
     for t0 in range(0, t_out, tc):
         n = min(tc, t_out - t0)
-        xs = x[:, :, t0 * st: (t0 + n - 1) * st + dt * (kt - 1) + 1]
-        outs.append(F.conv3d(xs, weight, bias, (st, sh, sw), (0, ph, pw), (dt, dh, dw), groups))
-    return torch.cat(outs, dim=2)
+        t_start = t0 * st - pt
+        t_end = (t0 + n - 1) * st + dt * (kt - 1) + 1 - pt
+        pad_l = max(0, -t_start)
+        pad_r = max(0, t_end - T)
+        xs = input_tensor[:, :, max(0, t_start):min(T, t_end)]
+        if pad_l or pad_r:
+            xs = F.pad(xs, (0, 0, 0, 0, pad_l, pad_r))
+        y = F.conv3d(xs, weight, bias, (st, sh, sw), (0, ph, pw), (dt, dh, dw), groups)
+        if out is None:
+            out = torch.empty((B, y.shape[1], t_out, y.shape[3], y.shape[4]), dtype=y.dtype, device=y.device)
+        out[:, :, t0:t0 + n] = y
+        del xs, y
+    return out
 
 
 # --- the DAG reads the detectors share --------------------------------------------------------------------------------

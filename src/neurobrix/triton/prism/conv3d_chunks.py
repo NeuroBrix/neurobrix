@@ -109,7 +109,12 @@ def try_rung1_parity(self, candidates, strategies, profile, container, neural_co
     """Echelon 1 (Order 504): tried ONLY after all Echelon 0 rungs (base cascade, guidance split,
     token-axis split, parked values) produced no all-accelerator candidate. Restores full solver
     state if Echelon 1 does not yield an all-accelerator candidate."""
-    if any(self._holds_on_accelerator(c) for c in candidates) or getattr(self, "_pre_declared", None) is None:
+    import os
+    devs = getattr(profile, "devices", None) or ()
+    if (os.environ.get("NBX_FORCE_STRATEGY") or not devs
+            or all(str(getattr(d, "device_string", "")).startswith("cpu") for d in devs)
+            or any(self._holds_on_accelerator(c) for c in candidates)
+            or getattr(self, "_pre_declared", None) is None):
         return None
     import copy
     saved = {k: copy.deepcopy(self.__dict__[k]) for k in self._RUNG_STATE if k in self.__dict__}

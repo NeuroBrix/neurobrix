@@ -5750,7 +5750,6 @@ class PrismSolver:
         self._profile = profile
         self._container_for_cuts = container
         if getattr(self, "_pre_declared", None) is None:
-            import copy
             self._pre_declared = (copy.deepcopy(component_memory), getattr(self, "_input_config", None))
         from neurobrix.pytorch.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
