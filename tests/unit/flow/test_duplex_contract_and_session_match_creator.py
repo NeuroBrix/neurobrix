@@ -46,6 +46,9 @@ CREATOR_DIR = Path("/home/mlops/.cache/huggingface/modules/transformers_modules/
 REAL_CONTAINER_NBX = Path("/mnt/ai_datasets/c4010_v02/multimodal/MiniCPM-o-4_5/model.nbx")
 
 
+_AUDIO_FACTS = {"sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 80}
+
+
 def _sample_topology() -> Dict[str, Any]:
     """Exact Amendment 57 topology.json payload (synthetic copy for portable tests)."""
     return {
@@ -197,9 +200,20 @@ def test_read_real_minicpmo_topology_if_present():
         pytest.skip("Real container .nbx not mounted on this host")
     with zipfile.ZipFile(REAL_CONTAINER_NBX) as zf:
         topo = json.loads(zf.read("topology.json"))
+        pre = json.loads(zf.read("modules/processor/preprocessor_config.json"))
     assert has_duplex_contract(topo) is True
     c = read_duplex_contract(topo)
     assert c.output_sample_rate == 24000
+    assert c.mel_bins == 80
+    audio_cfg = pre["audio"]
+    ext_real = StreamingMelExtractor(
+        c,
+        sample_rate=audio_cfg["sample_rate"],
+        n_fft=audio_cfg["n_fft"],
+        hop_length=audio_cfg["hop_length"],
+        n_mels=audio_cfg["n_mels"],
+    )
+    assert ext_real.sample_rate == audio_cfg["sample_rate"]
     assert c.components.audio_encoder == "apm_stream"
     assert c.tokens.listen == 151705
     assert c.drawing.scaled_token_id == 151645
@@ -227,7 +241,7 @@ def test_every_required_key_removed_raises_named_contract_refusal():
     assert contract.output_sample_rate == 24000
 
     duplex_paths = _all_leaf_paths(base["flow"]["duplex"], ("flow", "duplex"))
-    all_paths = duplex_paths + [("flow", "speech", "vocoder", "sample_rate")]
+    all_paths = duplex_paths + [("flow", "speech", "vocoder", "sample_rate"), ("flow", "speech", "vocoder", "mel_bins")]
     for path in all_paths:
         mutated = copy.deepcopy(base)
         parent = mutated
@@ -372,7 +386,7 @@ def test_request_overrides_full_and_half_duplex():
 
 def test_streaming_mel_extractor_1st_unit_5s_threshold_30s_slide_and_apm_reset():
     contract = read_duplex_contract(_sample_topology())
-    ext = StreamingMelExtractor(contract)
+    ext = StreamingMelExtractor(contract, **_AUDIO_FACTS)
     rng = np.random.default_rng(42)
 
     w0 = rng.normal(0.0, 0.1, size=16000).astype(np.float32)
@@ -448,7 +462,7 @@ creator_stream = mod.StreamingMelProcessorExact(
     enable_sliding_window=True, slide_trigger_seconds=30.0, slide_stride_seconds=10.0,
 )
 topo = json.loads({json.dumps(_sample_topology())!r})
-ours = StreamingMelExtractor(read_duplex_contract(topo))
+ours = StreamingMelExtractor(read_duplex_contract(topo), sample_rate=16000, n_fft=400, hop_length=160, n_mels=80)
 
 rng = np.random.default_rng(123)
 carry = np.zeros(0, dtype=np.float32)
@@ -486,7 +500,7 @@ def test_full_duplex_decode_negative_logit_division_and_scaled_token_id_mutants(
     scaled_id = contract.drawing.scaled_token_id
 
     # Mutant kill 1: full-duplex divides NEGATIVE logits by repetition_penalty
-    sess = FullDuplexSession(contract, {"decode_mode": "greedy", "text_repetition_penalty": 2.0})
+    sess = FullDuplexSession(contract, {"decode_mode": "greedy", "text_repetition_penalty": 2.0}, **_AUDIO_FACTS)
     vocab = 152000
     sess.generated_tokens.append(100)
     logits = np.full(vocab, -10.0, dtype=np.float32)
@@ -496,7 +510,7 @@ def test_full_duplex_decode_negative_logit_division_and_scaled_token_id_mutants(
     assert tok == 100, "Full-duplex must DIVIDE negative logits by repetition_penalty (not multiply)"
 
     # Mutant kill 2: listen_scale & listen_top_k act on scaled_token_id (151645), NOT listen (151705)
-    sess2 = FullDuplexSession(contract, {"decode_mode": "greedy", "listen_prob_scale": 5.0, "listen_top_k": 2})
+    sess2 = FullDuplexSession(contract, {"decode_mode": "greedy", "listen_prob_scale": 5.0, "listen_top_k": 2}, **_AUDIO_FACTS)
     logits2 = np.full(vocab, -10.0, dtype=np.float32)
     logits2[50] = 4.0
     logits2[scaled_id] = 1.0
@@ -516,7 +530,7 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
     t = contract.tokens
     vocab = 152000
 
-    sess = FullDuplexSession(contract, {"decode_mode": "greedy"})
+    sess = FullDuplexSession(contract, {"decode_mode": "greedy"}, **_AUDIO_FACTS)
     ops = sess.build_unit_prefill_plan(
         image_slice_counts=[2],
         has_audio=True,
@@ -545,7 +559,7 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
     sess.clear_break_event()
 
     # Mutant kill: force_listen takes priority BEFORE mid-turn rule
-    sess_fl = FullDuplexSession(contract, {"decode_mode": "greedy", "force_listen_count": 1})
+    sess_fl = FullDuplexSession(contract, {"decode_mode": "greedy", "force_listen_count": 1}, **_AUDIO_FACTS)
     sess_fl.current_turn_ended = False
     fl_res = sess_fl.step_generate(
         np.zeros(vocab, dtype=np.float32),
@@ -555,7 +569,7 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
     assert fl_res.fed_token_ids == (t.listen, t.unit_end)
 
     # Mid-turn rule + ceiling
-    sess_mt = FullDuplexSession(contract, {"decode_mode": "greedy", "max_tokens_per_unit": 4})
+    sess_mt = FullDuplexSession(contract, {"decode_mode": "greedy", "max_tokens_per_unit": 4}, **_AUDIO_FACTS)
     sess_mt.current_turn_ended = False
     step_logits_seq = []
     for target in (t.listen, 200, 201, 202):
@@ -582,7 +596,7 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
     assert mt_res2.force_flush is False and mt_res2.tts_min_new_tokens == 26
 
     # turn_eos does NOT stop the unit; followed by listen returns silence & empty text
-    sess_te = FullDuplexSession(contract, {"decode_mode": "greedy", "max_tokens_per_unit": 10})
+    sess_te = FullDuplexSession(contract, {"decode_mode": "greedy", "max_tokens_per_unit": 10}, **_AUDIO_FACTS)
     seq_te = []
     for target in (t.speak, 300, t.turn_eos, t.listen):
         arr = np.full(vocab, -10.0, dtype=np.float32)
@@ -604,13 +618,13 @@ def test_full_duplex_unit_rules_interrupts_force_listen_ceiling_turn_eos_and_pre
 def test_full_duplex_three_window_modes():
     contract = read_duplex_contract(_sample_topology())
 
-    s_off = FullDuplexSession(contract, {"window": {"mode": "off", "high_tokens": 50, "low_tokens": 20}})
+    s_off = FullDuplexSession(contract, {"window": {"mode": "off", "high_tokens": 50, "low_tokens": 20}}, **_AUDIO_FACTS)
     s_off.window.register_system_prompt(10)
     for _ in range(10):
         s_off.window.register_unit(10, generated_tokens=[100])
         assert s_off.window.enforce() is None
 
-    s_basic = FullDuplexSession(contract, {"window": {"mode": "basic", "high_tokens": 50, "low_tokens": 30}})
+    s_basic = FullDuplexSession(contract, {"window": {"mode": "basic", "high_tokens": 50, "low_tokens": 30}}, **_AUDIO_FACTS)
     s_basic.window.register_system_prompt(15)
     for i in range(4):
         s_basic.window.register_unit(10, generated_tokens=[100 + i])
@@ -629,6 +643,7 @@ def test_full_duplex_three_window_modes():
         contract,
         {"window": {"mode": "context", "max_units": 2, "previous_max_tokens": 3}},
         previous_marker_token_ids=marker_ids,
+        **_AUDIO_FACTS,
     )
     s_ctx.window.register_system_prompt(20, prefix_length=19, suffix_token_ids=[9999])
     s_ctx.window.register_unit(10, generated_tokens=[11, 12], is_listen=False)
@@ -746,7 +761,7 @@ def test_voice_sampler_and_token2wav_caches_crossfade_and_pcm16_mutants():
 
 def test_half_duplex_rules_and_creator_parity():
     contract = read_duplex_contract(_sample_topology())
-    mgr = HalfDuplexSessionManager(contract)
+    mgr = HalfDuplexSessionManager(contract, **_AUDIO_FACTS)
     sess = mgr.get_or_create("s1", {"length_penalty": 1.2, "repetition_penalty": 2.0, "max_tokens": 256})
 
     sched = sess.chunk_schedule()
@@ -873,6 +888,7 @@ def test_creator_stream_decoder_and_chunk_generate_parity_on_cpu():
     o_sess = FullDuplexSession(
         contract,
         {"decode_mode": "greedy", "text_repetition_penalty": 2.0, "listen_prob_scale": 1.0},
+        **_AUDIO_FACTS,
     )
     o_sess.generated_tokens = [100]
 
@@ -882,3 +898,17 @@ def test_creator_stream_decoder_and_chunk_generate_parity_on_cpu():
     c_tok = int(c_dec.decode(torch.from_numpy(vec.copy()), mode="greedy", text_repetition_penalty=2.0).item())
     o_tok = o_sess.decode_next_token(vec[0])
     assert c_tok == o_tok == 100
+
+
+def test_streaming_mel_extractor_has_no_audio_defaults_rl23():
+    contract = read_duplex_contract(_sample_topology())
+    with pytest.raises(TypeError):
+        StreamingMelExtractor(contract)  # type: ignore[call-arg]
+    for bad_key in ("sample_rate", "n_fft", "hop_length", "n_mels"):
+        partial = {k: v for k, v in _AUDIO_FACTS.items() if k != bad_key}
+        with pytest.raises(TypeError):
+            StreamingMelExtractor(contract, **partial)  # type: ignore[call-arg]
+        for bad_val in (0, -1, True):
+            mutated = {**_AUDIO_FACTS, bad_key: bad_val}
+            with pytest.raises(ContractRefusal, match=bad_key):
+                StreamingMelExtractor(contract, **mutated)  # type: ignore[arg-type]
