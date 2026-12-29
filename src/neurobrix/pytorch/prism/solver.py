@@ -3558,7 +3558,7 @@ class PrismSolver:
                     comp.name, _executed.graph,
                     getattr(_executed, "weights_index", None) or getattr(_executed, "weight_index", None),
                     dtype_mult, _lm,
-                    self._decoder_component(container))
+                    self._decoder_component(container), comp_dtype_str)
                 if _topo is not None:
                     self._expert_topology[comp.name] = _topo
                     # the graph its fused MoE ops live in, for what a card running one of them holds (`_moe_op_reserve_mb`)

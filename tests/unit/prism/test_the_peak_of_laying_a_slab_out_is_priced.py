@@ -9,8 +9,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-pytest.importorskip("torch")                              # both solvers are built side by side
 from neurobrix.core import workspace
+from neurobrix.core.dtype.creator import held_weight_factor
 from neurobrix.pytorch.prism import host_footprint as pt_host
 from neurobrix.triton.prism import host_footprint as tr_host
 from tests.unit.prism import test_an_expert_store_is_never_refused_for_the_host_budget as routed
@@ -59,6 +59,8 @@ def test_the_peak_is_one_slab_and_a_row_major_layer_has_none(solver_mod, topo_mo
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
 def test_only_a_slab_stored_out_by_in_is_read_from_the_files_and_then_whole(tmp_path, solver_mod, topo_mod, mode):
+    if mode == "compiled":
+        pytest.importorskip("torch")                      # the reader of the files' dtypes is the branch's own
     direct, turned = _stacked(topo_mod, False), _stacked(topo_mod)
     names = {n for l in direct.layers for n in l.slab_weight_names}
     folder = tmp_path / "components" / "lm"
@@ -117,3 +119,19 @@ def test_the_footprint_counts_the_peak_as_a_transient(solver_mod, topo_mod, mode
         return tr_host.host_footprint(plan, keys, shards, mode, None, dt, lambda k: True, **kw)
     assert price(4096 * MB)["transient_bytes"] == 4096 * MB
     assert price(4096 * MB)["steady"] == price(0)["steady"]
+
+
+@pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
+@pytest.mark.parametrize("served,width", [("float16", 2), ("float32", 4)])
+def test_a_slab_is_weighed_by_its_own_dtype_never_by_the_components_mean(solver_mod, topo_mod, mode, served, width):
+    """A component stored in two dtypes: its bf16 slabs beside float32 weights as heavy as they are."""
+    from tests.unit.runtime.test_stacked_expert_store_both_branches import E, F, H, W_IN, W_OUT, _dag
+    dag = _dag(False, 3, in_axis=0)
+    shapes = {W_IN: [E, H, 2 * F], W_OUT: [E, H, F]}
+    index = {"tensors": {n: {"shape": s, "dtype": "bfloat16", "size_bytes": E * H * F * (4 if n == W_IN else 2)}
+                         for n, s in shapes.items()}}
+    index["tensors"]["other"] = {"shape": [E * H * F * 2], "dtype": "float32", "size_bytes": E * H * F * 8}
+    mean = held_weight_factor(index, served, "lm")
+    layer, = topo_mod.read_expert_topology("lm", dag, index, mean, served=served).layers
+    assert layer.expert_bytes == 3 * H * F * width
+    assert layer.transposed_slabs == {W_IN: E * H * 2 * F * width}

@@ -1233,7 +1233,8 @@ def _routed_expert_weights(executor, attrs: dict, store: dict, expert_store):
             raise RuntimeError("MoE fused (triton-sequential): hidden_states is None "
                                f"({attrs['hidden_states_tid']})")
         promo = StackedSlabPromotion(store.get, hidden.device.index)
-        return (*expert_weight_lists(attrs, promo), promo.per_call)
+        gates, ups, downs = expert_weight_lists(attrs, promo)
+        return gates, ups, downs, promo.per_call
     gates, ups, downs = expert_weight_lists({**attrs, "stacked_experts": None}, store.get)
     ids = attrs["expert_gate_weight_ids"], attrs["expert_up_weight_ids"], attrs["expert_down_weight_ids"]
     if expert_store is not None:

@@ -806,8 +806,9 @@ def _match_exit_and_hidden_shape(ops, tensors, consumer_map, producer_map, exit_
     return hidden_tid, exit_tid
 
 
-def verify_moe_closure(ops, consumer_map, producer_map, interior: Set[str], allowed_in: Set[str], exit_tid: str, declined_cls):
-    """Verify no unexpected tensor enters or escapes ``interior``."""
+def verify_moe_closure(dag, ops, consumer_map, producer_map, interior: Set[str], allowed_in: Set[str], exit_tid: str, declined_cls):
+    """Verify no unexpected tensor enters or escapes ``interior``, to another op or to the graph's own outputs."""
+    graph_outputs = set(dag.get("output_tensor_ids") or ())
     for uid in interior:
         for tid in op_input_tids(ops[uid]):
             if producer_map.get(tid) not in interior and tid not in allowed_in:
@@ -817,6 +818,8 @@ def verify_moe_closure(ops, consumer_map, producer_map, interior: Set[str], allo
                 esc = [c for c in consumer_map.get(ot, []) if c not in interior]
                 if esc:
                     return declined_cls(f"{ot} escapes the grouped_mm block to {esc[0]}")
+                if ot in graph_outputs:
+                    return declined_cls(f"{ot} escapes the grouped_mm block to the graph's outputs")
     return None
 
 
@@ -947,7 +950,7 @@ def fuse_grouped_mm_stacked_layer(
     hidden_tid, exit_tid = ex
 
     allowed_in = ({hidden_tid, choice_plan.logits_tid, w_in, w_out} | ({choice_plan.choice_bias_tid} if choice_plan.choice_bias_tid is not None else set())) if choice_plan is not None else {hidden_tid, indices_tid, weights_tid, w_in, w_out}
-    err = verify_moe_closure(ops, consumer_map, producer_map, interior, allowed_in, exit_tid, declined_cls)
+    err = verify_moe_closure(dag, ops, consumer_map, producer_map, interior, allowed_in, exit_tid, declined_cls)
     if err is not None:
         return err
     return emit_and_place_moe_op(ops, execution_order, tensors, consumer_map, producer_map, topk_uid, choice_plan, declared_norm, tok, interior, hidden_tid, exit_tid, w_in, w_out, E, k, H, F, in_axis, gate_offset, out_in_axis, activation, indices_tid, weights_tid, graph_norm, stacked_fused_op_fn, declined_cls)

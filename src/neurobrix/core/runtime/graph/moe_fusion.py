@@ -102,7 +102,7 @@ def _fuse_plain_router_layer(
             if not isinstance(gmm_result, Declined):
                 return gmm_result, swept_whole
             gathered = fuse_gathered_stacked_layer(
-                ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
+                dag, ops, execution_order, tensors, consumer_map, producer_map, topk_uid,
                 declared_norm=norm_topk_prob if declared else None, tok=tok,
                 declined_cls=Declined, stacked_fused_op_fn=_stacked_fused_op)
             if not isinstance(gathered, Declined):

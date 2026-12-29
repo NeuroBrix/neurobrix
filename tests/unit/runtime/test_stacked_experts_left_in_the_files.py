@@ -99,7 +99,7 @@ def test_each_expert_is_its_run_of_the_slab_and_the_slab_is_never_loaded(tmp_pat
             in_ram = homes[e] == PINNED
             assert dtype == ("float16" if in_ram else held_name)
             assert np.array_equal(got, stored.astype(np.float16).astype(np.float32) if in_ram else stored), name
-            assert (id(views[name]) in ex._expert_view_ids) is (not in_ram and bool(ex._expert_view_ids))
+            assert (id(views[name]) in ex._expert_view_ids) is (mode == "compiled" and not in_ram)
     assert len(given_back) == 3 * (pinned or 0), "a pinned expert's pages stay mapped beside its copy"
 
 

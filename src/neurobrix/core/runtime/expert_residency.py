@@ -335,5 +335,13 @@ def stacked_slabs(attrs: Dict[str, Any], ids: Tuple[List[str], List[str], List[s
 def stacked_layers(dag: Dict[str, Any]) -> Dict[str, StackedSlabs]:
     """{layer key: its slabs} for the routed layers of `dag` stored as stacked slabs, keyed as `routed_layers`."""
     layers = routed_layers(dag)
-    keyed = ((a["expert_gate_weight_ids"][0], a) for _uid, a in _fused_ops(dag) if a.get("stacked_experts"))
-    return {key: stacked_slabs(a, layers[key]) for key, a in keyed}
+    out: Dict[str, StackedSlabs] = {}
+    for uid, a in _fused_ops(dag):
+        if not a.get("stacked_experts"):
+            continue
+        key = a["expert_gate_weight_ids"][0]
+        slabs = stacked_slabs(a, layers[key])
+        if out.setdefault(key, slabs) != slabs:
+            raise RuntimeError(f"ZERO FALLBACK: fused MoE op {uid} reads the slabs of {key!r} in another layout than the "
+                               "op before it: one expert name would hold two matrices")
+    return out

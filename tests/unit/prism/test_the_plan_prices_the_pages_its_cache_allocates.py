@@ -18,12 +18,8 @@ TOKEN = 3 * 4 * (64 + 32) * 2                                # one position of e
 
 
 def _twin(branch, name):
-    if branch == "pytorch":
-        pytest.importorskip("torch")
-    try:
-        return importlib.import_module(f"neurobrix.{branch}.prism.{name}")
-    except ImportError as exc:                               # a branch whose library is not installed
-        pytest.skip(f"{name}: {exc}")
+    pytest.importorskip("torch" if branch == "pytorch" else "nbxtensor")
+    return importlib.import_module(f"neurobrix.{branch}.prism.{name}")
 
 
 def _profile(branch, *indices):

@@ -31,10 +31,10 @@ def _t(tid):
     return {"type": "tensor", "tensor_id": tid}
 
 
-def _gathered(*, tokens=T, clamp=(0, E - 1), swap=False, sum_dim=1, act=("aten::gelu", "tanh"), escape=False,
+def _gathered(*, tokens=T, E=E, clamp=None, ids_as=None, w_shape=None, swap=False, sum_dim=1, act=("aten::gelu", "tanh"), escape=False,
               hidden="repeated", weights_turned=False, keepdim=False, wide_turned=False, down_gathered_first=False):
     """The layer as its container states it: the router of the grouped form, its experts gathered by index."""
-    n = tokens * K
+    n, clamp = tokens * K, clamp or (0, E - 1)
     dag = _make_gemma_plain_router_581_dag(T=tokens, E=E, K=K, H=H, F_dim=F)
     last = dag["execution_order"].index("router.scale_mul") + 1
     order = dag["execution_order"] = dag["execution_order"][:last]
@@ -72,7 +72,9 @@ def _gathered(*, tokens=T, clamp=(0, E - 1), swap=False, sum_dim=1, act=("aten::
         add("w_turned", "aten::transpose", ["w_scaled"], [K, tokens], _s(0), _s(1))
     add("w_flat", "aten::reshape", ["w_turned" if weights_turned else "w_scaled"], [n], _l([n]))
     add("i_flat", "aten::view", ["topk_i"], [n], _l([n]), dtype="int64")
-    add("ids", "aten::clamp", ["i_flat"], [n], *map(_s, clamp), dtype="int64")
+    if ids_as:
+        add("i_cast", "aten::_to_copy", ["i_flat"], [n], kwargs={"dtype": _s(f"torch.{ids_as}")}, dtype=ids_as)
+    add("ids", "aten::clamp", ["i_cast" if ids_as else "i_flat"], [n], *map(_s, clamp), dtype=ids_as or "int64")
     first, second = (DOWN, GATE_UP) if swap else (GATE_UP, DOWN)
 
     def gather(uid, slab):
@@ -100,7 +102,10 @@ def _gathered(*, tokens=T, clamp=(0, E - 1), swap=False, sum_dim=1, act=("aten::
         add("gated_col", "aten::unsqueeze", ["gated"], [n, F, 1], _s(-1))
     add("down_col", "aten::bmm", ["out_sel", "gated_col"], [n, H, 1])
     add("down_rows", "aten::squeeze", ["down_col"], [n, H], _s(-1))
-    add("w_col", "aten::unsqueeze", ["w_flat"], [n, 1], _s(-1))
+    if w_shape:                                 # n values broadcast along the hidden axis
+        add("w_col", "aten::view", ["w_flat"], w_shape, _l(w_shape))
+    else:
+        add("w_col", "aten::unsqueeze", ["w_flat"], [n, 1], _s(-1))
     add("scaled", "aten::mul", ["down_rows", "w_col"], [n, H])
     add("grouped", "aten::view", ["scaled"], [tokens, K, H], _l([tokens, K, H]))
     left = [tokens, H] if sum_dim in (1, -2) else [K, H]
@@ -183,6 +188,9 @@ def test_the_fused_layer_computes_what_the_graph_computed(tokens, sum_dim, act):
     (dict(wide_turned=True), "not split by one aten::split (found None)"),
     (dict(swap=True), "are not a gated pair of 6 experts"),
     (dict(escape=True), "gated escapes"),
+    (dict(ids_as="float32"), "do not gather exactly two stacked slabs"),
+    (dict(ids_as="int8", E=200), "do not gather exactly two stacked slabs"),
+    (dict(tokens=H // K, w_shape=[1, H]), "not weighted and summed over the k experts of each token"),
 ])
 def test_another_computation_is_refused_by_name(change, reason):
     assert reason in _refusal_of(_gathered(**change))
@@ -194,11 +202,31 @@ def test_slabs_that_are_not_a_gated_pair_are_refused_by_name():
     assert "are not a gated pair of 6 experts" in _refusal_of(dag)
 
 
+@pytest.mark.parametrize("held,experts", [("int64", E), ("int32", 200), ("int8", 128)])
+def test_ids_cast_to_a_dtype_that_tells_every_expert_apart_are_the_same_ids(held, experts):
+    assert len(_fused(_gathered(ids_as=held, E=experts))) == 1
+
+
+def test_a_value_of_the_layer_that_the_graph_returns_is_refused_by_name():
+    dag = _gathered()
+    dag["output_tensor_ids"].append("gated")
+    assert "gated escapes the grouped_mm block to the graph's outputs" in _refusal_of(dag)
+
+
+@pytest.mark.parametrize("tid", ["w_flat", GATE_UP, DOWN])
+def test_a_layer_of_two_dtypes_is_refused_by_name(tid):
+    dag = _gathered()
+    dag["tensors"][tid]["dtype"] = "float16"
+    if tid == "w_flat":
+        dag["tensors"]["w_scaled"]["dtype"] = "float16"
+    assert "are not of one dtype" in _refusal_of(dag)
+
+
 def _refusal_of(dag):
     said = {}
     try:
         assert not _fused(dag, said)
-    except RuntimeError as refused:
-        assert "no matcher recognised" not in str(refused)
+    except RuntimeError as refused:                         # a declared layer left unfused stops the load, by its name
+        assert "do not gather" in str(refused) or "; gathered: " in str(refused)
     (reason,) = said.values()
     return reason.split("; gathered: ")[1]

@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.neurotax import SynonymRegistry as _NeuroTax
 from neurobrix.triton.prism.zero3_window import expert_store_takes
+from neurobrix.core.dtype.creator import held_weight_factor
 from neurobrix.core.runtime.expert_residency import stacked_slabs, weight_name
 
 MB = 1024 * 1024
@@ -155,27 +156,33 @@ def _block_of(tid: str, tensors: Dict[str, Any]) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def _slab_bytes(attrs: Dict[str, Any], tensors: Dict[str, Any], sizes: Optional[Dict[str, Any]],
-                dtype_mult: float) -> Tuple[Dict[str, int], Dict[str, int]]:
-    """Of a fused op that stacks its experts: {slab weight name: stored bytes}, and {slab weight name: bytes at the
-    plan's dtype} of those stored (in x out)."""
+def _slab_bytes(component: str, attrs: Dict[str, Any], tensors: Dict[str, Any], sizes: Optional[Dict[str, Any]],
+                dtype_mult: float, served: Optional[str]) -> Tuple[int, Dict[str, int], Dict[str, int]]:
+    """Of a fused op that stacks its experts: their stored bytes, {slab weight name: bytes at the plan's dtype}, and
+    those of them stored (in x out). A slab is weighed by its own stored dtype (`held_weight_factor`): the component's
+    factor `dtype_mult` averages every weight, and answers only where no index or no dtype is given."""
     st, geometry = attrs["stacked_experts"], stacked_slabs(attrs)
-    slabs: Dict[str, int] = {}
-    transposed: Dict[str, int] = {}
+    stored, slabs, transposed = 0, {}, {}
     for tid in (st["input_linear_tid"], st["output_linear_tid"]):
         name = weight_name((tensors.get(tid) or {}).get("weight_name") or tid)
-        slabs[name] = _tensor_bytes(tid, tensors, sizes)
+        nbytes = _tensor_bytes(tid, tensors, sizes)
+        known = served is not None and name in (sizes or {})
+        slabs[name] = int(nbytes * (held_weight_factor({"tensors": {name: sizes[name]}}, served, component)
+                                    if known else dtype_mult))
+        stored += nbytes
         if weight_name(tid) in geometry.transposed:
-            transposed[name] = int(slabs[name] * dtype_mult)
-    return slabs, transposed
+            transposed[name] = slabs[name]
+    return stored, slabs, transposed
 
 
 def read_expert_topology(component: str, graph: Dict[str, Any], weights_index: Optional[Dict[str, Any]],
                          dtype_mult: float, lm_config: Optional[Dict[str, Any]] = None,
-                         declared_component: Optional[str] = None) -> Optional[ExpertTopology]:
+                         declared_component: Optional[str] = None,
+                         served: Optional[str] = None) -> Optional[ExpertTopology]:
     """The topology of `graph` (the graph AS EXECUTED, i.e. after the declared-MoE fusion), or None
     when it holds no fused routed layer. `lm_config` is cross-checked only for the component it
-    declares (`declared_component`)."""
+    declares (`declared_component`). `served` is the dtype the component computes in, `dtype_mult` what one of its
+    stored bytes weighs there on average."""
     ops = graph.get("ops") or {}
     tensors = graph.get("tensors") or {}
     order = graph.get("execution_order") or list(ops)
@@ -207,8 +214,7 @@ def read_expert_topology(component: str, graph: Dict[str, Any], weights_index: O
         e, k = int(a["num_experts"]), int(a["top_k"])
         st, names, slabs, transposed = a.get("stacked_experts"), (), {}, {}
         if st:
-            slabs, transposed = _slab_bytes(a, tensors, sizes, dtype_mult)
-            slab = sum(slabs.values())
+            slab, slabs, transposed = _slab_bytes(component, a, tensors, sizes, dtype_mult, served)
             first, key = st["input_linear_tid"], a["expert_gate_weight_ids"][0]
         else:
             ids = [list(a.get(f) or []) for f in
@@ -225,7 +231,7 @@ def read_expert_topology(component: str, graph: Dict[str, Any], weights_index: O
         topo.layers.append(RoutedLayer(
             op_uid=uid, block=block, n_experts=e, top_k=k,
             norm_topk_prob=(None if a.get("norm_topk_prob") is None else bool(a["norm_topk_prob"])),
-            expert_bytes=int(slab // e * dtype_mult),
+            expert_bytes=sum(slabs.values()) // e if st else int(slab // e * dtype_mult),
             shared_bytes=int(shared_by_block.get(block, 0) * dtype_mult) if block is not None else 0,
             stacked=bool(st), expert_weight_names=names, key=key, slab_weight_names=tuple(slabs),
             transposed_slabs=transposed))

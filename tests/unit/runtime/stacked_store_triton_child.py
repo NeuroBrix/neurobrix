@@ -136,8 +136,10 @@ def _store(ex, seq, n_slots):
     z._ratchet = {}
     z._prefetch_block = z._wait_for_block = z._install_block_on_arena = lambda *a: None
     before = {n: ex._weights[n].data_ptr() for n in (W_IN, W_OUT)}
+    handed = []
     for _ in range(2):                                          # an install, then the next request's
-        es.pin_with_stacked_experts(ex, lambda: None)
+        es.pin_with_stacked_experts(ex, lambda: handed.append(sorted(n for n in ex._weights if "::stacked::" in n)))
+    assert handed == [[], []], "an expert's slice was handed to the pinning beside its slab"
     assert before == {n: ex._weights[n].data_ptr() for n in (W_IN, W_OUT)}, "a slab left the loader's block"
     for name, (slab, first, shape) in next(iter(stacked_layers(ex._dag).values())).slices(H).items():
         view = ex._weights[name]
@@ -232,6 +234,20 @@ def _case(how, in_axis, out_in_axis, gate_offset, choice, act, n_slots, stored=D
         store.release()
 
 
+def _read_again(in_axis, out_in_axis):
+    """An eviction clears the weights and the loader reads the slabs as stored: the next cut starts from that layout."""
+    from neurobrix.triton.strategies.expert_store import pin_with_stacked_experts
+    arrays = _arrays(in_axis, out_in_axis)
+    ex = _executor(_dag(False, 3, dtype="float16", in_axis=in_axis, out_in_axis=out_in_axis), arrays)
+    for _ in range(2):
+        pin_with_stacked_experts(ex, lambda: None)
+        for name in (W_IN, W_OUT):
+            want = _row_major(arrays, in_axis, out_in_axis)[name].astype(np.float16)
+            assert np.array_equal(_read_host(ex._weights[name]), want.astype(np.float32)), name
+        ex._weights.clear()
+        ex._weights.update(_executor(ex._dag, arrays)._weights)
+
+
 def _declare_the_card():
     from neurobrix.triton.dtype import declare_hardware_profile
     from neurobrix.triton.prism import load_profile
@@ -256,6 +272,9 @@ def main():
     for how in ("compiled", "sequential"):
         _bf16(how)
     print("BF16 HELD IN FP16", flush=True)
+    for layout in LAYOUTS:
+        _read_again(*layout)
+    print("LAID OUT AGAIN", flush=True)
 
 
 def _bf16(how):

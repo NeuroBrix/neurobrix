@@ -92,9 +92,8 @@ def pin_with_stacked_experts(executor: Any, pin) -> None:
     files, or pinned on its own from them, is not touched."""
     weights = executor._weights
     cut = executor.__dict__.setdefault("_stacked_views", {})      # {expert weight name: its slab}, of the last cut
-    laid_out = set(cut.values())
-    for name in cut:
-        weights.pop(name, None)
+    # a slab whose experts are still held was laid out by the last cut; one the loader read again is as stored
+    laid_out = {slab for name, slab in cut.items() if weights.pop(name, None) is not None}
     todo = {}
     for layer, slabs in stacked_layers(getattr(executor, "_dag", None) or {}).items():
         wanted = [n for e in range(slabs.n_experts) for n in slabs.expert_names(e) if n not in weights]

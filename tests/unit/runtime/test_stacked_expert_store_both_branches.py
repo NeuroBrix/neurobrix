@@ -73,6 +73,21 @@ def test_a_stacked_layer_is_routed_like_any_other_and_names_its_slabs():
     assert {dag["tensors"][t]["weight_name"] for t in g + u + d} == set(slabs.slices(H))
 
 
+@pytest.mark.parametrize("gate_offset", [0, F])
+def test_two_ops_that_read_one_slab_agree_on_its_layout_or_are_refused_by_name(gate_offset):
+    dag = _dag(False, 3)
+    uid = next(u for u, o in dag["ops"].items() if o["op_type"] == "custom::moe_fused")
+    again = json.loads(json.dumps(dag["ops"][uid]))
+    again["attributes"]["stacked_experts"]["gate_offset"] = gate_offset
+    dag["ops"]["again"] = again
+    dag["execution_order"].append("again")
+    if gate_offset == 0:
+        assert len(stacked_layers(dag)) == 1
+        return
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: fused MoE op again reads the slabs of .* another layout"):
+        stacked_layers(dag)
+
+
 # ------------------------------------------------------------------------------------------------ PyTorch
 
 def _torch_executor(dag, arrays, compute="float32", stored=None):
@@ -154,7 +169,7 @@ def test_pytorch_a_stacked_store_computes_what_zero3_computes(
 
 @pytest.mark.parametrize("in_axis,out_in_axis", LAYOUTS)
 def test_pytorch_the_slab_is_pinned_once_and_its_experts_are_views_of_it(in_axis, out_in_axis):
-    torch = pytest.importorskip("torch")
+    pytest.importorskip("torch")
     from neurobrix.pytorch.strategies.expert_store import pin_with_stacked_experts
     dag = _dag(False, 3, in_axis=in_axis, out_in_axis=out_in_axis)
     ex = _torch_executor(dag, _arrays(in_axis, out_in_axis))
@@ -176,6 +191,22 @@ def test_pytorch_the_slab_is_pinned_once_and_its_experts_are_views_of_it(in_axis
             assert view.data_ptr() == whole.data_ptr() + first * whole.element_size()
     stored = _arrays(in_axis, out_in_axis)[W_IN]
     assert np.array_equal(ex._weights[W_IN].numpy(), stored if in_axis else stored.transpose(0, 2, 1))
+
+
+@pytest.mark.parametrize("in_axis,out_in_axis", LAYOUTS)
+def test_pytorch_a_slab_read_again_from_its_container_is_laid_out_again(in_axis, out_in_axis):
+    """An eviction clears the weights and the loader reads the slabs as stored: the next cut starts from that layout."""
+    pytest.importorskip("torch")
+    from neurobrix.pytorch.strategies.expert_store import pin_with_stacked_experts
+    arrays = _arrays(in_axis, out_in_axis)
+    ex = _torch_executor(_dag(False, 3, in_axis=in_axis, out_in_axis=out_in_axis), arrays)
+    for _ in range(2):
+        pin_with_stacked_experts(ex, lambda: None)
+        for name, want in _row_major(arrays, in_axis, out_in_axis).items():
+            if name in (W_IN, W_OUT):
+                assert np.array_equal(ex._weights[name].numpy(), want), name
+        ex._weights.clear()
+        ex._weights.update(_torch_executor(ex._dag, arrays)._weights)
 
 
 def test_pytorch_a_slab_of_another_geometry_is_refused_by_name():
@@ -235,3 +266,4 @@ def test_triton_a_stacked_store_computes_what_zero3_computes():
                          capture_output=True, text=True, timeout=600)
     assert ran.returncode == 0, ran.stderr[-3000:]
     assert "STORE == ZERO3: 144 cases" in ran.stdout and "BF16 HELD IN FP16" in ran.stdout, ran.stdout
+    assert "LAID OUT AGAIN" in ran.stdout, ran.stdout
