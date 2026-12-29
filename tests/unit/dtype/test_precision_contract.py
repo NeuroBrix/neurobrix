@@ -497,8 +497,8 @@ def test_the_triton_engines_ask_the_contract_of_the_dtype_the_component_computes
         raise Asked(compute_dtype)
     monkeypatch.setattr(GT, "_nbx_device", SimpleNamespace(select=lambda i: None, select_for_launch=lambda i: None))
     monkeypatch.setattr(sequence, "TritonSequence", lambda *a, **k: SimpleNamespace())
-    ex = SimpleNamespace(dtype=dtype, precision_contract=contract, _dag={}, _persistent_tensor_ids=set(),
-                         _resolve_config_constants=dict, _triton_stores_fp64=lambda: True,
+    ex = SimpleNamespace(dtype=dtype, device="cuda:0", precision_contract=contract, _dag={},
+                         _persistent_tensor_ids=set(), _resolve_config_constants=dict, _triton_stores_fp64=lambda: True,
                          _deferred_drain_cliff_bytes=None)
     with pytest.raises(Asked) as asked:
         GT._ensure_triton_compiled(ex, 0) if path == "compiled" else GT._run_triton_sequential(ex, {}, 0)

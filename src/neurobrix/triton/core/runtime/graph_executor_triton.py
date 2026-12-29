@@ -1338,7 +1338,8 @@ def _ensure_triton_compiled(self, device_idx: int):
         compute_dtype=parse_dtype(self.dtype),
         config_constants=self._resolve_config_constants(),
         stores_fp64=self._triton_stores_fp64(),
-        drain_cliff_bytes=self._deferred_drain_cliff_bytes)
+        drain_cliff_bytes=self._deferred_drain_cliff_bytes,
+        on_host=str(self.device).startswith("cpu"))
 
     # Precision contract of THIS component for the triton engine: the
     # same resolver as the compiled path, flag AND per-op islands - the

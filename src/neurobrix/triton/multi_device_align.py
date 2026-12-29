@@ -5,14 +5,15 @@ stay concise while mirroring `pytorch/core/runtime/graph/compiled_sequence.py`:
 - A weightless op before the first weighted op has `op.device_idx is None`; on the
   slow path its target card is the first device tensor in `args` (or `kwargs`),
   and all remaining operands are transferred onto that card.
-- Zero3 metadata ops whose operands are all CPU are never promoted.
+- An op with no card of its own whose operands are all on the host stays there; one with a card has every operand moved
+  onto it, a host weight alone included.
 - The card an op is told (a device argument, by position or by keyword) is the card it runs on.
 """
 from __future__ import annotations
 
 import functools
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Set, Tuple
 
 from nbxtensor import Device, Tensor, device as _nbx_device
 from neurobrix.core.runtime.op_arguments import put_card
@@ -50,6 +51,25 @@ def find_device_arg(args: Iterable[Any]) -> Optional[int]:
     return None
 
 
+def card_of_weights(tensors: Iterable[Any]) -> Tuple[Optional[int], Set[int], bool]:
+    """`(card, cards, on_host)` of the weights one op reads: the card of the largest one held on a card (the matrix,
+    not its bias), every card that holds one, and whether one is on the host. A host tensor's index (0) is a
+    placeholder: it names no card."""
+    card, largest, cards, on_host = None, -1, set(), False
+    for tensor in tensors:
+        device = getattr(tensor, "device", None)
+        if not hasattr(device, "index"):
+            continue
+        if device.kind == "cpu":
+            on_host = True
+            continue
+        cards.add(device.index)
+        numel = tensor.numel()
+        if numel > largest:
+            largest, card = numel, device.index
+    return card, cards, on_host
+
+
 def transfer_args(
     args: Sequence[Any],
     target_dev: int,
@@ -57,11 +77,8 @@ def transfer_args(
     needs_move_fn: Callable[[Any, int], bool] = _default_needs_move,
     transfer_fn: Callable[[Any, int], Any] = _default_transfer_tensor,
 ) -> Any:
-    """Transfer Tensor args (and 1-level nested lists/tuples) to `target_dev`.
-    Preserves zero3 CPU-only metadata ops by returning `args` unchanged when no
-    device tensor is present."""
-    if find_device_arg(args) is None:
-        return args
+    """Transfer Tensor args (and 1-level nested lists/tuples) to `target_dev`, host weights with no device operand
+    beside them included. The op that has no card is `align_slow_op`'s case: it never gets here."""
     new_args = []
     for a in args:
         if isinstance(a, Tensor) and needs_move_fn(a, target_dev):
@@ -76,7 +93,7 @@ def transfer_args(
             new_args.append(type(a)(moved))
         else:
             new_args.append(a)
-    return new_args
+    return type(args)(new_args)
 
 
 def transfer_kwargs(

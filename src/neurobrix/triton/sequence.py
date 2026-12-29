@@ -33,7 +33,7 @@ from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspe
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 from neurobrix.triton.multi_device_align import (
-    DeviceArg, align_slow_op as _align_slow_op,
+    DeviceArg, align_slow_op as _align_slow_op, card_of_weights,
     slot_input_needs_transfer as _slot_input_needs_transfer,
     tell_card as _tell_card,
 )
@@ -210,10 +210,17 @@ class TritonSequence(SequenceSteps):
     _expert_cards = None      # {layer key: (card, (gate, up, down))} held whole on other cards (S3)
     _replay_segment = None    # the segment of a decode step replayed in segments (`_expert_segments`), in its signature
 
+    _on_host = False        # the component itself is on the host: `device_idx` (0) is then a placeholder
+
+    @property
+    def _home_card(self) -> Optional[int]:
+        """The card this component's host weights are brought to, None when the component itself is on the host."""
+        return None if self._on_host else self.device_idx
+
     def __init__(self, dag: dict, device_idx: int = 0,
                  compute_dtype: DType = DType.float16,
                  config_constants=None, *, stores_fp64: bool,
-                 drain_cliff_bytes: Optional[int] = None):
+                 drain_cliff_bytes: Optional[int] = None, on_host: bool = False):
         self.dag = dag
         # The deferred-drain cliff Prism planned for this device (None: the profile's) -
         # `resolve_drain_policy(planned_cliff=...)` in both hot loops.
@@ -221,6 +228,7 @@ class TritonSequence(SequenceSteps):
         # profile.json architectural ints - the seq_len promotion's collision set (R30 mirror)
         self._config_constants = set(config_constants or ())
         self.device_idx = device_idx
+        self._on_host = on_host
         self._ops: List[CompiledOp] = []
         self._arena = None            # the library's slot store (nbxtensor.memory.slot_store), taken at compile
 
@@ -638,15 +646,14 @@ class TritonSequence(SequenceSteps):
         if sig == self._const_fold_sig:
             return
 
-        from neurobrix.core.optim.passes.const_fold import partition_dag
-        seq = TritonSequence(partition_dag(self.dag, plan), self.device_idx, self._compute_dtype,
+        seq = TritonSequence(self._graph_of_the_fold(), self.device_idx, self._compute_dtype,
                              stores_fp64=self._dtype_engine.stores_fp64,
-                             drain_cliff_bytes=self._planned_drain_cliff)
+                             drain_cliff_bytes=self._planned_drain_cliff, on_host=self._on_host)
         seq.set_precision_contract(self._activations_fp16_safe, self._dtype_engine.fp32_op_uids,
                                    self._dtype_engine.narrow_op_uids)
         seq.compile()
         seq.bind_weights(weights)
-        seq.run()
+        seq.run_the_fold(self._home_card)
         folded = seq.gather_outputs(list(plan["frontier_tids"]))
         missing = [t for t in plan["frontier_tids"] if folded.get(t) is None]
         if missing:
@@ -1216,18 +1223,15 @@ class TritonSequence(SequenceSteps):
         return slots
 
     def _extract_weight_slots(self, op_data):
-        """Extract sharded weight/buffer slots from op_data args (excluding graph constants)."""
-        slots = []
+        """The slots of the weights and buffers an op reads (graph constants excluded), each once, in the op's input
+        order: positional, in a list (stack, cat) or by keyword."""
+        from neurobrix.core.optim.passes.const_fold import attribute_tensor_ids
         tensors = self.dag.get("tensors", {})
-        raw_args = op_data.get("attributes", {}).get("args", [])
-        for arg in raw_args:
-            if isinstance(arg, dict) and arg.get("type") in ("tensor", "tensor_ref"):
-                tid = arg.get("tensor_id", "")
-                if tid.startswith(("param::", "buffer::")) and not tensors.get(tid, {}).get("constant"):
-                    slot = self._tid_to_slot.get(tid)
-                    if slot is not None:
-                        slots.append(slot)
-        return slots
+        tids = [*(op_data.get("input_tensor_ids") or ()),
+                *sorted(attribute_tensor_ids(op_data.get("attributes", {})))]
+        slots = (self._tid_to_slot.get(tid) for tid in tids
+                 if tid.startswith(("param::", "buffer::")) and not tensors.get(tid, {}).get("constant"))
+        return list(dict.fromkeys(slot for slot in slots if slot is not None))
 
     # ========================================================================
     # CROSS-DEVICE - ported from compiled_sequence.compute_op_devices
@@ -1247,7 +1251,6 @@ class TritonSequence(SequenceSteps):
         while the exec device is on CUDA (or vice versa).
         """
         arena = self._arena
-        devices_seen = set()
         has_cpu_weight, cards = False, set()
 
         # Phase 1: assign device to weighted ops. Scan ALL weight slots (NOT
@@ -1255,7 +1258,7 @@ class TritonSequence(SequenceSteps):
         # DIFFERENT devices - a Linear whose weight matrix is a round-robin shard
         # on cuda:3 while its bias landed on cuda:2. Stopping at the first slot
         # recorded only one device (and could pick the small bias), so
-        # devices_seen was incomplete -> _is_multi_device wrong -> the op ran
+        # the cards seen were incomplete -> _is_multi_device wrong -> the op ran
         # single-device and crashed reading the other shard ("Pointer argument
         # cannot be accessed from Triton" on addmm's mat2). Run the op on its
         # LARGEST weight's device (the compute matrix, not the bias) and record
@@ -1274,28 +1277,18 @@ class TritonSequence(SequenceSteps):
                        if arena[ws] is not None):
                     has_cpu_weight = True
                 continue
-            best_dev = None
-            best_numel = -1
-            for ws in op.weight_input_slots:
-                tensor = arena[ws]
-                if tensor is not None and hasattr(tensor, 'device') and hasattr(tensor.device, 'index'):
-                    devices_seen.add(tensor.device.index)
-                    if tensor.device.kind == 'cpu':
-                        has_cpu_weight = True
-                    else:
-                        cards.add(tensor.device.index)
-                    _numel = tensor.numel() if hasattr(tensor, 'numel') else 0
-                    if _numel > best_numel:
-                        best_numel = _numel
-                        best_dev = tensor.device.index
+            best_dev, seen, op_has_cpu = card_of_weights(arena[ws] for ws in op.weight_input_slots)
+            cards |= seen
+            has_cpu_weight = has_cpu_weight or op_has_cpu
+            if best_dev is None and op_has_cpu:
+                best_dev = self._home_card      # host weights only: they come to the component's card
             if best_dev is not None:
                 op.device_idx = best_dev
 
-        devices_seen.add(self.device_idx)
         # Multi-device iff we have more than one distinct device idx OR
         # at least one CPU-backed weight (the CPU/GPU split that zero3
         # introduces is invisible to device_idx alone).
-        self._is_multi_device = len(devices_seen) > 1 or has_cpu_weight
+        self._is_multi_device = len(cards | {self.device_idx}) > 1 or has_cpu_weight
         # what the replay reads: a host tensor's placeholder index is no card
         self._has_host_weights = has_cpu_weight
         self._several_cards = len(cards | ({self.device_idx} - {None})) > 1
@@ -1310,7 +1303,7 @@ class TritonSequence(SequenceSteps):
         for ws in range(self._num_weights):
             tensor = arena[ws]
             if tensor is not None and hasattr(tensor, 'device') and hasattr(tensor.device, 'index'):
-                slot_device[ws] = tensor.device.index
+                slot_device[ws] = -1 if tensor.device.kind == 'cpu' else tensor.device.index     # -1: the host
 
         # Runtime-bound INPUT slots (flow globals) occupy the contiguous range
         # [num_weights, num_weights + num_inputs). Their device is unknowable
@@ -1476,7 +1469,8 @@ class TritonSequence(SequenceSteps):
                 t = self._arena[ws]
                 # CPU Tensor - _device attribute is the truth source;
                 # _device_idx alone is ambiguous (CPU tensors report 0).
-                if t is not None and getattr(t, '_device', None) == 'cpu':
+                if t is not None and (getattr(t, '_device', None) == 'cpu'
+                                      or getattr(getattr(t, 'device', None), 'kind', None) == 'cpu'):
                     op.device_idx = exec_device_idx
                     op.needs_transfer = True
                     flipped += 1

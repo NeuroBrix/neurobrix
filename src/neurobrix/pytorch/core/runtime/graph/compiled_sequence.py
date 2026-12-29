@@ -854,16 +854,15 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         if sig == self._const_fold_sig:
             return
 
-        from neurobrix.core.optim.passes.const_fold import partition_dag
         contract = self.op_resolver.dtype_engine
         seq = CompiledSequence(
-            partition_dag(self.dag, plan), self.device, self.dtype, amp_enabled=contract.amp_enabled,
+            self._graph_of_the_fold(), self.device, self.dtype, amp_enabled=contract.amp_enabled,
             activations_fp16_safe=contract.activations_fp16_safe, fp32_op_uids=contract.fp32_op_uids,
             narrow_op_uids=contract.narrow_op_uids, hardware=contract.hardware,
             attention_budget=self.op_resolver.attention_budget, vendor_profile=self.op_resolver.vendor_profile)
         seq.compile()
         seq.bind_weights(weights)
-        seq.run()
+        seq.run_the_fold(None if self.device is None or self.device.type == "cpu" else self.device)
         folded = seq.gather_outputs(list(plan["frontier_tids"]))
         missing = [t for t in plan["frontier_tids"] if folded.get(t) is None]
         if missing:

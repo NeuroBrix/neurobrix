@@ -71,6 +71,29 @@ class SequenceSteps(StreamedWeights):
                                f"(e.g. {missing[:3]}): their constants cannot be computed.")
         return tids
 
+    def _graph_of_the_fold(self) -> Dict[str, Any]:
+        """The graph the nested sequence compiles for this one's const_fold partition. Its name says whose partition it
+        is, in a log or an error, and is not the component's: a range census of that one does not count its run."""
+        graph = const_fold.partition_dag(self.dag, self._const_fold_plan)
+        component = self.dag.get("component_name")
+        if component:
+            graph["component_name"] = f"{component}::const_fold"
+        return graph
+
+    def run_the_fold(self, card: Any) -> None:
+        """Run this sequence once as another's const_fold partition: no strategy primes it, so its ops are placed here.
+
+        `card`: the outer sequence's, None on the host. Weights on several cards: each op runs on its weight's, as in
+        the outer sequence (the Triton bind already said so: same answer). A weight on the host (zero3): its op and
+        those without weight run on `card`, and every op aligns its operands: one may be a graph constant left on the
+        host, or come from a weight held on another card."""
+        self.compute_op_devices()
+        if card is not None and self.mark_cpu_weighted_ops_for_transfer(card) > 0:
+            self.override_weightless_op_devices(card)
+            for op in self._ops:
+                op.needs_transfer = True
+        self.run()
+
     def _alias_repeated_ops(
         self,
         tensors: Dict[str, Any],
