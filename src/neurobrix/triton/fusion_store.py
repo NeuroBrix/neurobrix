@@ -41,10 +41,10 @@ def _resolve_fused_geglu(gate, up, approximate: str = "none"):
     return nbxtensor.fused_geglu(gate, up, approximate=approximate)
 
 
-def _resolve_fused_residual_rms_norm(x, residual, weight, epsilon: float):
+def _resolve_fused_residual_rms_norm(x, residual, weight, epsilon: float, *, weight_dtype=None):
     import nbxtensor
 
-    return nbxtensor.fused_residual_rms_norm(x, residual, weight, eps=float(epsilon))
+    return nbxtensor.fused_residual_rms_norm(x, residual, weight, eps=float(epsilon), weight_dtype=weight_dtype)
 
 
 def _resolve_fused_adaln_modulate(x_normed, scale, shift):
@@ -396,6 +396,14 @@ def _build_residual_rms_op(
     rms_outs = rms_op["output_tensor_ids"]
     w_tid, norm_tid = rms_ins[1], rms_outs[0]
     x_dt = tensors.get(x_tid, {}).get("dtype")
+    rms_in_dts = rms_op.get("input_dtypes") or ()
+    w_dt = rms_in_dts[1] if len(rms_in_dts) >= 2 and rms_in_dts[1] else tensors.get(w_tid, {}).get("dtype")
+    add_in_dts = add_op.get("input_dtypes") or ()
+    res_dt = (
+        add_in_dts[1]
+        if len(add_in_dts) >= 2 and add_in_dts[1]
+        else (tensors.get(res_tid, {}).get("dtype") or x_dt)
+    )
     eps = float(stated_argument(rms_op.get("attributes") or {}, "epsilon", "custom::rms_norm"))
     return {
         "op_uid": "",
@@ -411,7 +419,7 @@ def _build_residual_rms_op(
             rms_op.get("output_shapes", [None])[0],
             add_op.get("output_shapes", [None])[0],
         ],
-        "input_dtypes": [x_dt, x_dt, tensors.get(w_tid, {}).get("dtype")],
+        "input_dtypes": [x_dt, res_dt, w_dt],
         "output_dtypes": [x_dt, x_dt],
         "device": rms_op.get("device") or add_op.get("device"),
         "attributes": {

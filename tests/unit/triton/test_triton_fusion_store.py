@@ -548,3 +548,84 @@ def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibrati
         assert graph_fingerprint(cut_dag) == graph_fingerprint(plan_dag)
     finally:
         cal.end_calibration()
+def test_residual_rms_norm_fused_chain_passes_declared_weight_dtype_to_nbxtensor(monkeypatch):
+    from nbxtensor import DType
+    from neurobrix.triton.dtype import TritonDtypeEngine
+
+    calls = []
+
+    def _fake_fused(x, residual, weight, eps=1e-6, **kwargs):
+        calls.append({"eps": eps, "weight_dtype": kwargs.get("weight_dtype")})
+        return x, residual
+
+    monkeypatch.setattr(nbxtensor, "fused_residual_rms_norm", _fake_fused)
+
+    # Case 1: weight dtype declared in tensors[w]["dtype"] only
+    tensors1 = {
+        "x": {"shape": [2, 16], "dtype": "float16"},
+        "r": {"shape": [2, 16], "dtype": "float16"},
+        "w": {"shape": [16], "dtype": "bfloat16"},
+    }
+    ops1 = {
+        "add0": {
+            "op_uid": "add0",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["x", "r"],
+            "output_tensor_ids": ["sum0"],
+            "attributes": {"kwargs": {"alpha": 1}},
+        },
+        "rms0": {
+            "op_uid": "rms0",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum0", "w"],
+            "output_tensor_ids": ["norm0"],
+            "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-6}}},
+        },
+    }
+    order1 = ["add0", "rms0"]
+    assert fuse_residual_rms_norm_ops(tensors1, ops1, order1) == 1
+    fused1 = ops1["custom.residual_rms_norm_fused::0"]
+    assert fused1["input_dtypes"] == ["float16", "float16", "bfloat16"]
+
+    eng = TritonDtypeEngine(DType.float16, stores_fp64=False)
+    kernel = resolve_fused_kernel("custom::residual_rms_norm_fused")
+    wrapped1 = eng.wrap_op("residual_rms_norm_fused", kernel, op_uid=fused1["op_uid"], op_record=fused1)
+    wrapped1("x", "r", "w", 1e-6)
+    assert calls[-1] == {"eps": 1e-6, "weight_dtype": DType.bfloat16}
+
+    # Case 2: weight dtype declared on rms_op["input_dtypes"][1] alone (and res_dt on add_op["input_dtypes"][1])
+    tensors2 = {
+        "x": {"shape": [2, 16], "dtype": "float16"},
+        "r": {"shape": [2, 16], "dtype": "float16"},
+        "w": {"shape": [16], "dtype": "float32"},
+    }
+    ops2 = {
+        "add0": {
+            "op_uid": "add0",
+            "op_type": "aten::add",
+            "input_tensor_ids": ["x", "r"],
+            "input_dtypes": ["float16", "bfloat16"],
+            "output_tensor_ids": ["sum0"],
+            "attributes": {"kwargs": {"alpha": 1}},
+        },
+        "rms0": {
+            "op_uid": "rms0",
+            "op_type": "custom::rms_norm",
+            "input_tensor_ids": ["sum0", "w"],
+            "input_dtypes": ["float16", "bfloat16"],
+            "output_tensor_ids": ["norm0"],
+            "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-5}}},
+        },
+    }
+    order2 = ["add0", "rms0"]
+    assert fuse_residual_rms_norm_ops(tensors2, ops2, order2) == 1
+    fused2 = ops2["custom.residual_rms_norm_fused::0"]
+    assert fused2["input_dtypes"] == ["float16", "bfloat16", "bfloat16"]
+
+    wrapped2 = eng.wrap_op("residual_rms_norm_fused", kernel, op_uid=fused2["op_uid"], op_record=fused2)
+    wrapped2("x", "r", "w", 1e-5)
+    assert calls[-1] == {"eps": 1e-5, "weight_dtype": DType.bfloat16}
+
+    # Case 3: direct kernel call without weight_dtype forwards None cleanly
+    kernel("x", "r", "w", 1e-6)
+    assert calls[-1] == {"eps": 1e-6, "weight_dtype": None}

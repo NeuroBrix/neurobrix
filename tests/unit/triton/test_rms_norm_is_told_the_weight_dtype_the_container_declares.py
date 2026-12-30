@@ -82,3 +82,82 @@ def test_the_tiled_rms_norm_forwards_the_declared_weight_dtype(monkeypatch):
     x = Tensor.__new__(Tensor); x._device = "cuda"; x._device_idx = 0; x._shape = (1, 4, 4, 8)
     tiled_rms_norm_spatial(x, "w", 1e-5, tile_factor=2, weight_dtype=DType.bfloat16)
     assert seen["weight_dtype"] == DType.bfloat16
+FUSED_RECORD = {
+    "op_type": "custom::residual_rms_norm_fused",
+    "input_dtypes": ["float32", "float32", "bfloat16"],
+    "output_dtypes": ["bfloat16", "float32"],
+    "attributes": {"kwargs": {"epsilon": {"type": "scalar", "value": 1e-6}}},
+}
+
+
+def _fused_recorder():
+    seen = {}
+
+    def residual_rms_norm_fused(x, residual, weight, epsilon=1e-6, **kwargs):
+        seen.update(kwargs)
+        return x, residual
+
+    residual_rms_norm_fused._nbx_widens_on_load = False
+    return residual_rms_norm_fused, seen
+
+
+@pytest.mark.parametrize("declared,want", [("bfloat16", DType.bfloat16), ("torch.float16", DType.float16),
+                                           ("float32", DType.float32)])
+def test_with_declared_weight_dtype_reads_weight_index_2(declared, want):
+    func, seen = _fused_recorder()
+    rec = {"input_dtypes": ["float32", "float32", declared]}
+    bound = with_declared_weight_dtype(func, rec, weight_index=2)
+    assert bound is not func
+    bound("x", "r", "w", 1e-6)
+    assert seen["weight_dtype"] == want
+
+
+@pytest.mark.parametrize(
+    "record",
+    [None, {}, {"input_dtypes": ["float32", "bfloat16"]}, {"input_dtypes": ["float32", "bfloat16", None]}],
+    ids=["no-record", "no-dtypes", "too-short-for-index-2", "weight-undeclared-at-index-2"],
+)
+def test_with_declared_weight_dtype_weight_index_2_undeclared_passes_nothing(record):
+    func, seen = _fused_recorder()
+    assert with_declared_weight_dtype(func, record, weight_index=2) is func
+    func("x", "r", "w", 1e-6)
+    assert "weight_dtype" not in seen
+
+
+def test_with_declared_weight_dtype_weight_index_2_keeps_markers_and_explicit_wins():
+    func, seen = _fused_recorder()
+    bound = with_declared_weight_dtype(func, FUSED_RECORD, weight_index=2)
+    assert bound._nbx_widens_on_load is False and bound.__name__ == "residual_rms_norm_fused"
+    bound("x", "r", "w", 1e-6, weight_dtype=DType.float16)
+    assert seen["weight_dtype"] == DType.float16
+
+
+@pytest.mark.parametrize("compute_dtype", [DType.float16, DType.bfloat16, DType.float32])
+def test_wrap_op_passes_declared_weight_dtype_to_residual_rms_norm_fused(compute_dtype):
+    func, seen = _fused_recorder()
+    eng = TritonDtypeEngine(compute_dtype, stores_fp64=False)
+    wrapped = eng.wrap_op("residual_rms_norm_fused", func, op_uid="custom.residual_rms_norm_fused::0",
+                          op_record=FUSED_RECORD)
+    wrapped("x", "r", "w", 1e-6)
+    assert seen["weight_dtype"] == DType.bfloat16
+
+
+def test_wrap_op_residual_rms_norm_fused_requires_epsilon_when_record_present():
+    func, _ = _fused_recorder()
+    eng = TritonDtypeEngine(DType.float16, stores_fp64=False)
+    bad_record = {
+        "op_type": "custom::residual_rms_norm_fused",
+        "input_dtypes": ["float16", "float16", "bfloat16"],
+        "output_dtypes": ["float16", "float16"],
+        "attributes": {"kwargs": {}},
+    }
+    with pytest.raises(KeyError, match="custom::residual_rms_norm_fused.*epsilon"):
+        eng.wrap_op("residual_rms_norm_fused", func, op_uid="custom.residual_rms_norm_fused::0", op_record=bad_record)
+
+
+def test_wrap_op_residual_rms_norm_fused_without_record_passes_nothing():
+    func, seen = _fused_recorder()
+    eng = TritonDtypeEngine(DType.bfloat16, stores_fp64=False)
+    wrapped = eng.wrap_op("residual_rms_norm_fused", func, op_uid="custom.residual_rms_norm_fused::0", op_record=None)
+    wrapped("x", "r", "w", 1e-6)
+    assert "weight_dtype" not in seen
