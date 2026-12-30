@@ -233,6 +233,7 @@ def quant_cache_lock(cache_root: Path, branch: str, *, exclusive: bool, operatio
 
 
 _SHARD_SUFFIXES = (".safetensors", ".bin", ".pt")
+_NON_WEIGHT_COMPONENT_FILES = frozenset({"constants.safetensors"})
 
 
 def fsync_dir(directory: Path) -> None:
@@ -269,7 +270,8 @@ def fsync_cache_dir(cache_dir: Path) -> None:
 
 
 def extracted_shard_files(nbx_path: str, component: str) -> List[Path]:
-    """Return extracted weight shard files for `component` under `components/<component>`."""
+    """Return extracted weight shard files for `component` under `components/<component>`, excluding non-weight
+    component files such as `constants.safetensors` that are not replaced by the quantized weight cache."""
     root = Path(nbx_path)
     if not root.is_dir():
         return []
@@ -279,7 +281,7 @@ def extracted_shard_files(nbx_path: str, component: str) -> List[Path]:
         if not search_dir.is_dir():
             continue
         for f in search_dir.iterdir():
-            if f.is_file() and f.suffix in _SHARD_SUFFIXES:
+            if f.is_file() and f.suffix in _SHARD_SUFFIXES and f.name not in _NON_WEIGHT_COMPONENT_FILES:
                 found.append(f)
     return sorted(set(found))
 
