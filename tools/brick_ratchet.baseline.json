@@ -11,7 +11,7 @@
   ],
   "functions": {
    "src/neurobrix/cli/__init__.py::create_parser": [
-    239,
+    238,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -31,7 +31,7 @@
     3
    ],
    "src/neurobrix/cli/commands/registry.py::_import_body": [
-    166,
+    157,
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
