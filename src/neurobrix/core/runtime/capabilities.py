@@ -394,11 +394,21 @@ def _controls_descriptor(
     is_diffusion = read_fact(flow, "type", where="topology.json flow", kind=str) == DIFFUSION_FLOW
     # a negative prompt has a branch to feed when the denoisers guide by two passes (contract 2.2
     # config.guidance_mode cfg); embedded and none run one pass
-    cfg_supported = is_diffusion and guidance_mode_of(root, topo) == "cfg"
-    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
+    cfg_supported = is_diffusion and (
+        guidance_mode_of(root, topo) == "cfg"
+        or isinstance((defs.get("guidances") or {}).get("classifier_free"), dict)
+    )
+    has_masked_start = any(
+        (root / "components" / c / "profile.json").is_file()
+        and "masked_start" in (_load_json(root / "components" / c / "profile.json").get("config") or {})
+        for c in ((flow.get("loop") or {}).get("components") or ())
+    )
+    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"]) or has_masked_start
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
     ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
-    thinking_supported = (family in ("llm", "vlm")) and ("enable_thinking" in ct_kwargs)
+    thinking_supported = (family in ("llm", "vlm", "multimodal")) and (
+        "enable_thinking" in ct_kwargs or "enable_thinking" in (defs.get("chat_template_options") or {})
+    )
     thinking_default = defs.get("enable_thinking") if thinking_supported else None
     res_supported = family in ("image", "video") or bool(flow.get("image_gen"))
     vid_supported = family == "video"
@@ -469,6 +479,48 @@ def container_specialties(manifest: Optional[Dict[str, Any]], model: str) -> Lis
     return []
 
 
+
+def _serve_options_descriptor(flow: Dict[str, Any], defs: Dict[str, Any]) -> Dict[str, Any]:
+    """Declarative applicability of `neurobrix serve` flag families for this container."""
+    from neurobrix.core.runtime.lm_facts import DECODING_FLOWS
+    from neurobrix.core.runtime.long_context import parse_long_context
+
+    flow_type = read_fact(flow, "type", where="topology.json flow", kind=str)
+    has_decode = flow_type in DECODING_FLOWS
+    lc = parse_long_context(defs)
+    has_yarn = lc is not None and lc.get("method") == "yarn"
+    return {
+        "decode_session": {
+            "supported": bool(has_decode),
+            "reason": None if has_decode else f"Flow '{flow_type}' has no autoregressive KV or recurrent decode session.",
+            "flags": [
+                "--max-context",
+                "--kv-quant",
+                "--hicache-l2-mb",
+                "--hicache-l3-dir",
+                "--chunked-prefill-tokens",
+                "--no-compact",
+                "--speculative",
+            ],
+        },
+        "rope_scaling": {
+            "supported": bool(has_yarn),
+            "reason": None if has_yarn else "Container declares no YaRN long-context RoPE scaling in runtime/defaults.json.",
+            "flags": ["--rope-factor"],
+        },
+        "weight_quant": {
+            "supported": True,
+            "reason": None,
+            "flags": ["--quantize-weights", "--drop-original-weights"],
+        },
+        "ssd_streaming": {
+            "supported": True,
+            "reason": None,
+            "flags": ["--ssd-stream-budget-mb"],
+        },
+    }
+
+
 def describe_container_capabilities(
     cache_path: Any,
     *,
@@ -502,6 +554,16 @@ def describe_container_capabilities(
     )
 
     controls = _controls_descriptor(family, root, topo, flow, defs, modes, has_ref_audio, chat_template_text, tokenizer)
+    from neurobrix.core.runtime.request_options import describe_request_options, model_of
+    model = model_of(root, man, topo, defs)
+    tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
+    request_options = describe_request_options(
+        model,
+        supported_modes=tuple(modes["supported"]),
+        controls=controls,
+        chat_template_text=tpl_text,
+    )
+    serve_options = _serve_options_descriptor(flow, defs)
 
     return {
         "family": family,
@@ -509,4 +571,6 @@ def describe_container_capabilities(
         "inputs": inputs,
         "controls": controls,
         "defaults": _sanitized_defaults(defs),
+        "request_options": request_options,
+        "serve_options": serve_options,
     }
