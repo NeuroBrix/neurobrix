@@ -20,11 +20,15 @@ line is one text; on its output one answer a line. It cuts nothing and chooses n
     -> {"refused": <sentence>}                in the place of any answer
 
 It ends with its input, and writes in the temporary folder its caller gives it. It imports nothing of neurobrix."""
+import atexit
 import json
 import os
+import shutil
 import sys
+import tempfile
 
 ENGLISH = {"en-us": False, "en-gb": True}
+_ESPEAK_DATA_PATH_LIMIT = 120
 MANDARIN = "cmn"
 JAPANESE = "ja"
 
@@ -99,9 +103,57 @@ def _japanese(dictionary):
     return Cutlet()
 
 
+def _short_espeak_data_path(data_path):
+    """Return a short path (< 120 UTF-8 bytes) to `espeak-ng-data` via a symlink in a short temp directory when
+    `data_path` would exceed libespeak-ng's internal path buffer."""
+    raw = str(data_path)
+    if len(raw.encode("utf-8")) < _ESPEAK_DATA_PATH_LIMIT:
+        return raw
+    temp_base = tempfile.gettempdir()
+    if len(os.path.join(temp_base, "nbx-es-12345678", "d").encode("utf-8")) < _ESPEAK_DATA_PATH_LIMIT:
+        base = temp_base
+    elif os.name == "posix" and os.path.isdir("/tmp") and os.access("/tmp", os.W_OK | os.X_OK):
+        base = "/tmp"
+    else:
+        base = temp_base
+    cleanup_dir = tempfile.mkdtemp(prefix="nbx-es-", dir=base)
+    target_link = os.path.join(cleanup_dir, "d")
+    try:
+        if os.name == "posix":
+            os.symlink(raw, target_link)
+        else:
+            os.symlink(raw, target_link, target_is_directory=True)
+    except OSError:
+        shutil.rmtree(cleanup_dir, ignore_errors=True)
+        return raw
+    atexit.register(shutil.rmtree, cleanup_dir, True)
+    return target_link
+
+
+def _configure_espeak_data_path(data_path=None):
+    """Ensure `EspeakWrapper` and `ESPEAK_DATA_PATH` point to a short path (< 120 UTF-8 bytes) for `espeak-ng-data`."""
+    from phonemizer.backend.espeak.wrapper import EspeakWrapper
+    if data_path is None:
+        raw = getattr(EspeakWrapper, "_ESPEAK_DATA_PATH", None)
+        if not raw:
+            try:
+                import espeakng_loader
+                raw = espeakng_loader.get_data_path()
+            except ImportError:
+                return None
+    else:
+        raw = data_path
+    short = _short_espeak_data_path(raw)
+    if short != raw or data_path is not None:
+        EspeakWrapper.set_data_path(short)
+        os.environ["ESPEAK_DATA_PATH"] = short
+    return short
+
+
 def _speaker(language, words, ask, dictionary):
     """The creator's converter for one language, a function of a question that gives the caller's answer."""
     from misaki import espeak
+    _configure_espeak_data_path()
     if language in ENGLISH:
         from misaki import en
         british, tagger = ENGLISH[language], Tagger(words, ask)
@@ -131,6 +183,7 @@ def _versions():
     from importlib.metadata import version
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
     import misaki.espeak  # noqa: F401 - it names the library of `espeakng_loader` to phonemizer
+    _configure_espeak_data_path()
     return {"misaki": version("misaki-ng"), "espeak_ng": ".".join(str(n) for n in EspeakWrapper().version)}
 
 

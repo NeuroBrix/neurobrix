@@ -13,6 +13,7 @@ import json
 import logging
 import platform
 import shutil
+import ssl
 import urllib.request
 import zipfile
 from importlib.util import find_spec
@@ -117,11 +118,17 @@ def install(dictionary: str, progress: Optional[Callable[[int], None]] = None) -
     return folder
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """Verified TLS context backed by `certifi` so python.org macOS installs without cert.pem succeed."""
+    import certifi
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def download(url: str, path: Path, sha256: Optional[str], progress: Optional[Callable[[int], None]]) -> None:
     """`url` in the file `path`, refused when it is not the archive of `sha256`; None where its files are checked instead."""
     digest = hashlib.sha256()
     request = urllib.request.Request(url, headers={"User-Agent": "neurobrix-setup"})
-    with urllib.request.urlopen(request, timeout=120) as given, open(path, "wb") as out:
+    with urllib.request.urlopen(request, timeout=120, context=_ssl_context()) as given, open(path, "wb") as out:
         for piece in iter(lambda: given.read(1 << 20), b""):
             out.write(piece)
             digest.update(piece)

@@ -41,7 +41,7 @@ def site(tmp_path, monkeypatch):
                 raise ConnectionResetError("cut")
             return super().read(served.cut or size)
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, context=None):
         served.asked.append(request.full_url)
         return Answer(served.content)
     (tmp_path / "home").mkdir()
