@@ -211,7 +211,9 @@ def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
     """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
     if _edits_an_image(m, given):
         return True
-    from neurobrix.core.cfg_steps import guidance_passes_of
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_passes_of
+    if m.flow.get("type") != DIFFUSION_FLOW:
+        return False
     images = _starts_from_an_image(m, given) or ("video" in given and _is_told_a_video(m))
     return images and guidance_passes_of(m.cache_path, m.topology, None, True) == 3
 
@@ -285,6 +287,19 @@ def _hears(m: Model, given: Mapping[str, Any]) -> bool:
                                      nullable=True) is not None
 
 
+def _has_named_constant_speakers(m: Model) -> bool:
+    prefix = (m.flow.get("speech") or {}).get("speaker_constants")
+    if not prefix:
+        return False
+    const_path = m.cache_path / "runtime" / "speech_constants.safetensors"
+    if not const_path.is_file():
+        return True
+    from neurobrix.nbx.weight_presence import read_safetensors_header
+    header, _ = read_safetensors_header(str(const_path))
+    declared = sorted({k.split(".")[1] for k in header if k.startswith(f"{prefix}.") and "." in k})
+    return bool(declared) and declared != ["default"]
+
+
 def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.audio_utils import has_shipped_voicepack
     if _finds_its_voices_alone(m, given):
@@ -292,7 +307,8 @@ def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
     speech = m.flow.get("speech") or {}
     return bool(m.defaults.get("voices") or "{voice}" in (m.defaults.get("tts_prompt_template") or "")
                 or "{voice}" in (m.defaults.get("speaker_tag_template") or "")
-                or speech.get("speakers") or speech.get("speaker_constants") or has_shipped_voicepack(m.cache_path))
+                or speech.get("speakers") or speech.get("speaker_by_language")
+                or _has_named_constant_speakers(m) or has_shipped_voicepack(m.cache_path))
 
 
 def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
@@ -824,15 +840,37 @@ class OptionSpec(NamedTuple):
     condition: Optional[str] = None
 
 
-#: Served HTTP/API field name per canonical option when `SERVED` declares an alias.
-API_FIELDS: Dict[str, str] = {option: api_field for api_field, option in SERVED.items()}
+#: Options accepted by `/v1/...` HTTP endpoints under a different JSON/form field name than their `FLAGS` key.
+_HTTP_ALIASES: Dict[str, str] = {
+    "thinking": "enable_thinking",
+    "template_args": "chat_template_kwargs",
+    "guidance_interval": "interval_guidance",
+    "cfg": "guidance_scale",
+    "cfg_2": "guidance_scale_2",
+    "image_cfg": "image_guidance_scale",
+    "speaker": "voice",
+    "video_at": "input_video_at",
+    "video_frames": "input_video_frames",
+    "num_images": "n",
+    "as_made": "stream",
+    "phonemes": "input_type",
+    "height": "size",
+    "width": "size",
+}
+#: Options that are CLI-only or passed inside nested HTTP payloads (`messages`, `chat_template_kwargs`).
+_CLI_OR_NESTED_ONLY = frozenset({"turns", "system", "chat_mode", "citations", "hallucinations", "clear_thinking"})
+#: Real `/v1/...` HTTP field name for each option in `FLAGS` (None when CLI-only or nested in messages/chat_template_kwargs).
+API_FIELDS: Dict[str, Optional[str]] = {
+    opt: (None if opt in _CLI_OR_NESTED_ONLY else _HTTP_ALIASES.get(opt, opt))
+    for opt in FLAGS
+}
 
 
 #: Declarative catalog for every option in `FLAGS` (bijection enforced by unit tests).
 OPTION_SPECS: Dict[str, OptionSpec] = {
     "prompt": OptionSpec("string", "Container reads a text prompt (all text/media families except transducer-only STT)."),
     "turns": OptionSpec("string", "Container family supports multi-turn text conversations."),
-    "system": OptionSpec("string", "Container chat template writes a system turn or runtime/defaults.json declares system_prompt."),
+    "system": OptionSpec("string", "Container chat template writes a system turn or runtime/defaults.json declares system_prompt.", default_key="system_prompt"),
     "chat_mode": OptionSpec("boolean", "Container family supports toggling chat-template formatting."),
     "thinking": OptionSpec("boolean", "Container chat template declares enable_thinking.", default_key="enable_thinking"),
     "temperature": OptionSpec("number", "Container flow uses temperature sampling (sampling_contract.FLOW_SAMPLING)."),
@@ -868,7 +906,7 @@ OPTION_SPECS: Dict[str, OptionSpec] = {
     "text_reading": OptionSpec("string", "Container declares multiple text-reading presets."),
     "language": OptionSpec("string", "Container declares selectable languages (STT language tokens, phoneme front-end, voice tasks, or multilingual TTS)."),
     "task": OptionSpec("string", "Container declares selectable tasks (encoder-decoder STT translate/transcribe or voice tasks)."),
-    "steps": OptionSpec("integer", "Container runs iterative denoising steps or a diffusion vocoder."),
+    "steps": OptionSpec("integer", "Container runs iterative denoising steps or a diffusion vocoder.", default_key="num_inference_steps"),
     "cfg": OptionSpec("number", "Container runs classifier-free or embedded guidance.", default_key="guidance_scale"),
     "cfg_2": OptionSpec("number", "Diffusion container declares dual-denoiser CFG experts.", default_key="guidance_scale_2"),
     "image_cfg": OptionSpec("number", "Container supports three-pass image/video guidance or reference image editing.", default_key="image_guidance_scale", conditional=True, condition="Active when an image or video input is passed."),
@@ -879,8 +917,8 @@ OPTION_SPECS: Dict[str, OptionSpec] = {
     "width": OptionSpec("integer", "Container generates images or videos with configurable output width."),
     "num_frames": OptionSpec("integer", "Video container generates a configurable number of frames."),
     "fps": OptionSpec("number", "Video generator or visual container reads a frame rate."),
-    "negative_prompt": OptionSpec("string", "Diffusion container runs multi-pass classifier-free guidance (guidance_mode='cfg')."),
-    "strength": OptionSpec("number", "Container supports noised-latent img2img, v2v, or masked-start denoising."),
+    "negative_prompt": OptionSpec("string", "Diffusion container runs multi-pass classifier-free guidance (guidance_mode='cfg' or guidances.classifier_free)."),
+    "strength": OptionSpec("number", "Container supports noised-latent img2img, v2v, or masked-start denoising.", conditional=True, condition="Active when an input image, reference image, or input video is passed."),
     "speed": OptionSpec("number", "Phoneme TTS container supports adjustable speech speed."),
     "split_pattern": OptionSpec("string", "Phoneme TTS container splits text before phonemization."),
     "tagger": OptionSpec("string", "Phoneme TTS container declares part-of-speech taggers."),
@@ -979,7 +1017,7 @@ def _modes_accepting(
     has_voice_tasks = bool(voice_tasks(model.defaults))
     accepted = []
     for mode in supported_modes:
-        heard = option in ("speaker", "reference_audio") and has_voice_tasks
+        heard = mode in ("text", "audio") and option in ("speaker", "reference_audio") and has_voice_tasks
         edited = mode == "image" and has_ref_edit and option in ("input_image", "messages", "image_min_pixels", "image_max_pixels")
         sys_ok = option == "system" and "system_prompt" in model.defaults
         if mode in MODE_OPTIONS.get(option, (mode,)) or heard or edited or sys_ok:
@@ -994,7 +1032,9 @@ def _probe_for_option(model: Model, option: str, opt_modes: Tuple[str, ...]) -> 
         probe["mode"] = "image" if ("image" in opt_modes and option in img_opts) else opt_modes[0]
     if option == "system" and "chat_mode" not in model.defaults:
         probe["chat_mode"] = True
-    if option in ("citations", "hallucinations"):
+    if option == "negative_prompt":
+        probe["negative_prompt"] = "probe"
+    elif option in ("citations", "hallucinations"):
         probe["documents"] = ["probe"]
     elif option == "lora_scale":
         probe["lora_path"] = "probe"
@@ -1003,7 +1043,10 @@ def _probe_for_option(model: Model, option: str, opt_modes: Tuple[str, ...]) -> 
     elif option == "reference_guidance":
         probe["input_image"] = "probe"
     elif option == "image_cfg":
-        probe["video" if _is_told_a_video(model) else "input_image"] = "probe"
+        if _is_told_a_video(model):
+            probe["video"] = "probe"
+        elif _edits_an_image(model, {**probe, "input_image": "probe"}) or _takes_an_image(model, {}) or _takes_a_last_image(model, {}):
+            probe["input_image"] = "probe"
     elif option == "reference_text" and _says_a_text_in_a_recorded_voice(model):
         probe["reference_audio"] = "probe"
     elif option == "language":
@@ -1020,49 +1063,100 @@ def _probe_for_option(model: Model, option: str, opt_modes: Tuple[str, ...]) -> 
     return probe
 
 
-def _option_default(defaults: Mapping[str, Any], option: str, spec: OptionSpec) -> Any:
-    key = spec.default_key or option
-    val = defaults.get(key)
+def _coerce_default(val: Any, kind: str) -> Any:
     if val is None or isinstance(val, dict):
         return None
-    if isinstance(val, (bool, int, float, str)):
-        return val
-    if isinstance(val, (list, tuple)) and all(isinstance(x, (bool, int, float, str)) for x in val):
-        return list(val)
+    if kind == "string":
+        if isinstance(val, (list, tuple)):
+            return ",".join(str(x) for x in val) if val else None
+        return str(val) if isinstance(val, (str, int, float)) and not isinstance(val, bool) else None
+    if kind == "boolean":
+        return val if isinstance(val, bool) else None
+    if kind == "integer":
+        return val if isinstance(val, int) and not isinstance(val, bool) else None
+    if kind == "number":
+        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+    if kind == "string_list":
+        return [str(x) for x in val] if isinstance(val, (list, tuple)) else ([val] if isinstance(val, str) else None)
+    return val if isinstance(val, (bool, int, float, str, list)) else None
+
+
+def _raw_option_default(model: Model, option: str, spec: OptionSpec, controls: Mapping[str, Any]) -> Any:
+    defs, flow = model.defaults, model.flow
+    if option == "steps":
+        return (defs.get("steps") if defs.get("steps") is not None else defs.get("num_inference_steps")
+                if defs.get("num_inference_steps") is not None else (flow.get("image_gen") or {}).get("steps")
+                if (flow.get("image_gen") or {}).get("steps") is not None else ((flow.get("speech") or {}).get("vocoder") or {}).get("n_timesteps"))
+    if option == "speaker":
+        return defs.get("voice") or (controls.get("voices") or {}).get("default") or (flow.get("speech") or {}).get("default_speaker")
+    if option == "beam_size":
+        return defs.get("beam_size") or defs.get("num_beams") or (defs.get("search") or {}).get("beam_size")
+    if option == "thinking":
+        t_def = (controls.get("thinking") or {}).get("default")
+        return t_def if t_def is not None else defs.get("enable_thinking")
+    if option == "language":
+        return defs.get("language") or defs.get("phoneme_lang")
+    if option == "tts_model":
+        return (flow.get("multilingual") or {}).get("default_model")
+    if option == "decoding_strategy":
+        return (defs.get("search") or {}).get("strategy")
+    if option == "frame_sampling":
+        return (_visual_block(model, VIDEO) or {}).get("frame_sampling")
+    nested = {
+        "scheduler": (defs.get("schedulers") or {}).get("default") if isinstance(defs.get("schedulers"), Mapping) else None,
+        "decoder": (defs.get("decoders") or {}).get("default") if isinstance(defs.get("decoders"), Mapping) else None,
+        "guidance_type": (defs.get("guidances") or {}).get("default") if isinstance(defs.get("guidances"), Mapping) else None,
+        "guidance_mode": (defs.get("guidances") or {}).get("default") if isinstance(defs.get("guidances"), Mapping) else None,
+        "apg_mode": ((defs.get("guidances") or {}).get("adaptive_projected") or {}).get("axes") if isinstance((defs.get("guidances") or {}).get("adaptive_projected"), Mapping) else None,
+        "step_spacing": (defs.get("step_spacings") or {}).get("default") if isinstance(defs.get("step_spacings"), Mapping) else None,
+        "motion_score": (defs.get("motion_score") or {}).get("default") if isinstance(defs.get("motion_score"), Mapping) else None,
+    }
+    if option in nested:
+        return nested[option]
+    return defs.get(spec.default_key or option)
+
+
+def _speaker_choices(model: Model, controls: Mapping[str, Any]) -> Optional[list]:
+    items = (controls.get("voices") or {}).get("items") or []
+    if items:
+        return [str(v["id"]) if isinstance(v, Mapping) and "id" in v else str(v) for v in items]
+    speech = model.flow.get("speech") or {}
+    if isinstance(speech.get("speakers"), Mapping) and speech["speakers"]:
+        return sorted(str(s) for s in speech["speakers"].keys())
+    if isinstance(speech.get("speakers"), (list, tuple)) and speech["speakers"]:
+        return [str(s) for s in speech["speakers"]]
+    if isinstance(speech.get("speaker_by_language"), Mapping) and speech["speaker_by_language"]:
+        return sorted({str(v) for v in speech["speaker_by_language"].values()})
+    prefix = speech.get("speaker_constants")
+    const_path = model.cache_path / "runtime" / "speech_constants.safetensors"
+    if prefix and const_path.is_file():
+        from neurobrix.nbx.weight_presence import read_safetensors_header
+        header, _ = read_safetensors_header(str(const_path))
+        declared = sorted({k.split(".")[1] for k in header if k.startswith(f"{prefix}.") and "." in k})
+        if declared and declared != ["default"]:
+            return declared
     return None
 
 
-def _option_choices(model: Model, option: str, spec: OptionSpec, controls: Mapping[str, Any]) -> Optional[list]:
-    if spec.static_choices is not None:
-        return list(spec.static_choices)
+def _diffusion_choices(model: Model, option: str) -> Optional[list]:
     defs = model.defaults
     guidances = defs.get("guidances") if isinstance(defs.get("guidances"), Mapping) else {}
-    mapping_keys = {
-        "scheduler": defs.get("schedulers"),
-        "decoder": defs.get("decoders"),
-        "guidance_type": guidances,
-        "step_spacing": defs.get("step_spacings"),
-        "motion_score": defs.get("motion_score"),
-        "apg_mode": guidances.get("adaptive_projected"),
-        "guidance_mode": guidances.get("classifier_free"),
-    }
-    if option in mapping_keys and isinstance(mapping_keys[option], Mapping):
-        return sorted(str(k) for k in mapping_keys[option].keys())
     if option == "style" and isinstance(defs.get("styles"), (list, tuple)):
-        return [str(s) for s in defs["styles"]]
-    if option == "speaker":
-        items = (controls.get("voices") or {}).get("items") or []
-        return [str(v["id"]) if isinstance(v, Mapping) and "id" in v else str(v) for v in items] if items else None
-    if option == "language":
-        langs = (controls.get("stt") or {}).get("languages") or (controls.get("speech") or {}).get("languages") or []
-        return list(langs) if langs else None
-    if option == "task":
-        vt = voice_tasks(defs)
-        return sorted(str(k) for k in vt.keys()) if vt else (list((controls.get("stt") or {}).get("tasks") or []) or None)
-    speech_fields = {"tts_model": "speech_models", "text_reading": "text_readings", "tagger": "taggers"}
-    if option in speech_fields:
-        items = (controls.get("speech") or {}).get(speech_fields[option]) or []
-        return list(items) if items else None
+        return [str(e["name"]) for e in defs["styles"] if isinstance(e, Mapping) and "name" in e] or None
+    if option == "decoder" and isinstance(defs.get("decoders"), Mapping):
+        ch = defs["decoders"].get("choices")
+        return [str(c) for c in ch] if isinstance(ch, (list, tuple)) and ch else None
+    if option == "scheduler" and isinstance(defs.get("schedulers"), Mapping):
+        return sorted(str(k) for k, v in defs["schedulers"].items() if k != "default" and isinstance(v, Mapping)) or None
+    if option == "guidance_mode" and isinstance(guidances.get("classifier_free"), Mapping):
+        return ["classifier_free", "embedded"]
+    if option == "guidance_type" and guidances:
+        return sorted({"classifier_free", *(k for k in ("adaptive_projected", "skipped_attention") if isinstance(guidances.get(k), Mapping))})
+    if option == "apg_mode" and isinstance(guidances.get("adaptive_projected"), Mapping):
+        axes = guidances["adaptive_projected"].get("axes_choices")
+        return sorted(str(k) for k in axes.keys()) if isinstance(axes, Mapping) else None
+    if option == "step_spacing" and isinstance(defs.get("step_spacings"), Mapping):
+        return ["linear_quadratic", "scheduler"] if isinstance(defs["step_spacings"].get("linear_quadratic"), Mapping) else None
     if option == "reference_guidance":
         denoiser_ref = ((model.flow.get("image_gen") or {}).get("components") or {}).get("denoiser_with_reference")
         if denoiser_ref:
@@ -1071,10 +1165,53 @@ def _option_choices(model: Model, option: str, spec: OptionSpec, controls: Mappi
     return None
 
 
+def _option_choices(model: Model, option: str, spec: OptionSpec, controls: Mapping[str, Any]) -> Optional[list]:
+    if spec.static_choices is not None:
+        return list(spec.static_choices)
+    if option in ("style", "decoder", "scheduler", "guidance_mode", "guidance_type", "apg_mode", "step_spacing", "reference_guidance"):
+        return _diffusion_choices(model, option)
+    if option == "speaker":
+        return _speaker_choices(model, controls)
+    if option == "language":
+        langs = (controls.get("stt") or {}).get("languages") or (controls.get("speech") or {}).get("languages") or []
+        if langs:
+            return list(langs)
+        vt_langs = sorted({str(lang) for ls in voice_tasks(model.defaults).values() for lang in ls})
+        return vt_langs or None
+    if option == "task":
+        vt = voice_tasks(model.defaults)
+        return sorted(str(k) for k in vt.keys()) if vt else (list((controls.get("stt") or {}).get("tasks") or []) or None)
+    if option == "decoding_strategy" and model.flow.get("type") == "rnnt":
+        return ["beam", "greedy", "maes"] if isinstance(model.defaults.get("search"), Mapping) else ["greedy"]
+    if option == "frame_sampling":
+        block = _visual_block(model, VIDEO)
+        ch = block.get("frame_sampling_choices") if isinstance(block, Mapping) else None
+        return sorted(str(k) for k in ch.keys()) if isinstance(ch, Mapping) else None
+    speech_fields = {"tts_model": "speech_models", "text_reading": "text_readings", "tagger": "taggers"}
+    if option in speech_fields:
+        return list((controls.get("speech") or {}).get(speech_fields[option]) or []) or None
+    return None
+
+
 _TEMPLATE_OPTIONS = frozenset({
     "system", "thinking", "documents", "citations", "hallucinations",
     "clear_thinking", "reasoning_effort", "template_args",
 })
+
+
+def _denoisers_declare_cfg_formula(model: Model) -> bool:
+    import json
+    loop = list(((model.flow.get("loop") or {}).get("components") or ()))
+    if not loop:
+        return False
+    for comp in loop:
+        p = Path(model.cache_path) / "components" / comp / "profile.json"
+        if not p.is_file():
+            return False
+        cfg = (json.loads(p.read_text(encoding="utf-8")).get("config") or {})
+        if cfg.get("guidance_mode") == "cfg" and "cfg_formula" not in cfg:
+            return False
+    return True
 
 
 def _eval_container_option(
@@ -1086,7 +1223,10 @@ def _eval_container_option(
     chat_template_text: str = "",
 ) -> Tuple[bool, Optional[str]]:
     if option == "negative_prompt":
-        supported = bool(controls.get("negative_prompt"))
+        if not _denoisers_declare_cfg_formula(model):
+            supported = bool(controls.get("negative_prompt"))
+            return supported, (None if supported else spec.requirement)
+        supported = bool(CONTAINER["negative_prompt"](model, _probe_for_option(model, option, opt_modes)))
         return supported, (None if supported else spec.requirement)
     if option == "cfg_2" and "boundary_ratio" not in model.defaults:
         return False, spec.requirement
@@ -1102,8 +1242,7 @@ def _eval_container_option(
         else:
             from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
             kw = declared_kwargs(chat_template_text, strict=True) if chat_template_text else []
-            key = "controls" if option in ("citations", "hallucinations") else option
-            supported = key in kw
+            supported = ("controls" if option in ("citations", "hallucinations") else option) in kw
         return supported, (None if supported else spec.requirement)
     supported = bool(CONTAINER[option](model, _probe_for_option(model, option, opt_modes)))
     return supported, (None if supported else spec.requirement)
@@ -1117,7 +1256,7 @@ def describe_request_options(
     chat_template_text: str = "",
 ) -> Dict[str, Dict[str, Any]]:
     """Declarative table of every option in `FLAGS` for `model`: whether it is read, why not when unsupported,
-    its CLI flag, served API field, kind, applicable modes, container default, and closed choices.
+    its CLI flag, served HTTP API field, kind, applicable modes, container default, and closed choices.
     Uses the exact same family contract and `CONTAINER` predicates as `settle()`."""
     fam_cfg = get_family_config(model.family)
     inputs = fam_cfg.get("inputs") or {}
@@ -1130,15 +1269,16 @@ def describe_request_options(
             supported, opt_modes, reason = False, (), f"Family '{model.family}' does not declare {cli_flag}."
         else:
             opt_modes = _modes_accepting(model, option, supported_modes, mm_strict)
-            if supported_modes and not opt_modes:
-                supported, reason = False, f"No supported mode of this container reads {cli_flag}."
-            elif option == "strength":
-                supported = bool(opt_modes) or _starts_from_noised_latents(model, None) or _has_masked_start(model)
+            if option == "strength":
+                supported = bool(opt_modes) or (not supported_modes and (_starts_from_noised_latents(model, None) or _has_masked_start(model)))
                 reason = None if supported else spec.requirement
+            elif supported_modes and not opt_modes:
+                supported, reason = False, f"No supported mode of this container reads {cli_flag}."
             elif option in CONTAINER:
                 supported, reason = _eval_container_option(model, option, opt_modes, spec, controls, chat_template_text)
             else:
                 supported, reason = True, None
+        raw_def = _raw_option_default(model, option, spec, controls) if supported else None
         out[option] = {
             "cli_flag": cli_flag,
             "api_field": API_FIELDS.get(option),
@@ -1148,7 +1288,7 @@ def describe_request_options(
             "condition": spec.condition if (supported and spec.conditional) else None,
             "reason": reason,
             "modes": list(opt_modes) if supported else [],
-            "default": _option_default(model.defaults, option, spec) if supported else None,
+            "default": _coerce_default(raw_def, spec.kind) if supported else None,
             "choices": _option_choices(model, option, spec, controls) if supported else None,
         }
     return out

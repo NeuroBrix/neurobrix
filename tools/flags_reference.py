@@ -105,16 +105,19 @@ def _families_by_option() -> Dict[str, List[str]]:
     from neurobrix.core.runtime.request_options import FLAG_OPTIONS
 
     fam_dir = REPO / "src" / "neurobrix" / "config" / "families"
-    by_opt: Dict[str, List[str]] = {}
+    by_opt: Dict[str, set] = {}
     for path in sorted(fam_dir.glob("*.yml")):
         cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         inp = cfg.get("inputs") or {}
-        flags = declared_flags([inp.get("required"), inp.get("optional")])
-        for flag in sorted(set(flags)):
+        raw_sources = [inp.get("required"), inp.get("optional")]
+        for mode_cfg in (inp.get("by_mode") or {}).values():
+            if isinstance(mode_cfg, dict):
+                raw_sources.extend([mode_cfg.get("required"), mode_cfg.get("optional")])
+        for flag in set(declared_flags(raw_sources)):
             opt = FLAG_OPTIONS.get(flag)
             if opt:
-                by_opt.setdefault(opt, []).append(path.stem)
-    return by_opt
+                by_opt.setdefault(opt, set()).add(path.stem)
+    return {opt: sorted(fams) for opt, fams in by_opt.items()}
 
 
 def _render_flag_table(
@@ -167,7 +170,8 @@ def render_here() -> str:
         "",
         "NeuroBrix ships two independent compute branches over the same `.nbx` container:",
         "`--triton` (nbxtensor, zero PyTorch) and `--compiled` (PyTorch). With no branch flag,",
-        "the engine selects PyTorch when PyTorch is installed and Triton otherwise.",
+        "`--triton` is the default on Linux and macOS when a GPU is available (even when PyTorch",
+        "is installed); `--compiled` is selected by default on Windows or when no GPU is in sight.",
         "`--triton-sequential` and `--sequential` execute one operation at a time for debugging only.",
         "",
     ]
@@ -214,6 +218,28 @@ def render_here() -> str:
     out.extend(_render_flag_table(daemon_flags, serve_map, cmd_maps))
     out.append("")
 
+    request_cli_flags = {f for flag_str in FLAGS.values() for f in flag_str.split("/")} | {"--voice"}
+    run_upscale_map = {**cmd_maps["upscale"], **cmd_maps["run"]}
+    seen_ids = {id(a) for a in sub.choices["serve"]._actions}
+    extra_run_flags: List[str] = []
+    for cmd_name in ("run", "upscale"):
+        for action in sub.choices[cmd_name]._actions:
+            if not action.option_strings or action.option_strings == ["-h", "--help"]:
+                continue
+            if any(o in serve_map or o in request_cli_flags for o in action.option_strings):
+                continue
+            primary = action.option_strings[-1]
+            if primary not in extra_run_flags and id(action) not in seen_ids:
+                seen_ids.add(id(action))
+                extra_run_flags.append(primary)
+
+    out.extend([
+        "### Execution, output, and plan flags (`run` and `upscale`)",
+        "",
+    ])
+    out.extend(_render_flag_table(extra_run_flags, run_upscale_map, cmd_maps))
+    out.append("")
+
     out.extend([
         f"## 3. Container request options ({len(FLAGS)} options)",
         "",
@@ -226,7 +252,7 @@ def render_here() -> str:
     ])
     for opt, cli_flag in FLAGS.items():
         spec = OPTION_SPECS[opt]
-        api_field = f"`{API_FIELDS[opt]}`" if opt in API_FIELDS else "-"
+        api_field = f"`{API_FIELDS[opt]}`" if API_FIELDS.get(opt) else "-"
         fams = ", ".join(by_family.get(opt, [])) or "-"
         req = spec.requirement
         if spec.conditional and spec.condition:

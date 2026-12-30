@@ -394,11 +394,21 @@ def _controls_descriptor(
     is_diffusion = read_fact(flow, "type", where="topology.json flow", kind=str) == DIFFUSION_FLOW
     # a negative prompt has a branch to feed when the denoisers guide by two passes (contract 2.2
     # config.guidance_mode cfg); embedded and none run one pass
-    cfg_supported = is_diffusion and guidance_mode_of(root, topo) == "cfg"
-    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
+    cfg_supported = is_diffusion and (
+        guidance_mode_of(root, topo) == "cfg"
+        or isinstance((defs.get("guidances") or {}).get("classifier_free"), dict)
+    )
+    has_masked_start = any(
+        (root / "components" / c / "profile.json").is_file()
+        and "masked_start" in (_load_json(root / "components" / c / "profile.json").get("config") or {})
+        for c in ((flow.get("loop") or {}).get("components") or ())
+    )
+    strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"]) or has_masked_start
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
     ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []
-    thinking_supported = (family in ("llm", "vlm")) and ("enable_thinking" in ct_kwargs)
+    thinking_supported = (family in ("llm", "vlm", "multimodal")) and (
+        "enable_thinking" in ct_kwargs or "enable_thinking" in (defs.get("chat_template_options") or {})
+    )
     thinking_default = defs.get("enable_thinking") if thinking_supported else None
     res_supported = family in ("image", "video") or bool(flow.get("image_gen"))
     vid_supported = family == "video"

@@ -317,7 +317,7 @@ flags on `serve`, `run`, `chat`, and `upscale`:
   `--sequential` run one operation at a time for debugging only.
 - **Prism placement & consent**: `--hardware <profile>`, `--explain-plan`, `--accept-slow`, and
   `--ssd-stream-budget-mb <MB>` for streaming large models from disk.
-- **Runtime weight quantization**: `--quantize-weights <int8|int4|fp8>` and `--drop-original-weights` to shrink GPU
+- **Runtime weight quantization**: `--quantize-weights <none|int8|int4|int4_hadamard>` and `--drop-original-weights` to shrink GPU
   memory footprint on demand.
 - **Decode session, KV cache & long context**: `--max-context <tokens>`, `--kv-quant <mode>`, `--hicache-l2-mb <MB>`,
   `--hicache-l3-dir <dir>`, `--chunked-prefill-tokens <N>`, `--no-compact`, `--speculative <model>`, and

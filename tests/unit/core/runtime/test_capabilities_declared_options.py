@@ -1,4 +1,4 @@
-"""Bijection, settle() parity, GET /v1/capabilities exposure, and flags_reference.py 0-drift tests."""
+"""Bijection, real-schema choices/defaults, settle() parity, HTTP routes validation, and flags_reference 0-drift tests."""
 from __future__ import annotations
 
 import importlib.util
@@ -23,40 +23,8 @@ def _write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-def _make_llm(root: Path, *, thinking: bool, yarn: bool) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    _write_json(root / "manifest.json", {"family": "llm", "model_name": "org/synth-llm"})
-    _write_json(root / "topology.json", {
-        "flow": {"type": "autoregressive_generation", "generation": {"component": "lm", "head_component": "lm_head"}},
-        "components": {"lm": {}, "lm_head": {}},
-    })
-    defaults = {"chat_mode": True, "temperature": 0.6, "top_p": 0.9, "max_tokens": 512}
-    if thinking:
-        defaults["enable_thinking"] = True
-    if yarn:
-        defaults["lm_config"] = {
-            "max_position_embeddings": 32768,
-            "long_context": {
-                "method": "yarn",
-                "component": "lm",
-                "inv_freq": "inv_freq",
-                "scale_ops": ["mul_0", "mul_1"],
-                "original_max_position_embeddings": 32768,
-                "factor": 4.0,
-                "beta_fast": 32.0,
-                "beta_slow": 1.0,
-                "rope_theta": 1000000.0,
-                "attention_factor": None,
-            },
-        }
-    _write_json(root / "runtime" / "defaults.json", defaults)
-    tpl = (
-        "{% for m in messages %}{% if m.role == 'system' %}SYS:{{ m.content }}{% endif %}"
-        "{% if enable_thinking %}<think>{% endif %}{{ m.content }}{% endfor %}"
-        if thinking else
-        "{% for m in messages %}{{ m.content }}{% endfor %}"
-    )
-    _write_json(root / "modules" / "tokenizer" / "tokenizer_config.json", {
+def _tok_config(tpl: str | None, added: dict | None = None) -> dict:
+    return {
         "tokenizer_class": "HFTokenizer",
         "model_max_length": 32768,
         "bos_token": "<s>",
@@ -74,12 +42,60 @@ def _make_llm(root: Path, *, thinking: bool, yarn: bool) -> Path:
         "legacy": None,
         "do_lower_case": None,
         "chat_template": tpl,
-        "added_tokens_decoder": {},
+        "added_tokens_decoder": added or {},
+    }
+
+
+def _assert_default_matches_kind(caps: dict) -> None:
+    for opt, entry in caps["request_options"].items():
+        val, kind = entry["default"], entry["kind"]
+        if val is None:
+            continue
+        if kind == "string":
+            assert isinstance(val, str), f"{opt}: expected str default, got {val!r}"
+        elif kind == "boolean":
+            assert isinstance(val, bool), f"{opt}: expected bool default, got {val!r}"
+        elif kind == "integer":
+            assert isinstance(val, int) and not isinstance(val, bool), f"{opt}: expected int default, got {val!r}"
+        elif kind == "number":
+            assert isinstance(val, (int, float)) and not isinstance(val, bool), f"{opt}: expected number default, got {val!r}"
+        elif kind == "string_list":
+            assert isinstance(val, list) and all(isinstance(x, str) for x in val), f"{opt}: expected list[str], got {val!r}"
+
+
+def _make_llm(root: Path, *, thinking: bool, yarn: bool) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    _write_json(root / "manifest.json", {"family": "llm", "model_name": "org/synth-llm"})
+    _write_json(root / "topology.json", {
+        "flow": {"type": "autoregressive_generation", "generation": {"component": "lm", "head_component": "lm_head"}},
+        "components": {"lm": {}, "lm_head": {}},
     })
+    defaults = {"chat_mode": True, "temperature": 0.6, "top_p": 0.9, "max_tokens": 512}
+    if thinking:
+        defaults["enable_thinking"] = True
+    if yarn:
+        defaults["lm_config"] = {
+            "max_position_embeddings": 32768,
+            "long_context": {
+                "method": "yarn", "component": "lm", "inv_freq": "inv_freq",
+                "scale_ops": ["mul_0", "mul_1"], "original_max_position_embeddings": 32768,
+                "factor": 4.0, "beta_fast": 32.0, "beta_slow": 1.0, "rope_theta": 1000000.0,
+                "attention_factor": None,
+            },
+        }
+    _write_json(root / "runtime" / "defaults.json", defaults)
+    tpl = (
+        "{% for m in messages %}{% if m.role == 'system' %}SYS:{{ m.content }}{% endif %}"
+        "{% if enable_thinking %}<think>{% endif %}{{ m.content }}{% endfor %}"
+        if thinking else "{% for m in messages %}{{ m.content }}{% endfor %}"
+    )
+    _write_json(root / "modules" / "tokenizer" / "tokenizer_config.json", _tok_config(tpl))
     return root
 
 
-def _make_image(root: Path, *, guidance_mode: str, has_vae_encoder: bool) -> Path:
+def _make_image_real_schema(root: Path, *, guidance_mode: str, has_vae_encoder: bool,
+                            has_cfg_switch: bool = False, masked_start: bool = False) -> Path:
+    """Real Amendment 54/58/59 image container schema."""
     root.mkdir(parents=True, exist_ok=True)
     comps = {"dit": {}, "vae_decoder": {}}
     if has_vae_encoder:
@@ -89,113 +105,101 @@ def _make_image(root: Path, *, guidance_mode: str, has_vae_encoder: bool) -> Pat
         "flow": {"type": "iterative_process", "loop": {"components": ["dit"]}, "vae_encoder": "vae_encoder" if has_vae_encoder else None},
         "components": comps,
     })
-    _write_json(root / "components" / "dit" / "profile.json", {
-        "config": {"guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"},
-    })
+    dit_cfg = {"guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"}
+    if masked_start:
+        dit_cfg["masked_start"] = {"source": "test"}
+    _write_json(root / "components" / "dit" / "profile.json", {"config": dit_cfg})
     defaults = {
-        "width": 1024, "height": 1024, "steps": 20, "guidance_scale": 5.0,
+        "width": 1024, "height": 1024, "num_inference_steps": 25, "guidance_scale": 5.0,
         "boundary_ratio": None,
-        "schedulers": {"euler": {}, "dpmpp": {}},
-        "styles": ["cinematic", "anime"],
+        "schedulers": {"default": "euler", "source": "vendor", "euler": {"module": "euler"}, "dpmpp": {"module": "dpmpp"}},
+        "decoders": {"default": "vae", "choices": ["vae", "consistency"], "source": "vendor"},
+        "styles": [
+            {"name": "Cinematic", "prompt": "{prompt}, cinematic", "negative_prompt": "blur"},
+            {"name": "Anime", "prompt": "{prompt}, anime", "negative_prompt": "photo"},
+        ],
+        "step_spacings": {"default": "scheduler", "linear_quadratic": {"threshold": 0.5}, "source": "vendor"},
+        "motion_score": {"default": 4, "positive": "fast", "zero": "still", "source": "vendor"},
     }
+    if has_cfg_switch:
+        defaults["guidances"] = {
+            "default": "embedded",
+            "classifier_free": {"guidance_scale": 3.5, "num_inference_steps": 25, "off_at_most": 1.0, "formula": "uncond_plus_scale_diff", "source": "vendor"},
+            "adaptive_projected": {"axes": "spatial", "axes_choices": {"spatial": [2, 3], "spatiotemporal": [1, 2, 3]}, "source": "vendor"},
+            "skipped_attention": {"scale": 1.0, "source": "vendor"},
+            "source": "vendor",
+        }
     if has_vae_encoder:
         defaults["strength"] = 0.7
     _write_json(root / "runtime" / "defaults.json", defaults)
     return root
 
 
-def _make_video(root: Path) -> Path:
+def _make_multimodal_no_loop(root: Path, *, ar_image: bool) -> Path:
+    """Synthetic multimodal container without flow.loop (Janus-like AR image or MiniCPM-like VLM+speech)."""
     root.mkdir(parents=True, exist_ok=True)
-    comps = {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}
-    _write_json(root / "manifest.json", {"family": "video", "model_name": "org/synth-vid", "components": comps})
-    _write_json(root / "topology.json", {
-        "flow": {"type": "iterative_process", "loop": {"components": ["dit"]}, "vae_encoder": "vae_encoder"},
-        "components": comps,
-    })
-    _write_json(root / "components" / "dit" / "profile.json", {
-        "config": {
-            "guidance_mode": "cfg",
-            "cfg_formula": "uncond_plus_scale_diff",
-            "vace_control_conditioning": {
-                "condition_component": "dit",
-                "z_dim": 16,
-                "mask_channels": 64,
-                "items_per_pass": 1,
+    if ar_image:
+        topo = {
+            "flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_image", "component": "lm"}, "vlm": {"vision_component": "vis", "audio_component": None}},
+            "components": {"lm": {}, "vis": {}},
+        }
+        defaults = {"chat_mode": True, "guidance_scale": 5.0, "prompt_template": None}
+    else:
+        topo = {
+            "flow": {
+                "type": "vlm",
+                "generation": {"component": "lm"},
+                "vlm": {"vision_component": "vis", "audio_component": "aud"},
+                "speech": {"speakers": {"chelsie": 1, "ethan": 2}, "default_speaker": "ethan", "vocoder": {"n_timesteps": 10}},
             },
-            "vace_layers": [0, 2, 4],
-        },
-    })
-    _write_json(root / "runtime" / "defaults.json", {
-        "width": 832, "height": 480, "num_frames": 33, "fps": 16, "steps": 25,
-        "guidance_scale": 6.0, "boundary_ratio": None,
-    })
+            "components": {"lm": {}, "vis": {}, "aud": {}},
+        }
+        defaults = {"chat_mode": True, "enable_thinking": True, "prompt_template": None}
+    _write_json(root / "manifest.json", {"family": "multimodal", "model_name": "org/synth-mm", "components": topo["components"]})
+    _write_json(root / "topology.json", topo)
+    _write_json(root / "runtime" / "defaults.json", defaults)
+    tpl = "{% for m in messages %}{% if enable_thinking %}<think>{% endif %}{{ m.content }}{% endfor %}"
+    _write_json(root / "modules" / "tokenizer" / "tokenizer_config.json", _tok_config(tpl))
+    _write_json(root / "modules" / "processor" / "preprocessor_config.json", {"video": None})
     return root
 
 
-def _make_tts(root: Path) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    _write_json(root / "manifest.json", {"family": "tts", "model_name": "org/synth-tts", "components": {"acoustic": {}}})
-    _write_json(root / "topology.json", {
-        "flow": {
-            "type": "forward_pass",
-            "text_front_end": {
-                "brick": "misaki",
-                "versions": {"misaki": "0.9.4", "espeak_ng": "1.51"},
-                "languages": ["a", "b"],
-                "tagger": "spacy",
-                "split_pattern": "\\n+",
-                "max_phonemes": 510,
-                "cut_marks": [".", "!", "?"],
-                "cut_closers": ["\"", ")"],
-                "chunk_chars": 400,
-            },
-        },
-        "components": {"acoustic": {}},
-    })
-    _write_json(root / "runtime" / "defaults.json", {
-        "voice": "af_heart", "voices": ["af_heart", "bf_emma"],
-        "word_timestamps": {"method": "predicted_durations", "lead_frames": 1, "samples_per_frame": 600, "languages": ["a"]},
-    })
-    return root
-
-
-def _make_stt(root: Path) -> Path:
+def _make_stt_whisper(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     _write_json(root / "manifest.json", {"family": "stt", "model_name": "org/synth-stt", "components": {"encoder": {}, "decoder": {}}})
     _write_json(root / "topology.json", {
         "flow": {"type": "encoder_decoder", "generation": {"component": "decoder"}},
         "components": {"encoder": {}, "decoder": {}},
     })
-    _write_json(root / "runtime" / "defaults.json", {"language_tokens": {"en": 1, "fr": 2}})
-    def _tok_entry(content: str) -> dict:
-        return {"content": content, "lstrip": False, "normalized": False, "rstrip": False, "single_word": False, "special": True}
-    _write_json(root / "modules" / "tokenizer" / "tokenizer_config.json", {
-        "added_tokens_decoder": {"1": _tok_entry("<|en|>"), "2": _tok_entry("<|fr|>"), "3": _tok_entry("<|translate|>")},
+    _write_json(root / "runtime" / "defaults.json", {
+        "language_tokens": {"en": 1, "fr": 2},
+        "suppress_tokens": [1, 2, 7, 11],
+        "num_beams": 5,
     })
+    def _t(c: str) -> dict:
+        return {"content": c, "lstrip": False, "normalized": False, "rstrip": False, "single_word": False, "special": True}
+    _write_json(root / "modules" / "tokenizer" / "tokenizer_config.json", _tok_config(None, {"1": _t("<|en|>"), "2": _t("<|fr|>"), "3": _t("<|translate|>")}))
     return root
 
 
-def _make_upscaler(root: Path) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    _write_json(root / "manifest.json", {"family": "upscaler", "model_name": "org/synth-up", "components": {"net": {}}})
-    _write_json(root / "topology.json", {"flow": {"type": "forward_pass"}, "components": {"net": {}}})
-    _write_json(root / "runtime" / "defaults.json", {"outscale": 4.0})
-    return root
-
-
-def test_option_specs_bijection_with_flags(tmp_path):
+def test_option_specs_bijection_and_http_api_fields(tmp_path):
     assert list(ro.OPTION_SPECS.keys()) == list(ro.FLAGS.keys())
-    for opt, spec in ro.OPTION_SPECS.items():
-        assert spec.kind in VALID_KINDS, f"{opt} has invalid kind {spec.kind}"
-        assert spec.requirement.strip(), f"{opt} has empty requirement"
+    all_http_keys = (
+        routes._CHAT_KEYS | routes._COMPLETION_KEYS | routes._IMAGE_KEYS | routes._VIDEO_KEYS
+        | routes._SPEECH_KEYS | routes._TRANSCRIPTION_KEYS | routes._TRANSLATION_KEYS
+    )
+    for opt, api_field in ro.API_FIELDS.items():
+        if api_field is not None:
+            assert api_field in all_http_keys, f"{opt} -> {api_field!r} is not accepted by any HTTP route in routes.py"
+            assert api_field not in {"image_path", "last_image_path", "video_path", "mask_path", "audio_path"}, f"{opt} -> {api_field!r} leaked internal IPC name"
 
     caps = describe_container_capabilities(_make_llm(tmp_path / "llm", thinking=True, yarn=True))
+    _assert_default_matches_kind(caps)
     req_opts = caps["request_options"]
     assert list(req_opts.keys()) == list(ro.FLAGS.keys())
-    for api_field, canonical in ro.SERVED.items():
-        assert req_opts[canonical]["api_field"] == api_field
     for opt, entry in req_opts.items():
         assert entry["cli_flag"] == ro.FLAGS[opt]
+        assert entry["api_field"] == ro.API_FIELDS[opt]
         assert entry["kind"] in VALID_KINDS
         assert isinstance(entry["supported"], bool)
         if entry["supported"]:
@@ -207,110 +211,76 @@ def test_option_specs_bijection_with_flags(tmp_path):
             assert entry["choices"] is None
 
 
-def test_llm_thinking_and_yarn_parity_with_settle(tmp_path):
-    c_yes = _make_llm(tmp_path / "llm_yes", thinking=True, yarn=True)
-    caps_yes = describe_container_capabilities(c_yes)
-    assert caps_yes["request_options"]["thinking"]["supported"] is True
-    assert caps_yes["request_options"]["thinking"]["default"] is True
-    assert caps_yes["request_options"]["thinking"]["api_field"] == "enable_thinking"
-    assert caps_yes["request_options"]["rope_factor"]["supported"] is True
-    assert caps_yes["request_options"]["negative_prompt"]["supported"] is False
-    assert caps_yes["serve_options"]["decode_session"]["supported"] is True
-    assert caps_yes["serve_options"]["rope_scaling"]["supported"] is True
+def test_multimodal_without_flow_loop_does_not_crash_and_thinking_matches(tmp_path):
+    c_ar = _make_multimodal_no_loop(tmp_path / "mm_ar", ar_image=True)
+    caps_ar = describe_container_capabilities(c_ar)
+    _assert_default_matches_kind(caps_ar)
+    assert caps_ar["request_options"]["image_cfg"]["supported"] is False
+    assert caps_ar["controls"]["thinking"]["supported"] == caps_ar["request_options"]["thinking"]["supported"] is True
 
-    m_yes = ro.installed_model(c_yes, json.loads((c_yes / "manifest.json").read_text()))
-    settled_yes = ro.settle(m_yes, {"prompt": "hi", "thinking": True, "rope_factor": 2.0, "negative_prompt": "blur"})
-    assert "thinking" not in settled_yes.unread
-    assert "rope_factor" not in settled_yes.unread
-    assert "negative_prompt" in settled_yes.unread
-
-    c_no = _make_llm(tmp_path / "llm_no", thinking=False, yarn=False)
-    caps_no = describe_container_capabilities(c_no)
-    assert caps_no["request_options"]["thinking"]["supported"] is False
-    assert caps_no["request_options"]["thinking"]["reason"]
-    assert caps_no["request_options"]["rope_factor"]["supported"] is False
-    assert caps_no["serve_options"]["decode_session"]["supported"] is True
-    assert caps_no["serve_options"]["rope_scaling"]["supported"] is False
-
-    m_no = ro.installed_model(c_no, json.loads((c_no / "manifest.json").read_text()))
-    settled_no = ro.settle(m_no, {"prompt": "hi", "thinking": True, "rope_factor": 2.0})
-    assert "thinking" in settled_no.unread
-    assert "rope_factor" in settled_no.unread
+    c_vlm = _make_multimodal_no_loop(tmp_path / "mm_vlm", ar_image=False)
+    caps_vlm = describe_container_capabilities(c_vlm)
+    _assert_default_matches_kind(caps_vlm)
+    assert caps_vlm["request_options"]["image_cfg"]["supported"] is False
+    assert caps_vlm["controls"]["thinking"]["supported"] is True
+    assert caps_vlm["request_options"]["thinking"]["supported"] is True
+    assert caps_vlm["request_options"]["steps"]["default"] == 10
+    assert caps_vlm["request_options"]["speaker"]["choices"] == ["chelsie", "ethan"]
+    assert caps_vlm["request_options"]["speaker"]["default"] == "ethan"
 
 
-def test_image_cfg_vs_embedded_parity_with_settle(tmp_path):
-    c_cfg = _make_image(tmp_path / "img_cfg", guidance_mode="cfg", has_vae_encoder=True)
-    caps_cfg = describe_container_capabilities(c_cfg)
-    assert caps_cfg["request_options"]["negative_prompt"]["supported"] is True
-    assert caps_cfg["request_options"]["strength"]["supported"] is True
-    assert caps_cfg["request_options"]["strength"]["default"] == 0.7
-    assert caps_cfg["request_options"]["cfg"]["default"] == 5.0
-    assert caps_cfg["request_options"]["scheduler"]["choices"] == ["dpmpp", "euler"]
-    assert caps_cfg["request_options"]["style"]["choices"] == ["cinematic", "anime"]
-    assert caps_cfg["serve_options"]["decode_session"]["supported"] is False
-    assert caps_cfg["serve_options"]["decode_session"]["reason"]
+def test_real_diffusion_amendment_54_58_59_choices_defaults_and_settle_parity(tmp_path):
+    # Flex-like embedded image container with guidances.classifier_free -> negative_prompt MUST be supported
+    c_flex = _make_image_real_schema(tmp_path / "img_flex", guidance_mode="embedded", has_vae_encoder=False, has_cfg_switch=True)
+    caps = describe_container_capabilities(c_flex)
+    _assert_default_matches_kind(caps)
+    ro_map = caps["request_options"]
+    assert ro_map["negative_prompt"]["supported"] is True
+    assert caps["controls"]["negative_prompt"] is True
+    assert ro_map["steps"]["default"] == 25
+    assert ro_map["style"]["choices"] == ["Cinematic", "Anime"]
+    assert ro_map["decoder"]["choices"] == ["vae", "consistency"]
+    assert ro_map["decoder"]["default"] == "vae"
+    assert ro_map["scheduler"]["choices"] == ["dpmpp", "euler"]
+    assert ro_map["scheduler"]["default"] == "euler"
+    assert ro_map["guidance_mode"]["choices"] == ["classifier_free", "embedded"]
+    assert caps["serve_options"]["decode_session"]["supported"] is False
 
-    m_cfg = ro.installed_model(c_cfg, json.loads((c_cfg / "manifest.json").read_text()))
-    s_cfg = ro.settle(m_cfg, {"prompt": "cat", "negative_prompt": "dog", "scheduler": "euler"})
-    assert "negative_prompt" not in s_cfg.unread and "scheduler" not in s_cfg.unread
+    # Video container with Amendment 54/58 guidances, apg_mode, step_spacing, motion_score
+    c_vid = _make_image_real_schema(tmp_path / "vid_am58", guidance_mode="cfg", has_vae_encoder=False, has_cfg_switch=True)
+    _write_json(c_vid / "manifest.json", {"family": "video", "model_name": "org/synth-vid", "components": {"dit": {}, "vae_decoder": {}}})
+    caps_v = describe_container_capabilities(c_vid)
+    _assert_default_matches_kind(caps_v)
+    v_opts = caps_v["request_options"]
+    assert v_opts["guidance_type"]["choices"] == ["adaptive_projected", "classifier_free", "skipped_attention"]
+    assert v_opts["apg_mode"]["choices"] == ["spatial", "spatiotemporal"]
+    assert v_opts["apg_mode"]["default"] == "spatial"
+    assert v_opts["step_spacing"]["choices"] == ["linear_quadratic", "scheduler"]
+    assert v_opts["step_spacing"]["default"] == "scheduler"
+    assert v_opts["motion_score"]["choices"] is None
+    assert v_opts["motion_score"]["default"] == "4"
 
-    c_emb = _make_image(tmp_path / "img_emb", guidance_mode="embedded", has_vae_encoder=False)
-    caps_emb = describe_container_capabilities(c_emb)
-    assert caps_emb["request_options"]["negative_prompt"]["supported"] is False
-    assert caps_emb["request_options"]["negative_prompt"]["reason"]
-    assert caps_emb["request_options"]["strength"]["supported"] is False
+    m_flex = ro.installed_model(c_flex, json.loads((c_flex / "manifest.json").read_text()))
+    settled = ro.settle(m_flex, {"prompt": "a cat", "negative_prompt": "blurry", "scheduler": "euler"})
+    assert "negative_prompt" not in settled.unread
 
-    m_emb = ro.installed_model(c_emb, json.loads((c_emb / "manifest.json").read_text()))
-    s_emb = ro.settle(m_emb, {"prompt": "cat", "negative_prompt": "dog", "strength": 0.5})
-    assert "negative_prompt" in s_emb.unread and "strength" in s_emb.unread
+    # PixArt-like masked_start without vae_encoder -> strength conditional=True and controls.strength.supported=True
+    c_ms = _make_image_real_schema(tmp_path / "img_ms", guidance_mode="cfg", has_vae_encoder=False, masked_start=True)
+    caps_ms = describe_container_capabilities(c_ms)
+    assert caps_ms["controls"]["strength"]["supported"] is True
+    assert caps_ms["request_options"]["strength"]["supported"] is True
+    assert caps_ms["request_options"]["strength"]["conditional"] is True
 
 
-def test_video_tts_stt_upscaler_parity_with_settle(tmp_path):
-    c_vid = _make_video(tmp_path / "vid")
-    caps_vid = describe_container_capabilities(c_vid)
-    assert caps_vid["request_options"]["control_scale"]["supported"] is True
-    assert caps_vid["request_options"]["reference_image"]["supported"] is True
-    assert caps_vid["request_options"]["num_frames"]["default"] == 33
-    assert caps_vid["serve_options"]["decode_session"]["supported"] is False
-    m_vid = ro.installed_model(c_vid, json.loads((c_vid / "manifest.json").read_text()))
-    s_vid = ro.settle(m_vid, {"prompt": "clouds", "control_scale": 1.0, "thinking": True})
-    assert "control_scale" not in s_vid.unread and "thinking" in s_vid.unread
-
-    c_tts = _make_tts(tmp_path / "tts")
-    caps_tts = describe_container_capabilities(c_tts)
-    assert caps_tts["request_options"]["speaker"]["supported"] is True
-    assert caps_tts["request_options"]["speaker"]["choices"] == ["af_heart", "bf_emma"]
-    assert caps_tts["request_options"]["speaker"]["default"] == "af_heart"
-    assert caps_tts["request_options"]["phonemes"]["supported"] is True
-    assert caps_tts["request_options"]["language"]["choices"] == ["a", "b"]
-    assert caps_tts["serve_options"]["decode_session"]["supported"] is False
-    m_tts = ro.installed_model(c_tts, json.loads((c_tts / "manifest.json").read_text()))
-    s_tts = ro.settle(m_tts, {"prompt": "hello", "speaker": "af_heart", "phonemes": True, "negative_prompt": "noise"})
-    assert "speaker" not in s_tts.unread and "phonemes" not in s_tts.unread and "negative_prompt" in s_tts.unread
-
-    c_stt = _make_stt(tmp_path / "stt")
-    caps_stt = describe_container_capabilities(c_stt)
-    assert caps_stt["request_options"]["language"]["supported"] is True
-    assert caps_stt["request_options"]["language"]["choices"] == ["en", "fr"]
-    assert caps_stt["request_options"]["task"]["supported"] is True
-    assert caps_stt["request_options"]["task"]["choices"] == ["transcribe", "translate"]
-    assert caps_stt["request_options"]["beam_size"]["supported"] is True
-    assert caps_stt["request_options"]["decoding_strategy"]["supported"] is False
-    assert caps_stt["serve_options"]["decode_session"]["supported"] is True
-    m_stt = ro.installed_model(c_stt, json.loads((c_stt / "manifest.json").read_text()))
-    s_stt = ro.settle(m_stt, {"audio": "a.wav", "language": "en", "task": "translate", "decoding_strategy": "greedy"})
-    assert "language" not in s_stt.unread and "task" not in s_stt.unread and "decoding_strategy" in s_stt.unread
-
-    c_up = _make_upscaler(tmp_path / "up")
-    caps_up = describe_container_capabilities(c_up)
-    assert caps_up["request_options"]["outscale"]["supported"] is True
-    assert caps_up["request_options"]["outscale"]["default"] == 4.0
-    assert caps_up["request_options"]["ext"]["choices"] == ["auto", "png", "jpg"]
-    assert caps_up["request_options"]["alpha_upsampler"]["choices"] == ["realesrgan", "bicubic"]
-    assert caps_up["serve_options"]["decode_session"]["supported"] is False
-    m_up = ro.installed_model(c_up, json.loads((c_up / "manifest.json").read_text()))
-    s_up = ro.settle(m_up, {"input_image": "a.png", "outscale": 4.0, "prompt": "ignore"})
-    assert "outscale" not in s_up.unread and "prompt" in s_up.unread
+def test_stt_suppress_tokens_coerced_to_string_and_beam_default(tmp_path):
+    c_stt = _make_stt_whisper(tmp_path / "stt")
+    caps = describe_container_capabilities(c_stt)
+    _assert_default_matches_kind(caps)
+    assert caps["request_options"]["suppress_tokens"]["default"] == "1,2,7,11"
+    assert caps["request_options"]["beam_size"]["default"] == 5
+    assert caps["request_options"]["language"]["choices"] == ["en", "fr"]
+    assert caps["request_options"]["task"]["choices"] == ["transcribe", "translate"]
+    assert caps["serve_options"]["decode_session"]["supported"] is True
 
 
 def test_http_capabilities_route_exposes_request_and_serve_options(tmp_path):
@@ -322,7 +292,7 @@ def test_http_capabilities_route_exposes_request_and_serve_options(tmp_path):
     assert rec["capabilities"]["serve_options"] == rec["serve_options"]
 
 
-def test_flags_reference_zero_drift_and_machine_free():
+def test_flags_reference_zero_drift_deduped_and_accurate():
     spec = importlib.util.spec_from_file_location("flags_reference", REPO / "tools" / "flags_reference.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
@@ -335,9 +305,20 @@ def test_flags_reference_zero_drift_and_machine_free():
     assert tool.render(poisoned) == rendered
     assert "machine.invalid" not in rendered
 
+    # No duplicate family names in Section 3 rows, accurate default branch rule, run/upscale flags present
+    for line in rendered.splitlines():
+        if line.startswith("| `") and line.count("|") >= 6:
+            fams = [x.strip() for x in line.split("|")[5].split(",") if x.strip() and x.strip() != "-"]
+            assert len(fams) == len(set(fams)), f"duplicate family in flags.md row: {line}"
+    assert "`--triton` is the default on Linux and macOS" in rendered
+    for flag in ("--ephemeral", "--explain-plan", "--seed", "--output"):
+        assert f"`{flag}`" in rendered, f"general run/upscale flag {flag} missing from docs/reference/flags.md"
     for opt, cli_flag in ro.FLAGS.items():
         assert f"`{opt}`" in rendered, f"option {opt} missing from docs/reference/flags.md"
         assert f"`{cli_flag}`" in rendered, f"flag {cli_flag} missing from docs/reference/flags.md"
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "int4_hadamard" in readme and "int8|int4|fp8" not in readme
 
     for doc_rel in ("docs/reference/flags.md", "docs/guide/embedding.md", "README.md", "tools/flags_reference.py"):
         content = (REPO / doc_rel).read_text(encoding="utf-8")

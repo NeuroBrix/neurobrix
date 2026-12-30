@@ -13,7 +13,8 @@ to obtain the exact `request_options` and `serve_options` tables (including `sup
 
 NeuroBrix ships two independent compute branches over the same `.nbx` container:
 `--triton` (nbxtensor, zero PyTorch) and `--compiled` (PyTorch). With no branch flag,
-the engine selects PyTorch when PyTorch is installed and Triton otherwise.
+`--triton` is the default on Linux and macOS when a GPU is available (even when PyTorch
+is installed); `--compiled` is selected by default on Windows or when no GPU is in sight.
 `--triton-sequential` and `--sequential` execute one operation at a time for debugging only.
 
 | Flag | Commands | Default | Description |
@@ -73,6 +74,25 @@ Applicable across neural containers (`serve_options.weight_quant` and `serve_opt
 | `--ready-file` `READY_FILE` | `serve` | - | A file the ready record (one JSON line) is written to, whole, once the daemon accepts (the Windows launcher reads it there) |
 | `-v`, `--verbose` | `serve`, `run`, `chat`, `upscale` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
+### Execution, output, and plan flags (`run` and `upscale`)
+
+| Flag | Commands | Default | Description |
+|------|----------|---------|-------------|
+| `--explain-plan` | `run` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
+| `--json` | `run` | off | with --explain-plan: the plan as one JSON record on stdout |
+| `--input` `INPUT` | `run`, `upscale` | - | Input file path routed by family declaration |
+| `--no-resolution-binning` | `run` | off | Generate at the size asked. A model whose vendor bins its sizes (the container records it) otherwise generates at its nearest trained size and resizes back, said on the launch line |
+| `--output` `OUTPUT` | `run`, `upscale` | - | Output file path (default: output.png) |
+| `--seed` `SEED` | `run` | - | Random seed for reproducibility |
+| `--set` `KEY=VALUE` | `run` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
+| `--ephemeral` | `run` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
+| `--certified-only` | `run` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
+| `--no-condition-on-previous-text` | `run` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--no-score-norm` | `run` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | `run`, `upscale` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
+| `--profile-kernels` `JSON` | `run` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
+| `--proof-card` `N` | `run` | - | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
+
 ## 3. Container request options (129 options)
 
 Every request option judged by `neurobrix.core.runtime.request_options` across CLI (`run`, `upscale`)
@@ -81,132 +101,132 @@ and HTTP serving. An option not read by the loaded container is ignored with a s
 
 | Option | CLI Flag | API Field | Kind | Families | Container activation requirement |
 |--------|----------|-----------|------|----------|----------------------------------|
-| `prompt` | `--prompt` | - | `string` | audio_llm, embedding, image, llm, multimodal, stt, tts, video, vlm | Container reads a text prompt (all text/media families except transducer-only STT). |
+| `prompt` | `--prompt` | `prompt` | `string` | audio_llm, embedding, image, llm, multimodal, stt, tts, video, vlm | Container reads a text prompt (all text/media families except transducer-only STT). |
 | `turns` | `--turns` | - | `string` | llm, multimodal, vlm | Container family supports multi-turn text conversations. |
 | `system` | `--system` | - | `string` | audio_llm, llm, multimodal, vlm | Container chat template writes a system turn or runtime/defaults.json declares system_prompt. |
-| `chat_mode` | `--chat/--no-chat` | - | `boolean` | audio_llm, audio_llm, llm, llm, multimodal, multimodal, vlm, vlm | Container family supports toggling chat-template formatting. |
-| `thinking` | `--thinking/--no-thinking` | `enable_thinking` | `boolean` | llm, llm, multimodal, multimodal, vlm, vlm | Container chat template declares enable_thinking. |
-| `temperature` | `--temperature` | - | `number` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow uses temperature sampling (sampling_contract.FLOW_SAMPLING). |
-| `top_k` | `--top-k` | - | `integer` | audio_llm, llm, multimodal, tts, vlm | Container flow uses top-k sampling (sampling_contract.FLOW_SAMPLING). |
-| `top_p` | `--top-p` | - | `number` | audio_llm, llm, multimodal, tts, vlm | Container flow uses top-p sampling (sampling_contract.FLOW_SAMPLING). |
-| `min_p` | `--min-p` | - | `number` | tts | Container flow uses min-p sampling (sampling_contract.FLOW_SAMPLING). |
-| `repetition_penalty` | `--repetition-penalty` | - | `number` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow uses repetition penalty (sampling_contract.FLOW_SAMPLING). |
-| `presence_penalty` | `--presence-penalty` | - | `number` | audio_llm, llm, multimodal, vlm | Container flow uses presence penalty (sampling_contract.FLOW_SAMPLING). |
-| `documents` | `--documents` | - | `object` | audio_llm, llm, multimodal | Container chat template declares a documents block. |
+| `chat_mode` | `--chat/--no-chat` | - | `boolean` | audio_llm, llm, multimodal, vlm | Container family supports toggling chat-template formatting. |
+| `thinking` | `--thinking/--no-thinking` | `enable_thinking` | `boolean` | llm, multimodal, vlm | Container chat template declares enable_thinking. |
+| `temperature` | `--temperature` | `temperature` | `number` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow uses temperature sampling (sampling_contract.FLOW_SAMPLING). |
+| `top_k` | `--top-k` | `top_k` | `integer` | audio_llm, llm, multimodal, tts, vlm | Container flow uses top-k sampling (sampling_contract.FLOW_SAMPLING). |
+| `top_p` | `--top-p` | `top_p` | `number` | audio_llm, llm, multimodal, tts, vlm | Container flow uses top-p sampling (sampling_contract.FLOW_SAMPLING). |
+| `min_p` | `--min-p` | `min_p` | `number` | tts | Container flow uses min-p sampling (sampling_contract.FLOW_SAMPLING). |
+| `repetition_penalty` | `--repetition-penalty` | `repetition_penalty` | `number` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow uses repetition penalty (sampling_contract.FLOW_SAMPLING). |
+| `presence_penalty` | `--presence-penalty` | `presence_penalty` | `number` | audio_llm, llm, multimodal, vlm | Container flow uses presence penalty (sampling_contract.FLOW_SAMPLING). |
+| `documents` | `--documents` | `documents` | `object` | audio_llm, llm, multimodal | Container chat template declares a documents block. |
 | `citations` | `--citations` | - | `boolean` | audio_llm, llm, multimodal | Container chat template declares grounded citation controls. (Active when --documents is passed.) |
 | `hallucinations` | `--hallucinations` | - | `boolean` | audio_llm, llm, multimodal | Container chat template declares hallucination controls. (Active when --documents is passed.) |
-| `clear_thinking` | `--clear-thinking/--no-clear-thinking` | - | `boolean` | audio_llm, audio_llm, llm, llm, multimodal, multimodal | Container chat template declares clear_thinking. |
-| `reasoning_effort` | `--reasoning-effort` | - | `string` | audio_llm, llm, multimodal, vlm | Container chat template declares reasoning_effort. |
+| `clear_thinking` | `--clear-thinking/--no-clear-thinking` | - | `boolean` | audio_llm, llm, multimodal | Container chat template declares clear_thinking. |
+| `reasoning_effort` | `--reasoning-effort` | `reasoning_effort` | `string` | audio_llm, llm, multimodal, vlm | Container chat template declares reasoning_effort. |
 | `template_args` | `--template-arg` | `chat_template_kwargs` | `object` | audio_llm, llm, multimodal, vlm | Container ships a chat template. |
-| `rope_factor` | `--rope-factor` | - | `number` | llm, multimodal, vlm | Container declares YaRN long-context RoPE scaling in runtime/defaults.json. |
-| `max_tokens` | `--max-tokens` | - | `integer` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow decodes a token sequence (autoregressive, VLM, audio_llm, dual_ar, tts_llm, next_token_diffusion, encoder_decoder). |
-| `audio` | `--audio` | `audio_path` | `file_audio` | audio_llm, multimodal, stt, tts, vlm | Container has an audio encoder or speech-to-speech input. |
-| `input_image` | `--input-image` | `image_path` | `file_image` | image, multimodal, upscaler, video, vlm | Container has a vision encoder, VAE encoder, upscaler input, or image-to-video conditioning. |
-| `last_image` | `--last-image` | `last_image_path` | `file_image` | video | Video container declares last-frame image conditioning. |
-| `input_video` | `--input-video` | - | `file_video` | multimodal, upscaler, vlm | Container accepts an input video for visual understanding or upscaling. |
-| `messages` | `--messages` | - | `object` | audio_llm, multimodal, vlm | Container supports structured multimodal conversations (VLM or audio_llm). |
-| `mask_image` | `--mask-image` | `mask_path` | `file_image` | image, video | Container accepts an inpainting, masked-start, or clip-folding mask. |
-| `reference_image` | `--reference-image` | - | `file_image` | image, video | Container accepts a reference image for masked editing or clip-folding video generation. |
-| `video` | `--video` | `video_path` | `file_video` | video | Container supports video-to-video conditioning. |
-| `video_at` | `--video-at` | - | `string` | video | Video container declares clip-conditioning placement. (Active when --video is passed.) |
-| `video_frames` | `--video-frames` | - | `integer` | video | Video container declares clip-conditioning frame count. (Active when --video is passed.) |
-| `reference_audio` | `--reference-audio` | - | `file_audio` | multimodal, tts | Container supports voice cloning from a reference audio recording. |
-| `reference_text` | `--reference-text` | - | `string` | multimodal, tts | Container pairs a reference audio recording with its transcript. (Active when --reference-audio is passed.) |
-| `speaker` | `--speaker` | - | `string` | multimodal, multimodal, tts | Container declares named voices or a shipped voicepack. |
-| `no_voice` | `--no-voice` | - | `boolean` | tts | Container uses next-token diffusion speech that can select voices automatically. |
-| `exaggeration` | `--exaggeration` | - | `number` | tts | Container uses speech-code TTS (flow.type='tts_llm'). |
-| `tts_model` | `--tts-model` | - | `string` | tts | Container declares multiple language speech models. |
-| `text_reading` | `--text-reading` | - | `string` | tts | Container declares multiple text-reading presets. |
-| `language` | `--language` | - | `string` | audio_llm, multimodal, stt, tts | Container declares selectable languages (STT language tokens, phoneme front-end, voice tasks, or multilingual TTS). |
-| `task` | `--task` | - | `string` | multimodal, stt | Container declares selectable tasks (encoder-decoder STT translate/transcribe or voice tasks). |
-| `steps` | `--steps` | - | `integer` | image, multimodal, tts, video | Container runs iterative denoising steps or a diffusion vocoder. |
-| `cfg` | `--cfg` | - | `number` | image, multimodal, tts, video | Container runs classifier-free or embedded guidance. |
-| `cfg_2` | `--cfg-2` | - | `number` | video | Diffusion container declares dual-denoiser CFG experts. |
-| `image_cfg` | `--image-cfg` | - | `number` | multimodal, video | Container supports three-pass image/video guidance or reference image editing. (Active when an image or video input is passed.) |
-| `reference_guidance` | `--reference-guidance` | - | `string` | multimodal | Multimodal container declares reference-image editing guidance formulas. (Active when an image is passed in image mode.) |
-| `translate_prompt` | `--translate-prompt` | - | `boolean` | multimodal | Container declares prompt_translation in runtime/defaults.json. |
-| `control_scale` | `--control-scale` | - | `number` | video | Video container declares clip-folding control conditioning. |
-| `height` | `--height` | - | `integer` | image, multimodal, video | Container generates images or videos with configurable output height. |
-| `width` | `--width` | - | `integer` | image, multimodal, video | Container generates images or videos with configurable output width. |
-| `num_frames` | `--num-frames` | - | `integer` | video | Video container generates a configurable number of frames. |
-| `fps` | `--fps` | - | `number` | multimodal, upscaler, video, vlm | Video generator or visual container reads a frame rate. |
-| `negative_prompt` | `--negative-prompt` | - | `string` | image, multimodal, video | Diffusion container runs multi-pass classifier-free guidance (guidance_mode='cfg'). |
-| `strength` | `--strength` | - | `number` | image, video | Container supports noised-latent img2img, v2v, or masked-start denoising. |
-| `speed` | `--speed` | - | `number` | tts | Phoneme TTS container supports adjustable speech speed. |
-| `split_pattern` | `--split-pattern` | - | `string` | tts | Phoneme TTS container splits text before phonemization. |
-| `tagger` | `--tagger` | - | `string` | tts | Phoneme TTS container declares part-of-speech taggers. |
-| `phonemes` | `--phonemes` | - | `boolean` | tts | Container uses a phoneme TTS front-end. |
-| `phonemes_only` | `--phonemes-only` | - | `boolean` | tts | Container uses a phoneme TTS front-end. |
-| `as_made` | `--stream` | - | `boolean` | tts | TTS container supports incremental chunked audio streaming. |
-| `word_timestamps` | `--word-timestamps` | - | `boolean` | stt, tts | Container supports timed STT decoding or phoneme TTS word timing. |
-| `output_format` | `--output-format` | - | `string` | stt | STT container supports timed transcript output formats. |
-| `temperature_increment_on_fallback` | `--temperature-increment-on-fallback` | - | `number` | stt | Container uses encoder-decoder STT fallback decoding. |
-| `max_line_width` | `--max-line-width` | - | `integer` | stt | STT container supports timed subtitle formatting. |
-| `max_line_count` | `--max-line-count` | - | `integer` | stt | STT container supports timed subtitle formatting. |
-| `max_words_per_line` | `--max-words-per-line` | - | `integer` | stt | STT container supports timed subtitle formatting. |
-| `highlight_words` | `--highlight-words` | - | `boolean` | stt | STT container supports timed word highlighting. |
-| `num_images` | `--num-images` | - | `integer` | image, video | Container family supports multi-output batch generation (image or video). |
-| `pag_scale` | `--pag-scale` | - | `number` | image | Container declares skipped_attention guidance in runtime/defaults.json. |
-| `guidance_type` | `--guidance-type` | - | `string` | video | Container declares selectable guidances in runtime/defaults.json. |
-| `apg_mode` | `--apg-mode` | - | `string` | video | Container declares adaptive_projected guidance in runtime/defaults.json. |
-| `stg_scale` | `--stg-scale` | - | `number` | video | Container declares skipped_attention guidance in runtime/defaults.json. |
-| `stg_layers` | `--stg-layers` | - | `string` | video | Container declares skipped_attention guidance in runtime/defaults.json. |
-| `step_spacing` | `--step-spacing` | - | `string` | video | Container declares selectable step_spacings in runtime/defaults.json. |
-| `motion_score` | `--motion-score` | - | `string` | video | Container declares motion_score presets in runtime/defaults.json. |
-| `lora_path` | `--lora-path` | - | `string_list` | image, multimodal, video | Diffusion or image-generation container supports runtime LoRA adapters. |
-| `lora_scale` | `--lora-scale` | - | `number` | image, multimodal, video | Diffusion or image-generation container scales attached LoRA adapters. (Active when --lora-path is passed.) |
-| `guidance_mode` | `--guidance-mode` | - | `string` | image | Container declares classifier_free guidance modes in runtime/defaults.json. |
-| `decoder` | `--decoder` | - | `string` | image | Container declares selectable decoders in runtime/defaults.json. |
-| `scheduler` | `--scheduler` | - | `string` | image, video | Container declares selectable schedulers in runtime/defaults.json. |
-| `flow_shift` | `--flow-shift` | - | `number` | image, video | Container uses a flow-matching scheduler with configurable shift. |
-| `style` | `--style` | - | `string` | image | Container declares style presets in runtime/defaults.json. |
-| `cfg_normalization` | `--cfg-normalization` | - | `number` | image | Container declares cfg_normalization in runtime/defaults.json. |
-| `cfg_truncation` | `--cfg-truncation` | - | `number` | image | Container declares cfg_truncation in runtime/defaults.json. |
+| `rope_factor` | `--rope-factor` | `rope_factor` | `number` | llm, multimodal, vlm | Container declares YaRN long-context RoPE scaling in runtime/defaults.json. |
+| `max_tokens` | `--max-tokens` | `max_tokens` | `integer` | audio_llm, llm, multimodal, stt, tts, vlm | Container flow decodes a token sequence (autoregressive, VLM, audio_llm, dual_ar, tts_llm, next_token_diffusion, encoder_decoder). |
+| `audio` | `--audio` | `audio` | `file_audio` | audio_llm, multimodal, stt, tts, vlm | Container has an audio encoder or speech-to-speech input. |
+| `input_image` | `--input-image` | `input_image` | `file_image` | image, multimodal, upscaler, video, vlm | Container has a vision encoder, VAE encoder, upscaler input, or image-to-video conditioning. |
+| `last_image` | `--last-image` | `last_image` | `file_image` | video | Video container declares last-frame image conditioning. |
+| `input_video` | `--input-video` | `input_video` | `file_video` | multimodal, upscaler, vlm | Container accepts an input video for visual understanding or upscaling. |
+| `messages` | `--messages` | `messages` | `object` | audio_llm, multimodal, vlm | Container supports structured multimodal conversations (VLM or audio_llm). |
+| `mask_image` | `--mask-image` | `mask_image` | `file_image` | image, video | Container accepts an inpainting, masked-start, or clip-folding mask. |
+| `reference_image` | `--reference-image` | `reference_image` | `file_image` | image, video | Container accepts a reference image for masked editing or clip-folding video generation. |
+| `video` | `--video` | `video` | `file_video` | video | Container supports video-to-video conditioning. |
+| `video_at` | `--video-at` | `input_video_at` | `string` | video | Video container declares clip-conditioning placement. (Active when --video is passed.) |
+| `video_frames` | `--video-frames` | `input_video_frames` | `integer` | video | Video container declares clip-conditioning frame count. (Active when --video is passed.) |
+| `reference_audio` | `--reference-audio` | `reference_audio` | `file_audio` | multimodal, tts | Container supports voice cloning from a reference audio recording. |
+| `reference_text` | `--reference-text` | `reference_text` | `string` | multimodal, tts | Container pairs a reference audio recording with its transcript. (Active when --reference-audio is passed.) |
+| `speaker` | `--speaker` | `voice` | `string` | multimodal, tts | Container declares named voices or a shipped voicepack. |
+| `no_voice` | `--no-voice` | `no_voice` | `boolean` | tts | Container uses next-token diffusion speech that can select voices automatically. |
+| `exaggeration` | `--exaggeration` | `exaggeration` | `number` | tts | Container uses speech-code TTS (flow.type='tts_llm'). |
+| `tts_model` | `--tts-model` | `tts_model` | `string` | tts | Container declares multiple language speech models. |
+| `text_reading` | `--text-reading` | `text_reading` | `string` | tts | Container declares multiple text-reading presets. |
+| `language` | `--language` | `language` | `string` | audio_llm, multimodal, stt, tts | Container declares selectable languages (STT language tokens, phoneme front-end, voice tasks, or multilingual TTS). |
+| `task` | `--task` | `task` | `string` | multimodal, stt | Container declares selectable tasks (encoder-decoder STT translate/transcribe or voice tasks). |
+| `steps` | `--steps` | `steps` | `integer` | image, multimodal, tts, video | Container runs iterative denoising steps or a diffusion vocoder. |
+| `cfg` | `--cfg` | `guidance_scale` | `number` | image, multimodal, tts, video | Container runs classifier-free or embedded guidance. |
+| `cfg_2` | `--cfg-2` | `guidance_scale_2` | `number` | video | Diffusion container declares dual-denoiser CFG experts. |
+| `image_cfg` | `--image-cfg` | `image_guidance_scale` | `number` | multimodal, video | Container supports three-pass image/video guidance or reference image editing. (Active when an image or video input is passed.) |
+| `reference_guidance` | `--reference-guidance` | `reference_guidance` | `string` | multimodal | Multimodal container declares reference-image editing guidance formulas. (Active when an image is passed in image mode.) |
+| `translate_prompt` | `--translate-prompt` | `translate_prompt` | `boolean` | multimodal | Container declares prompt_translation in runtime/defaults.json. |
+| `control_scale` | `--control-scale` | `control_scale` | `number` | video | Video container declares clip-folding control conditioning. |
+| `height` | `--height` | `size` | `integer` | image, multimodal, video | Container generates images or videos with configurable output height. |
+| `width` | `--width` | `size` | `integer` | image, multimodal, video | Container generates images or videos with configurable output width. |
+| `num_frames` | `--num-frames` | `num_frames` | `integer` | video | Video container generates a configurable number of frames. |
+| `fps` | `--fps` | `fps` | `number` | multimodal, upscaler, video, vlm | Video generator or visual container reads a frame rate. |
+| `negative_prompt` | `--negative-prompt` | `negative_prompt` | `string` | image, multimodal, video | Diffusion container runs multi-pass classifier-free guidance (guidance_mode='cfg' or guidances.classifier_free). |
+| `strength` | `--strength` | `strength` | `number` | image, video | Container supports noised-latent img2img, v2v, or masked-start denoising. (Active when an input image, reference image, or input video is passed.) |
+| `speed` | `--speed` | `speed` | `number` | tts | Phoneme TTS container supports adjustable speech speed. |
+| `split_pattern` | `--split-pattern` | `split_pattern` | `string` | tts | Phoneme TTS container splits text before phonemization. |
+| `tagger` | `--tagger` | `tagger` | `string` | tts | Phoneme TTS container declares part-of-speech taggers. |
+| `phonemes` | `--phonemes` | `input_type` | `boolean` | tts | Container uses a phoneme TTS front-end. |
+| `phonemes_only` | `--phonemes-only` | `phonemes_only` | `boolean` | tts | Container uses a phoneme TTS front-end. |
+| `as_made` | `--stream` | `stream` | `boolean` | tts | TTS container supports incremental chunked audio streaming. |
+| `word_timestamps` | `--word-timestamps` | `word_timestamps` | `boolean` | stt, tts | Container supports timed STT decoding or phoneme TTS word timing. |
+| `output_format` | `--output-format` | `output_format` | `string` | stt | STT container supports timed transcript output formats. |
+| `temperature_increment_on_fallback` | `--temperature-increment-on-fallback` | `temperature_increment_on_fallback` | `number` | stt | Container uses encoder-decoder STT fallback decoding. |
+| `max_line_width` | `--max-line-width` | `max_line_width` | `integer` | stt | STT container supports timed subtitle formatting. |
+| `max_line_count` | `--max-line-count` | `max_line_count` | `integer` | stt | STT container supports timed subtitle formatting. |
+| `max_words_per_line` | `--max-words-per-line` | `max_words_per_line` | `integer` | stt | STT container supports timed subtitle formatting. |
+| `highlight_words` | `--highlight-words` | `highlight_words` | `boolean` | stt | STT container supports timed word highlighting. |
+| `num_images` | `--num-images` | `n` | `integer` | image, video | Container family supports multi-output batch generation (image or video). |
+| `pag_scale` | `--pag-scale` | `pag_scale` | `number` | image | Container declares skipped_attention guidance in runtime/defaults.json. |
+| `guidance_type` | `--guidance-type` | `guidance_type` | `string` | video | Container declares selectable guidances in runtime/defaults.json. |
+| `apg_mode` | `--apg-mode` | `apg_mode` | `string` | video | Container declares adaptive_projected guidance in runtime/defaults.json. |
+| `stg_scale` | `--stg-scale` | `stg_scale` | `number` | video | Container declares skipped_attention guidance in runtime/defaults.json. |
+| `stg_layers` | `--stg-layers` | `stg_layers` | `string` | video | Container declares skipped_attention guidance in runtime/defaults.json. |
+| `step_spacing` | `--step-spacing` | `step_spacing` | `string` | video | Container declares selectable step_spacings in runtime/defaults.json. |
+| `motion_score` | `--motion-score` | `motion_score` | `string` | video | Container declares motion_score presets in runtime/defaults.json. |
+| `lora_path` | `--lora-path` | `lora_path` | `string_list` | image, multimodal, video | Diffusion or image-generation container supports runtime LoRA adapters. |
+| `lora_scale` | `--lora-scale` | `lora_scale` | `number` | image, multimodal, video | Diffusion or image-generation container scales attached LoRA adapters. (Active when --lora-path is passed.) |
+| `guidance_mode` | `--guidance-mode` | `guidance_mode` | `string` | image | Container declares classifier_free guidance modes in runtime/defaults.json. |
+| `decoder` | `--decoder` | `decoder` | `string` | image | Container declares selectable decoders in runtime/defaults.json. |
+| `scheduler` | `--scheduler` | `scheduler` | `string` | image, video | Container declares selectable schedulers in runtime/defaults.json. |
+| `flow_shift` | `--flow-shift` | `flow_shift` | `number` | image, video | Container uses a flow-matching scheduler with configurable shift. |
+| `style` | `--style` | `style` | `string` | image | Container declares style presets in runtime/defaults.json. |
+| `cfg_normalization` | `--cfg-normalization` | `cfg_normalization` | `number` | image | Container declares cfg_normalization in runtime/defaults.json. |
+| `cfg_truncation` | `--cfg-truncation` | `cfg_truncation` | `number` | image | Container declares cfg_truncation in runtime/defaults.json. |
 | `guidance_interval` | `--guidance-interval` | `interval_guidance` | `string` | image | Container declares guidance_interval in runtime/defaults.json. |
-| `outscale` | `--outscale` | - | `number` | upscaler | Container belongs to the upscaler family. |
-| `alpha_upsampler` | `--alpha-upsampler` | - | `string` | upscaler | Container belongs to the upscaler family. |
-| `ext` | `--ext` | - | `string` | upscaler | Container belongs to the upscaler family. |
-| `tile` | `--tile` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `tile_pad` | `--tile-pad` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `tile_overlap` | `--tile-overlap` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `pre_pad` | `--pre-pad` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `patches_size` | `--patches-size` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `padding` | `--padding` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `pad_size` | `--pad-size` | - | `integer` | upscaler | Container belongs to the upscaler family. |
-| `beam_size` | `--beam-size` | - | `integer` | audio_llm, stt | Container uses beam search (encoder_decoder, rnnt, or audio_llm). |
-| `best_of` | `--best-of` | - | `integer` | stt | Container uses encoder-decoder STT decoding. |
-| `patience` | `--patience` | - | `number` | stt | Container uses encoder-decoder STT beam search. |
-| `length_penalty` | `--length-penalty` | - | `number` | audio_llm, stt | Container uses encoder-decoder or audio_llm beam decoding. |
-| `condition_on_previous_text` | `--condition-on-previous-text` | - | `boolean` | stt | Container uses encoder-decoder STT decoding. |
-| `compression_ratio_threshold` | `--compression-ratio-threshold` | - | `number` | stt | Container uses encoder-decoder STT decoding. |
-| `logprob_threshold` | `--logprob-threshold` | - | `number` | stt | Container uses encoder-decoder STT decoding. |
-| `no_speech_threshold` | `--no-speech-threshold` | - | `number` | stt | Container uses encoder-decoder STT decoding. |
-| `clip_timestamps` | `--clip-timestamps` | - | `string` | stt | Container uses encoder-decoder STT decoding. |
-| `hallucination_silence_threshold` | `--hallucination-silence-threshold` | - | `number` | stt | Container uses encoder-decoder STT decoding. |
-| `suppress_tokens` | `--suppress-tokens` | - | `string` | stt | Container uses encoder-decoder STT decoding. |
-| `carry_initial_prompt` | `--carry-initial-prompt` | - | `boolean` | stt | Container uses encoder-decoder STT decoding. |
-| `prepend_punctuations` | `--prepend-punctuations` | - | `string` | stt | Container uses encoder-decoder STT decoding. |
-| `append_punctuations` | `--append-punctuations` | - | `string` | stt | Container uses encoder-decoder STT decoding. |
-| `decoding_strategy` | `--decoding-strategy` | - | `string` | stt | Container uses RNN-T transducer STT decoding. |
-| `score_norm` | `--score-norm` | - | `boolean` | stt | Container uses RNN-T transducer STT decoding. |
-| `softmax_temperature` | `--softmax-temperature` | - | `number` | stt | Container uses RNN-T transducer STT decoding. |
-| `maes_num_steps` | `--maes-num-steps` | - | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
-| `maes_prefix_alpha` | `--maes-prefix-alpha` | - | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
-| `maes_expansion_gamma` | `--maes-expansion-gamma` | - | `number` | stt | Container uses RNN-T transducer MAES decoding. |
-| `maes_expansion_beta` | `--maes-expansion-beta` | - | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
-| `segment_gap_threshold` | `--segment-gap-threshold` | - | `integer` | stt | Container uses RNN-T transducer STT decoding. |
-| `ngram_lm_model` | `--ngram-lm-model` | - | `string` | stt | Container uses RNN-T transducer n-gram LM decoding. |
-| `ngram_lm_alpha` | `--ngram-lm-alpha` | - | `number` | stt | Container uses RNN-T transducer n-gram LM decoding. |
-| `image_tokens` | `--image-tokens` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts an image token budget. (Active when an image input is passed.) |
-| `video_tokens` | `--video-tokens` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts a video token budget. (Active when a video input is passed.) |
-| `image_min_pixels` | `--image-min-pixels` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts minimum image pixels. (Active when an image input is passed.) |
-| `image_max_pixels` | `--image-max-pixels` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts maximum image pixels. (Active when an image input is passed.) |
-| `video_min_pixels` | `--video-min-pixels` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts minimum video pixels. (Active when a video input is passed.) |
-| `video_max_pixels` | `--video-max-pixels` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts maximum video pixels. (Active when a video input is passed.) |
-| `max_slices` | `--max-slices` | - | `integer` | multimodal, vlm | Container visual preprocessor accepts a slice limit. (Active when an image or video input is passed.) |
-| `sampled_frames` | `--sampled-frames` | - | `integer` | multimodal, vlm | Container video preprocessor accepts a sampled frame count. (Active when a video input is passed.) |
-| `min_sampled_frames` | `--min-sampled-frames` | - | `integer` | multimodal, vlm | Container video preprocessor accepts a minimum sampled frame count. (Active when a video input is passed.) |
-| `max_sampled_frames` | `--max-sampled-frames` | - | `integer` | multimodal, vlm | Container video preprocessor accepts a maximum sampled frame count. (Active when a video input is passed.) |
-| `stack_frames` | `--stack-frames` | - | `integer` | multimodal, vlm | Container video preprocessor accepts a frame-stacking factor. (Active when a video input is passed.) |
-| `video_sound` | `--video-sound` | - | `boolean` | multimodal, vlm | Container video preprocessor hears the audio track of input videos. (Active when a video input is passed.) |
-| `frame_sampling` | `--frame-sampling` | - | `string` | multimodal, vlm | Container video preprocessor accepts a frame sampling strategy. (Active when a video input is passed.) |
+| `outscale` | `--outscale` | `outscale` | `number` | upscaler | Container belongs to the upscaler family. |
+| `alpha_upsampler` | `--alpha-upsampler` | `alpha_upsampler` | `string` | upscaler | Container belongs to the upscaler family. |
+| `ext` | `--ext` | `ext` | `string` | upscaler | Container belongs to the upscaler family. |
+| `tile` | `--tile` | `tile` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `tile_pad` | `--tile-pad` | `tile_pad` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `tile_overlap` | `--tile-overlap` | `tile_overlap` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `pre_pad` | `--pre-pad` | `pre_pad` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `patches_size` | `--patches-size` | `patches_size` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `padding` | `--padding` | `padding` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `pad_size` | `--pad-size` | `pad_size` | `integer` | upscaler | Container belongs to the upscaler family. |
+| `beam_size` | `--beam-size` | `beam_size` | `integer` | audio_llm, stt | Container uses beam search (encoder_decoder, rnnt, or audio_llm). |
+| `best_of` | `--best-of` | `best_of` | `integer` | stt | Container uses encoder-decoder STT decoding. |
+| `patience` | `--patience` | `patience` | `number` | stt | Container uses encoder-decoder STT beam search. |
+| `length_penalty` | `--length-penalty` | `length_penalty` | `number` | audio_llm, stt | Container uses encoder-decoder or audio_llm beam decoding. |
+| `condition_on_previous_text` | `--condition-on-previous-text` | `condition_on_previous_text` | `boolean` | stt | Container uses encoder-decoder STT decoding. |
+| `compression_ratio_threshold` | `--compression-ratio-threshold` | `compression_ratio_threshold` | `number` | stt | Container uses encoder-decoder STT decoding. |
+| `logprob_threshold` | `--logprob-threshold` | `logprob_threshold` | `number` | stt | Container uses encoder-decoder STT decoding. |
+| `no_speech_threshold` | `--no-speech-threshold` | `no_speech_threshold` | `number` | stt | Container uses encoder-decoder STT decoding. |
+| `clip_timestamps` | `--clip-timestamps` | `clip_timestamps` | `string` | stt | Container uses encoder-decoder STT decoding. |
+| `hallucination_silence_threshold` | `--hallucination-silence-threshold` | `hallucination_silence_threshold` | `number` | stt | Container uses encoder-decoder STT decoding. |
+| `suppress_tokens` | `--suppress-tokens` | `suppress_tokens` | `string` | stt | Container uses encoder-decoder STT decoding. |
+| `carry_initial_prompt` | `--carry-initial-prompt` | `carry_initial_prompt` | `boolean` | stt | Container uses encoder-decoder STT decoding. |
+| `prepend_punctuations` | `--prepend-punctuations` | `prepend_punctuations` | `string` | stt | Container uses encoder-decoder STT decoding. |
+| `append_punctuations` | `--append-punctuations` | `append_punctuations` | `string` | stt | Container uses encoder-decoder STT decoding. |
+| `decoding_strategy` | `--decoding-strategy` | `decoding_strategy` | `string` | stt | Container uses RNN-T transducer STT decoding. |
+| `score_norm` | `--score-norm` | `score_norm` | `boolean` | stt | Container uses RNN-T transducer STT decoding. |
+| `softmax_temperature` | `--softmax-temperature` | `softmax_temperature` | `number` | stt | Container uses RNN-T transducer STT decoding. |
+| `maes_num_steps` | `--maes-num-steps` | `maes_num_steps` | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
+| `maes_prefix_alpha` | `--maes-prefix-alpha` | `maes_prefix_alpha` | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
+| `maes_expansion_gamma` | `--maes-expansion-gamma` | `maes_expansion_gamma` | `number` | stt | Container uses RNN-T transducer MAES decoding. |
+| `maes_expansion_beta` | `--maes-expansion-beta` | `maes_expansion_beta` | `integer` | stt | Container uses RNN-T transducer MAES decoding. |
+| `segment_gap_threshold` | `--segment-gap-threshold` | `segment_gap_threshold` | `integer` | stt | Container uses RNN-T transducer STT decoding. |
+| `ngram_lm_model` | `--ngram-lm-model` | `ngram_lm_model` | `string` | stt | Container uses RNN-T transducer n-gram LM decoding. |
+| `ngram_lm_alpha` | `--ngram-lm-alpha` | `ngram_lm_alpha` | `number` | stt | Container uses RNN-T transducer n-gram LM decoding. |
+| `image_tokens` | `--image-tokens` | `image_tokens` | `integer` | multimodal, vlm | Container visual preprocessor accepts an image token budget. (Active when an image input is passed.) |
+| `video_tokens` | `--video-tokens` | `video_tokens` | `integer` | multimodal, vlm | Container visual preprocessor accepts a video token budget. (Active when a video input is passed.) |
+| `image_min_pixels` | `--image-min-pixels` | `image_min_pixels` | `integer` | multimodal, vlm | Container visual preprocessor accepts minimum image pixels. (Active when an image input is passed.) |
+| `image_max_pixels` | `--image-max-pixels` | `image_max_pixels` | `integer` | multimodal, vlm | Container visual preprocessor accepts maximum image pixels. (Active when an image input is passed.) |
+| `video_min_pixels` | `--video-min-pixels` | `video_min_pixels` | `integer` | multimodal, vlm | Container visual preprocessor accepts minimum video pixels. (Active when a video input is passed.) |
+| `video_max_pixels` | `--video-max-pixels` | `video_max_pixels` | `integer` | multimodal, vlm | Container visual preprocessor accepts maximum video pixels. (Active when a video input is passed.) |
+| `max_slices` | `--max-slices` | `max_slices` | `integer` | multimodal, vlm | Container visual preprocessor accepts a slice limit. (Active when an image or video input is passed.) |
+| `sampled_frames` | `--sampled-frames` | `sampled_frames` | `integer` | multimodal, vlm | Container video preprocessor accepts a sampled frame count. (Active when a video input is passed.) |
+| `min_sampled_frames` | `--min-sampled-frames` | `min_sampled_frames` | `integer` | multimodal, vlm | Container video preprocessor accepts a minimum sampled frame count. (Active when a video input is passed.) |
+| `max_sampled_frames` | `--max-sampled-frames` | `max_sampled_frames` | `integer` | multimodal, vlm | Container video preprocessor accepts a maximum sampled frame count. (Active when a video input is passed.) |
+| `stack_frames` | `--stack-frames` | `stack_frames` | `integer` | multimodal, vlm | Container video preprocessor accepts a frame-stacking factor. (Active when a video input is passed.) |
+| `video_sound` | `--video-sound` | `video_sound` | `boolean` | multimodal, vlm | Container video preprocessor hears the audio track of input videos. (Active when a video input is passed.) |
+| `frame_sampling` | `--frame-sampling` | `frame_sampling` | `string` | multimodal, vlm | Container video preprocessor accepts a frame sampling strategy. (Active when a video input is passed.) |
