@@ -34,10 +34,14 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
   run through the same engine from the same `.nbx` container: 65 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
-- **No PyTorch underneath, if you want.** NeuroBrix Engine 0.8 (part of the [NeuroBrix AI Ecosystem](https://neurobrix.org)) runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.1),
-  our tensor library, and uses [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.3) for
-  constrained decoding, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
-  the same container, so each can be checked against the other.
+- **No PyTorch underneath, if you want.** **NeuroBrix Engine 0.8** is the inference core of the
+  [NeuroBrix AI ecosystem](https://neurobrix.org) alongside **nbxtensor 0.2**
+  ([github.com/NeuroBrix/nbxtensor](https://github.com/NeuroBrix/nbxtensor), our Triton tensor library),
+  **nbxgrammar 0.1** ([github.com/NeuroBrix/nbxgrammar](https://github.com/NeuroBrix/nbxgrammar), constrained decoding),
+  **NBX Code 0.1** (local coding agent), and **NeuroBrix Studio 0.1** (desktop interface), serving 65 v0.2 models with
+  declared specialties on [neurobrix.org/models](https://neurobrix.org/models). Kernel settings are certified per GPU
+  class against a float64 reference, and the PyTorch engine runs the exact same `.nbx` container so both branches can
+  be verified side by side.
 
 ## Runs on hardware you own
 
@@ -283,6 +287,48 @@ in the OpenAI error object, never ignored. Every endpoint, parameter and setting
 
 ---
 
+## Embed NeuroBrix in your application
+
+Any desktop app, backend service, IDE plugin, or agent workflow can embed or drive NeuroBrix Engine locally without
+hardcoding model names or per-family pipelines:
+
+- **OpenAI-compatible HTTP daemon (`neurobrix serve --http`)**: serves `/v1/chat/completions` (SSE streaming, tool
+  calls, reasoning, vision/audio/video inputs), `/v1/images/generations`, `/v1/videos/generations`,
+  `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/models`, and `/v1/capabilities` over one warm daemon.
+- **Dynamic capability and flag discovery**: `GET /v1/capabilities` and `neurobrix inspect <model> --json` expose the
+  complete `request_options` and `serve_options` tables for the active container (`supported`, `reason`, `default`,
+  `choices`, `modes`, and `specialties`), so your UI or client enables only what the loaded model reads.
+- **Explicit slow-plan consent**: when a model exceeds GPU VRAM and Prism selects an offload or host-streaming plan,
+  HTTP returns `409 slow_plan_consent_required`; resend with `X-NeuroBrix-Accept-Slow: 1` (or start `serve` with
+  `--accept-slow`) after user approval.
+- **Machine-readable CLI JSON**: `neurobrix info --json`, `neurobrix list --json`, `neurobrix inspect <model> --json`,
+  and `neurobrix run --explain-plan --json` provide zero-load discovery for launchers and scripts.
+
+Full guide with `curl`, Python, and TypeScript examples: **[Embed NeuroBrix in your application](docs/guide/embedding.md)**.
+
+---
+
+## Engine flags & configuration
+
+NeuroBrix exposes every compute-branch, Prism placement, KV cache, quantization, and request option through uniform
+flags on `serve`, `run`, `chat`, and `upscale`:
+
+- **Compute branches**: `--triton` (nbxtensor, zero PyTorch) and `--compiled` (PyTorch); `--triton-sequential` and
+  `--sequential` run one operation at a time for debugging only.
+- **Prism placement & consent**: `--hardware <profile>`, `--explain-plan`, `--accept-slow`, and
+  `--ssd-stream-budget-mb <MB>` for streaming large models from disk.
+- **Runtime weight quantization**: `--quantize-weights <int8|int4|fp8>` and `--drop-original-weights` to shrink GPU
+  memory footprint on demand.
+- **Decode session, KV cache & long context**: `--max-context <tokens>`, `--kv-quant <mode>`, `--hicache-l2-mb <MB>`,
+  `--hicache-l3-dir <dir>`, `--chunked-prefill-tokens <N>`, `--no-compact`, `--speculative <model>`, and
+  `--rope-factor <scale>` for YaRN long-context containers.
+
+The complete generated flag catalog (every branch flag, every `serve`/`run`/`chat` flag, and every container request
+option with its activation rule) lives in **[docs/reference/flags.md](docs/reference/flags.md)** alongside the full
+subcommand parser reference in **[docs/reference/cli.md](docs/reference/cli.md)**.
+
+---
+
 ## Hardware and modality coverage
 
 ### Hardware
@@ -470,6 +516,8 @@ not filed as public issues.
 - Model hub: [neurobrix.org/models](https://neurobrix.org/models)
 - Documentation: [docs.neurobrix.org](https://docs.neurobrix.org) and the [docs/](./docs) directory
 - The tensor library (nbxtensor) and its own documentation: [github.com/NeuroBrix/nbxtensor/tree/main/docs](https://github.com/NeuroBrix/nbxtensor/tree/main/docs)
+- Embedding in applications: [docs/guide/embedding.md](./docs/guide/embedding.md)
+- Engine flags reference: [docs/reference/flags.md](./docs/reference/flags.md) and [docs/reference/cli.md](./docs/reference/cli.md)
 - Building applications and coding agents: [docs/BUILD_WITH_AGENTS.md](./docs/BUILD_WITH_AGENTS.md)
 - Roadmap: [docs/roadmap.md](./docs/roadmap.md)
 - Changes: [CHANGELOG.md](./CHANGELOG.md)

@@ -812,3 +812,355 @@ def shared_multi_seed(explicit_seed, defaults: Optional[dict]) -> int:
     return int(time.time() * 1e6) & 0x7FFFFFFF
 
 _with_the_sounds_of_its_videos = with_the_sounds_of_its_videos
+
+
+class OptionSpec(NamedTuple):
+    """Declarative metadata for one request option in `FLAGS` (single source of truth for capabilities and docs)."""
+    kind: str
+    requirement: str
+    default_key: Optional[str] = None
+    static_choices: Optional[Tuple[str, ...]] = None
+    conditional: bool = False
+    condition: Optional[str] = None
+
+
+#: Served HTTP/API field name per canonical option when `SERVED` declares an alias.
+API_FIELDS: Dict[str, str] = {option: api_field for api_field, option in SERVED.items()}
+
+
+def _spec(
+    kind: str,
+    requirement: str,
+    *,
+    default_key: Optional[str] = None,
+    static_choices: Optional[Tuple[str, ...]] = None,
+    conditional: bool = False,
+    condition: Optional[str] = None,
+) -> OptionSpec:
+    return OptionSpec(kind, requirement, default_key, static_choices, conditional, condition)
+
+
+#: Declarative catalog for every option in `FLAGS` (bijection enforced by unit tests).
+OPTION_SPECS: Dict[str, OptionSpec] = {
+    "prompt": _spec("string", "Container reads a text prompt (all text/media families except transducer-only STT)."),
+    "turns": _spec("string", "Container family supports multi-turn text conversations."),
+    "system": _spec("string", "Container chat template writes a system turn or runtime/defaults.json declares system_prompt."),
+    "chat_mode": _spec("boolean", "Container family supports toggling chat-template formatting."),
+    "thinking": _spec("boolean", "Container chat template declares enable_thinking.", default_key="enable_thinking"),
+    "temperature": _spec("number", "Container flow uses temperature sampling (sampling_contract.FLOW_SAMPLING)."),
+    "top_k": _spec("integer", "Container flow uses top-k sampling (sampling_contract.FLOW_SAMPLING)."),
+    "top_p": _spec("number", "Container flow uses top-p sampling (sampling_contract.FLOW_SAMPLING)."),
+    "min_p": _spec("number", "Container flow uses min-p sampling (sampling_contract.FLOW_SAMPLING)."),
+    "repetition_penalty": _spec("number", "Container flow uses repetition penalty (sampling_contract.FLOW_SAMPLING)."),
+    "presence_penalty": _spec("number", "Container flow uses presence penalty (sampling_contract.FLOW_SAMPLING)."),
+    "documents": _spec("object", "Container chat template declares a documents block."),
+    "citations": _spec("boolean", "Container chat template declares grounded citation controls.", conditional=True, condition="Active when --documents is passed."),
+    "hallucinations": _spec("boolean", "Container chat template declares hallucination controls.", conditional=True, condition="Active when --documents is passed."),
+    "clear_thinking": _spec("boolean", "Container chat template declares clear_thinking."),
+    "reasoning_effort": _spec("string", "Container chat template declares reasoning_effort."),
+    "template_args": _spec("object", "Container ships a chat template."),
+    "rope_factor": _spec("number", "Container declares YaRN long-context RoPE scaling in runtime/defaults.json."),
+    "max_tokens": _spec("integer", "Container flow decodes a token sequence (autoregressive, VLM, audio_llm, dual_ar, tts_llm, next_token_diffusion, encoder_decoder)."),
+    "audio": _spec("file_audio", "Container has an audio encoder or speech-to-speech input."),
+    "input_image": _spec("file_image", "Container has a vision encoder, VAE encoder, upscaler input, or image-to-video conditioning."),
+    "last_image": _spec("file_image", "Video container declares last-frame image conditioning."),
+    "input_video": _spec("file_video", "Container accepts an input video for visual understanding or upscaling."),
+    "messages": _spec("object", "Container supports structured multimodal conversations (VLM or audio_llm)."),
+    "mask_image": _spec("file_image", "Container accepts an inpainting, masked-start, or clip-folding mask."),
+    "reference_image": _spec("file_image", "Container accepts a reference image for masked editing or clip-folding video generation."),
+    "video": _spec("file_video", "Container supports video-to-video conditioning."),
+    "video_at": _spec("string", "Video container declares clip-conditioning placement.", static_choices=("start", "end"), conditional=True, condition="Active when --video is passed."),
+    "video_frames": _spec("integer", "Video container declares clip-conditioning frame count.", conditional=True, condition="Active when --video is passed."),
+    "reference_audio": _spec("file_audio", "Container supports voice cloning from a reference audio recording."),
+    "reference_text": _spec("string", "Container pairs a reference audio recording with its transcript.", conditional=True, condition="Active when --reference-audio is passed."),
+    "speaker": _spec("string", "Container declares named voices or a shipped voicepack.", default_key="voice"),
+    "no_voice": _spec("boolean", "Container uses next-token diffusion speech that can select voices automatically."),
+    "exaggeration": _spec("number", "Container uses speech-code TTS (flow.type='tts_llm')."),
+    "tts_model": _spec("string", "Container declares multiple language speech models."),
+    "text_reading": _spec("string", "Container declares multiple text-reading presets."),
+    "language": _spec("string", "Container declares selectable languages (STT language tokens, phoneme front-end, voice tasks, or multilingual TTS)."),
+    "task": _spec("string", "Container declares selectable tasks (encoder-decoder STT translate/transcribe or voice tasks)."),
+    "steps": _spec("integer", "Container runs iterative denoising steps or a diffusion vocoder."),
+    "cfg": _spec("number", "Container runs classifier-free or embedded guidance.", default_key="guidance_scale"),
+    "cfg_2": _spec("number", "Diffusion container declares dual-denoiser CFG experts.", default_key="guidance_scale_2"),
+    "image_cfg": _spec("number", "Container supports three-pass image/video guidance or reference image editing.", default_key="image_guidance_scale", conditional=True, condition="Active when an image or video input is passed."),
+    "reference_guidance": _spec("string", "Multimodal container declares reference-image editing guidance formulas.", conditional=True, condition="Active when an image is passed in image mode."),
+    "translate_prompt": _spec("boolean", "Container declares prompt_translation in runtime/defaults.json."),
+    "control_scale": _spec("number", "Video container declares clip-folding control conditioning."),
+    "height": _spec("integer", "Container generates images or videos with configurable output height."),
+    "width": _spec("integer", "Container generates images or videos with configurable output width."),
+    "num_frames": _spec("integer", "Video container generates a configurable number of frames."),
+    "fps": _spec("number", "Video generator or visual container reads a frame rate."),
+    "negative_prompt": _spec("string", "Diffusion container runs multi-pass classifier-free guidance (guidance_mode='cfg')."),
+    "strength": _spec("number", "Container supports noised-latent img2img, v2v, or masked-start denoising."),
+    "speed": _spec("number", "Phoneme TTS container supports adjustable speech speed."),
+    "split_pattern": _spec("string", "Phoneme TTS container splits text before phonemization."),
+    "tagger": _spec("string", "Phoneme TTS container declares part-of-speech taggers."),
+    "phonemes": _spec("boolean", "Container uses a phoneme TTS front-end."),
+    "phonemes_only": _spec("boolean", "Container uses a phoneme TTS front-end."),
+    "as_made": _spec("boolean", "TTS container supports incremental chunked audio streaming."),
+    "word_timestamps": _spec("boolean", "Container supports timed STT decoding or phoneme TTS word timing."),
+    "output_format": _spec("string", "STT container supports timed transcript output formats.", static_choices=("txt", "srt", "vtt", "tsv", "json", "all")),
+    "temperature_increment_on_fallback": _spec("number", "Container uses encoder-decoder STT fallback decoding."),
+    "max_line_width": _spec("integer", "STT container supports timed subtitle formatting."),
+    "max_line_count": _spec("integer", "STT container supports timed subtitle formatting."),
+    "max_words_per_line": _spec("integer", "STT container supports timed subtitle formatting."),
+    "highlight_words": _spec("boolean", "STT container supports timed word highlighting."),
+    "num_images": _spec("integer", "Container family supports multi-output batch generation (image or video)."),
+    "pag_scale": _spec("number", "Container declares skipped_attention guidance in runtime/defaults.json."),
+    "guidance_type": _spec("string", "Container declares selectable guidances in runtime/defaults.json."),
+    "apg_mode": _spec("string", "Container declares adaptive_projected guidance in runtime/defaults.json."),
+    "stg_scale": _spec("number", "Container declares skipped_attention guidance in runtime/defaults.json."),
+    "stg_layers": _spec("string", "Container declares skipped_attention guidance in runtime/defaults.json."),
+    "step_spacing": _spec("string", "Container declares selectable step_spacings in runtime/defaults.json."),
+    "motion_score": _spec("string", "Container declares motion_score presets in runtime/defaults.json."),
+    "lora_path": _spec("string_list", "Diffusion or image-generation container supports runtime LoRA adapters."),
+    "lora_scale": _spec("number", "Diffusion or image-generation container scales attached LoRA adapters.", conditional=True, condition="Active when --lora-path is passed."),
+    "guidance_mode": _spec("string", "Container declares classifier_free guidance modes in runtime/defaults.json."),
+    "decoder": _spec("string", "Container declares selectable decoders in runtime/defaults.json."),
+    "scheduler": _spec("string", "Container declares selectable schedulers in runtime/defaults.json."),
+    "flow_shift": _spec("number", "Container uses a flow-matching scheduler with configurable shift."),
+    "style": _spec("string", "Container declares style presets in runtime/defaults.json."),
+    "cfg_normalization": _spec("number", "Container declares cfg_normalization in runtime/defaults.json."),
+    "cfg_truncation": _spec("number", "Container declares cfg_truncation in runtime/defaults.json."),
+    "guidance_interval": _spec("string", "Container declares guidance_interval in runtime/defaults.json."),
+    "outscale": _spec("number", "Container belongs to the upscaler family."),
+    "alpha_upsampler": _spec("string", "Container belongs to the upscaler family.", static_choices=("realesrgan", "bicubic")),
+    "ext": _spec("string", "Container belongs to the upscaler family.", static_choices=("auto", "png", "jpg")),
+    "tile": _spec("integer", "Container belongs to the upscaler family."),
+    "tile_pad": _spec("integer", "Container belongs to the upscaler family."),
+    "tile_overlap": _spec("integer", "Container belongs to the upscaler family."),
+    "pre_pad": _spec("integer", "Container belongs to the upscaler family."),
+    "patches_size": _spec("integer", "Container belongs to the upscaler family."),
+    "padding": _spec("integer", "Container belongs to the upscaler family."),
+    "pad_size": _spec("integer", "Container belongs to the upscaler family."),
+    "beam_size": _spec("integer", "Container uses beam search (encoder_decoder, rnnt, or audio_llm)."),
+    "best_of": _spec("integer", "Container uses encoder-decoder STT decoding."),
+    "patience": _spec("number", "Container uses encoder-decoder STT beam search."),
+    "length_penalty": _spec("number", "Container uses encoder-decoder or audio_llm beam decoding."),
+    "condition_on_previous_text": _spec("boolean", "Container uses encoder-decoder STT decoding."),
+    "compression_ratio_threshold": _spec("number", "Container uses encoder-decoder STT decoding."),
+    "logprob_threshold": _spec("number", "Container uses encoder-decoder STT decoding."),
+    "no_speech_threshold": _spec("number", "Container uses encoder-decoder STT decoding."),
+    "clip_timestamps": _spec("string", "Container uses encoder-decoder STT decoding."),
+    "hallucination_silence_threshold": _spec("number", "Container uses encoder-decoder STT decoding."),
+    "suppress_tokens": _spec("string", "Container uses encoder-decoder STT decoding."),
+    "carry_initial_prompt": _spec("boolean", "Container uses encoder-decoder STT decoding."),
+    "prepend_punctuations": _spec("string", "Container uses encoder-decoder STT decoding."),
+    "append_punctuations": _spec("string", "Container uses encoder-decoder STT decoding."),
+    "decoding_strategy": _spec("string", "Container uses RNN-T transducer STT decoding."),
+    "score_norm": _spec("boolean", "Container uses RNN-T transducer STT decoding."),
+    "softmax_temperature": _spec("number", "Container uses RNN-T transducer STT decoding."),
+    "maes_num_steps": _spec("integer", "Container uses RNN-T transducer MAES decoding."),
+    "maes_prefix_alpha": _spec("integer", "Container uses RNN-T transducer MAES decoding."),
+    "maes_expansion_gamma": _spec("number", "Container uses RNN-T transducer MAES decoding."),
+    "maes_expansion_beta": _spec("integer", "Container uses RNN-T transducer MAES decoding."),
+    "segment_gap_threshold": _spec("integer", "Container uses RNN-T transducer STT decoding."),
+    "ngram_lm_model": _spec("string", "Container uses RNN-T transducer n-gram LM decoding."),
+    "ngram_lm_alpha": _spec("number", "Container uses RNN-T transducer n-gram LM decoding."),
+    "image_tokens": _spec("integer", "Container visual preprocessor accepts an image token budget.", conditional=True, condition="Active when an image input is passed."),
+    "video_tokens": _spec("integer", "Container visual preprocessor accepts a video token budget.", conditional=True, condition="Active when a video input is passed."),
+    "image_min_pixels": _spec("integer", "Container visual preprocessor accepts minimum image pixels.", conditional=True, condition="Active when an image input is passed."),
+    "image_max_pixels": _spec("integer", "Container visual preprocessor accepts maximum image pixels.", conditional=True, condition="Active when an image input is passed."),
+    "video_min_pixels": _spec("integer", "Container visual preprocessor accepts minimum video pixels.", conditional=True, condition="Active when a video input is passed."),
+    "video_max_pixels": _spec("integer", "Container visual preprocessor accepts maximum video pixels.", conditional=True, condition="Active when a video input is passed."),
+    "max_slices": _spec("integer", "Container visual preprocessor accepts a slice limit.", conditional=True, condition="Active when an image or video input is passed."),
+    "sampled_frames": _spec("integer", "Container video preprocessor accepts a sampled frame count.", conditional=True, condition="Active when a video input is passed."),
+    "min_sampled_frames": _spec("integer", "Container video preprocessor accepts a minimum sampled frame count.", conditional=True, condition="Active when a video input is passed."),
+    "max_sampled_frames": _spec("integer", "Container video preprocessor accepts a maximum sampled frame count.", conditional=True, condition="Active when a video input is passed."),
+    "stack_frames": _spec("integer", "Container video preprocessor accepts a frame-stacking factor.", conditional=True, condition="Active when a video input is passed."),
+    "video_sound": _spec("boolean", "Container video preprocessor hears the audio track of input videos.", conditional=True, condition="Active when a video input is passed."),
+    "frame_sampling": _spec("string", "Container video preprocessor accepts a frame sampling strategy.", conditional=True, condition="Active when a video input is passed."),
+}
+
+
+def _modes_accepting(
+    model: Model,
+    option: str,
+    supported_modes: Tuple[str, ...],
+    multimodal_strict: bool,
+) -> Tuple[str, ...]:
+    if not supported_modes:
+        return ()
+    if option == "strength":
+        masked = _has_masked_start(model)
+        return tuple(m for m in supported_modes if _starts_from_noised_latents(model, m) or masked)
+    if not multimodal_strict:
+        return supported_modes
+    has_ref_edit = isinstance((model.flow.get("image_gen") or {}).get("reference"), Mapping)
+    has_voice_tasks = bool(voice_tasks(model.defaults))
+    accepted = []
+    for mode in supported_modes:
+        heard = option in ("speaker", "reference_audio") and has_voice_tasks
+        edited = mode == "image" and has_ref_edit and option in ("input_image", "messages", "image_min_pixels", "image_max_pixels")
+        sys_ok = option == "system" and "system_prompt" in model.defaults
+        if mode in MODE_OPTIONS.get(option, (mode,)) or heard or edited or sys_ok:
+            accepted.append(mode)
+    return tuple(accepted)
+
+
+def _probe_for_option(model: Model, option: str, opt_modes: Tuple[str, ...]) -> Dict[str, Any]:
+    probe: Dict[str, Any] = {}
+    if opt_modes:
+        img_opts = ("lora_path", "lora_scale", "translate_prompt", "reference_guidance", "image_cfg")
+        probe["mode"] = "image" if ("image" in opt_modes and option in img_opts) else opt_modes[0]
+    if option == "system" and "chat_mode" not in model.defaults:
+        probe["chat_mode"] = True
+    if option in ("citations", "hallucinations"):
+        probe["documents"] = ["probe"]
+    elif option == "lora_scale":
+        probe["lora_path"] = "probe"
+    elif option in ("video_at", "video_frames"):
+        probe["video"] = "probe"
+    elif option == "reference_guidance":
+        probe["input_image"] = "probe"
+    elif option == "image_cfg":
+        probe["video" if _is_told_a_video(model) else "input_image"] = "probe"
+    elif option == "reference_text" and _says_a_text_in_a_recorded_voice(model):
+        probe["reference_audio"] = "probe"
+    elif option == "language":
+        for task_name, takes_lang in voice_tasks(model.defaults).items():
+            if takes_lang:
+                probe["task"] = task_name
+                break
+    elif option in DETAIL and model.vlm:
+        senses = DETAIL[option].senses
+        if IMAGE in senses:
+            probe["input_image"] = "probe"
+        if VIDEO in senses:
+            probe["input_video"] = "probe"
+    return probe
+
+
+def _option_default(defaults: Mapping[str, Any], option: str, spec: OptionSpec) -> Any:
+    key = spec.default_key or option
+    val = defaults.get(key)
+    if val is None or isinstance(val, dict):
+        return None
+    if isinstance(val, (bool, int, float, str)):
+        return val
+    if isinstance(val, (list, tuple)) and all(isinstance(x, (bool, int, float, str)) for x in val):
+        return list(val)
+    return None
+
+
+def _option_choices(model: Model, option: str, spec: OptionSpec, controls: Mapping[str, Any]) -> Optional[list]:
+    if spec.static_choices is not None:
+        return list(spec.static_choices)
+    defs = model.defaults
+    guidances = defs.get("guidances") if isinstance(defs.get("guidances"), Mapping) else {}
+    mapping_keys = {
+        "scheduler": defs.get("schedulers"),
+        "decoder": defs.get("decoders"),
+        "guidance_type": guidances,
+        "step_spacing": defs.get("step_spacings"),
+        "motion_score": defs.get("motion_score"),
+        "apg_mode": guidances.get("adaptive_projected"),
+        "guidance_mode": guidances.get("classifier_free"),
+    }
+    if option in mapping_keys and isinstance(mapping_keys[option], Mapping):
+        return sorted(str(k) for k in mapping_keys[option].keys())
+    if option == "style" and isinstance(defs.get("styles"), (list, tuple)):
+        return [str(s) for s in defs["styles"]]
+    if option == "speaker":
+        items = (controls.get("voices") or {}).get("items") or []
+        return [str(v["id"]) if isinstance(v, Mapping) and "id" in v else str(v) for v in items] if items else None
+    if option == "language":
+        langs = (controls.get("stt") or {}).get("languages") or (controls.get("speech") or {}).get("languages") or []
+        return list(langs) if langs else None
+    if option == "task":
+        vt = voice_tasks(defs)
+        return sorted(str(k) for k in vt.keys()) if vt else (list((controls.get("stt") or {}).get("tasks") or []) or None)
+    speech_fields = {"tts_model": "speech_models", "text_reading": "text_readings", "tagger": "taggers"}
+    if option in speech_fields:
+        items = (controls.get("speech") or {}).get(speech_fields[option]) or []
+        return list(items) if items else None
+    if option == "reference_guidance":
+        denoiser_ref = ((model.flow.get("image_gen") or {}).get("components") or {}).get("denoiser_with_reference")
+        if denoiser_ref:
+            from neurobrix.core.cfg_steps import reference_guidance_spec
+            return sorted(str(k) for k in reference_guidance_spec(model.cache_path, denoiser_ref)["formulas"])
+    return None
+
+
+_TEMPLATE_OPTIONS = frozenset({
+    "system", "thinking", "documents", "citations", "hallucinations",
+    "clear_thinking", "reasoning_effort", "template_args",
+})
+
+
+def _eval_container_option(
+    model: Model,
+    option: str,
+    opt_modes: Tuple[str, ...],
+    spec: OptionSpec,
+    controls: Mapping[str, Any],
+    chat_template_text: str = "",
+) -> Tuple[bool, Optional[str]]:
+    if option == "negative_prompt":
+        supported = bool(controls.get("negative_prompt"))
+        return supported, (None if supported else spec.requirement)
+    if option == "cfg_2" and "boundary_ratio" not in model.defaults:
+        return False, spec.requirement
+    if option == "language" and model.family == "audio_llm" and "stt_language_text" not in model.defaults:
+        return False, spec.requirement
+    if option in _TEMPLATE_OPTIONS and not (model.cache_path / "modules" / "tokenizer" / "tokenizer_config.json").is_file():
+        if option == "thinking":
+            supported = bool((controls.get("thinking") or {}).get("supported"))
+        elif option == "system":
+            supported = "system_prompt" in model.defaults or ("system" in chat_template_text)
+        elif option == "template_args":
+            supported = bool(chat_template_text)
+        else:
+            from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
+            kw = declared_kwargs(chat_template_text, strict=True) if chat_template_text else []
+            key = "controls" if option in ("citations", "hallucinations") else option
+            supported = key in kw
+        return supported, (None if supported else spec.requirement)
+    supported = bool(CONTAINER[option](model, _probe_for_option(model, option, opt_modes)))
+    return supported, (None if supported else spec.requirement)
+
+
+def describe_request_options(
+    model: Model,
+    *,
+    supported_modes: Tuple[str, ...],
+    controls: Mapping[str, Any],
+    chat_template_text: str = "",
+) -> Dict[str, Dict[str, Any]]:
+    """Declarative table of every option in `FLAGS` for `model`: whether it is read, why not when unsupported,
+    its CLI flag, served API field, kind, applicable modes, container default, and closed choices.
+    Uses the exact same family contract and `CONTAINER` predicates as `settle()`."""
+    fam_cfg = get_family_config(model.family)
+    inputs = fam_cfg.get("inputs") or {}
+    declared = {FLAG_OPTIONS[f] for f in declared_flags([inputs.get("required"), inputs.get("optional")])}
+    mm_strict = bool((fam_cfg.get("modes") or {}).get("multimodal_strict"))
+    out: Dict[str, Dict[str, Any]] = {}
+    for option, cli_flag in FLAGS.items():
+        spec = OPTION_SPECS[option]
+        if option not in declared:
+            supported, opt_modes, reason = False, (), f"Family '{model.family}' does not declare {cli_flag}."
+        else:
+            opt_modes = _modes_accepting(model, option, supported_modes, mm_strict)
+            if supported_modes and not opt_modes:
+                supported, reason = False, f"No supported mode of this container reads {cli_flag}."
+            elif option == "strength":
+                supported = bool(opt_modes) or _starts_from_noised_latents(model, None) or _has_masked_start(model)
+                reason = None if supported else spec.requirement
+            elif option in CONTAINER:
+                supported, reason = _eval_container_option(model, option, opt_modes, spec, controls, chat_template_text)
+            else:
+                supported, reason = True, None
+        out[option] = {
+            "cli_flag": cli_flag,
+            "api_field": API_FIELDS.get(option),
+            "kind": spec.kind,
+            "supported": supported,
+            "conditional": bool(spec.conditional),
+            "condition": spec.condition if (supported and spec.conditional) else None,
+            "reason": reason,
+            "modes": list(opt_modes) if supported else [],
+            "default": _option_default(model.defaults, option, spec) if supported else None,
+            "choices": _option_choices(model, option, spec, controls) if supported else None,
+        }
+    return out
