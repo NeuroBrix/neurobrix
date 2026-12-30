@@ -604,7 +604,7 @@ def _die(args, *lines: str, code: int = 1):
 
 def cmd_import(args):
     """Download model from NeuroBrix registry and extract to local cache.
-    Under --json: one NDJSON event per phase on stdout (`info`, `license`,
+    Under --json: one NDJSON event per phase on stdout (`info`,
     `download` with real byte counts, `downloaded`, `extracting`, `installed`,
     `done` - or `error`), every human line on stderr (Studio requests 5, 6)."""
     from neurobrix.cli.json_out import wants_json, human_lines_to_stderr
@@ -612,58 +612,27 @@ def cmd_import(args):
         _import_body(args)
 
 
-def _accept_license(args, org: str, name: str, license_id: str, license_name: str, full_url: str) -> None:
-    """Show the model's license and record its acceptance, by flag, by environment or at the prompt; anything else ends
-    the import."""
-    from neurobrix.cli.json_out import wants_json
 
-    # Non-interactive acceptance: --accept-license flag or NBX_ACCEPT_LICENSE=1
-    accepted_via = None
-    if getattr(args, "accept_license", False):
-        accepted_via = "--accept-license"
-    elif os.environ.get("NBX_ACCEPT_LICENSE") == "1":
-        accepted_via = "NBX_ACCEPT_LICENSE=1"
+def _download_headers() -> dict:
+    """Headers for GET /api/models/<org>/<name>/download: client id (CLI or NEUROBRIX_CLIENT)
+    and optional Bearer token from NEUROBRIX_TOKEN (never logged)."""
+    from neurobrix import __version__ as _nbx_version
+    client = (os.environ.get("NEUROBRIX_CLIENT") or "").strip() or f"neurobrix-cli/{_nbx_version}"
+    headers = {"X-NeuroBrix-Client": client}
+    token = (os.environ.get("NEUROBRIX_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
-    # The notice is the question a person answers; accepted by flag, it is a developer line
-    _say = log.debug if accepted_via else print
-    _say("LICENSE NOTICE")
-    _say(f"   Vendor: {org}")
-    _say(f"   License: {license_name}")
-    if full_url:
-        _say(f"   Full text: {full_url}")
-    _say("   This model is distributed under the license above.")
-    _say("   NeuroBrix does not modify the original license terms.")
-    _say("   You are responsible for complying with the license.")
-    _say("   THIS LICENSE REQUIRES EXPLICIT ACCEPTANCE.")
 
-    if accepted_via:
-        _record_license_acceptance(org, name, license_id)
-        log.debug(f"   License accepted via {accepted_via}.")
-        _ev(args, "license", license=license_id, accepted_via=accepted_via)
-    else:
-        # A client never answers a prompt: under --json the licence is
-        # an explicit parameter (--accept-license) or a refusal that
-        # names it - the prompt is for a person at a terminal.
-        if wants_json(args) or not sys.stdin.isatty():
-            _print_noninteractive_license_help(args.model_ref, license_name, full_url)
-            _die(args, f"ERROR: license '{license_id}' requires explicit acceptance: "
-                 f"re-run with --accept-license (full text: {full_url or 'see the hub'})")
-
-        try:
-            reply = input("\n   Accept license terms? [yes/No]: ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            _print_noninteractive_license_help(args.model_ref, license_name, full_url)
-            sys.exit(1)
-
-        if reply != "yes":
-            print("   License declined. Download cancelled.")
-            sys.exit(1)
-
-        _record_license_acceptance(org, name, license_id)
-        print("   License accepted.\n")
-        _ev(args, "license", license=license_id, accepted_via="prompt")
-
+def _note_ignored_accept_license(args) -> None:
+    """Rule 3: accept --accept-license / NBX_ACCEPT_LICENSE=1 and note on stderr that it is ignored."""
+    if getattr(args, "accept_license", False) or os.environ.get("NBX_ACCEPT_LICENSE") == "1":
+        print(
+            "Note: --accept-license is ignored; model licence acceptance is no longer required "
+            "(the model's licence is stated in the model info).",
+            file=sys.stderr,
+        )
 
 def _import_body(args):
     import requests
@@ -757,10 +726,9 @@ def _import_body(args):
     category = model_data.get("category", "unknown")
     description = model_data.get("description", "")
     # A model whose record carries NO license is free: downloaded and used with no acceptance asked; one that carries
-    # a license has it shown and accepted at import, by everyone (Hocine Benkelaya 2026-11-01 21:26, via the maintainer 21:35).
+    # Licence metadata is displayed in the model info (acceptance is no longer required at import).
     license_id = model_data.get("license") or None
     license_name = model_data.get("licenseName", license_id or "none (free)")
-    license_url = model_data.get("licenseUrl", "")
     is_gated = model_data.get("gated", False)
 
     log.info(" · ".join([f"{org}/{name}", str(category), *([format_size(file_size)] if file_size > 0 else []),
@@ -787,14 +755,7 @@ def _import_body(args):
         log.debug(f"   Disk: {format_size(_need)} needed at peak, "
                   f"{format_size(_free)} free")
 
-    # License acceptance - hub is the source of truth; every model WITH a license is accepted at import (Hocine Benkelaya
-    # 2026-11-01), gated or not: the hub's `gated` flag only says whether the hub itself asks a login first. A model
-    # without one is free: no question.
-    if license_id and not _is_license_accepted(org, name):
-        full_url = ""
-        if license_url:
-            full_url = license_url if license_url.startswith("http") else f"{registry}{license_url}"
-        _accept_license(args, org, name, license_id, license_name, full_url)
+    _note_ignored_accept_license(args)
 
     if given is not None:                            # the container verified above stands for the download
         store_path, file_name = given, given.name
@@ -804,15 +765,8 @@ def _import_body(args):
         # 2. Get signed download URL
         log.debug("[2/4] Getting download URL...")
         try:
-            # Who asks: the engine's command line, by name and version - the hub serves the engine client without a
-            # session (the user accepted at this terminal) and sends a browser without one to its login (the owner,
-            # 2026-11-02 15:01); the acceptance itself only when there is a licence, accepted above.
-            from neurobrix import __version__ as _nbx_version
-            headers = {"X-NeuroBrix-Client": f"neurobrix-cli/{_nbx_version}"}
-            if license_id:
-                headers["X-License-Accepted"] = "true"
             download_info = hub_json(registry, f"{registry}/api/models/{org}/{name}/download",
-                                     headers=headers, timeout=10)
+                                     headers=_download_headers(), timeout=10)
         except HubUnanswered as e:
             _die(args, *e.lines)
         except requests.HTTPError as e:
@@ -1795,61 +1749,4 @@ def _cmd_hub(args):
           + " · neurobrix import <org>/<model>")
 
 
-# ============================================================================
-# LICENSE ACCEPTANCE CACHE
-# ============================================================================
-# Stored in ~/.neurobrix/config/license_acceptances.json
-# Hub is the source of truth for gating. This file only records user consent.
-
-from pathlib import Path
-from datetime import datetime, timezone
-
-from neurobrix.core.paths import license_acceptances_file
-
-
-def _print_noninteractive_license_help(model_ref: str, license_name: str, full_url: str) -> None:
-    """Explain how to accept a gated-model license without a terminal prompt."""
-    log.error(f"Error: the license {license_name}" + (f" ({full_url})" if full_url else "")
-              + " needs an explicit acceptance and no terminal can ask it: re-run with "
-              f"neurobrix import {model_ref} --accept-license (or NBX_ACCEPT_LICENSE=1)")
-
-
-def _is_license_accepted(org: str, name: str) -> bool:
-    """Check if user has already accepted the license for org/name.
-
-    Acceptances are keyed by "org/name". Legacy entries keyed by the bare
-    model name are honored and migrated to the org/name key on first read.
-    """
-    accepted = license_acceptances_file()
-    if not accepted.exists():
-        return False
-    try:
-        data = json.loads(accepted.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return False
-    key = f"{org}/{name}"
-    if key in data:
-        return True
-    if name in data:
-        # Legacy bare-name entry: migrate to the org/name key.
-        data[key] = data.pop(name)
-        accepted.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return True
-    return False
-
-
-def _record_license_acceptance(org: str, name: str, license_id: str) -> None:
-    """Record license acceptance locally so user isn't asked again."""
-    accepted = license_acceptances_file()
-    accepted.parent.mkdir(parents=True, exist_ok=True)
-    data = {}
-    if accepted.exists():
-        try:
-            data = json.loads(accepted.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            data = {}
-    data[f"{org}/{name}"] = {
-        "license": license_id,
-        "accepted_at": datetime.now(timezone.utc).isoformat(),
-    }
-    accepted.write_text(json.dumps(data, indent=2), encoding="utf-8")
+from neurobrix.core.paths import license_acceptances_file  # re-exported for path/isolation tests

@@ -934,10 +934,9 @@ def create_parser(show_dev: bool = False):
                                     'machine already holds, verified against the sha256 the hub serves; nothing is '
                                     'downloaded')
     import_parser.add_argument('--accept-license', action='store_true', dest='accept_license',
-                               help='Record acceptance of the model license non-interactively '
-                                    '(for scripts/CI; equivalent: NBX_ACCEPT_LICENSE=1)')
+                               help='Ignored with an informational note (model licence acceptance is no longer required).')
     import_parser.add_argument('--json', action='store_true',
-                               help='One NDJSON event per phase on stdout (info, license, download with byte '
+                               help='One NDJSON event per phase on stdout (info, download with byte '
                                     'counts, downloaded, extracting, installed, done | error); human lines on stderr')
 
 

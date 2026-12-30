@@ -1,5 +1,5 @@
 """`neurobrix import --json` is a lifecycle a client reads: one NDJSON event
-per phase on stdout - info, license (every model, under its own), download with the real byte counts,
+per phase on stdout - info, download with the real byte counts,
 downloaded, extracting, installed, done - or a terminal `error`; every human
 line on stderr; the model visible under its name only after the extraction
 succeeded (it extracts into `<name>.installing` and renames in one motion).
@@ -76,7 +76,7 @@ def _wire(monkeypatch, tmp_path, body: bytes, gated=False, status_info=200, stat
 
 def _args(**kw):
     base = dict(model_ref=f"{ORG}/{NAME}", registry=REGISTRY, force=False, keep=False, no_keep=False,
-                accept_license=True, json=True)     # every model is accepted under its license at import (2026-11-01)
+                accept_license=False, json=True)
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -99,7 +99,7 @@ def test_the_lifecycle_is_one_event_per_phase_and_nothing_else_on_stdout(tmp_pat
     names = [e["event"] for e in events]
     assert names[0] == "info" and names[-1] == "done"
     assert [n for n in names if n not in ("download", "verify", "extract")] == [
-        "info", "license", "downloaded", "extracting", "installed", "done"]
+        "info", "downloaded", "extracting", "installed", "done"]
     assert all(e["schema"] == "neurobrix.import/1" for e in events)
     dl = [e for e in events if e["event"] == "download"]
     assert dl[-1]["bytes"] == dl[-1]["total"] == len(_archive(tmp_path))
@@ -160,14 +160,16 @@ def test_a_refusal_is_one_error_event_and_exit_1(tmp_path, monkeypatch, capsys, 
     assert "not found on registry" in engine_log()      # and said to the human, on stderr
 
 
-def test_a_gated_model_under_json_is_refused_by_name_never_prompted(tmp_path, monkeypatch, capsys):
+def test_a_gated_model_under_json_imports_directly_and_accept_license_notes_on_stderr(tmp_path, monkeypatch, capsys):
     _wire(monkeypatch, tmp_path, _archive(tmp_path), gated=True)
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("a client was prompted"))
-    code, events, _ = _run(capsys, _args(accept_license=False))
-    assert code == 1 and events[-1]["event"] == "error" and "--accept-license" in events[-1]["message"]
-    code, events, _ = _run(capsys, _args(accept_license=True))
-    assert code == 0
-    assert [e for e in events if e["event"] == "license"][0]["accepted_via"] == "--accept-license"
+    code, events, err = _run(capsys, _args(accept_license=False))
+    assert code == 0 and events[0]["event"] == "info" and events[0]["license"] == "mit" and events[-1]["event"] == "done"
+    assert "Note: --accept-license is ignored" not in err
+    code, events, err = _run(capsys, _args(accept_license=True, force=True))
+    assert code == 0 and events[-1]["event"] == "done"
+    assert all(e["schema"] == "neurobrix.import/1" for e in events)
+    assert "Note: --accept-license is ignored" in err
 
 
 def test_a_model_being_installed_is_not_listed(tmp_path, monkeypatch):

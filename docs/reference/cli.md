@@ -270,8 +270,8 @@ neurobrix import [options] model_ref
 | `--keep` | off | Keep the downloaded .nbx in the store after the install (default: the keep_archive setting, false: removed once the model is installed) |
 | `--no-keep` | off | Remove the downloaded .nbx after the install even when keep_archive is true |
 | `--container` `FILE.nbx` | - | Install from (or record the name of an entry installed from) a container this machine already holds, verified against the sha256 the hub serves; nothing is downloaded |
-| `--accept-license` | off | Record acceptance of the model license non-interactively (for scripts/CI; equivalent: NBX_ACCEPT_LICENSE=1) |
-| `--json` | off | One NDJSON event per phase on stdout (info, license, download with byte counts, downloaded, extracting, installed, done \| error); human lines on stderr |
+| `--accept-license` | off | Ignored with an informational note (model licence acceptance is no longer required). |
+| `--json` | off | One NDJSON event per phase on stdout (info, download with byte counts, downloaded, extracting, installed, done \| error); human lines on stderr |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text

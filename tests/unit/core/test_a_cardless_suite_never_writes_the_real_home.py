@@ -47,8 +47,10 @@ def _writes(home: Path) -> list:
     update_check.write_cache({"checked_at": 0, "latest": {}})                          # the update check
     written.append(update_check.cache_path())
     from neurobrix.cli.commands import registry
-    registry._record_license_acceptance("org", "model", "apache-2.0")                  # the license acceptances
-    written.append(registry.license_acceptances_file())
+    acc = registry.license_acceptances_file()                                          # the license acceptances
+    acc.parent.mkdir(parents=True, exist_ok=True)
+    acc.write_text("{\"org/model\": {}}", encoding="utf-8")
+    written.append(acc)
     from neurobrix.serving import protocol
     spool = Path(protocol.DAEMON_DIR) / "spool" / str(os.getpid())                     # the daemon's request spool
     spool.mkdir(parents=True, exist_ok=True)

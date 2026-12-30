@@ -1,7 +1,8 @@
-"""`neurobrix import` asks the hub for a download with the licence acceptance when the model carries a licence (the hub
-answers 401 without it, 2026-11-01), and without any header when the model is free (Hocine Benkelaya 2026-11-01 21:26: no licence
-= free). What this test would do if the code were wrong: the header dropped (a licensed import refused by the hub) or
-sent for a free model (an acceptance nobody gave, recorded by the hub), or the engine client not named - RED."""
+"""`neurobrix import` headers on `GET /api/models/<org>/<name>/download` (Engine 0.8.3):
+- No `X-License-Accepted` header is sent (model licence acceptance is no longer required).
+- By default, `X-NeuroBrix-Client: neurobrix-cli/<ver>` is sent with no `Authorization`.
+- When `NEUROBRIX_CLIENT` and `NEUROBRIX_TOKEN` are set (e.g. by Studio), they are forwarded
+  as `X-NeuroBrix-Client` and `Authorization: Bearer <token>`."""
 from __future__ import annotations
 
 import types
@@ -26,7 +27,7 @@ class _Stop(Exception):
     pass
 
 
-def _import(monkeypatch, tmp_path, license_id):
+def _import(monkeypatch, tmp_path, license_id, *, env_client=None, env_token=None):
     import requests
     seen = {}
 
@@ -38,25 +39,41 @@ def _import(monkeypatch, tmp_path, license_id):
 
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(R, "CACHE_DIR", tmp_path / "cache")
-    monkeypatch.setattr(R, "_is_license_accepted", lambda org, name: True)
+    if env_client is None:
+        monkeypatch.delenv("NEUROBRIX_CLIENT", raising=False)
+    else:
+        monkeypatch.setenv("NEUROBRIX_CLIENT", env_client)
+    if env_token is None:
+        monkeypatch.delenv("NEUROBRIX_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("NEUROBRIX_TOKEN", env_token)
     args = types.SimpleNamespace(registry="http://hub.invalid", model_ref="org/model", force=False, json=False,
-                                 accept_license=True, no_keep=False)
+                                 accept_license=False, no_keep=False)
     with pytest.raises(_Stop):
         R._import_body(args)
     return seen["headers"]
 
 
-def test_a_licensed_model_is_downloaded_with_the_acceptance(monkeypatch, tmp_path):
-    assert _import(monkeypatch, tmp_path, "apache-2.0").get("X-License-Accepted") == "true"
-
-
-def test_a_free_model_is_downloaded_with_no_acceptance(monkeypatch, tmp_path):
-    assert "X-License-Accepted" not in _import(monkeypatch, tmp_path, None)
+@pytest.mark.parametrize("license_id", ["apache-2.0", "llama3.1", None])
+def test_download_never_sends_license_accepted_header(monkeypatch, tmp_path, license_id):
+    headers = _import(monkeypatch, tmp_path, license_id)
+    assert "X-License-Accepted" not in headers
 
 
 @pytest.mark.parametrize("license_id", ["apache-2.0", None])
 def test_the_download_names_the_engine_client_and_its_version(monkeypatch, tmp_path, license_id):
-    """The hub serves the engine's command line without a session and a browser without one to its login (the owner,
-    2026-11-02 15:01): the CLI says who it is."""
+    """Without env overrides, the CLI identifies itself as neurobrix-cli/<ver> with no Authorization."""
     from neurobrix import __version__
-    assert _import(monkeypatch, tmp_path, license_id).get("X-NeuroBrix-Client") == f"neurobrix-cli/{__version__}"
+    headers = _import(monkeypatch, tmp_path, license_id)
+    assert headers.get("X-NeuroBrix-Client") == f"neurobrix-cli/{__version__}"
+    assert "Authorization" not in headers
+
+
+def test_download_forwards_studio_client_and_token_from_env(monkeypatch, tmp_path):
+    headers = _import(
+        monkeypatch, tmp_path, "apache-2.0",
+        env_client="neurobrix-studio/0.1.6",
+        env_token="nbx_test_token_abc",
+    )
+    assert headers.get("X-NeuroBrix-Client") == "neurobrix-studio/0.1.6"
+    assert headers.get("Authorization") == "Bearer nbx_test_token_abc"
