@@ -398,12 +398,26 @@ def _build_mp4_mux_cmd(
     cmd.extend(["-c:a", "aac"])
     if srt_tmp is not None:
         cmd.extend(["-c:s", "mov_text"])
-    cmd.extend(["-shortest", os.path.abspath(str(out))])
+    cmd.append(os.path.abspath(str(out)))
     return cmd
 
 
+_FFMPEG_MUX_TIMEOUT_S = 120.0
+
+
 def _run_ffmpeg_mux(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(cmd, cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True)
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_FFMPEG_MUX_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"ZERO FALLBACK: ffmpeg mux timed out after {_FFMPEG_MUX_TIMEOUT_S:.0f}s: {cmd}"
+        ) from exc
 
 
 def _assemble_mp4(ffmpeg_exe: str, src_video: Path, wav_tmp: Path, out: Path, srt_text: str, tmp: Path) -> None:

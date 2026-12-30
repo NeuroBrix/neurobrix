@@ -2134,3 +2134,30 @@ def test_is_purely_tied_contract_and_duplex_settle_preserves_media_and_ref_audio
     assert "reference_audio" not in settled.unread
     assert "input_video" not in settled.unread
     assert "input_video" not in settled.runs_as
+
+
+def test_ffmpeg_mp4_mux_omits_shortest_and_enforces_timeout(tmp_path: Path, monkeypatch):
+    cmd_burn = duplex_media._build_mp4_mux_cmd(
+        "ffmpeg", tmp_path / "in.mp4", tmp_path / "a.wav", tmp_path / "out.mp4",
+        srt_tmp=tmp_path / "subs.srt", burn_subs=True,
+    )
+    cmd_copy = duplex_media._build_mp4_mux_cmd(
+        "ffmpeg", tmp_path / "in.mp4", tmp_path / "a.wav", tmp_path / "out.mp4",
+        srt_tmp=tmp_path / "subs.srt", burn_subs=False,
+    )
+    assert "-shortest" not in cmd_burn
+    assert "-shortest" not in cmd_copy
+
+    seen = {}
+    def _fake_run(cmd, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(duplex_media.subprocess, "run", _fake_run)
+    duplex_media._run_ffmpeg_mux(cmd_burn, tmp_path)
+    assert seen["timeout"] is not None and seen["timeout"] > 0
+
+    def _timeout_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 1))
+    monkeypatch.setattr(duplex_media.subprocess, "run", _timeout_run)
+    with pytest.raises(RuntimeError, match="timed out"):
+        duplex_media._run_ffmpeg_mux(cmd_burn, tmp_path)
