@@ -95,8 +95,9 @@ def test_espeak_long_data_path_over_180_chars_phonemizes_via_misaki_process(tmp_
     prev_path = getattr(EspeakWrapper, "_ESPEAK_DATA_PATH", None)
     prev_env = os.environ.get("ESPEAK_DATA_PATH")
     try:
-        short = misaki_process._configure_espeak_data_path(str(long_data))
-        assert len(short.encode("utf-8")) < misaki_process._ESPEAK_DATA_PATH_LIMIT
+        EspeakWrapper.set_data_path(str(long_data))
+        short = misaki_process._configure_espeak_data_path()
+        assert short is not None and len(short.encode("utf-8")) < misaki_process._ESPEAK_DATA_PATH_LIMIT
         assert getattr(EspeakWrapper, "_ESPEAK_DATA_PATH", None) == short
         assert os.environ.get("ESPEAK_DATA_PATH") == short
         assert EspeakWrapper().version

@@ -130,21 +130,18 @@ def _short_espeak_data_path(data_path):
     return target_link
 
 
-def _configure_espeak_data_path(data_path=None):
+def _configure_espeak_data_path():
     """Ensure `EspeakWrapper` and `ESPEAK_DATA_PATH` point to a short path (< 120 UTF-8 bytes) for `espeak-ng-data`."""
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
-    if data_path is None:
-        raw = getattr(EspeakWrapper, "_ESPEAK_DATA_PATH", None)
-        if not raw:
-            try:
-                import espeakng_loader
-                raw = espeakng_loader.get_data_path()
-            except ImportError:
-                return None
-    else:
-        raw = data_path
+    raw = getattr(EspeakWrapper, "_ESPEAK_DATA_PATH", None)
+    if not raw:
+        try:
+            import espeakng_loader
+            raw = espeakng_loader.get_data_path()
+        except ImportError:
+            return None
     short = _short_espeak_data_path(raw)
-    if short != raw or data_path is not None:
+    if short != raw:
         EspeakWrapper.set_data_path(short)
         os.environ["ESPEAK_DATA_PATH"] = short
     return short
