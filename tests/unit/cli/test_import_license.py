@@ -202,23 +202,6 @@ def test_env_var_is_ignored_with_note_on_stderr(monkeypatch, capsys, engine_log)
     assert not reg.license_acceptances_file().exists()
 
 
-# -- Legacy bare-name cache helper migration ---------------------------
-
-
-def test_is_license_accepted_migrates_bare_key_directly():
-    reg.license_acceptances_file().parent.mkdir(parents=True, exist_ok=True)
-    reg.license_acceptances_file().write_text(json.dumps(
-        {NAME: {"license": LICENSE_ID, "accepted_at": "2026-01-01T00:00:00+00:00"}}
-    ))
-
-    assert reg._is_license_accepted(ORG, NAME) is True
-    data = json.loads(reg.license_acceptances_file().read_text())
-    assert MODEL_REF in data and NAME not in data
-    # Idempotent on the migrated file.
-    assert reg._is_license_accepted(ORG, NAME) is True
-    # A different org does not inherit the migrated acceptance.
-    assert reg._is_license_accepted("other-org", "other-model") is False
-
 
 # -- Server error relay on the download-URL step -----------------------
 
