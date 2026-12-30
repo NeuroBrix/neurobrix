@@ -768,7 +768,7 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
         from neurobrix.core.cfg_steps import reference_guidance_spec
         denoiser_ref = ((model.flow.get("image_gen") or {}).get("components") or {}).get("denoiser_with_reference")
         if denoiser_ref:
-            spec = reference_guidanceOptionSpec(model.cache_path, denoiser_ref)
+            spec = reference_guidance_spec(model.cache_path, denoiser_ref)
             if given["reference_guidance"] not in spec["formulas"]:
                 raise RefusedInput(
                     "--reference-guidance",
@@ -1067,7 +1067,7 @@ def _option_choices(model: Model, option: str, spec: OptionSpec, controls: Mappi
         denoiser_ref = ((model.flow.get("image_gen") or {}).get("components") or {}).get("denoiser_with_reference")
         if denoiser_ref:
             from neurobrix.core.cfg_steps import reference_guidance_spec
-            return sorted(str(k) for k in reference_guidanceOptionSpec(model.cache_path, denoiser_ref)["formulas"])
+            return sorted(str(k) for k in reference_guidance_spec(model.cache_path, denoiser_ref)["formulas"])
     return None
 
 
