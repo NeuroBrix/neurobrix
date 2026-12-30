@@ -277,11 +277,11 @@ def declared_input_dtype(op_record: Optional[dict], index: int) -> Optional[DTyp
     return DType[graph_dtype_name(names[index])]
 
 
-def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Callable:
-    """`func` (the library's rms_norm, or an interceptor that forwards to it) told the weight's DECLARED dtype, read
-    from the op's record: a weight bound in fp32 once at load (`fp32_constant_names`) still rounds as the graph's
-    weight does. Nothing declared: `func` as it is."""
-    declared = declared_input_dtype(op_record, 1)
+def with_declared_weight_dtype(func: Callable, op_record: Optional[dict], *, weight_index: int = 1) -> Callable:
+    """`func` (the library's rms_norm / fused_residual_rms_norm, or an interceptor that forwards to it) told the
+    weight's DECLARED dtype, read from the op's record (`input_dtypes[weight_index]`): a weight bound in fp32 once at
+    load (`fp32_constant_names`) still rounds as the graph's weight does. Nothing declared: `func` as it is."""
+    declared = declared_input_dtype(op_record, weight_index)
     if declared is None:
         return func
     import functools
@@ -291,6 +291,22 @@ def with_declared_weight_dtype(func: Callable, op_record: Optional[dict]) -> Cal
         kwargs.setdefault("weight_dtype", declared)
         return func(*args, **kwargs)
     return _with_weight_dtype
+
+
+_RMS_NORM_WEIGHT_INDEX = {
+    "rms_norm": ("custom::rms_norm", 1),
+    "residual_rms_norm_fused": ("custom::residual_rms_norm_fused", 2),
+}
+
+
+def _bind_rms_norm_weight_dtype(op_name: str, func: Callable, op_record: Optional[dict]) -> Callable:
+    """For rms_norm and its fused form, check `epsilon` and bind the container's declared weight dtype."""
+    spec = _RMS_NORM_WEIGHT_INDEX.get(op_name)
+    if spec is None:
+        return func
+    if op_record is not None:
+        stated_argument(op_record.get("attributes") or {}, "epsilon", spec[0])
+    return with_declared_weight_dtype(func, op_record, weight_index=spec[1])
 
 
 def _cast_floats_to(result, dtype: DType):
@@ -719,11 +735,8 @@ class TritonDtypeEngine:
         Returns:
             Wrapped function with dtype casting applied
         """
-        # rms_norm is told its weight's declared dtype (the container's `input_dtypes[1]`), whatever wrap follows
-        if op_name == "rms_norm":
-            if op_record is not None:
-                stated_argument(op_record.get("attributes") or {}, "epsilon", "custom::rms_norm")
-            func = with_declared_weight_dtype(func, op_record)
+        # rms_norm and its fused form are told their weight's declared dtype (`input_dtypes[1]` / `input_dtypes[2]`)
+        func = _bind_rms_norm_weight_dtype(op_name, func, op_record)
         # A complex-producing op never receives a half input - mirror of the
         # ATen branch's first rule, ahead of the islands for the same reason:
         # an island is a precision choice among REAL dtypes and cannot retype
