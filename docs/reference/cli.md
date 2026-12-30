@@ -143,7 +143,7 @@ neurobrix run [options]
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
 | `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
 | `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
-| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--highlight-words` | - | Underline each spoken word in srt/vtt subtitles (stt) |
 | `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
 | `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
 | `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
@@ -191,8 +191,8 @@ neurobrix run [options]
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
-| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
-| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--citations` | - | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | - | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--reasoning-effort` `LEVEL` | - | How long the model reasons, one of the levels its chat template names (such as low, medium, xhigh) |
@@ -483,8 +483,8 @@ neurobrix chat [options]
 | `--no-thinking` | off | Disable model thinking where the chat template declares enable_thinking |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
-| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
-| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--citations` | - | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | - | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--reasoning-effort` `LEVEL` | - | How long the model reasons, one of the levels its chat template names (such as low, medium, xhigh) |
@@ -772,7 +772,7 @@ neurobrix calibrate [options]
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
 | `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
 | `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
-| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--highlight-words` | - | Underline each spoken word in srt/vtt subtitles (stt) |
 | `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
 | `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
 | `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
@@ -820,8 +820,8 @@ neurobrix calibrate [options]
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
-| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
-| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--citations` | - | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | - | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--reasoning-effort` `LEVEL` | - | How long the model reasons, one of the levels its chat template names (such as low, medium, xhigh) |
@@ -1021,7 +1021,7 @@ neurobrix drift [options]
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
 | `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
 | `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
-| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--highlight-words` | - | Underline each spoken word in srt/vtt subtitles (stt) |
 | `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
 | `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
 | `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
@@ -1069,8 +1069,8 @@ neurobrix drift [options]
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
 | `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
-| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
-| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--citations` | - | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | - | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--reasoning-effort` `LEVEL` | - | How long the model reasons, one of the levels its chat template names (such as low, medium, xhigh) |

@@ -1569,6 +1569,8 @@ class InferenceEngine:
             defaults=getattr(pkg, "defaults", None),
             chat_template_text=tpl,
             tokenizer=tok,
+            execution_mode=getattr(self, "mode", None),
+            hw_profile=getattr(self, "_hw_profile", None),
         )
         if self._is_loaded:
             self._capabilities = caps

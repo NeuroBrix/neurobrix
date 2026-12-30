@@ -315,10 +315,12 @@ def _speech_capabilities(topology: Dict[str, Any], root: Path, defaults: Dict[st
             "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes, "stream": stream}
 
 
-def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bool) -> Dict[str, Any]:
+def _voices_capabilities(
+    root: Path, defaults: Dict[str, Any], has_ref_audio: bool, topology: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     from neurobrix.core.flow.audio_utils import voice_listing
 
-    listing = voice_listing(root, defaults)
+    listing = voice_listing(root, defaults, topology=topology)
     if listing is not None:
         return {
             "supported": True,
@@ -422,7 +424,7 @@ def _controls_descriptor(
             "supported": bool(thinking_supported),
             "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
         },
-        "voices": _voices_capabilities(root, defs, has_ref_audio),
+        "voices": _voices_capabilities(root, defs, has_ref_audio, topology=topo),
         "speech": _speech_capabilities(topo, root, defs),
         "stt": stt_capabilities(family, root, defs, tokenizer),
         "resolution": {
@@ -480,7 +482,88 @@ def container_specialties(manifest: Optional[Dict[str, Any]], model: str) -> Lis
 
 
 
-def _serve_options_descriptor(flow: Dict[str, Any], defs: Dict[str, Any]) -> Dict[str, Any]:
+_ALL_WEIGHT_QUANT_CHOICES = ["none", "int8", "int4", "int4_hadamard"]
+_PYTORCH_MIN_CUDA_INT4_CC = (8, 0)
+
+
+def _parse_compute_capability(raw: Any) -> Optional[tuple]:
+    if raw is None:
+        return None
+    if isinstance(raw, (tuple, list)) and len(raw) >= 2:
+        try:
+            return (int(raw[0]), int(raw[1]))
+        except (TypeError, ValueError):
+            return None
+    text = str(raw).strip()
+    if "." in text:
+        parts = text.split(".", 1)
+        try:
+            return (int(parts[0]), int(parts[1]))
+        except ValueError:
+            return None
+    return None
+
+
+def _lowest_nvidia_cc(hw_profile: Any = None, devices: Optional[Sequence[Any]] = None) -> Optional[tuple]:
+    raw_devices = list(getattr(hw_profile, "devices", None) or ()) if hw_profile is not None else list(devices or ())
+    ccs = []
+    from collections.abc import Mapping
+    for dev in raw_devices:
+        if isinstance(dev, Mapping):
+            brand = str(dev.get("brand") or "").lower()
+            cc = _parse_compute_capability(dev.get("compute_capability"))
+        else:
+            brand_obj = getattr(dev, "brand", "")
+            brand = str(getattr(brand_obj, "value", brand_obj) or "").lower()
+            cc = _parse_compute_capability(getattr(dev, "compute_capability", None))
+        if brand == "nvidia" and cc is not None and cc > (0, 0):
+            ccs.append(cc)
+    return min(ccs) if ccs else None
+
+
+def _weight_quant_descriptor(
+    execution_mode: Optional[str] = None,
+    hw_profile: Any = None,
+    devices: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
+    cc = _lowest_nvidia_cc(hw_profile=hw_profile, devices=devices)
+    if cc is not None and cc < _PYTORCH_MIN_CUDA_INT4_CC:
+        reason = (
+            f"PyTorch CUDA int4 weight GEMM requires compute capability >= 8.0 "
+            f"(detected {cc[0]}.{cc[1]}); use --triton or int8."
+        )
+        pytorch_choices = ["none", "int8"]
+        pytorch_unavailable = {"int4": reason, "int4_hadamard": reason}
+    else:
+        pytorch_choices = list(_ALL_WEIGHT_QUANT_CHOICES)
+        pytorch_unavailable = {}
+
+    triton_choices = list(_ALL_WEIGHT_QUANT_CHOICES)
+    triton_unavailable: Dict[str, str] = {}
+    is_pytorch = str(execution_mode or "").strip().lower() in ("compiled", "sequential", "pytorch")
+    active_choices = pytorch_choices if is_pytorch else triton_choices
+    active_unavailable = pytorch_unavailable if is_pytorch else triton_unavailable
+    return {
+        "supported": True,
+        "reason": None,
+        "flags": ["--quantize-weights", "--drop-original-weights"],
+        "choices": active_choices,
+        "unavailable": active_unavailable,
+        "branches": {
+            "pytorch": {"choices": pytorch_choices, "unavailable": pytorch_unavailable},
+            "triton": {"choices": triton_choices, "unavailable": triton_unavailable},
+        },
+    }
+
+
+def _serve_options_descriptor(
+    flow: Dict[str, Any],
+    defs: Dict[str, Any],
+    *,
+    execution_mode: Optional[str] = None,
+    hw_profile: Any = None,
+    devices: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
     """Declarative applicability of `neurobrix serve` flag families for this container."""
     from neurobrix.core.runtime.lm_facts import DECODING_FLOWS
     from neurobrix.core.runtime.long_context import parse_long_context
@@ -508,11 +591,9 @@ def _serve_options_descriptor(flow: Dict[str, Any], defs: Dict[str, Any]) -> Dic
             "reason": None if has_yarn else "Container declares no YaRN long-context RoPE scaling in runtime/defaults.json.",
             "flags": ["--rope-factor"],
         },
-        "weight_quant": {
-            "supported": True,
-            "reason": None,
-            "flags": ["--quantize-weights", "--drop-original-weights"],
-        },
+        "weight_quant": _weight_quant_descriptor(
+            execution_mode=execution_mode, hw_profile=hw_profile, devices=devices,
+        ),
         "ssd_streaming": {
             "supported": True,
             "reason": None,
@@ -529,6 +610,9 @@ def describe_container_capabilities(
     defaults: Optional[Dict[str, Any]] = None,
     chat_template_text: Optional[str] = None,
     tokenizer: Any = None,
+    execution_mode: Optional[str] = None,
+    hw_profile: Any = None,
+    devices: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
     """Return a deterministic JSON-serializable capability descriptor for a container."""
     root = Path(cache_path)
@@ -563,7 +647,9 @@ def describe_container_capabilities(
         controls=controls,
         chat_template_text=tpl_text,
     )
-    serve_options = _serve_options_descriptor(flow, defs)
+    serve_options = _serve_options_descriptor(
+        flow, defs, execution_mode=execution_mode, hw_profile=hw_profile, devices=devices,
+    )
 
     return {
         "family": family,

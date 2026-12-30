@@ -262,8 +262,11 @@ def extract_vc_runtime_dlls(
 def _download_official_installer(url: str, dest: Path) -> None:
     if not url.startswith("https://"):
         raise WinVCRuntimeError(f"Refusing non-HTTPS VC++ runtime URL: {url!r}")
+    import ssl
+    import certifi
     req = urllib.request.Request(url, headers={"User-Agent": "neurobrix-setup"})
-    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    with urllib.request.urlopen(req, timeout=120, context=ctx) as resp, open(dest, "wb") as out:
         shutil.copyfileobj(resp, out, length=1024 * 1024)
 
 

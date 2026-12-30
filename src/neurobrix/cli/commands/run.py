@@ -12,6 +12,7 @@ ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > refusal (neve
 
 import os as _os_dbg
 import sys
+import contextvars
 import json
 import logging
 import time
@@ -959,6 +960,9 @@ def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, wid
     return height, width, num_frames
 
 
+_UPSCALER_PLAN_EXPLICIT_HW = contextvars.ContextVar("_UPSCALER_PLAN_EXPLICIT_HW", default=False)
+
+
 def planned_size(args, cached_defaults, cache_path) -> tuple:
     """(height, width) a request is planned at, None for a model with no spatial extent: one rule for a run, for a
     daemon at its load (a request that names nothing) and for each request a daemon serves (`serving/request_plan`)."""
@@ -974,6 +978,8 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
         if _up_hw is None and getattr(args, "input_video", None):
             from neurobrix.core.module.vision.upscale_pipeline import probe_video_hw
             _up_hw = probe_video_hw(str(args.input_video))
+        if _up_hw is None and _UPSCALER_PLAN_EXPLICIT_HW.get() and getattr(args, "height", None) is not None and getattr(args, "width", None) is not None:
+            _up_hw = (int(args.height), int(args.width))
         _base_hw = upscale_input_size(cache_path, _up_hw)
         if _base_hw is None:
             return (None, None)
@@ -1547,15 +1553,24 @@ def plan_container(
 
     try:
         model = installed_model(cache_path, manifest)
+        _up_hw = (getattr(args, "height", None), getattr(args, "width", None)) if (not validate_inputs and family == "upscaler") else (None, None)
+        if _up_hw != (None, None):
+            args.height = args.width = None
         mode = settle_request(args, model, required=validate_inputs, waived=("--prompt",) if context else ())
+        if _up_hw != (None, None):
+            args.height, args.width = _up_hw
         refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None),
                                  zero=zero_is_a_strength(cache_path, model.topology, model.name))
     except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
-    return _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context, hw_profile,
-                         replan, check_execution_door)
+    _hw_tok = _UPSCALER_PLAN_EXPLICIT_HW.set(not validate_inputs)
+    try:
+        return _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context, hw_profile,
+                             replan, check_execution_door)
+    finally:
+        _UPSCALER_PLAN_EXPLICIT_HW.reset(_hw_tok)
 
 
 def _plan_settled(container, manifest: dict, family: str, mode, args, execution_mode: str, neural_components, context,

@@ -178,7 +178,7 @@ def cmd_serve(args):
     # 2026-11-08 on card 0). Same profile, resolved where it is used.
     hardware_id = args.hardware or None
 
-    log.debug(f"[Serve] {args.model} · hardware {hardware_id if args.hardware else 'auto-detect'} · mode {mode} · "
+    log.debug(f"[Serve] {args.model} | hardware {hardware_id if args.hardware else 'auto-detect'} | mode {mode} | "
               f"idle timeout {timeout}s")
 
     http = None
