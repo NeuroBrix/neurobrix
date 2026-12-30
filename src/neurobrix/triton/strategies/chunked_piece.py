@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
-from nbxtensor import Tensor
+from nbxtensor import Tensor, device as _nbx_device
 from nbxtensor.dtype import parse_dtype
 from nbxtensor.tuning import axis_slices as _axis_slices
 from neurobrix.triton.prism import chunked_region as _chunked_region, layer_partition as _layer_partition
@@ -45,7 +45,40 @@ def _unload_executor_weights(ex: Any, *, keep_compiled: bool) -> None:
         ex.unload_weights()
 
 
-class ChunkedPiece:
+class SlicedPiece:
+    """What the pieces run in slices share: the piece's own executor (`_holder`) keeps the weights every slice borrows,
+    and the values of the last run stay here until the unload."""
+
+    _holder: Any
+    _last_run: Dict[str, Any]
+
+    @property
+    def decoded_constants(self) -> Any:
+        """The stretch's decoded graph constants (`host_held.decoded_constant`): its holder's, which its passes keep
+        theirs in (`host_held._keeper`), one copy for the stretch."""
+        return getattr(self._holder, "decoded_constants", None)
+
+    @decoded_constants.setter
+    def decoded_constants(self, value: Any) -> None:
+        # given back with the plan's host tier (`host_held.drop_decoded_constants`): the holder's, not this wrapper's
+        self._holder.decoded_constants = value
+
+    def __getattr__(self, name: str) -> Any:
+        # Read-only facts of the piece (`_component_name`, `mode`, `device` ...) are its holder's.
+        if name.startswith("__") or name in ("_holder",):
+            raise AttributeError(name)
+        return getattr(self._holder, name)
+
+    def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
+        self._nbx = (nbx_path, component)
+        self._holder.load_weights(nbx_path, component, *args, **kwargs)
+        self._loaded = True
+
+    def tensors_of_last_run(self, tids: Sequence[str]) -> Dict[str, Any]:
+        return {t: self._last_run[t] for t in tids if t in self._last_run}
+
+
+class ChunkedPiece(SlicedPiece):
     """One piece of a streamed component, run in slices of `chunk["symbol"]`."""
 
     def __init__(self, dag: Dict[str, Any], holder: Any, chunk: Dict[str, Any],
@@ -104,23 +137,6 @@ class ChunkedPiece:
     @property
     def _weights(self) -> Any:
         return getattr(self._holder, "_weights", None)
-
-    @property
-    def decoded_constants(self) -> Any:
-        """The stretch's decoded graph constants (`host_held.decoded_constant`): its holder's, which its passes keep
-        theirs in (`host_held._keeper`), one copy for the stretch."""
-        return getattr(self._holder, "decoded_constants", None)
-
-    @decoded_constants.setter
-    def decoded_constants(self, value: Any) -> None:
-        # given back with the plan's host tier (`host_held.drop_decoded_constants`): the holder's, not this wrapper's
-        self._holder.decoded_constants = value
-
-    def __getattr__(self, name: str) -> Any:
-        # Read-only facts of the piece (`_component_name`, `mode`, `device` ...) are its holder's.
-        if name.startswith("__") or name in ("_holder",):
-            raise AttributeError(name)
-        return getattr(self._holder, name)
 
     def protect_tensor_id(self, tid: str) -> None:
         if tid not in self._protected:
@@ -217,11 +233,6 @@ class ChunkedPiece:
                 f"holds op_uid interceptor(s) {outside[:4]} but lacks drop_op_uid_interceptors")
         return drop_fn(outside)
 
-    def load_weights(self, nbx_path: str, component: str, *args: Any, **kwargs: Any) -> None:
-        self._nbx = (nbx_path, component)
-        self._holder.load_weights(nbx_path, component, *args, **kwargs)
-        self._loaded = True
-
     def unload_weights(self, *, keep_compiled: bool = False) -> None:
         for ex in self._passes or ():
             _unload_executor_weights(ex, keep_compiled=keep_compiled)
@@ -259,9 +270,6 @@ class ChunkedPiece:
             return set()
         return (_chunked_region.stitched_outputs(self._plan, self._axis.ops, self._axis.graph_outputs)
                 - set(self._protected))
-
-    def tensors_of_last_run(self, tids: Sequence[str]) -> Dict[str, Any]:
-        return {t: self._last_run[t] for t in tids if t in self._last_run}
 
     # -- the passes ----------------------------------------------------------------------------
 
@@ -480,7 +488,9 @@ class ChunkedPiece:
                         part = _axis_slices.take_slice(part, lay.axis, in_len, inner[tid], start - in_start, length)
                     if start == 0:
                         whole = _axis_slices.whole_shape(part.shape, lay.axis, total, length)
-                        done[tid] = (Tensor.empty_host(whole, part.dtype, pinned=True) if tid in on_host
+                        done[tid] = (Tensor.empty_host(whole, part.nbx_dtype,
+                                                       pinned=bool(self._chunk.get("pinned", True)) and _nbx_device.available())
+                                     if tid in on_host
                                      else part.new_empty(whole))
                     _axis_slices.put_slice(done[tid], part, lay.axis, total, inner[tid], start, length)
                 else:

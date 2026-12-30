@@ -25,6 +25,7 @@ here is refused by name.
 
 from __future__ import annotations
 
+from functools import partial
 import math
 import os
 from neurobrix.core.module.weights.user_lora import run_segment_with_user_lora
@@ -61,26 +62,35 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
     return cur
 
 
-def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str]) -> None:
-    """Bring what a piece reads to its device and park every other value on the host, the component's own outputs
-    (`final`) excepted."""
+def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str], *,
+                  swapped: bool = True, staged: bool = False, pinned: bool = True) -> None:
+    """Bring what a piece reads to its device. `swapped`: park every other value on the host, the component's own
+    outputs (`final`) excepted. `staged`, a component with a stretch staged from the host: park what this piece reads
+    in slices, a component output included (`_declared_outputs` brings it back)."""
+    if not (swapped or staged):
+        return
     from neurobrix.pytorch.strategies.value_parking import to_device, to_host
+    park = to_host if pinned else partial(to_host, pinned=False)
     dev = getattr(seg_exec, "device", None)
     # a sliced stretch reads some of its inputs only in slices: those stay on the host, each pass
     # uploading its slice (`ChunkedPiece.sliced_input_names`, the rule Prism prices)
     by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
     reads = set(needed) - by_slice
     for n in list(values):
-        values[n] = to_device(values[n], dev) if n in reads else (
-            values[n] if n in final else to_host(values[n]))
+        if n in reads:
+            values[n] = to_device(values[n], dev)
+        elif (staged and n in by_slice) or (swapped and n not in final):
+            values[n] = park(values[n])
 
 
 def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[str, Any],
-                      values: Dict[str, Any]) -> Dict[str, Any]:
-    """The component's outputs out of the values its pieces left; one no piece returned is refused by name."""
+                      values: Dict[str, Any], *, device: Any = None) -> Dict[str, Any]:
+    """The component's outputs out of the values its pieces left; one no piece returned is refused by name.
+    `device`: where they are owed when a stretch staged from the host may have left one parked."""
     # The component's declared outputs, keyed as a whole run keys them (`output_name`,
     # else the tid) - not the last piece's dict, which holds only what the last piece
     # produced and, in the triton engine, the protected tids beside them.
+    from neurobrix.pytorch.strategies.value_parking import is_parked, to_device
     result: Dict[str, Any] = {}
     for tid in declared:
         key = output_key(tensors.get(tid), tid)
@@ -88,8 +98,17 @@ def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[st
             raise RuntimeError(
                 f"layer_streaming: '{component_name}' declares output {key!r} and no "
                 f"piece returned it")
-        result[key] = values[key]
+        val = values[key]
+        result[key] = to_device(val, device) if is_parked(val, device) else val
     return result
+
+
+def _stretch_ran(seg_exec: Any, dag: Dict[str, Any]) -> Dict[str, Any]:
+    """The stretch a piece runs, as `stretch_bounds` names it; one staged from the host has no token axis to name."""
+    spec = getattr(seg_exec, "_spec", None)
+    if spec is not None:
+        return {"first_op": spec.first_op, "last_op": spec.last_op}
+    return stretch_bounds(getattr(seg_exec, "_chunk", None), dag)
 
 
 def _reset_segment_peak(seg_exec) -> None:
@@ -483,6 +502,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                and f"input::{n}" in (sub.get("input_tensor_ids") or ()))
             executors.append(self._piece_executor(base, sub, component_name, base, consumed_inputs=handed))
         pieces = self._slice_stretches(component_name, base, dag, bounds, executors)
+        pieces = self._host_stage_stretches(component_name, base, dag, bounds, pieces)
         self._forward_operation_split(component_name, base, pieces)
         return pieces
 
@@ -593,7 +613,26 @@ class LayerStreamingStrategy(ExecutionStrategy):
                     f"{chunk['first_op']!r}..{chunk['last_op']!r} along {chunk['symbol']}, which "
                     f"is not one of its pieces")
             executors[i] = ChunkedPiece(
-                dag, executors[i], chunk,
+                dag, executors[i], {"pinned": self._parking(component_name)["pinned"], **chunk},
+                lambda sub, lender: self._piece_executor(base, sub, component_name, lender))
+        return executors
+
+    def _host_stage_stretches(self, component_name: str, base: Any, dag: Dict[str, Any],
+                              bounds: List[List[str]], executors: List[Any]) -> List[Any]:
+        """Wrap segments listed in `layer_host_staged[component_name]` in a `HostStagedPiece`."""
+        specs = (getattr(self.context, "layer_host_staged", None) or {}).get(component_name) or []
+        if not specs:
+            return executors
+        from neurobrix.pytorch.core.module.operation_split_host import HostStagedPiece
+        at = {(f, l): i for i, (f, l) in enumerate(bounds)}
+        for spec in specs:
+            i = at.get((spec["first_op"], spec["last_op"]))
+            if i is None:
+                raise RuntimeError(
+                    f"layer_streaming: '{component_name}'s plan host-stages "
+                    f"{spec['first_op']!r}..{spec['last_op']!r}, which is not one of its pieces")
+            executors[i] = HostStagedPiece(
+                dag, executors[i], spec,
                 lambda sub, lender: self._piece_executor(base, sub, component_name, lender))
         return executors
 
@@ -697,11 +736,23 @@ class LayerStreamingStrategy(ExecutionStrategy):
                                 self.context.component_executors.get(component_name),
                                 self._segment_executors[component_name], inputs)
 
-    def _inputs_of_the_pieces(self, component_name: str, inputs: Dict[str, Any], swapped: bool) -> Dict[str, Any]:
-        """The component's inputs on its card. Swapped, a tensor stays where Prism left it, the host included, and
-        `_place_values` moves it when a piece reads it; a dict, which `_place_values` passes by, is brought here."""
+    def _parking(self, component_name: str) -> Dict[str, bool]:
+        """What `_place_values` does with the component's values between its pieces, as the plan says: `swapped`, parked
+        on the host (`layer_stream_swapped`); `staged`, a stretch reads and makes them there (`layer_stream_host_staged`);
+        `pinned`, page-locked (`layer_stream_swapped_pinned`, true where the plan says nothing)."""
+        ctx = self.context
+        return {"swapped": component_name in (getattr(ctx, "layer_swapped", None) or ()),
+                "staged": bool((getattr(ctx, "layer_host_staged", None) or {}).get(component_name)),
+                "pinned": bool((getattr(ctx, "layer_swapped_pinned", None) or {}).get(component_name, True))}
+
+    def _inputs_of_the_pieces(self, component_name: str, inputs: Dict[str, Any],
+                              parking: Dict[str, bool]) -> Dict[str, Any]:
+        """The component's inputs on its card. Swapped or host-staged, a tensor stays where Prism left it, the host
+        included, and `_place_values` moves it when a piece reads it; a dict, which `_place_values` passes by, is
+        brought here."""
+        stays = parking["swapped"] or parking["staged"]
         return {**inputs, **self.prepare_inputs(
-            component_name, {n: v for n, v in inputs.items() if isinstance(v, dict) or not swapped})}
+            component_name, {n: v for n, v in inputs.items() if isinstance(v, dict) or not stays})}
 
     def _run_pieces(self, component_name: str, base: Any, pieces: List[Any],
                     inputs: Optional[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
@@ -757,8 +808,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         # The values between the pieces wait on the host (Prism `layer_stream_swapped`): before each piece, what it
         # reads comes to its device and every other value - the declared outputs excepted - is parked. The rule
         # Prism's `LayerPartitioner._greedy_swapped` priced: a piece holds its weights, its inputs and what it makes.
-        swapped = component_name in (getattr(self.context, "layer_swapped", None) or ())
-        values: Dict[str, Any] = self._inputs_of_the_pieces(component_name, inputs or {}, swapped)
+        parking = self._parking(component_name)
+        values: Dict[str, Any] = self._inputs_of_the_pieces(component_name, inputs or {}, parking)
         # The pieces Prism holds between the component's runs (`layer_stream_resident`): loaded at the first run, kept
         # loaded until the component is released (`uninstall_for_executor`); the others load and unload around each run.
         held = (getattr(self.context, "layer_resident", None) or {}).get(component_name) or frozenset()
@@ -766,8 +817,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
             for i, (seg_exec, produced) in enumerate(zip(pieces, produced_by)):
                 sub = seg_exec._dag
                 needed = sub.get("segment_input_names") or []
-                if swapped:
-                    _place_values(values, seg_exec, needed, final)
+                _place_values(values, seg_exec, needed, final, **parking)
                 feed = self._piece_feed(values, needed, component_name, sub.get("segment_index"))
                 # what this piece takes over leaves `values` now: the piece holds the only reference and frees it at its
                 # last use (`_build_segment_executors`)
@@ -830,7 +880,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 for n in [n for n, j in last_read.items() if j == i and n in values and n not in final]:
                     del values[n]
 
-        return _declared_outputs(component_name, declared, tensors, values)
+        return _declared_outputs(component_name, declared, tensors, values,
+                                 device=getattr(base, "device", None) if parking["staged"] else None)
 
     @staticmethod
     def _piece_feed(values: Dict[str, Any], needed: List[str], component_name: str,
@@ -846,10 +897,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
         """The stretch run in slices that failed, said while its piece still holds its weights: what is live at a refusal
         less these is what it ran."""
-        if getattr(seg_exec, "_chunk", None):
+        if getattr(seg_exec, "_chunk", None) or getattr(seg_exec, "_spec", None):
             on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
             self.failed_pieces[component_name] = {
-                **stretch_bounds(seg_exec._chunk, sub), "weight_bytes": tensor_bytes_on(
+                **_stretch_ran(seg_exec, sub), "weight_bytes": tensor_bytes_on(
                     [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], seg_exec.device)}
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
@@ -1201,8 +1252,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
 def _evict_piece_weights(seg_exec: Any) -> None:
     """Evict a non-held piece's weights between passes while preserving its compiled sequence."""
     from neurobrix.core.runtime.graph_executor import GraphExecutor
-    from neurobrix.pytorch.strategies.chunked_piece import ChunkedPiece
-    if isinstance(seg_exec, (GraphExecutor, ChunkedPiece)):
+    from neurobrix.pytorch.strategies.chunked_piece import SlicedPiece
+    if isinstance(seg_exec, (GraphExecutor, SlicedPiece)):
         seg_exec.unload_weights(keep_compiled=True)
     else:
         seg_exec.unload_weights()

@@ -1072,7 +1072,9 @@ class RuntimeExecutor(RunReplanSteps):
             layer_graphs=dict(getattr(self.plan, "layer_stream_graph", None) or {}),
             layer_moe=dict(getattr(self.plan, "layer_stream_moe", None) or {}),
             layer_chunks=dict(getattr(self.plan, "layer_stream_chunks", None) or {}),
+            layer_host_staged=dict(getattr(self.plan, "layer_stream_host_staged", None) or {}),
             layer_swapped=frozenset(getattr(self.plan, "layer_stream_swapped", None) or ()),
+            layer_swapped_pinned=dict(getattr(self.plan, "layer_stream_swapped_pinned", None) or {}),
             layer_resident={k: frozenset(v) for k, v in
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
             layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),

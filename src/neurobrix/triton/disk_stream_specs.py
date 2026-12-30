@@ -116,7 +116,19 @@ def attach_disk_stream_to_plan(
     plan.layer_stream_graph = dict(graphs or {})
     plan.layer_stream_moe = dict(moe or {})
     plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks] for name, part in parts.items() if part.chunks}
+    host_staged = {
+        name: [dict(h) for h in (getattr(part, "host_staged", None) or ())]
+        for name, part in parts.items() if getattr(part, "host_staged", None)
+    }
+    if host_staged:
+        plan.layer_stream_host_staged = host_staged
     plan.layer_stream_swapped = sorted(name for name, part in parts.items() if part.swapped)
+    swapped_pinned = {
+        name: bool(getattr(part, "swapped_pinned"))
+        for name, part in parts.items() if getattr(part, "swapped_pinned", None) is not None
+    }
+    if swapped_pinned:
+        plan.layer_stream_swapped_pinned = swapped_pinned
     plan.layer_stream_resident = {name: list(part.resident) for name, part in parts.items() if part.resident}
     plan.layer_stream_sizes = {name: dict(part.sizes) for name, part in parts.items()}
     plan.layer_stream_limits = {name: (part.budget_bytes / (1 << 20), part.card_mb) for name, part in parts.items()

@@ -743,6 +743,7 @@ class OperationSplitter:
             raise RuntimeError(
                 f"ZERO FALLBACK: [OperationSplitter] '{self.plan.component_name}': mode {mode!r} is the Triton "
                 f"engine's - this is the PyTorch engine's operation split (compiled / sequential)")
+        OperationSplitPlan.refuse_host_staged_whole(self.plan)
         self._take_decisions(graph_executor)
         interceptors: Dict[str, Callable] = {}
         self._wire_fusion_pairs(interceptors)
