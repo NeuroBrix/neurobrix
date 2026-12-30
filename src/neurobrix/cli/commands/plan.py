@@ -98,6 +98,7 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         num_frames=overrides.get("num_frames"),
         fps=overrides.get("fps"),
         **{name: overrides.get(name) for name in DETAIL if name != "fps"},
+        input=overrides.get("input"),
         input_image=overrides.get("input_image"),
         last_image=overrides.get("last_image"),
         seed=None,                                          # sizes nothing
@@ -310,6 +311,63 @@ def _plan_materialized_in_scope(
         )
 
 
+def resolve_local_installed_for_plan(target: Any) -> Optional[Path]:
+    """Resolve a safe model name (short name or recorded `<org>/<name>`) to an installed cache directory, or None.
+
+    Only inspects entries directly inside `get_cache_dir()`; rejects paths, URLs, traversal segments, and null bytes.
+    """
+    if not isinstance(target, str):
+        return None
+    name = target.strip()
+    if not name or "\x00" in name or ".." in name or "\\" in name or ":" in name:
+        return None
+    if name.startswith("/") or name.endswith("/") or name.count("/") > 1:
+        return None
+    from neurobrix.cli.utils import get_cache_dir
+    from neurobrix.nbx.names import recorded_name
+
+    cache_dir = get_cache_dir()
+    if not cache_dir.is_dir():
+        return None
+    short_matches: List[Path] = []
+    for entry in sorted(cache_dir.iterdir()):
+        if not entry.is_dir() or not (entry / "manifest.json").is_file():
+            continue
+        try:
+            rec = recorded_name(entry)
+        except RuntimeError:
+            rec = None
+        if rec is not None and rec == name:
+            return entry
+        if "/" not in name:
+            if entry.name == name:
+                return entry
+            if rec is not None and rec.split("/", 1)[1] == name:
+                short_matches.append(entry)
+    return short_matches[0] if len(short_matches) == 1 else None
+
+
+def plan_local_installed(
+    installed_dir: Path,
+    *,
+    execution_mode: str,
+    hw_profile: Any,
+    overrides: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """HTTP-safe entry point: plan an already-installed local cache entry using the daemon read-only profile."""
+    if hw_profile is None:
+        raise RuntimeError("Daemon hardware profile is not loaded.")
+    return _run_shared_plan(
+        installed_dir,
+        source="local_cache",
+        dl_size=None,
+        execution_mode=execution_mode,
+        overrides=overrides or {},
+        hw_profile=hw_profile,
+        live=False,
+    )
+
+
 def plan_hub_slug(
     slug: str,
     *,
@@ -330,6 +388,28 @@ def plan_hub_slug(
         overrides=overrides or {},
         hw_profile=hw_profile,
     )
+
+
+def validate_http_plan_target(slug: Any, *, force_hub: bool = False) -> None:
+    """Accept an installed local model name (unless `force_hub`), else require a valid Hub `<org>/<name>` slug."""
+    from neurobrix.nbx.plan_inputs import validate_hub_slug
+    if force_hub or resolve_local_installed_for_plan(slug) is None:
+        validate_hub_slug(slug)
+
+
+def plan_http_target(
+    slug: str,
+    *,
+    execution_mode: str,
+    hw_profile: Any,
+    overrides: Optional[Dict[str, Any]] = None,
+    force_hub: bool = False,
+) -> Dict[str, Any]:
+    """HTTP `/v1/plan` dispatcher: resolve locally installed model first (unless `force_hub`), else Hub `<org>/<name>`."""
+    local_dir = None if force_hub else resolve_local_installed_for_plan(slug)
+    if local_dir is not None:
+        return plan_local_installed(local_dir, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides)
+    return plan_hub_slug(slug, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides)
 
 
 def plan_model(
@@ -372,7 +452,7 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "prompt", "input_image", "last_image", "video", "video_at",
+        "batch_size", "mode", "prompt", "input", "input_image", "last_image", "video", "video_at",
         "video_frames", "audio", "input_video", "messages", "no_resolution_binning",
         "ssd_stream_budget_mb", *(name for name in DETAIL if name != "fps"),
     )

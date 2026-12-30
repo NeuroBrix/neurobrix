@@ -452,21 +452,55 @@ def voices_to_choose(cache_path, defaults) -> List[str]:
     return [] if index.default else index.names
 
 
-def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
+def _constant_speaker_names(nbx_path, topology=None) -> List[str]:
+    """Named voices stored in `runtime/speech_constants.safetensors` under `<flow.speech.speaker_constants>.<voice>.*`."""
+    root = Path(nbx_path)
+    topo = topology
+    if topo is None:
+        topo_path = root / "topology.json"
+        if topo_path.is_file():
+            import json
+            try:
+                topo = json.loads(topo_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                topo = None
+    if not isinstance(topo, dict):
+        return []
+    speech = (topo.get("flow") or {}).get("speech") or {}
+    prefix = speech.get("speaker_constants")
+    if not prefix:
+        return []
+    const_path = root / "runtime" / "speech_constants.safetensors"
+    if not const_path.is_file():
+        return []
+    from neurobrix.nbx.weight_presence import read_safetensors_header
+    header, _ = read_safetensors_header(str(const_path))
+    declared = sorted({k.split(".")[1] for k in header if k.startswith(f"{prefix}.") and "." in k})
+    return declared if declared and declared != ["default"] else []
+
+
+def voice_listing(nbx_path, defaults, topology=None) -> Optional[Dict[str, Any]]:
     """The voices a container offers, as a client is shown them (`neurobrix inspect --json`, `GET /v1/audio/voices`):
     `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}`, read from its voice index
-    (`core/module/audio/voice_index`), only the ids where its prompt carries the voices; the default is the container's
-    `runtime/defaults.json` voice, else its index's. None for a container that has no voices. A
-    `runtime/defaults.json` voice that is not listed is refused by name: it is never advertised, nor replaced."""
+    (`core/module/audio/voice_index`), `runtime/defaults.json` voices, or `runtime/speech_constants.safetensors`; the
+    default is the container's `runtime/defaults.json` voice, else its index's. None for a container that has no voices.
+    A `runtime/defaults.json` voice that is not listed is refused by name: it is never advertised, nor replaced."""
     from neurobrix.core.module.audio.voice_index import index_of
     declared = declared_voice(defaults)
     index = index_of(nbx_path)
-    names = _declared_names(defaults) if index is None else index.names
+    source_where = "the voice index"
+    if index is not None:
+        names = index.names
+    else:
+        names = _declared_names(defaults)
+        source_where = "defaults.voices"
+        if not names:
+            names = _constant_speaker_names(nbx_path, topology=topology)
+            source_where = "runtime/speech_constants.safetensors"
     if not names:
         return None
     if declared is not None and declared not in names:
-        where = "defaults.voices" if index is None else "the voice index"
-        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and {where} "
+        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and {source_where} "
                            f"lists no such voice ({', '.join(names)}): the container is malformed (rebuild it)")
     return {"default": declared if declared is not None or index is None else index.default,
             "voices": [{"id": v} for v in names] if index is None else

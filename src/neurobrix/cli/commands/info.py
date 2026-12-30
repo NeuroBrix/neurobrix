@@ -17,15 +17,25 @@ from neurobrix import branch_door as _branch_door
 _BRANCH_DISTRIBUTIONS = ("torch", "triton")
 
 
+def _is_internal_test_profile(name: str) -> bool:
+    """Internal fixture profiles kept in config/hardware/ for tests only, not shown to end users."""
+    return name == "test_profile" or "-tight" in name
+
+
+def _raw_devices() -> list:
+    """Raw device dicts from autodetect (carrying brand and compute_capability, zero framework import)."""
+    detect_devices = _branch_door.names("prism", "autodetect", "detect_devices")[0]
+    devices, _brand = detect_devices()
+    return list(devices)
+
+
 def _devices() -> list:
     """The accelerators, from the engine's own detection (`pytorch/prism/autodetect`),
     the one Prism plans from: every vendor its OS probes know, no framework import."""
-    detect_devices = _branch_door.names("prism", "autodetect", "detect_devices")[0]
-    devices, _brand = detect_devices()
     return [{"index": d["index"], "name": d["model"], "memory_bytes": int(d["memory_mb"]) << 20,
              "brand": d["brand"], "architecture": d["architecture"],
              "unified_memory": d.get("unified_memory")}       # None: the detector does not state it
-            for d in devices]
+            for d in _raw_devices()]
 
 
 def _branches() -> dict:
@@ -53,15 +63,21 @@ def info_record(args) -> dict:
            "supported_container_versions": {"min": MIN_SUPPORTED_NBX_CONTAINER_VERSION,
                                             "max": MAX_SUPPORTED_NBX_CONTAINER_VERSION}}
     from neurobrix.core.runtime.capabilities import container_specialties, installed_manifest
+    from neurobrix.nbx.names import recorded_name
     if get_cache_dir().exists():
         for model_dir in sorted(get_cache_dir().iterdir()):
             if model_dir.is_dir() and (model_dir / "manifest.json").exists():
-                manifest = installed_manifest(model_dir, model_dir.name)
-                rec["models"].append({"name": model_dir.name,
+                try:
+                    one_name = recorded_name(model_dir) or model_dir.name
+                except RuntimeError:
+                    one_name = model_dir.name
+                manifest = installed_manifest(model_dir, one_name)
+                rec["models"].append({"name": one_name,
+                                      "entry": model_dir.name,
                                       "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),
-                                      "specialties": container_specialties(manifest, model_dir.name)})
+                                      "specialties": container_specialties(manifest, one_name)})
     list_available_profiles = _branch_door.names("prism", "loader", "list_available_profiles")[0]
-    rec["hardware_profiles"] = list_available_profiles()      # the committed ones and this machine's generated ones
+    rec["hardware_profiles"] = [p for p in list_available_profiles() if not _is_internal_test_profile(p)]
     try:
         from neurobrix.serving.engine import daemon_identity
         rec.update({k: v for k, v in daemon_identity().items() if k != "engine"})
@@ -101,7 +117,7 @@ def cmd_info(args):
     if args.hardware or show_all:
         print("\nHardware Profiles:")
         list_available_profiles = _branch_door.names("prism", "loader", "list_available_profiles")[0]
-        _profiles = list_available_profiles()                 # the committed ones and this machine's generated ones
+        _profiles = [p for p in list_available_profiles() if not _is_internal_test_profile(p)]
         for _name in _profiles:
             print(f"  - {_name}")
         if not _profiles:
@@ -167,13 +183,15 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path, *, installed: bool = False) -> N
     root = container.cache_path or nbx_path
     defaults = _runtime_defaults(root)
     topo = getattr(container, "topology", None)
-    caps = describe_container_capabilities(root, manifest=manifest, topology=topo if topo else None, defaults=defaults)
+    caps = describe_container_capabilities(
+        root, manifest=manifest, topology=topo if topo else None, defaults=defaults, devices=_raw_devices(),
+    )
     emit("inspect", {
         "path": str(nbx_path), "model": model_name,
         "nbx_container_version": container_ver, "family": family,
         "license": read_fact(manifest, "license", where="manifest.json", kind=str), "third_party_notices": notices_of(manifest),
         "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(root)),
-        "voices": voice_listing(root, defaults),
+        "voices": voice_listing(root, defaults, topology=topo if topo else None),
         "capabilities": caps,
     })
 

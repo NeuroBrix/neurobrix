@@ -82,8 +82,11 @@ def index_url() -> str:
 
 def fetch_index(package: str, timeout: float = TIMEOUT_S):
     """The index's JSON record of one package (PyPI's `/pypi/<name>/json`); raises what the network raises."""
+    import ssl
     import urllib.request
-    with urllib.request.urlopen(f"{index_url()}/{package}/json", timeout=timeout) as r:
+    import certifi
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    with urllib.request.urlopen(f"{index_url()}/{package}/json", timeout=timeout, context=ctx) as r:
         return json.loads(r.read().decode("utf-8"))
 
 

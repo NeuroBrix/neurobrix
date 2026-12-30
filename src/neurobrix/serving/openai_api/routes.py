@@ -1740,9 +1740,9 @@ def _parse_plan_request(params: Dict[str, Any], *, from_query: bool) -> Tuple[st
     if target is not None and model is not None and target != model:
         raise errors.ApiError(400, "`target` and `model` must match when both are provided.", param="target")
     slug = target if target is not None else model
-    from neurobrix.nbx.plan_inputs import validate_hub_slug
+    from neurobrix.cli.commands.plan import validate_http_plan_target
     try:
-        validate_hub_slug(slug)
+        validate_http_plan_target(slug, force_hub=params.get("hub") is not None)
     except ValueError as exc:
         raise errors.ApiError(400, "Invalid Hub model slug; expected <org>/<name>.", param="target") from exc
 
@@ -1802,14 +1802,14 @@ def plan(door, handler, params: Dict[str, Any], *, from_query: bool = False) -> 
     import zipfile
     import requests
     from neurobrix import __version__
-    from neurobrix.cli.commands.plan import engine_switch_offer, plan_hub_slug
+    from neurobrix.cli.commands.plan import engine_switch_offer, plan_http_target
     from neurobrix.cli.commands.registry import HubUnanswered
     from neurobrix.cli.json_out import SCHEMAS
 
     slug, overrides, asked_mode = _parse_plan_request(params, from_query=from_query)
     hw_profile, execution_mode = _daemon_plan_context(door, asked_mode)
     try:
-        rec = plan_hub_slug(slug, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides)
+        rec = plan_http_target(slug, execution_mode=execution_mode, hw_profile=hw_profile, overrides=overrides, force_hub=params.get("hub") is not None)
     except HubUnanswered as exc:
         raise errors.ApiError(502, "Hub service unavailable.", type_="server_error", code="hub_unavailable") from exc
     except requests.HTTPError as exc:

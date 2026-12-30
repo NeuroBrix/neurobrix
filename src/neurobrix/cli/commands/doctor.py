@@ -132,6 +132,16 @@ def _report_gpu_drivers() -> None:
     cli_support.gpu_drivers_report(cli_support.is_apple_silicon(), log.debug)
 
 
+def _report_missing_torch(triton_ready: bool, triton_says: str) -> list[str]:
+    if triton_ready:
+        print("  PyTorch engine: not installed (optional; the Triton engine runs without it: --triton). "
+              "To add it: run `neurobrix setup --branch pytorch`")
+        return []
+    print(f"  PyTorch engine: not installed (Triton engine is {triton_says}; PyTorch is required on this "
+          "platform). Install it with: run `neurobrix setup --branch pytorch`")
+    return [f"Neither engine can run: the Triton engine is {triton_says}; PyTorch is not installed"]
+
+
 def check_compute_environment() -> list[str]:
     """Return the blocking problems, printing the diagnosis as it goes. Two engines: the Triton engine (`--triton`,
     nbxtensor, no PyTorch) and the PyTorch engine (`neurobrix setup --branch pytorch`). Blocking only when neither can run; what the
@@ -148,11 +158,7 @@ def check_compute_environment() -> list[str]:
         print(f"  {line}")
 
     if not _torch_present():
-        print("  PyTorch engine: not installed (optional; the Triton engine runs without it: --triton). "
-              "To add it: run `neurobrix setup --branch pytorch`")
-        if not triton_ready:
-            problems.append(f"Neither engine can run: the Triton engine is {triton_says}; PyTorch is not installed")
-        return problems
+        return _report_missing_torch(triton_ready, triton_says)
     try:
         torch = _branch_door.module("torch_version", mode="compiled").import_torch()
     except (OSError, ImportError) as exc:

@@ -363,19 +363,23 @@ class ServingDaemon:
         }
 
         read_fd = None
+        caller_ready_file = Path(self._ready_file) if self._ready_file is not None else None
+        wait_ready_path = caller_ready_file if caller_ready_file is not None else INSTANCE.ready_path
         if IS_WINDOWS:
             CREATE_NEW_PROCESS_GROUP = 0x00000200
             DETACHED_PROCESS = 0x00000008
             popen_kwargs["creationflags"] = CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
-            if INSTANCE.ready_path.exists():
-                INSTANCE.ready_path.unlink()   # a dead daemon's record is not this one's
-            cmd += ["--ready-file", str(INSTANCE.ready_path)]
+            if wait_ready_path.exists():
+                wait_ready_path.unlink()   # a dead daemon's record is not this one's
+            cmd += ["--ready-file", str(wait_ready_path)]
         else:
             # macOS/Linux: start_new_session detaches without breaking GPU
             popen_kwargs["start_new_session"] = True
             read_fd, write_fd = os.pipe()
             popen_kwargs["pass_fds"] = (write_fd,)
             cmd += ["--ready-fd", str(write_fd)]
+            if caller_ready_file is not None:
+                cmd += ["--ready-file", str(caller_ready_file)]
 
         proc = subprocess.Popen(cmd, **popen_kwargs)
         if read_fd is not None:
@@ -385,8 +389,9 @@ class ServingDaemon:
         _log.debug(f"[Serve] Log: {LOG_PATH}")
 
         record = wait_ready(proc, read_fd=read_fd,
-                            ready_file=None if read_fd is not None else INSTANCE.ready_path,
-                            poll_s=self._settings["ready_poll_s"])
+                            ready_file=None if read_fd is not None else wait_ready_path,
+                            poll_s=self._settings["ready_poll_s"],
+                            unlink=(caller_ready_file is None))
         _raise_if_slow_consent(record)
         if not _announce(record):
             if exit_parent:
@@ -1282,7 +1287,7 @@ class _ForkedChild:
 
 
 def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
-               poll_s: Optional[float] = None) -> Dict[str, Any]:
+               poll_s: Optional[float] = None, unlink: bool = True) -> Dict[str, Any]:
     """The launcher's side: the daemon's ready record, or a failed record
     naming the exit code of a child that ended without one.
 
@@ -1303,7 +1308,8 @@ def wait_ready(proc, read_fd: Optional[int] = None, ready_file=None,
         while True:
             if path.exists():
                 record = json.loads(path.read_text(encoding="utf-8"))
-                path.unlink()
+                if unlink:
+                    path.unlink()
                 return record
             code = proc.poll()
             if code is not None:

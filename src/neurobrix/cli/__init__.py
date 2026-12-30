@@ -215,7 +215,7 @@ def _add_stt_transcription_flags(p):
                    help='Maximum lines per subtitle block in srt/vtt (stt)')
     p.add_argument('--max-words-per-line', type=int, default=None, dest='max_words_per_line',
                    help='Maximum words per subtitle line in srt/vtt (stt)')
-    p.add_argument('--highlight-words', action='store_true', default=False, dest='highlight_words',
+    p.add_argument('--highlight-words', action='store_true', default=None, dest='highlight_words',
                    help='Underline each spoken word in srt/vtt subtitles (stt)')
     p.add_argument('--beam-size', type=int, default=None, dest='beam_size',
                    help='Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes)')
@@ -384,9 +384,9 @@ def _add_text_turn_arguments(p):
                    help='Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens)')
     p.add_argument('--documents', default=None, metavar='FILE',
                    help='JSON file holding a list of document objects for RAG templates that read documents')
-    p.add_argument('--citations', action='store_true', default=False,
+    p.add_argument('--citations', action='store_true', default=None,
                    help='Ask a document-capable template for inline citations (requires --documents)')
-    p.add_argument('--hallucinations', action='store_true', default=False,
+    p.add_argument('--hallucinations', action='store_true', default=None,
                    help='Ask a document-capable template for a hallucination list (requires --documents)')
     ct_group = p.add_mutually_exclusive_group()
     ct_group.add_argument('--clear-thinking', action='store_true', default=None, dest='clear_thinking',
