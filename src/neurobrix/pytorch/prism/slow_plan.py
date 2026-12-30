@@ -254,7 +254,8 @@ def strategy_run(plan: Any) -> str:
 def busy_refusal(door: str, held_mb: float, refusal: BaseException) -> RuntimeError:
     """The refusal of a busy re-plan that found no plan on the memory free now: the door, what other applications hold
     (`held_mb`) and the first line of the re-plan's own refusal (`refusal`)."""
-    said = f"Re-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
+    from neurobrix.core.slow_consent import busy_words
+    said = f"Re-planned on the memory free now ({busy_words(held_mb)[0]})"
     return RuntimeError(f"{door}\n{said} - no plan fits it either:\n{str(refusal).splitlines()[0]}")
 
 

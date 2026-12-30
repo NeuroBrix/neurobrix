@@ -99,7 +99,7 @@ def test_a_whole_plan_holds_every_component_and_the_dearest_activation(cls, mem)
     s._classify_lifecycle = lambda c: (["model", "head"], ["vae"])
     assert s._whole_held_bytes("single_gpu", parts, 2 * MIB, None, CARD) == (16 + 9) * MIB
     # the decoder's cache estimate (2) comes out before the dearest is chosen: the head's 4 is dearer than its 3
-    assert s._whole_held_bytes("single_gpu_lifecycle", parts, 2 * MIB, None, CARD) == (14 + 4 + 11) * MIB
+    assert s._whole_held_bytes("single_gpu_lifecycle", parts, 2 * MIB, None, CARD) == (14 + max(4, 11)) * MIB
     assert parts["model"].activation_bytes == 5 * MIB, "the loop's figures stay whole"
 
 

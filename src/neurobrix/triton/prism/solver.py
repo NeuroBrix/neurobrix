@@ -34,14 +34,14 @@ from neurobrix.triton.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
     detect_and_attach_operation_splits, memory_for_zero3_candidate, record_priced_op_split_cut, resolve_zero3_op_split_target, settle_candidate_host_budget, settle_rung2_retry, try_zero3_with_operation_split,
     solver_host_ram_ledger, store_budget_with_peers,
-    apply_zero3_residency, held_with_grants_mb, zero3_device_room, streaming_window_mb,
+    apply_zero3_residency, eager_held_mb, held_with_grants_mb, whole_held_bytes, zero3_device_room, streaming_window_mb,
 )
 from neurobrix.core.runtime.lm_facts import kv_mb_by_block
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
     chosen_kv_quant, compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, kv_paged_bytes, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
+    finalize_rung_kv_room, kv_paged_bytes, kv_plan_page, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import candidate_cuts as CC, owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -87,6 +87,7 @@ from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of, param_weight_name, read_by_the_flow
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
+from neurobrix.core.slow_consent import busy_words
 from nbxtensor import memory as _nbx_memory, tuning as _tuning
 _ts = _tuning.tiling_sizes()
 from neurobrix.triton import operation_split_sizes as _op_split_sizes
@@ -976,24 +977,17 @@ class PrismSolver:
         out[lm] = m
         return out
 
-    def _whole_held_bytes(self, strat_name: str, component_memory: Dict, kv_bytes: int, container, dev) -> int:
+    def _whole_held_bytes(self, strat_name: str, component_memory: Dict, kv_bytes: int, container, dev,
+                          sliced: Optional[Dict[str, float]] = None) -> int:
         """What a plan that holds its components whole on `dev` keeps there beside the decode cache, in the shape its
         strategy was accepted in (`_try_single_gpu`, `_try_single_gpu_lifecycle`): every component's weights
         together and the dearest activation, as the allocator holds it (`_live_activation_mb`); under the lifecycle
-        the persistent components so, and the dearest transient one beside them. The decoder's cache estimate comes
-        out of its own figures first (`_kv_stripped`). A run was priced at its dearest component alone, and
-        Qwen2.5-Coder-14B's head, 1 485 MB loaded beside its decoder, was hidden by the fixed reserve."""
-        mem = self._kv_stripped(component_memory, kv_bytes)
-
-        def activation(m) -> int:
-            return int(self._live_activation_mb(m, dev) * 1024 * 1024)
-
-        def loaded(m) -> int:
-            return int(m.weight_bytes + m.overhead_bytes)
+        the persistent components' weights and the dearest pass beside them, theirs or a transient one's. The decoder's
+        cache estimate comes out of its own figures first (`_kv_stripped`). A run was priced at its dearest component alone, and
+        Qwen2.5-Coder-14B's head, 1 485 MB loaded beside its decoder, was hidden by the fixed reserve. `sliced`: the MB a
+        tiled or streamed component holds, its weights and one tile or chunk, in place of its whole activation."""
         transient = self._classify_lifecycle(container)[1] if strat_name == "single_gpu_lifecycle" else ()
-        kept = [m for n, m in mem.items() if n not in transient]
-        return (sum(loaded(m) for m in kept) + max((activation(m) for m in kept), default=0)
-                + max((loaded(m) + activation(m) for n, m in mem.items() if n in transient), default=0))
+        return whole_held_bytes(self._kv_stripped(component_memory, kv_bytes), transient, lambda m: self._live_activation_mb(m, dev), sliced)
 
     def _kv_room_past_the_margin(self, strat_name: str, container, dev, room: int, held: int) -> int:
         """The decode cache's room beside components held whole on `dev`. Where the runtime's growth is not measured
@@ -2278,7 +2272,10 @@ class PrismSolver:
         """Peak memory a plan that loads on demand holds on `dev` across the flow's phases. Where the plan keeps a zero3
         component or an expert store on `dev`, the grant's own rule (`held_with_grants_mb`): the grant fills the card
         to its usable part, one streaming window at a time. Elsewhere each component as the plan holds it
-        (`_held_as_planned_mb`), combined by `_phase_peak_carried_mb` when >= 2 components share `dev`."""
+        (`_held_as_planned_mb`), combined by `_phase_peak_carried_mb` when >= 2 components share `dev`. An eager plan
+        (`single_gpu`, its lifecycle) releases no weights and runs its components one after another: the figure it was
+        accepted on and its cache was sized beside (`_whole_held_bytes`), with that cache as granted. Its phase's
+        activations summed, a served omni model read 33 924 MB on an idle 32 GB card where it holds 30 903."""
         # as the plan holds it (a tiled component its tile, a streamed one a chunk, zero3 its resident part): mochi
         # native's tiled VAE on an idle V100-16GB was read whole, 21 214 MB, and the door refused the plan the planner
         # had accepted (gate ebm 16g, 2026-10-27 01:35)
@@ -2295,6 +2292,9 @@ class PrismSolver:
         if len(held) < len(here):
             kv_priced = self._estimate_kv_cache_bytes(container) if (kv_plan is not None and lm_name is not None) else 0
             return held_with_grants_mb(self._zero3_ops(), plan, container, dev, held, lm_name, kv_priced, kv_planned)
+        if plan.strategy in ("single_gpu", "single_gpu_lifecycle") and not self._loads_on_demand(plan.strategy):
+            return eager_held_mb(plan, container, dev, held, lm_name, kv_planned, whole_held=self._whole_held_bytes,
+                                 kv_priced=self._estimate_kv_cache_bytes, unloaded=self._unloaded_by_request(container))
         if len(held) > 1:
             return self._phase_peak(container, {n: int(mb * 1024 * 1024) for n, mb in held.items()}, carry=True) / (1024 * 1024)
         return sum(held.values())
@@ -2545,15 +2545,17 @@ class PrismSolver:
     def _shut_door(self, plan, dev, planned_mb: float, label: str) -> bool:
         """The execution door (`memory_budget.execution_door`) on the card `dev` for the `planned_mb` the plan places
         there, read against its live free figure: refused, the plan carries the verdict under `label` and the door's
-        figures (`execution_door_mb`, what a busy re-plan says the fast plan needs against what is free). True when
+        figures (`execution_door_mb`, what a busy re-plan says the fast plan needs, the runtime's growth the door counts
+        included, against what is free). True when
         it refused. An expert card is never unified (`_spread_experts` takes none): its spec's flag reads False."""
+        grows = growth_held_back_mb(float(dev.live_free_mb), self._effective_capacity_mb(dev),
+                                    self._runtime_growth_fact(dev.spec), self.whole_component_fraction)
         why = execution_door(DeviceReading(kind="device", capacity_mb=float(dev.capacity_mb), free_mb=float(dev.live_free_mb),
             unified=bool(getattr(dev.spec, "has_unified_memory", False)), held_by_others_mb=float(dev.live_held_mb or 0.0),
-            measured=True, source=str(dev.budget_note or "")), planned_mb, growth_held_back_mb(float(dev.live_free_mb),
-            self._effective_capacity_mb(dev), self._runtime_growth_fact(dev.spec), self.whole_component_fraction))
+            measured=True, source=str(dev.budget_note or "")), planned_mb, grows)
         if why:
             plan.execution_door, plan.execution_door_mb = f"{label}: {why}", {
-                "device": dev.device_string, "planned_mb": planned_mb, "free_mb": float(dev.live_free_mb)}
+                "device": dev.device_string, "planned_mb": planned_mb + grows, "free_mb": float(dev.live_free_mb)}
         return bool(why)
 
     def _solve_at_rung(
@@ -3684,6 +3686,7 @@ class PrismSolver:
             # earlier one: memory released between the two read "lacks" the door's shortfall beside the re-plan's own
             _need, _free, _where = ((_dm["planned_mb"], caps.get(_dm["device"], _dm["free_mb"]), f"on {_dm['device']}") if _dm else (
                 (int(_fp.get("total_bytes", 0)) - int(_fp.get("resident_bytes", 0))) / (1 << 20), free_now, "of this machine's memory"))
+            _who, _close = busy_words(held)
             try:
                 busy = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)
             except RuntimeError as refusal:
@@ -3695,15 +3698,14 @@ class PrismSolver:
             finally:
                 self._busy_caps, self._busy_host_pool_mb = None, None
             if getattr(busy, "execution_door", None):
-                raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
-                                   f"other applications) - the smaller plan does not fit either: {busy.execution_door}")
+                raise RuntimeError(f"{door}\nRe-planned on the memory free now ({_who}) - "
+                                   f"the smaller plan does not fit either: {busy.execution_door}")
             # a time is said only where it is estimated: "(not estimated)" beside a figure read as the figure's caveat
             _t = lambda x: ((f" (~{x:,.0f} s)" if x < 3600 else f" (~{x / 3600:.1f} h)") if x is not None else "")
             _runs = SP.strategy_run(busy, engine_of(mode) == "triton")      # the plan that runs, as it runs
-            note = (f"machine busy: {held:.0f} MB taken by other applications - the fast plan {first[0]}"
-                    f"{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
+            note = (f"{_who} - the fast plan {first[0]}{_t(getattr(plan, 'estimated_s', None))} needs {_need:,.0f} MB {_where} and {_free:,.0f} MB are free now: "
                     f"it lacks {max(0.0, _need - _free):,.0f} MB; running {_runs} instead{_t(getattr(busy, 'estimated_s', None))}, "
-                    f"which fits what is free; close an application to get the fast plan back")
+                    f"which fits what is free{_close}")
             logging.getLogger(__name__).warning("Prism: %s", note)       # said once; the plan's record keeps it
             busy.selection_reason = f"{note}; {busy.selection_reason}"
             busy.busy_replan = {"from": first[0], "free_now_mb": free_now, "held_by_others_mb": held, "said": note}
@@ -4943,7 +4945,7 @@ class PrismSolver:
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         prompt_margin = prompt_margin_of(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
-        room = {"remaining_bytes": remaining_vram_bytes}
+        room = {"remaining_bytes": remaining_vram_bytes, "page": lambda: kv_plan_page(entry, kv_dtype, kv_devices, profile, remaining_vram_bytes, chosen_kv_quant(self))}
         cap = self._max_context()
         size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
         # what a serving session would hold in the same room: a reach past what a served cache

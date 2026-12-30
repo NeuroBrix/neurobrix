@@ -260,9 +260,9 @@ def busy_refusal(door: str, held_mb: float, fast: str, need: tuple, refusal: Bas
     machine - it runs, under the PyTorch engine - where `refusal` (the solve's) established that plan; any other
     refusal stays what it is. The typed refusal is what the user reads: the door's own text (the
     pool's figures) stays at the debug level."""
-    said = f"Re-planned on the memory free now (machine busy: {held_mb:.0f} MB taken by other applications)"
+    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch, busy_words
+    said = f"Re-planned on the memory free now ({busy_words(held_mb)[0]})"
     from neurobrix.core.runtime.replan import first_in_chain
-    from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
     # the engine switch only where the failed solve established the CPU plan (its capacity refusal, typed): a refusal
     # that found the CPU plan over the host RAM, or any other, stays what it is
     if not on_card or first_in_chain(refusal, lambda e: isinstance(e, CpuPlanUnderPyTorch)) is None:

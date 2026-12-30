@@ -173,6 +173,15 @@ class SlowPlanConsentRequired(RuntimeError):
                    refusal=record.get("refusal"))
 
 
+def busy_words(held_mb: float) -> Tuple[str, str]:
+    """(who holds the memory, what the user can do about it) of a re-plan on the memory free now, `held_mb` being what
+    other applications hold. Nothing held, to the MB said: no application is blamed and none is to be closed."""
+    if round(held_mb) <= 0:
+        return "no other application holds memory there", ""
+    return (f"machine busy: {held_mb:.0f} MB taken by other applications",
+            "; close an application to get the fast plan back")
+
+
 class CpuPlanUnderPyTorch(RuntimeError):
     """The Triton engine's named refusal of a plan where none of its plans fits the memory free on the card (each
     computes there, its host rungs included), while the CPU plan exists under the PyTorch engine. Its text is the
