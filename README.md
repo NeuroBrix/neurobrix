@@ -32,10 +32,10 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --prompt "Write a Pytho
   profile and the model's container: one GPU, several GPUs, streamed through GPU memory, or offloaded to the host. A
   request that does not fit is refused with the figures, never silently degraded.
 - **One engine for every family.** A mixture-of-experts language model, a speech recognizer and a video diffusion model
-  run through the same engine from the same `.nbx` container: 54 models on the
+  run through the same engine from the same `.nbx` container: 65 models on the
   [hub](https://neurobrix.org/models), no pipeline per model.
-- **No PyTorch underneath, if you want.** NeuroBrix Engine 0.8 (part of the [NeuroBrix AI Ecosystem](https://neurobrix.org)) runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.0),
-  our tensor library, and uses [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.2) for
+- **No PyTorch underneath, if you want.** NeuroBrix Engine 0.8 (part of the [NeuroBrix AI Ecosystem](https://neurobrix.org)) runs its Triton engine on [nbxtensor](https://github.com/NeuroBrix/nbxtensor) (>=0.2.1),
+  our tensor library, and uses [nbxgrammar](https://github.com/NeuroBrix/nbxgrammar) (>=0.1.3) for
   constrained decoding, with kernel settings certified per GPU class against a float64 reference. The PyTorch engine runs
   the same container, so each can be checked against the other.
 
@@ -323,22 +323,22 @@ before filing a bug.
 
 ### Models on the hub
 
-The hub lists 49 models. It is the live list (`neurobrix hub`, or
+The hub lists 65 models. It is the live list (`neurobrix hub`, or
 [neurobrix.org/models](https://neurobrix.org/models)). Each identifier below is what you pass to `neurobrix import`,
 and then to `--model`.
 
 | Category | Models |
 |---|---|
-| Language models (`LLM`) | `TinyLlama/TinyLlama-1.1B-Chat-v1.0`, `ibm-granite/granite-3.1-1b-a400m-instruct`, `deepseek-ai/deepseek-moe-16b-chat`, `Qwen/Qwen3-30B-A3B-Thinking-2507` |
-| Code (`CODE`) | `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`, `Qwen/Qwen3-Coder-30B-A3B-Instruct` |
+| Language models (`LLM`) | `TinyLlama/TinyLlama-1.1B-Chat-v1.0`, `ibm-granite/granite-3.1-1b-a400m-instruct`, `deepseek-ai/deepseek-moe-16b-chat`, `Qwen/Qwen3-30B-A3B-Thinking-2507`, `Qwen/Qwen3.8-27B`, `google/gemma-4-E4B-it`, `google/gemma-4-12B-it`, `google/gemma-4-26B-A4B-it`, `google/gemma-4-31B-it`, `google/medgemma-2-E4B-it`, `google/medgemma-2-26B-A4B-it`, `microsoft/Phi-4-reasoning`, `deepseek-ai/DeepSeek-Prover-V2-7B`, `zai-org/GLM-4.7-Flash` |
+| Code (`CODE`) | `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`, `Qwen/Qwen3-Coder-30B-A3B-Instruct`, `Qwen/Qwen2.5-Coder-7B-Instruct`, `Qwen/Qwen2.5-Coder-14B-Instruct`, `mistralai/Devstral-Small-2-24B-Instruct-2512` |
 | Vision-language (`VLM`) | `zai-org/GLM-4.1V-9B-Thinking` |
 | Multimodal (`MULTIMODAL`) | `deepseek-ai/Janus-Pro-7B`, `inclusionAI/Ming-Lite-Omni-1.5`, `openbmb/MiniCPM-o-4_5`, `Qwen/Qwen3-Omni-30B-A3B-Instruct`, `Qwen/Qwen3-VL-30B-A3B-Thinking` |
 | Speech-to-text (`STT`) | `openai/whisper-large`, `openai/whisper-large-v3-turbo`, `nvidia/parakeet-tdt-1.1b` |
 | Speech understanding (`AUDIO_LLM`) | `mistralai/Voxtral-Mini-3B-2507`, `nvidia/canary-qwen-2.5b`, `ibm-granite/granite-speech-3.3-8b` |
 | Text-to-speech (`TTS`) | `hexgrad/Kokoro-82M`, `ResembleAI/chatterbox`, `microsoft/VibeVoice-1.5B`, `canopylabs/orpheus-3b-0.1-ft`, `fishaudio/s1-mini` |
-| Image generation (`IMAGE`) | `ostris/Flex.1-alpha`, `PixArt-alpha/PixArt-XL-2-1024-MS`, `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`, `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`, `Efficient-Large-Model/Sana_1600M_4Kpx_BF16_diffusers` |
+| Image generation (`IMAGE`) | `ostris/Flex.1-alpha`, `PixArt-alpha/PixArt-XL-2-1024-MS`, `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`, `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers`, `Efficient-Large-Model/Sana_1600M_4Kpx_BF16_diffusers`, `Tongyi-MAI/Z-Image-Turbo` |
 | Video generation (`VIDEO`) | `zai-org/CogVideoX-2b`, `zai-org/CogVideoX-5b-I2V`, `genmo/mochi-1-preview`, `hpcai-tech/Open-Sora-v2`, `rhymes-ai/Allegro`, `rhymes-ai/Allegro-TI2V`, `Efficient-Large-Model/SANA-Video_2B_720p_diffusers`, `Wan-AI/Wan2.1-T2V-1.3B-Diffusers`, `Wan-AI/Wan2.1-VACE-1.3B-diffusers`, `Wan-AI/Wan2.1-I2V-14B-480P-Diffusers`, `Wan-AI/Wan2.2-I2V-A14B-Diffusers` |
-| Upscaling (`UPSCALER`) | Real-ESRGAN (x2, x4plus, x8), SwinIR (classical x2, x4), Swin2SR (classical x2, x4, real-world x4), HAT (L x4, S x4) |
+| Upscaling (`UPSCALER`) | Real-ESRGAN (x2, x4plus, x8), SwinIR (classical x2, x4, real-world x4), Swin2SR (classical x2, x4, real-world x4), HAT (L x4, S x4), DRCT (x4) |
 
 Every model on the hub is packaged as a `.nbx` container ready for `neurobrix import`. Prism computes
 placement for your hardware. When a model is larger than your GPU memory, Prism plans a slower placement (offload or

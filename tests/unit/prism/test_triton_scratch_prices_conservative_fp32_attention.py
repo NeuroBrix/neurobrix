@@ -195,6 +195,8 @@ def test_widths_that_state_no_dtype_price_at_the_component_s():
 
 def test_the_windows_tier_installs_the_nbxtensor_the_engine_pins():
     root = Path(__file__).resolve().parents[3]
-    pins = [re.findall(r"nbxtensor[^\n]*?\b([0-9a-f]{40})\b", (root / f).read_text(encoding="utf-8"))
+    # the two forms tools/library_pin.py reads: a library commit between releases, a floor on the published one at a release
+    form = r'"(nbxtensor(?: @ git\+https://[^"\s]+@[0-9a-f]{40}|>=\d+\.\d+\.\d+))"'
+    pins = [re.findall(form, (root / f).read_text(encoding="utf-8"))
             for f in ("pyproject.toml", ".github/workflows/windows-host-tier.yml")]
     assert len(pins[0]) == 1 and pins[0] == pins[1]

@@ -26,10 +26,10 @@ neurobrix hub --search whisper
 
 ## Available Models
 
-The hub lists 49 models. The hub is the live list: run
+The hub lists 65 models. The hub is the live list: run
 `neurobrix hub` or see [neurobrix.org/models](https://neurobrix.org/models). Being on the hub means a
 container can be downloaded. Some licenses (for example `cogvideox-license`, `deepseek`, `openrail++`,
-`cc-by-nc-sa-4.0`) ask you to accept them on the model's hub page.
+`cc-by-nc-sa-4.0`, `health-ai-developer-foundations`) ask you to accept them on the model's hub page.
 
 ### Language models (`LLM`)
 
@@ -39,6 +39,16 @@ container can be downloaded. Some licenses (for example `cogvideox-license`, `de
 | `ibm-granite/granite-3.1-1b-a400m-instruct` | apache-2.0 | 2.6 GiB |
 | `Qwen/Qwen3-30B-A3B-Thinking-2507` | apache-2.0 | 56.9 GiB |
 | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` | apache-2.0 | 2.1 GiB |
+| `Qwen/Qwen3.8-27B` | apache-2.0 | 51.0 GiB |
+| `google/gemma-4-E4B-it` | apache-2.0 | 16.1 GiB |
+| `google/gemma-4-12B-it` | apache-2.0 | 24.2 GiB |
+| `google/gemma-4-26B-A4B-it` | apache-2.0 | 49.5 GiB |
+| `google/gemma-4-31B-it` | apache-2.0 | 60.9 GiB |
+| `google/medgemma-2-E4B-it` | health-ai-developer-foundations | 16.1 GiB |
+| `google/medgemma-2-26B-A4B-it` | health-ai-developer-foundations | 49.5 GiB |
+| `microsoft/Phi-4-reasoning` | mit | 27.3 GiB |
+| `deepseek-ai/DeepSeek-Prover-V2-7B` | deepseek | 12.9 GiB |
+| `zai-org/GLM-4.7-Flash` | mit | 55.8 GiB |
 
 ### Code (`CODE`)
 
@@ -46,6 +56,9 @@ container can be downloaded. Some licenses (for example `cogvideox-license`, `de
 |---|---|---:|
 | `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct` | deepseek | 29.9 GiB |
 | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | apache-2.0 | 56.9 GiB |
+| `Qwen/Qwen2.5-Coder-7B-Instruct` | apache-2.0 | 14.2 GiB |
+| `Qwen/Qwen2.5-Coder-14B-Instruct` | apache-2.0 | 27.5 GiB |
+| `mistralai/Devstral-Small-2-24B-Instruct-2512` | apache-2.0 | 44.8 GiB |
 
 ### Vision-language (`VLM`)
 
@@ -60,7 +73,7 @@ container can be downloaded. Some licenses (for example `cogvideox-license`, `de
 | `deepseek-ai/Janus-Pro-7B` | mit | 13.8 GiB |
 | `inclusionAI/Ming-Lite-Omni-1.5` | mit | 51.1 GiB |
 | `openbmb/MiniCPM-o-4_5` | apache-2.0 | 19.3 GiB |
-| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | apache-2.0 | 65.8 GiB |
+| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | apache-2.0 | 65.9 GiB |
 | `Qwen/Qwen3-VL-30B-A3B-Thinking` | apache-2.0 | 57.9 GiB |
 
 ### Speech-to-text (`STT`)
@@ -98,6 +111,7 @@ container can be downloaded. Some licenses (for example `cogvideox-license`, `de
 | `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS` | openrail++ | 20.3 GiB |
 | `Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers` | apache-2.0 | 9.0 GiB |
 | `Efficient-Large-Model/Sana_1600M_4Kpx_BF16_diffusers` | apache-2.0 | 12.0 GiB |
+| `Tongyi-MAI/Z-Image-Turbo` | apache-2.0 | 30.6 GiB |
 
 ### Video generation (`VIDEO`)
 
@@ -129,6 +143,8 @@ container can be downloaded. Some licenses (for example `cogvideox-license`, `de
 | `JingyunLiang/SwinIR-001_classicalSR_DF2K_s64w8_SwinIR-M_x2` | apache-2.0 | 42.7 MiB |
 | `JingyunLiang/SwinIR-001_classicalSR_DIV2K_s48w8_SwinIR-M_x4` | apache-2.0 | 43.2 MiB |
 | `xinntao/Real-ESRGAN-RealESRGAN_x4plus` | bsd-3-clause | 63.9 MiB |
+| `JingyunLiang/swinir-realworld-x4` | apache-2.0 | 73.1 MiB |
+| `ming053l/drct-x4` | mit | 128.5 MiB |
 
 > **Non-commercial:** `fishaudio/s1-mini` is licensed CC-BY-NC-SA-4.0, non-commercial use only.
 

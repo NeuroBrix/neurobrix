@@ -101,7 +101,7 @@ pcie_fallback:
 
 ## Current Hardware Support
 
-NeuroBrix runs on NVIDIA GPUs, on Apple Silicon and on the CPU. Each architecture has a vendor file; each
+NeuroBrix runs on NVIDIA, AMD, Intel and Apple Silicon GPUs, and on the CPU. Each architecture has a vendor file; each
 machine plans from its hardware profile.
 
 | Platform | Status |
