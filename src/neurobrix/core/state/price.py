@@ -499,25 +499,21 @@ def kv_declarations(topology: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _read_audio_mel_rate(
-    cache_path: Any = None, audio_cfg: Optional[Mapping[str, Any]] = None,
-) -> Tuple[int, int]:
-    """Return (sample_rate, hop_length) from `audio_cfg` or `modules/processor/preprocessor_config.json :: audio`."""
+def _read_audio_mel_rate(cache_path: Any = None) -> Tuple[int, int]:
+    """Return (sample_rate, hop_length) from `modules/processor/preprocessor_config.json :: audio`."""
     import json
     from pathlib import Path
     from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
-    cfg = audio_cfg
-    if cfg is None and cache_path is not None:
-        pp = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
-        if not pp.is_file():
-            raise ContractRefusal(f"ZERO FALLBACK: duplex audio timing requires {pp} (missing)")
-        data = json.loads(pp.read_text(encoding="utf-8"))
-        cfg = read_fact(data, "audio", where=str(pp), kind=dict)
-    if not isinstance(cfg, Mapping):
+    if cache_path is None:
         raise ContractRefusal(
             "ZERO FALLBACK: duplex audio frame rate requires preprocessor_config.json :: audio (sample_rate, hop_length)"
         )
+    pp = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
+    if not pp.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK: duplex audio timing requires {pp} (missing)")
+    data = json.loads(pp.read_text(encoding="utf-8"))
+    cfg = read_fact(data, "audio", where=str(pp), kind=dict)
     sr = int(read_fact(cfg, "sample_rate", where="preprocessor_config.json :: audio", kind=int))
     hop = int(read_fact(cfg, "hop_length", where="preprocessor_config.json :: audio", kind=int))
     if sr <= 0 or hop <= 0:
@@ -724,7 +720,6 @@ def duplex_stream_shapes(
     *,
     ref_mel_frames: int = 0,
     cache_path: Any = None,
-    audio_cfg: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Dict[str, Tuple[int, ...]]]:
     """Exact runtime input shapes for the four duplex `*_stream` components from contract + graphs."""
     from neurobrix.core.config.container_contract import read_fact
@@ -734,7 +729,7 @@ def duplex_stream_shapes(
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     speech = read_fact(flow, "speech", where="topology.json flow", kind=dict)
     vocoder = read_fact(speech, "vocoder", where="topology.json flow.speech", kind=dict)
-    sr, hop = _read_audio_mel_rate(cache_path=cache_path, audio_cfg=audio_cfg)
+    sr, hop = _read_audio_mel_rate(cache_path=cache_path)
     t_frames, seq_len = _duplex_unit_audio_frames(duplex, sr, hop)
     att_time = max(int(ref_mel_frames), 0) + int(duplex.vocoder_cache.attention_tail_frames)
     out = _duplex_ae_fe_shapes(duplex, graph_fn, att_time, t_frames, seq_len)
@@ -819,7 +814,6 @@ def duplex_session_state_bytes(
     n_timesteps: Optional[int] = None,
     tts_page_tokens: int = 1,
     cache_path: Any = None,
-    audio_cfg: Optional[Mapping[str, Any]] = None,
     half_max_tokens: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Exact byte breakdown of all 7 simultaneous duplex session states (zero hardcoded dimensions)."""
@@ -831,7 +825,7 @@ def duplex_session_state_bytes(
     if primary is None:
         raise StateUndeclared("ZERO FALLBACK: duplex session requires a primary decoder KV declaration")
     _, llm_entry = primary
-    sr, hop = _read_audio_mel_rate(cache_path=cache_path, audio_cfg=audio_cfg)
+    sr, hop = _read_audio_mel_rate(cache_path=cache_path)
     _, unit_audio_tokens = _duplex_unit_audio_frames(duplex, sr, hop)
     llm_window = duplex_window_tokens(
         duplex, llm_entry, window_mode=window_mode, half_duplex=half_duplex,
@@ -846,7 +840,7 @@ def duplex_session_state_bytes(
     backbone, tts_kv_bytes = _duplex_tts_kv_bytes(topology, tts_dtype, kv_quant, itemsize, tts_page_tokens)
 
     shapes = duplex_stream_shapes(
-        topology, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path, audio_cfg=audio_cfg,
+        topology, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path,
     )
     stream_bytes = _duplex_stream_cache_bytes(
         duplex, shapes, graph_fn, itemsize, audio_encoder_dtype=audio_encoder_dtype, n_timesteps=n_timesteps,

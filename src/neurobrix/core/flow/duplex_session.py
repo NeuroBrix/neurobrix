@@ -377,7 +377,6 @@ class StreamingMelExtractor:
             info=dict(info or {}),
         )
 
-    # CALLER PENDING: 4095 2026-12-27
     def push_duplex_audio(self, audio_waveform: np.ndarray) -> Optional[MelChunkPlan]:
         """Push one full-duplex mono audio waveform slice at `self.sample_rate`.
 
@@ -418,7 +417,6 @@ class StreamingMelExtractor:
             info=info,
         )
 
-    # CALLER PENDING: 4095 2026-12-27
     def push_half_duplex_audio(
         self,
         audio_waveform: np.ndarray,
@@ -592,7 +590,9 @@ class Token2WavStreamState:
             "speech": np.zeros((1, 0), dtype=np.float32),
         }
 
-    # CALLER PENDING: 4095 2026-12-27
+    def set_rng(self, rng: np.random.Generator) -> None:
+        self._rng = rng
+
     def set_base_caches(
         self,
         flow_cache_base: Dict[str, Any],
@@ -610,7 +610,6 @@ class Token2WavStreamState:
             copy.deepcopy(self.hift_cache_base) if self.hift_cache_base is not None else self._empty_hift_cache()
         )
 
-    # CALLER PENDING: 4095 2026-12-27
     def slice_flow_noise(self, cache_pos: int, num_frames: int) -> np.ndarray:
         """Slice `num_frames` from the single session noise buffer starting at `cache_pos`."""
         if cache_pos < 0 or num_frames < 0 or cache_pos + num_frames > self.noise_frames:
@@ -619,7 +618,6 @@ class Token2WavStreamState:
             )
         return self.flow_noise[:, :, cache_pos : cache_pos + num_frames]
 
-    # CALLER PENDING: 4095 2026-12-27
     def truncate_flow_caches(
         self,
         conformer_att_cache: np.ndarray,
@@ -643,7 +641,6 @@ class Token2WavStreamState:
 
         return conf, est
 
-    # CALLER PENDING: 4095 2026-12-27
     def pop_token_chunks(
         self,
         new_tokens: Sequence[int],
@@ -691,7 +688,6 @@ class Token2WavStreamState:
 
         return chunks
 
-    # CALLER PENDING: 4095 2026-12-27
     def apply_vocoder_crossfade(
         self,
         speech: np.ndarray,
@@ -740,7 +736,6 @@ class Token2WavStreamState:
 
         return speech_arr
 
-    # CALLER PENDING: 4095 2026-12-27
     def finalize_unit_waveform(
         self,
         chunk_waveforms: Sequence[np.ndarray],
@@ -836,7 +831,6 @@ class DuplexWindowManager:
         self.total_dropped_tokens: int = 0
         self.total_dropped_units: int = 0
 
-    # CALLER PENDING: 4095 2026-12-27
     def register_system_prompt(
         self,
         total_length: int,
@@ -1049,24 +1043,19 @@ class FullDuplexSession:
         self.session_stop: bool = False
         self.pending_logits: Optional[np.ndarray] = None
 
-    # CALLER PENDING: 4095 2026-12-27
     def set_break_event(self) -> None:
         self.break_event = True
 
-    # CALLER PENDING: 4095 2026-12-27
     def clear_break_event(self) -> None:
         self.break_event = False
 
-    # CALLER PENDING: 4095 2026-12-27
     def set_session_stop(self) -> None:
         self.session_stop = True
         self.break_event = True
 
-    # CALLER PENDING: 4095 2026-12-27
     def clear_session_stop(self) -> None:
         self.session_stop = False
 
-    # CALLER PENDING: 4095 2026-12-27
     def build_unit_prefill_plan(
         self,
         *,
@@ -1251,7 +1240,6 @@ class FullDuplexSession:
         fed_ids.append(t.unit_end)
         return fed_ids, unit_ids, voice_items, is_listen, end_of_turn
 
-    # CALLER PENDING: 4095 2026-12-27
     def step_generate(
         self,
         pending_logits: Optional[np.ndarray],
@@ -1302,7 +1290,6 @@ class FullDuplexSession:
             window_action=window_action,
         )
 
-    # CALLER PENDING: 4095 2026-12-27
     def advance_tts_state(self, *, condition_len: int, generated_codes_count: int, end_of_turn: bool) -> None:
         """Update TTS position / reset state after voice generation (M:3371-3388)."""
         if end_of_turn:
@@ -1316,7 +1303,6 @@ class FullDuplexSession:
 # 5. Half-duplex streaming (`ChunkPrefillChunkGenerate` + named sessions)
 # ---------------------------------------------------------------------------
 
-# CALLER PENDING: 4095 2026-12-27
 def score_half_duplex_logits(
     logits_1d: np.ndarray,
     *,
@@ -1402,6 +1388,8 @@ class HalfDuplexSnapshot:
     audio_cache_state: Any
     tts_last_turn_tokens: List[int]
     new_user_msg: bool
+    llm_generated: bool
+    llm_generate_completed: bool
     pending_round: Optional[Dict[str, Any]]
     rng_state: Optional[Dict[str, Any]]
 
@@ -1429,14 +1417,16 @@ class HalfDuplexSession:
         hop_length: int,
         n_mels: int,
         mel_bins: Optional[int] = None,
+        generation: Optional[Mapping[str, Any]] = None,
         rng: Optional[np.random.Generator] = None,
     ) -> None:
         self.session_id = str(session_id)
         self.contract = contract
+        self._generation: Optional[Dict[str, Any]] = dict(generation) if generation is not None else None
         raw_ov = dict(overrides or {})
         self._overrides: Dict[str, Any] = {k: v for k, v in raw_ov.items() if k not in _HALF_DUPLEX_PER_CALL_KEYS}
-        self._rng: Optional[np.random.Generator] = rng
-        self.options = resolve_half_duplex_options(contract, raw_ov)
+        self._rng: np.random.Generator = rng if rng is not None else np.random.default_rng()
+        self.options = resolve_half_duplex_options(contract, raw_ov, generation=self._generation)
         self.mel_extractor = StreamingMelExtractor(
             contract,
             sample_rate=sample_rate,
@@ -1452,7 +1442,7 @@ class HalfDuplexSession:
             min_seconds=0.0,
             chunk_tokens=self.options.audio_chunk_tokens,
             mel_bins=mel_bins,
-            rng=rng,
+            rng=self._rng,
         )
         self.reset(reset_token2wav_cache=True)
 
@@ -1460,7 +1450,7 @@ class HalfDuplexSession:
         """Merge persistent request overrides onto this session and apply per-call flags once."""
         merged = dict(self._overrides)
         merged.update(overrides)
-        self.options = resolve_half_duplex_options(self.contract, merged)
+        self.options = resolve_half_duplex_options(self.contract, merged, generation=self._generation)
         self._overrides = {k: v for k, v in merged.items() if k not in _HALF_DUPLEX_PER_CALL_KEYS}
         self.token2wav.chunk_tokens = self.options.audio_chunk_tokens
 
@@ -1474,12 +1464,13 @@ class HalfDuplexSession:
         self.audio_cache_state: Any = None
         self.tts_last_turn_tokens: List[int] = []
         self.new_user_msg: bool = True
+        self.llm_generated: bool = False
+        self.llm_generate_completed: bool = False
         self.pending_round: Optional[Dict[str, Any]] = None
         self._snapshot: Optional[HalfDuplexSnapshot] = None
         if reset_token2wav_cache:
             self.token2wav.reset_for_new_turn()
 
-    # CALLER PENDING: 4095 2026-12-27
     def chunk_schedule(self, max_tokens: Optional[int] = None) -> Tuple[int, ...]:
         """Exact creator chunk sizes: first chunk is `text_chunk_tokens + 1` (11),
         subsequent chunks are `text_chunk_tokens` (10), total chunks =
@@ -1491,14 +1482,12 @@ class HalfDuplexSession:
         n_chunks = max(1, math.ceil(limit / step))
         return tuple(step + (1 if idx == 0 else 0) for idx in range(n_chunks))
 
-    # CALLER PENDING: 4095 2026-12-27
     def teacher_forcing_chunks(self, forced_token_ids: Sequence[int]) -> List[Tuple[int, ...]]:
         """Slice forced token IDs into `text_chunk_tokens` (10) chunks for teacher forcing."""
         step = self.contract.half_duplex.text_chunk_tokens
         ids = [int(t) for t in forced_token_ids]
         return [tuple(ids[i : i + step]) for i in range(0, len(ids), step)]
 
-    # CALLER PENDING: 4095 2026-12-27
     def register_chunk(self, seq_len: int, chunk_type: str, *, round_id: Optional[int] = None) -> int:
         rid = self.next_round_id if round_id is None else int(round_id)
         if seq_len > 0:
@@ -1512,13 +1501,11 @@ class HalfDuplexSession:
                 self.system_preserve_length = max(self.system_preserve_length, int(seq_len))
         return rid
 
-    # CALLER PENDING: 4095 2026-12-27
     def finalize_round(self) -> int:
         rid = self.next_round_id
         self.next_round_id += 1
         return rid
 
-    # CALLER PENDING: 4095 2026-12-27
     def enforce_window(self) -> Optional[HalfDuplexEvictionPlan]:
         """Round-based sliding window (active by default in half-duplex, M:1557-1580).
 
@@ -1565,7 +1552,6 @@ class HalfDuplexSession:
             cache_len_after=self.cache_len,
         )
 
-    # CALLER PENDING: 4095 2026-12-27
     def save_speculative_snapshot(self) -> HalfDuplexSnapshot:
         rng_state = copy.deepcopy(self._rng.bit_generator.state) if self._rng is not None else None
         snap = HalfDuplexSnapshot(
@@ -1579,11 +1565,17 @@ class HalfDuplexSession:
             audio_cache_state=copy.deepcopy(self.audio_cache_state),
             tts_last_turn_tokens=list(self.tts_last_turn_tokens),
             new_user_msg=self.new_user_msg,
+            llm_generated=self.llm_generated,
+            llm_generate_completed=self.llm_generate_completed,
             pending_round=copy.deepcopy(self.pending_round),
             rng_state=rng_state,
         )
         self._snapshot = snap
         return snap
+
+    def set_rng(self, rng: np.random.Generator) -> None:
+        self._rng = rng
+        self.token2wav.set_rng(rng)
 
     def restore_speculative_snapshot(self) -> bool:
         if self._snapshot is None:
@@ -1598,6 +1590,8 @@ class HalfDuplexSession:
         self.audio_cache_state = copy.deepcopy(snap.audio_cache_state)
         self.tts_last_turn_tokens = list(snap.tts_last_turn_tokens)
         self.new_user_msg = snap.new_user_msg
+        self.llm_generated = snap.llm_generated
+        self.llm_generate_completed = snap.llm_generate_completed
         self.pending_round = copy.deepcopy(snap.pending_round)
         if self._rng is not None and snap.rng_state is not None:
             self._rng.bit_generator.state = copy.deepcopy(snap.rng_state)
@@ -1616,19 +1610,22 @@ class HalfDuplexSessionManager:
         n_fft: int,
         hop_length: int,
         n_mels: int,
+        generation: Optional[Mapping[str, Any]] = None,
     ) -> None:
         self.contract = contract
         self.sample_rate = sample_rate
         self.n_fft = n_fft
         self.hop_length = hop_length
         self.n_mels = n_mels
+        self.generation: Optional[Dict[str, Any]] = dict(generation) if generation is not None else None
         self._sessions: Dict[str, HalfDuplexSession] = {}
 
-    # CALLER PENDING: 4095 2026-12-27
     def get_or_create(
         self,
         session_id: str,
         overrides: Optional[Mapping[str, Any]] = None,
+        *,
+        rng: Optional[np.random.Generator] = None,
     ) -> HalfDuplexSession:
         if session_id not in self._sessions:
             self._sessions[session_id] = HalfDuplexSession(
@@ -1639,9 +1636,14 @@ class HalfDuplexSessionManager:
                 n_fft=self.n_fft,
                 hop_length=self.hop_length,
                 n_mels=self.n_mels,
+                generation=self.generation,
+                rng=rng if rng is not None else np.random.default_rng(),
             )
         else:
-            self._sessions[session_id].update_overrides(overrides or {})
+            sess = self._sessions[session_id]
+            if rng is not None:
+                sess.set_rng(rng)
+            sess.update_overrides(overrides or {})
         return self._sessions[session_id]
 
     def reset_session(self, session_id: str, *, reset_token2wav_cache: bool = False) -> bool:
@@ -1651,6 +1653,5 @@ class HalfDuplexSessionManager:
         sess.reset(reset_token2wav_cache=reset_token2wav_cache)
         return True
 
-    # CALLER PENDING: 4095 2026-12-27
     def drop_session(self, session_id: str) -> bool:
         return self._sessions.pop(session_id, None) is not None

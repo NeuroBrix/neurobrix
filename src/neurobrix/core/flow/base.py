@@ -433,23 +433,23 @@ TOWER_INPUTS = {
 
 
 def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
-                  inputs: Optional[frozenset] = None, duplex: bool = False) -> set:
+                  inputs: Optional[frozenset] = None) -> set:
     # The speech components (`flow.speech.components`) are loaded by the speech legs alone
     # (core/flow/speech.py, speech_cfm.py and their triton mirrors), and both engines' VLM handlers
     # run a leg only on a request that `requests_speech`; weights load on demand, when a component is
     # run (`ensure_weights_fn`). A single request of another mode never loads them. A SERVED session
     # may take a speech request later, and a request whose mode is not known may be one: both hold
     # the leg (the bound of `_vlm_phases`).
-    is_duplex = bool(duplex or (inputs is not None and "duplex" in inputs))
+    is_duplex = bool(inputs is not None and "duplex" in inputs)
     if is_duplex and flow.get("duplex"):
         out = set(image_gen_owned_components(flow))
         if not served and inputs is not None and "voice" not in inputs:
             parts = (flow.get("speech") or {}).get("components") or {}
             out |= {parts[role] for role in ("speaker_encoder", "speech_tokenizer") if isinstance(parts.get(role), str)}
         return out
-    if served:
-        return set()
     out = _duplex_stream_components(flow)
+    if served:
+        return out
     # The modality towers (`TOWER_INPUTS`): a single request whose inputs are known and carry none of a tower's never
     # loads it. A text request on a vlm container: the vision tower's activations were walked at a height the request
     # never named and the plan refused (MissingRuntimeValue s1, 2026-11-17). `inputs` None:
@@ -583,9 +583,12 @@ def unloaded_by_request(topology: Dict[str, Any], mode: Optional[str] = None, se
     type declares none, or for a served session."""
     flow = (topology or {}).get("flow") or {}
     rule = UNLOADED_BY_REQUEST.get(flow.get("type"))
-    if rule is _vlm_unloaded:
-        return set(rule(flow, mode, served, inputs, duplex=duplex))
-    return set(rule(flow, mode, served, inputs)) if rule else set()
+    if not rule:
+        return set()
+    if rule is _vlm_unloaded and duplex and flow.get("duplex"):
+        eff_inputs = (frozenset(inputs) | {"duplex"}) if inputs is not None else frozenset({"duplex", "voice"})
+        return set(rule(flow, mode, served, eff_inputs))
+    return set(rule(flow, mode, served, inputs))
 
 
 #: flow type -> the sets of components its handlers hold loaded AT THE SAME TIME, from the topology's
@@ -697,3 +700,47 @@ def get_flow_handler(flow_type: str, ctx: FlowContext) -> FlowHandler:
 
     handler_class = FLOW_REGISTRY[flow_type]
     return handler_class(ctx)
+
+
+class _SecondaryKVCtx:
+    """Proxy FlowContext carrying a secondary decoder's KV cache plan from `topology.state`."""
+
+    def __init__(self, ctx, plan):
+        self._base = ctx
+        self.plan = plan
+
+    def __getattr__(self, name: str):
+        return getattr(self._base, name)
+
+
+def secondary_decoder_ctx(ctx, comp: str):
+    """Return a FlowContext whose `plan.kv_cache_plan` matches `topology.state[comp]` when `comp`
+    is a secondary decoder (e.g. `tts.model` in duplex); otherwise return `ctx` unchanged."""
+    from dataclasses import replace as _dc_replace
+    from types import SimpleNamespace
+    plan = getattr(ctx, "plan", None)
+    base_kv = getattr(plan, "kv_cache_plan", None) if plan is not None else None
+    topo = getattr(getattr(ctx, "pkg", None), "topology", None) or {}
+    entries = (topo.get("state") or {}).get(comp) if isinstance(topo, dict) else None
+    if base_kv is None or not isinstance(entries, list) or not entries:
+        return ctx
+    st = next((e for e in entries if isinstance(e, dict) and e.get("kind") == "kv"), None)
+    if st is None:
+        return ctx
+    layers, kv_heads = int(st["layers"]), int(st["kv_heads"])
+    k_dim, v_dim = int(st["k_dim"]), int(st["v_dim"])
+    if (int(base_kv.num_layers), int(base_kv.num_kv_heads), int(base_kv.k_head_dim), int(base_kv.v_head_dim)) == (
+        layers, kv_heads, k_dim, v_dim
+    ):
+        return ctx
+    window = int(st["window"])
+    sec_kv = _dc_replace(
+        base_kv,
+        num_layers=layers,
+        num_kv_heads=kv_heads,
+        k_head_dim=k_dim,
+        v_head_dim=v_dim,
+        max_cache_len=window,
+        served=False,
+    )
+    return _SecondaryKVCtx(ctx, SimpleNamespace(kv_cache_plan=sec_kv))

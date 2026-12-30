@@ -430,6 +430,10 @@ class _Handler(BaseHTTPRequestHandler):
             path = self.path.split("?", 1)[0].rstrip("/")
             if verb == "GET" and path == "/health":
                 return self._send_json(200, {"status": "ok", "model": door.daemon.served_name()})
+            if verb == "GET" and path == "/v1/duplex/ws":
+                from neurobrix.serving.openai_api.duplex_ws import handle_duplex_ws
+                handle_duplex_ws(door, self)
+                return None
             if verb == "GET" and path == "/v1/models":
                 return self._send_json(200, routes.models(door))
             if verb == "GET" and path == "/v1/capabilities":
@@ -498,6 +502,7 @@ class HttpDoor:
         self._active = 0
         self._last = time.monotonic()
         self._lock = threading.Lock()
+        self.duplex_lock = threading.Lock()
 
     # -- what the routes ask ------------------------------------------------------
     def watch(self, handler: _Handler, op) -> None:

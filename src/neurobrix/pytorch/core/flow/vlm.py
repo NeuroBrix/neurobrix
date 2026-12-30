@@ -227,12 +227,13 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         return lm_cfg
 
     def execute(self) -> Dict[str, Any]:
-        flow = self.ctx.pkg.topology.get("flow", {})
-        vlm = flow.get("vlm", {})
+        vlm = self.ctx.pkg.topology.get("flow", {}).get("vlm", {})
         if not vlm:
             raise RuntimeError("ZERO FALLBACK: vlm flow requires topology.flow.vlm.")
-        defaults = self.ctx.pkg.defaults
-        resolved = self.ctx.variable_resolver.resolved
+        defaults, resolved = self.ctx.pkg.defaults, self.ctx.variable_resolver.resolved
+
+        if resolved.get("global.duplex") or resolved.get("duplex"):
+            return self._execute_offline_duplex(resolved)
 
         lm_name, token_rows, logits_of = self._decoder()
         alt = self._dispatch_alt_vlm_contract(vlm, lm_name)
@@ -1097,3 +1098,81 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         self.ctx.variable_resolver.resolved["global.text_from_tokens"] = True
         postprocess_text_output(self.ctx)
+
+    def duplex_runner(self):
+        """Return (and cache) the branch-native DuplexRunner for this VLM flow."""
+        runner = getattr(self, "_duplex_runner", None)
+        if runner is None:
+            from neurobrix.pytorch.core.flow.duplex import DuplexRunner
+            runner = DuplexRunner(self)
+            self._duplex_runner = runner
+        return runner
+
+    def duplex_decoder_spec(self):
+        """Return (lm_name, token_rows, logits_of, lm_dtype) for DuplexRunner."""
+        lm_name, token_rows, logits_of = self._decoder()
+        return lm_name, token_rows, logits_of, self.ctx.compute_dtype(lm_name)
+
+    def open_component_kv(self, comp: str, max_ctx: int):
+        """Ensure component weights are loaded and open its paged KV cache."""
+        from neurobrix.core.flow.decoder_cache import open_decoder_cache
+        from neurobrix.core.flow.base import secondary_decoder_ctx
+        self._ensure_weights_loaded(comp)
+        kv = open_decoder_cache(secondary_decoder_ctx(self.ctx, comp), comp, max_ctx)
+        if kv is None:
+            raise RuntimeError(f"ZERO FALLBACK: could not open paged KV cache for '{comp}'.")
+        return kv
+
+    def run_component_forward(self, comp: str, inputs: Optional[Dict[str, Any]] = None) -> Any:
+        """Load weights, optionally bind inputs, run forward, and return the primary output."""
+        self._ensure_weights_loaded(comp)
+        if inputs:
+            resolved = self.ctx.variable_resolver.resolved
+            for name, val in inputs.items():
+                resolved[f"{comp}.{name}"] = val
+                resolved[f"global.{name}"] = val
+        self._execute_component(comp, "forward", None)
+        out = self._get_component_output(comp)
+        if out is None:
+            raise RuntimeError(f"ZERO FALLBACK: component '{comp}' produced no output.")
+        return out
+
+    def _execute_offline_duplex(self, resolved: Dict[str, Any]) -> Dict[str, Any]:
+        if resolved.get("global.duplex_open_runner"):
+            return {"duplex_runner": self.duplex_runner()}
+        input_path = (
+            resolved.get("global.duplex_input")
+            or resolved.get("global.input_path")
+            or resolved.get("global.video_path")
+            or resolved.get("global.audio_path")
+            or resolved.get("duplex_input")
+            or resolved.get("input_path")
+        )
+        output_path = (
+            resolved.get("global.duplex_output")
+            or resolved.get("global.output_path")
+            or resolved.get("duplex_output")
+            or resolved.get("output_path")
+        )
+        if not input_path or not output_path:
+            raise RuntimeError(
+                "ZERO FALLBACK: offline duplex execution requires both input_path and output_path."
+            )
+        ref_audio = (
+            resolved.get("global.ref_audio_path")
+            or resolved.get("global.reference_audio")
+            or resolved.get("ref_audio_path")
+        )
+        system_prompt = resolved.get("global.system_prompt") or resolved.get("system_prompt")
+        overrides = resolved.get("global.duplex_overrides") or resolved.get("duplex_overrides")
+        seed = resolved.get("global.seed") if "global.seed" in resolved else resolved.get("seed")
+        result = self.duplex_runner().run_offline_duplex(
+            input_path=str(input_path),
+            output_path=str(output_path),
+            ref_audio_path=str(ref_audio) if ref_audio else None,
+            system_prompt=str(system_prompt) if system_prompt is not None else None,
+            overrides=overrides,
+            seed=seed,
+        )
+        resolved["global.duplex_result"] = result
+        return resolved

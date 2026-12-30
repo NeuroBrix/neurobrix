@@ -9,7 +9,10 @@ read via `read_fact` / `read_count` and refused by name when absent or mistyped.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Any, Mapping, Optional, Tuple, Union
+
+logger = logging.getLogger(__name__)
 
 from neurobrix.core.config.container_contract import (
     ContractRefusal,
@@ -630,7 +633,7 @@ def resolve_full_duplex_options(
             )
     unknown = sorted(k for k in ov if k not in _FULL_DUPLEX_ALLOWED_KEYS)
     if unknown:
-        raise ValueError(f"Unknown full-duplex request option(s): {unknown}.")
+        logger.info("Ignoring unread full-duplex request option(s): %s", ", ".join(unknown))
     raw_sp = ov.get("system_prompt")
     sp_ov = raw_sp if isinstance(raw_sp, Mapping) else {}
     sp_text = raw_sp if isinstance(raw_sp, str) else _pick(
@@ -693,16 +696,20 @@ class HalfDuplexRunOptions:
     reset_token2wav_cache: bool
 
 
-def _resolve_hd_sampling(ov: Mapping[str, Any]) -> Tuple[Optional[float], Optional[int], Optional[float]]:
-    raw_temp = _pick(ov, ("temperature",), None)
+def _resolve_hd_sampling(
+    ov: Mapping[str, Any],
+    generation: Optional[Mapping[str, Any]] = None,
+) -> Tuple[Optional[float], Optional[int], Optional[float]]:
+    gen = generation if isinstance(generation, Mapping) else {}
+    raw_temp = _pick(ov, ("temperature",), gen.get("temperature"))
     temperature = float(raw_temp) if raw_temp is not None else None
     if temperature is not None and temperature <= 0.0:
         raise ValueError(f"half-duplex temperature must be > 0, got {temperature}.")
-    raw_topk = _pick(ov, ("top_k",), None)
+    raw_topk = _pick(ov, ("top_k",), gen.get("top_k"))
     top_k = int(raw_topk) if raw_topk is not None else None
     if top_k is not None and top_k < 0:
         raise ValueError(f"half-duplex top_k must be >= 0, got {top_k}.")
-    raw_topp = _pick(ov, ("top_p",), None)
+    raw_topp = _pick(ov, ("top_p",), gen.get("top_p"))
     top_p = float(raw_topp) if raw_topp is not None else None
     if top_p is not None and not (0.0 <= top_p <= 1.0):
         raise ValueError(f"half-duplex top_p must be in [0.0, 1.0], got {top_p}.")
@@ -712,6 +719,8 @@ def _resolve_hd_sampling(ov: Mapping[str, Any]) -> Tuple[Optional[float], Option
 def resolve_half_duplex_options(
     contract: DuplexContract,
     overrides: Optional[Mapping[str, Any]] = None,
+    *,
+    generation: Optional[Mapping[str, Any]] = None,
 ) -> HalfDuplexRunOptions:
     """Overlay user request overrides onto `contract.half_duplex` D defaults (Red Line 9)."""
     ov = dict(overrides or {})
@@ -722,7 +731,7 @@ def resolve_half_duplex_options(
             )
     unknown = sorted(k for k in ov if k not in _HALF_DUPLEX_ALLOWED_KEYS)
     if unknown:
-        raise ValueError(f"Unknown half-duplex request option(s): {unknown}.")
+        logger.info("Ignoring unread half-duplex request option(s): %s", ", ".join(unknown))
 
     hd = contract.half_duplex
     raw_win = ov.get("window")
@@ -745,7 +754,7 @@ def resolve_half_duplex_options(
     if window_high_tokens <= 0 or window_low_tokens < 0:
         raise ValueError("half-duplex window high_tokens must be > 0 and low_tokens >= 0.")
 
-    temperature, top_k, top_p = _resolve_hd_sampling(ov)
+    temperature, top_k, top_p = _resolve_hd_sampling(ov, generation=generation)
 
     teacher_forcing_raw = _pick(ov, ("teacher_forcing",), None)
     teacher_forcing = str(teacher_forcing_raw) if teacher_forcing_raw is not None else None

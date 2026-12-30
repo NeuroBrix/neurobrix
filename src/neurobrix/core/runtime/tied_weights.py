@@ -93,3 +93,15 @@ def ties_of(cache_path: Optional[str], component: Optional[str]) -> Dict[str, st
     if not isinstance(topo, dict):
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): topology.json ({tp}) must be a JSON object.")
     return ties_within(topo, component)
+
+
+def is_purely_tied(topology: Mapping[str, Any], root: Path, component: str) -> bool:
+    """True when `component` declares cross-component `tied_weights` and its `weights_index.json`
+    explicitly declares zero own tensors and zero own shards (e.g. streaming twin graphs)."""
+    if not ties_across(topology, component):
+        return False
+    idx_path = root / "components" / component / "weights_index.json"
+    if not idx_path.is_file():
+        return False
+    data = json.loads(idx_path.read_text(encoding="utf-8"))
+    return isinstance(data, dict) and not data.get("tensors") and not data.get("shards")

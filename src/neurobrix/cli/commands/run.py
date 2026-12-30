@@ -17,6 +17,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from neurobrix.core.flow.duplex_media import finish_duplex_run, prepare_warm_duplex_kwargs
 from typing import Optional
 
 from neurobrix.cli import slow_consent
@@ -219,11 +220,14 @@ def _bind_audio_speech_inputs(args, inputs: dict) -> None:
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = _said_of(name, value)
+    from neurobrix.core.flow.duplex_media import bind_duplex_inputs
+    bind_duplex_inputs(args, inputs)
 
 
 def _said_of(name: str, value):
     """`value` as the model is told it: that the words are timed, not the file the times go to, which is this command's."""
     return bool(value) if name == "word_timestamps" else value
+
 
 
 def _finish_file(args, outputs: dict, family: str, executor, pkg, mode, orig_hw, save_output, inputs: dict) -> int:
@@ -590,26 +594,18 @@ def _try_warm_path(args, *, turns=None) -> bool:
     from neurobrix.core.runtime.output_dispatch import get_output_format, resolve_mode
     mode = resolve_mode(family, args)
     fmt = get_output_format(family)
-    if mode is not None:
-        kwargs["mode"] = mode
+    if mode is not None: kwargs["mode"] = mode
     _attach_optional_warm_kwargs(args, kwargs)
-    # the request's consent to a slow plan reaches the daemon (its re-plan after a device out-of-memory descends with it)
-    if getattr(args, "accept_slow", False):
-        kwargs["accept_slow"] = True
+    if getattr(args, "accept_slow", False): kwargs["accept_slow"] = True
 
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
         kwargs["audio_path"] = str(Path(args.audio).resolve())
         kwargs["from_cli"] = True
 
-    if turns is not None:
-        return _dispatch_warm_turns(client, args, turns, family, mode, kwargs)
+    if turns is not None: return _dispatch_warm_turns(client, args, turns, family, mode, kwargs)
 
-    # For binary-output families (image, video, audio-wav): pass output_path
-    # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
-    # audio_llm) return text in the JSON response and don't need a server-side
-    # save path.
-    if fmt != "txt" and not kwargs.get("phonemes_only"):
+    if not prepare_warm_duplex_kwargs(args, kwargs) and fmt != "txt" and not kwargs.get("phonemes_only"):
         from neurobrix.core.runtime.output_dispatch import resolve_output_path
         output_path = resolve_output_path(args.output, args.model, family, mode)
         kwargs["output_path"] = str(Path(output_path).resolve())
@@ -627,7 +623,8 @@ def _try_warm_path(args, *, turns=None) -> bool:
     timing = result.get("timing", {})
     total_s = timing.get("total_s", 0)
 
-    if fmt == "txt":
+    if kwargs.get("duplex"): finish_duplex_run(result, log)
+    elif fmt == "txt":
         _print_warm_text_output(args, result, family, total_s, mode=mode)
     elif kwargs.get("phonemes_only"):
         _finish_speech(args, result["spoken"], None)
@@ -1516,6 +1513,9 @@ def _settle_before_any_work(args) -> Optional[list]:
     plays_turns = "--turns" in declared_flags((get_family_config(manifest.get("family")).get("inputs") or {}).get("required"))
     turns = load_turns(args) if plays_turns else None
     settle_request(args, installed_model(ensure_extracted(path), manifest), required=not getattr(args, "explain_plan", False))
+    if getattr(args, "duplex", False) and not getattr(args, "explain_plan", False):
+        from neurobrix.core.flow.duplex_media import resolve_duplex_io
+        resolve_duplex_io(args)
     return turns if getattr(args, "turns", None) else None
 
 
@@ -1895,7 +1895,7 @@ def cmd_run(args):
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
-    if turns is None: _attach_input_video(args, pkg, inputs, cache_path, mode=mode)
+    if turns is None and not getattr(args, "duplex", False): _attach_input_video(args, pkg, inputs, cache_path, mode=mode)
     _attach_run_conditioning_inputs(args, inputs)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
@@ -2017,11 +2017,8 @@ def cmd_run(args):
         # A shadow run has no artefact to write: its product is the key record.
         log.debug("[census] shadow run complete - keys recorded, no output written")
         return 0
-    fmt = get_output_format(family)
-
-    # Text-output families: print to stdout; only write file if --output given.
-    if fmt == "txt":
-        sys.exit(finish_text(args, outputs, executor, pkg, family, mode, save_output))
+    if getattr(args, "duplex", False): return finish_duplex_run(outputs, log)
+    if get_output_format(family) == "txt": sys.exit(finish_text(args, outputs, executor, pkg, family, mode, save_output))
 
     # Binary-output families (image, video, audio-wav, multimodal-image)
     return _finish_file(args, outputs, family, executor, pkg, mode, upscale_orig_hw, save_output, inputs)

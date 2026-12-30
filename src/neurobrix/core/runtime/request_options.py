@@ -679,13 +679,13 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         kept["messages"] = conversation.stated(kept["messages"])
     mode = resolve_mode(model.family, SimpleNamespace(**kept), required=mode_required)
     if several and mode is not None:
-        heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
+        heard = ("speaker", "reference_audio") if (("task" in kept and voice_tasks(model.defaults)) or kept.get("duplex")) else ()
         edited = ("input_image", "messages", "image_min_pixels", "image_max_pixels") if (
             mode == "image" and isinstance((model.flow.get("image_gen") or {}).get("reference"), Mapping)
         ) else ()
         unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard and o not in edited
                    and not (o == "system" and "system_prompt" in model.defaults)]
-    given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
+    given_text = not kept.get("duplex") and mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]
     said_again = says_a_sound_again(model.topology) and "audio" in kept
@@ -698,7 +698,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     unread.sort(key=asked.index)
     said = []
     lists = [o for o in (*VOICES, *ASKED_ABOUT) if o in kept and o not in unread and isinstance(kept[o], (list, tuple))]
-    turns = asked_turns(model, {o: value for o, value in kept.items() if o not in unread}, mode)
+    turns = None if kept.get("duplex") else asked_turns(model, {o: value for o, value in kept.items() if o not in unread}, mode)
     several = {*(o for o in VOICES if _reads_each_of(model, o)), *(ASKED_ABOUT if _converses(model, given) else ())}
     runs_as = {o: kept[o][0] for o in lists if o not in several or len(kept[o]) == 1}
     for some, where in ((VOICES, "speaks in one voice"), (ASKED_ABOUT, "reads one at a time")):

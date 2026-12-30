@@ -34,6 +34,7 @@ from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.core.runtime.reply_marks import reply_marks
 from neurobrix.core.runtime.request_options import RefusedInput
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
+from neurobrix.serving.openai_api.duplex_ws import HALF_DUPLEX_KEYS, half_duplex_chat_completions, is_half_duplex_request
 from neurobrix.serving.openai_api.spoken_reply import asked_aloud, audio_part, each_of, is_answered_aloud, voice_asked, words_of
 from neurobrix.serving.worker import Work, request_prefix_key
 
@@ -47,7 +48,7 @@ _SAID_ALOUD = ("audio", "reference_audio", "task", "language")       # what a ch
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
               "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", *DETAIL, "user",
-              "modalities", *_SAID_ALOUD}
+              "modalities", *_SAID_ALOUD, *HALF_DUPLEX_KEYS}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
@@ -766,16 +767,16 @@ def _tools_and_choice(body) -> Tuple[Optional[list], Any, Optional[str]]:
     return tools, choice, named
 
 
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
     engine = door.daemon._engine
+    if is_half_duplex_request(body): return half_duplex_chat_completions(door, handler, body, model, engine, parts_of=_parts_of, spool_fn=_spool, number_fn=_number)
     served = Served(engine)
     stream = bool(body.get("stream"))
     include_usage = bool((body.get("stream_options") or {}).get("include_usage")) if stream else False
-    max_tokens = _number(body, "max_completion_tokens", int, 1)
-    if max_tokens is None:
-        max_tokens = _number(body, "max_tokens", int, 1)
+    max_tokens = _number(body, "max_completion_tokens", int, 1) or _number(body, "max_tokens", int, 1)
     decode = _sampling(body)
     if max_tokens is not None:
         decode["max_tokens"] = max_tokens

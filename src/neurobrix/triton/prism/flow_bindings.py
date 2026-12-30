@@ -565,10 +565,6 @@ class FlowBindings:
         out.update(_bind_duplex_stream(self.topology, self.cache_path, self.graph, comp, dag, input_config))
         return out
 
-    def _duplex_stream_bindings(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
-        """Bind the 4 duplex `*_stream` components from the duplex contract and their graph inputs."""
-        return _bind_duplex_stream(self.topology, self.cache_path, self.graph, comp, dag, input_config)
-
     def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: extent} of the time axis of a component a video starts or ends on an image through, when the flow
         hands it that image alone, or the part it is told of a video (`told_frames`): its frames for the component it

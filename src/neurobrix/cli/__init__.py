@@ -491,6 +491,11 @@ def _add_run_arguments(p):
     chat_group.add_argument('--no-chat', action='store_false', dest='chat_mode',
                             help='Force raw text completion')
     _add_diffusion_and_thinking_args(p)
+    p.add_argument('--duplex', action='store_true', default=None, dest='duplex',
+                   help='Run a simultaneous full-duplex streaming conversation (models declaring flow.duplex)')
+    p.add_argument('--duplex-window', default=None, dest='duplex_window',
+                   choices=['off', 'basic', 'context'],
+                   help='Duplex sliding-window mode when running with --duplex (off, basic, context)')
 
 
 def _add_calibrate_arguments(calibrate_parser) -> None:

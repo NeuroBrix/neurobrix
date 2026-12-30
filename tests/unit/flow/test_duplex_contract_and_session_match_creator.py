@@ -946,7 +946,7 @@ def test_streaming_mel_extractor_has_no_audio_defaults_rl23():
                 StreamingMelExtractor(contract, **mutated)  # type: ignore[arg-type]
 
 
-def test_qa_blockers_and_mutants_half_duplex_speculative_first_chunk_vision_and_overrides():
+def test_qa_blockers_and_mutants_half_duplex_speculative_first_chunk_vision_and_overrides(caplog):
     contract = read_duplex_contract(_sample_topology())
     rng_wav = np.random.default_rng(0)
     chunks = [rng_wav.standard_normal(16000).astype(np.float32) * 0.1 for _ in range(6)]
@@ -1072,13 +1072,17 @@ def test_qa_blockers_and_mutants_half_duplex_speculative_first_chunk_vision_and_
         )
         assert tok_tp0 == 1
 
-    # Half-duplex temperature/top_k/top_p overrides accepted; unknown keys refused in both modes
+    # Half-duplex temperature/top_k/top_p overrides accepted; unknown keys ignored with INFO log (Consigne 3)
     hd_opts = resolve_half_duplex_options(contract, {"temperature": 0.5, "top_k": 40, "top_p": 0.9})
     assert hd_opts.temperature == 0.5 and hd_opts.top_k == 40 and hd_opts.top_p == 0.9
-    with pytest.raises(ValueError, match="Unknown half-duplex"):
+    import logging
+    with caplog.at_level(logging.INFO, logger="neurobrix.core.config.duplex_contract"):
+        caplog.clear()
         resolve_half_duplex_options(contract, {"zzz": 3})
-    with pytest.raises(ValueError, match="Unknown full-duplex"):
+        assert any("zzz" in rec.message for rec in caplog.records)
+        caplog.clear()
         resolve_full_duplex_options(contract, {"zzz": 3})
+        assert any("zzz" in rec.message for rec in caplog.records)
     with pytest.raises(ValueError, match="end_of_unit"):
         resolve_full_duplex_options(contract, {"end_of_unit": "bogus"})
 
@@ -1197,3 +1201,62 @@ def test_qa_3783_three_points_and_20th_mutant():
     mel_right = m_right.push_half_duplex_audio(np.concatenate([w0, np.zeros(pad_len, dtype=np.float32)])).mel
     assert np.allclose(mel_auto, mel_left)
     assert not np.allclose(mel_auto, mel_right)
+
+
+def test_qa_4093_dues_top_p_full_duplex_snapshot_flags_manager_rng_and_generation_defaults():
+    contract = read_duplex_contract(_sample_topology())
+
+    # Due (a): full-duplex top_p=0.8 filters out tail tokens (kills mutant forcing top_p=None)
+    logits_tail = np.full(50, -2.0, dtype=np.float32)
+    logits_tail[0] = 3.0
+    logits_tail[1] = 3.0
+    fd_tp08 = FullDuplexSession(
+        contract,
+        {"decode_mode": "sampling", "top_p": 0.8, "top_k": 0, "temperature": 1.0, "repetition_penalty": 1.0},
+        **_AUDIO_FACTS,
+    )
+    draws_08 = {fd_tp08.decode_next_token(logits_tail, rng=np.random.default_rng(i)) for i in range(200)}
+    assert draws_08 <= {0, 1}, f"Full-duplex top_p=0.8 must restrict draws to nucleus {{0, 1}}, got {draws_08}"
+
+    # Due (b1): llm_generated and llm_generate_completed saved & restored in HalfDuplexSnapshot
+    gen_defaults = {"temperature": 0.7, "top_k": 100, "top_p": 0.8}
+    mgr = HalfDuplexSessionManager(contract, generation=gen_defaults, **_AUDIO_FACTS)
+    sess = mgr.get_or_create("snap_flags", rng=np.random.default_rng(123))
+    assert sess.llm_generated is False
+    assert sess.llm_generate_completed is False
+    sess.llm_generated = True
+    sess.llm_generate_completed = False
+    snap = sess.save_speculative_snapshot()
+    assert snap.llm_generated is True
+    assert snap.llm_generate_completed is False
+    expected_draw = float(sess._rng.random())
+
+    sess.llm_generated = False
+    sess.llm_generate_completed = True
+    _ = sess._rng.random()
+    assert sess.restore_speculative_snapshot() is True
+    assert sess.llm_generated is True
+    assert sess.llm_generate_completed is False
+    assert float(sess._rng.random()) == expected_draw
+
+    # Due (b2): HalfDuplexSessionManager.get_or_create provides a default rng even when omitted
+    sess_auto_rng = mgr.get_or_create("auto_rng")
+    assert sess_auto_rng._rng is not None
+    sess_auto_rng.save_speculative_snapshot()
+    auto_draw = float(sess_auto_rng._rng.random())
+    _ = sess_auto_rng._rng.random()
+    assert sess_auto_rng.restore_speculative_snapshot() is True
+    assert float(sess_auto_rng._rng.random()) == auto_draw
+
+    # Due (b3): half-duplex reads temperature/top_k/top_p from generation defaults and allows overrides
+    assert sess.options.temperature == 0.7
+    assert sess.options.top_k == 100
+    assert sess.options.top_p == 0.8
+    sess_ov = mgr.get_or_create("snap_flags", {"temperature": 0.4})
+    assert sess_ov.options.temperature == 0.4
+    assert sess_ov.options.top_k == 100
+    assert sess_ov.options.top_p == 0.8
+
+    # Without generation defaults, values stay None (RL 23: zero invented defaults)
+    hd_none = resolve_half_duplex_options(contract)
+    assert hd_none.temperature is None and hd_none.top_k is None and hd_none.top_p is None

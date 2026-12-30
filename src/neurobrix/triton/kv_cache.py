@@ -208,7 +208,28 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
             b.cache, b.is_prefill, b.call_count, b.position_offset = (
                 self.cache, self._is_prefill, self._call_count, self._position_offset)
 
-    # CALLER PENDING: 4095 2026-12-29
+    def begin_forward_step(self, seq_len: int) -> bool:
+        """Configure prefill / single-token decode / chunked prefill state; return True if decode step."""
+        cur_len = int(self.cache.get_cache_len())
+        if cur_len == 0:
+            self._is_prefill = True
+            self._whole_pages = False
+            self._call_count = 0
+            return False
+        if seq_len == 1:
+            self.set_decode_mode()
+            self.update_position_offset()
+            return True
+        self.begin_chunk(cur_len, seq_len, whole_pages=True)
+        return False
+
+    def end_forward_step(self) -> None:
+        """Clear transient chunked-prefill state after a forward pass."""
+        self._whole_pages = False
+        self._chunk_real = None
+        self._chunk_start = 0
+        self._chunk_masks = {}
+
     def evict_span(self, start: int, count: int, rotary=None) -> None:
         """Drop positions `[start, start + count)` from the paged KV cache, rotating later keys by `-count`."""
         self.cache.evict(start, count, rotary=_to_key_rotation(rotary))

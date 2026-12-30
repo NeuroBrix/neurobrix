@@ -984,14 +984,14 @@ def test_triton_real_paged_kv_three_cuts_and_spill():
 # 3. Prism duplex simultaneous state budget (core + Triton + PyTorch)
 # ===========================================================================
 
-def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[str, Any], *, ref_mel_frames: int = 0, n_timesteps: Optional[int] = None, cache_path=None, audio_cfg=None):
+def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[str, Any], *, ref_mel_frames: int = 0, n_timesteps: Optional[int] = None, cache_path=None):
     from neurobrix.core.config.duplex_contract import read_duplex_contract
 
     duplex = read_duplex_contract(topo)
     decls = kv_declarations(topo)
     llm_entry = decls["llm.model"]
     tts_entry = decls["tts.model"]
-    shapes = duplex_stream_shapes(topo, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path, audio_cfg=audio_cfg)
+    shapes = duplex_stream_shapes(topo, graph_fn, ref_mel_frames=ref_mel_frames, cache_path=cache_path)
 
     expected_llm = bd["llm_window_tokens"] * kv_token_bytes(llm_entry, llm_entry["dtype"], 1, _itemsize, "none")
     expected_tts = int(tts_entry["window"]) * kv_token_bytes(tts_entry, tts_entry["dtype"], 1, _itemsize, "none")
@@ -1044,25 +1044,24 @@ def _verify_seven_component_formulas(topo: Dict[str, Any], graph_fn, bd: Dict[st
     assert bd["total_bytes"] == expected_llm + expected_non_primary
 
 
-def test_duplex_budget_synthetic_all_seven_components_and_scaling():
-    topo, graphs = _make_duplex_fixture()
+def test_duplex_budget_synthetic_all_seven_components_and_scaling(tmp_path):
+    topo, graphs = _make_duplex_fixture(tmp_path)
     gfn = lambda n: graphs[n]
     decls = kv_declarations(topo)
     assert set(decls.keys()) == {"llm.model", "tts.model"}
 
-    acfg = {"sample_rate": 16000, "hop_length": 160}
-    bd0 = duplex_session_state_bytes(topo, gfn, _itemsize, audio_cfg=acfg)
-    _verify_seven_component_formulas(topo, gfn, bd0, audio_cfg=acfg)
+    bd0 = duplex_session_state_bytes(topo, gfn, _itemsize, cache_path=tmp_path)
+    _verify_seven_component_formulas(topo, gfn, bd0, cache_path=tmp_path)
 
     # Verify ref_mel_frames shifts att_time = r + attention_tail_frames
-    bd_ref = duplex_session_state_bytes(topo, gfn, _itemsize, ref_mel_frames=50, audio_cfg=acfg)
-    _verify_seven_component_formulas(topo, gfn, bd_ref, ref_mel_frames=50, audio_cfg=acfg)
+    bd_ref = duplex_session_state_bytes(topo, gfn, _itemsize, ref_mel_frames=50, cache_path=tmp_path)
+    _verify_seven_component_formulas(topo, gfn, bd_ref, ref_mel_frames=50, cache_path=tmp_path)
     assert bd_ref["flow_encoder_cache_bytes"] > bd0["flow_encoder_cache_bytes"]
     assert bd_ref["flow_decoder_cache_bytes"] > bd0["flow_decoder_cache_bytes"]
 
     # Verify n_timesteps scales flow_decoder_cache_bytes linearly (2 * n_timesteps)
-    bd_half_steps = duplex_session_state_bytes(topo, gfn, _itemsize, n_timesteps=5, audio_cfg=acfg)
-    _verify_seven_component_formulas(topo, gfn, bd_half_steps, n_timesteps=5, audio_cfg=acfg)
+    bd_half_steps = duplex_session_state_bytes(topo, gfn, _itemsize, n_timesteps=5, cache_path=tmp_path)
+    _verify_seven_component_formulas(topo, gfn, bd_half_steps, n_timesteps=5, cache_path=tmp_path)
     assert bd0["flow_decoder_cache_bytes"] == 2 * bd_half_steps["flow_decoder_cache_bytes"]
 
 
@@ -1080,15 +1079,14 @@ def test_duplex_budget_real_minicpm_all_seven_components():
     assert bd["vocoder_buffer_bytes"] > 0
 
 
-def test_duplex_window_modes_and_half_duplex():
+def test_duplex_window_modes_and_half_duplex(tmp_path):
     from neurobrix.core.config.duplex_contract import read_duplex_contract
 
-    topo, graphs = _make_duplex_fixture()
+    topo, graphs = _make_duplex_fixture(tmp_path)
     gfn = lambda n: graphs[n]
     duplex = read_duplex_contract(topo)
     llm_entry = kv_declarations(topo)["llm.model"]
 
-    acfg = {"sample_rate": 16000, "hop_length": 160}
     assert duplex_window_tokens(duplex, llm_entry, window_mode="off") == 40960
     assert duplex_window_tokens(duplex, llm_entry, window_mode="off", max_context=8192) == 8192
     assert duplex_window_tokens(duplex, llm_entry, window_mode="basic", prompt_margin=10, unit_audio_tokens=54) == 4000 + 20 + 1 + 54
@@ -1096,10 +1094,10 @@ def test_duplex_window_modes_and_half_duplex():
     assert duplex_window_tokens(duplex, llm_entry, half_duplex=True, half_max_tokens=256, unit_audio_tokens=54) == 2048 + 257 + 54
     assert duplex_window_tokens(duplex, llm_entry, half_duplex=True, half_max_tokens=256, prompt_margin=120, unit_audio_tokens=54) == 2048 + 257 + 120
 
-    bd_off = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="off", audio_cfg=acfg)
-    bd_basic = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="basic", audio_cfg=acfg)
-    bd_ctx = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="context", audio_cfg=acfg)
-    bd_half = duplex_session_state_bytes(topo, gfn, _itemsize, half_duplex=True, audio_cfg=acfg)
+    bd_off = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="off", cache_path=tmp_path)
+    bd_basic = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="basic", cache_path=tmp_path)
+    bd_ctx = duplex_session_state_bytes(topo, gfn, _itemsize, window_mode="context", cache_path=tmp_path)
+    bd_half = duplex_session_state_bytes(topo, gfn, _itemsize, half_duplex=True, cache_path=tmp_path)
 
     assert bd_basic["llm_window_tokens"] < bd_off["llm_window_tokens"]
     assert bd_ctx["llm_window_tokens"] < bd_off["llm_window_tokens"]
@@ -1114,15 +1112,15 @@ def test_duplex_window_modes_and_half_duplex():
         duplex_window_tokens(duplex, no_win_entry, window_mode="off", max_context=None)
 
 
-def test_duplex_budget_refusals_missing_tts_and_stream_inputs():
-    topo, graphs = _make_duplex_fixture()
+def test_duplex_budget_refusals_missing_tts_and_stream_inputs(tmp_path):
+    topo, graphs = _make_duplex_fixture(tmp_path)
     gfn = lambda n: graphs[n]
 
     # Removing state["tts.model"] raises StateUndeclared
     topo_no_tts = copy.deepcopy(topo)
     del topo_no_tts["state"]["tts.model"]
     with pytest.raises(StateUndeclared, match="tts.model"):
-        duplex_session_state_bytes(topo_no_tts, gfn, _itemsize, audio_cfg={"sample_rate": 16000, "hop_length": 160})
+        duplex_session_state_bytes(topo_no_tts, gfn, _itemsize, cache_path=tmp_path)
 
     # Removing any required *_stream input raises ContractRefusal
     required_checks = [
@@ -1140,12 +1138,14 @@ def test_duplex_budget_refusals_missing_tts_and_stream_inputs():
             if v.get("input_name") != input_name
         }
         with pytest.raises(ContractRefusal, match=input_name):
-            duplex_session_state_bytes(topo, lambda n, bg=broken_graphs: bg[n], _itemsize, audio_cfg={"sample_rate": 16000, "hop_length": 160})
+            duplex_session_state_bytes(topo, lambda n, bg=broken_graphs: bg[n], _itemsize, cache_path=tmp_path)
 
 
 def _check_flow_bindings_branch(flow_bindings_cls, tmp_path: Path):
+    import importlib
     topo, graphs = _make_duplex_fixture(tmp_path)
     fb = flow_bindings_cls(topo, tmp_path)
+    bind_fn = importlib.import_module(flow_bindings_cls.__module__)._bind_duplex_stream
     ic = SimpleNamespace(resolved={"global.duplex": True})
 
     expected_keys = {
@@ -1155,7 +1155,7 @@ def _check_flow_bindings_branch(flow_bindings_cls, tmp_path: Path):
         "hift_stream": {"sym_b": 1, "sym_mel": 58, "sym_src": 3840},
     }
     for comp, want in expected_keys.items():
-        got = fb._duplex_stream_bindings(comp, graphs[comp], ic)
+        got = bind_fn(topo, tmp_path, fb.graph, comp, graphs[comp], ic)
         for sym, val in want.items():
             assert got.get(sym) == val, f"{comp}: expected {sym}={val}, got {got}"
 
@@ -1297,6 +1297,26 @@ def test_qa1_served_zero3_residency_and_ephemeral_duplex_both_branches(tmp_path)
         rem_after = int(usable_mb * 1024 * 1024) - allocated - res
         assert rem_after - duplex_extra >= 64 * token_bytes
 
+        # Mutant m01: tight room_for_both < wanted_bytes // 4 forces kv_keep == floor_bytes,
+        # proving floor_bytes includes + int(duplex_extra_bytes).
+        base_floor = mod.compute_kv_floor_bytes(
+            defaults, None, token_bytes,
+            prompt_margin=prompt_margin_of(container, defaults),
+            request_max_tokens=256, prompt_rows=0, declared_window=int(declared[1]["window"]),
+        )
+        tight_room_for_both = base_floor + duplex_extra + (16 * 1024 * 1024)
+        allocated_tight = int(usable_mb * 1024 * 1024) - tight_room_for_both
+        res_tight = mod.served_zero3_residency_bytes(
+            container, strat_allocs, comp_mem, [card], None, allocated_tight,
+            declared=declared, defaults=defaults, token_bytes=token_bytes,
+            req_max=256, req_rows=0, max_context=None, kv_cards={"cuda:0"},
+            cost_multiplier_fn=lambda *a: 1.0, usable_mb_fn=lambda _d: usable_mb,
+            loads_on_demand=True, phase_peak_fn=lambda _c, costs, holding=None: sum(costs.values()),
+            duplex_extra_bytes=duplex_extra, duplex_window_tokens=int(declared[1]["window"]),
+        )
+        rem_tight = int(usable_mb * 1024 * 1024) - allocated_tight - res_tight
+        assert rem_tight == base_floor + duplex_extra
+
     s = TritonSolver()
     s._mode = "triton"
     s._serve_mode = False
@@ -1357,7 +1377,7 @@ def test_qa1_fgp_multicard_attributes_duplex_state_to_host_card():
 
 def test_qa2_tied_weights_flow_bindings_and_vlm_unloaded_phases(tmp_path):
     from neurobrix.core.flow.base import resident_together, unloaded_by_request
-    from neurobrix.triton.prism.flow_bindings import FlowBindings as TritonFB
+    from neurobrix.triton.prism.flow_bindings import FlowBindings as TritonFB, _bind_duplex_stream
     from neurobrix.triton.prism.per_card_kv import skip_tied_for_component
     from neurobrix.triton.prism.solver import _consumed_weight_bytes
 
@@ -1380,10 +1400,14 @@ def test_qa2_tied_weights_flow_bindings_and_vlm_unloaded_phases(tmp_path):
     assert _consumed_weight_bytes(comp, 1.0, skip_tied=skip_unloaded) == 1024 * 1024 * 2
 
     fb = TritonFB(topo, tmp_path)
-    assert fb._duplex_stream_bindings("apm_stream", graphs["apm_stream"], SimpleNamespace(resolved={})) == {}
+    assert _bind_duplex_stream(topo, tmp_path, fb.graph, "apm_stream", graphs["apm_stream"], SimpleNamespace(resolved={})) == {}
 
     u_text = unloaded_by_request(topo, mode="text", served=False, inputs=frozenset())
     assert {"apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} <= u_text
+    u_served_non_dup = unloaded_by_request(topo, mode="text", served=True, inputs=frozenset())
+    assert {"apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} == u_served_non_dup
+    u_served_dup = unloaded_by_request(topo, mode="text", served=True, inputs=frozenset(), duplex=True)
+    assert not ({"tts.model", "apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} & u_served_dup)
     u_dup = unloaded_by_request(topo, mode="text", served=False, inputs=frozenset({"video"}), duplex=True)
     assert not ({"tts.model", "apm_stream", "flow_encoder_stream", "flow_dit_stream", "hift_stream"} & u_dup)
     ph_dup = resident_together(topo, engine="triton", served=False, duplex=True)
@@ -1398,11 +1422,10 @@ def test_qa3_ref_mel_fp32_dtypes_pages_and_no_audio_cfg_refusal(tmp_path):
     with pytest.raises(ContractRefusal, match="preprocessor_config.json"):
         duplex_session_state_bytes(topo, lambda n: graphs[n], _itemsize)
 
-    acfg = {"sample_rate": 16000, "hop_length": 160}
     topo_odd = copy.deepcopy(topo)
     topo_odd["state"]["tts.model"][0]["window"] = 100
-    bd_p1 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, audio_cfg=acfg, tts_page_tokens=1)
-    bd_p64 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, audio_cfg=acfg, tts_page_tokens=64)
+    bd_p1 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, cache_path=tmp_path, tts_page_tokens=1)
+    bd_p64 = duplex_session_state_bytes(topo_odd, lambda n: graphs[n], _itemsize, cache_path=tmp_path, tts_page_tokens=64)
     assert bd_p64["tts_kv_bytes"] * 100 == bd_p1["tts_kv_bytes"] * 128
 
     class _C:
