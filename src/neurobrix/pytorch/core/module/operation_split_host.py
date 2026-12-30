@@ -69,7 +69,8 @@ class HostStagedRefusal:
 @dataclass
 class HostStagedSpec:
     """One chain, the axis it is cut along and what a slice of it holds. `split_axis` is the first op's output's; every
-    other value of the chain carries it at the same distance from its last axis."""
+    other value of the chain carries it at the same distance from its last axis. `dense_slices`: every slice read from
+    the host or written to it is one run of bytes there."""
     first_op: str
     last_op: str
     op_uids: List[str]
@@ -82,6 +83,7 @@ class HostStagedSpec:
     weight_bytes: int = 0
     peak_device_bytes: int = 0
     max_slice_bytes: int = 0
+    dense_slices: bool = True
     in_host_bytes: int = 0
     out_host_bytes: int = 0
     h2d_bytes: int = 0
@@ -309,12 +311,14 @@ def _chain_along(chain: _Chain, first: int, last: int, from_end: int, weight_byt
             return best or chain.refuse(uid, peak(1) + weights, budget, "one entry of the cut axis is over the budget")
         count = -(-total // length)
         length = -(-total // count)
+        crossing = (*fed[0], *leaving)
         read, given = (sum(chain.whole_bytes(t) for t in part) for part in (fed[0], leaving))
         best = HostStagedSpec(
             first_op=head, last_op=uid, op_uids=uids, op_class="elementwise", split_axis=len(out) - from_end,
             num_slices=count, slice_len=length, total_extent=total, pinned=pinned, weight_bytes=weights,
             peak_device_bytes=peak(length), in_host_bytes=read, out_host_bytes=given,
-            max_slice_bytes=max((chain.whole_bytes(t) // total * length for t in (*fed[0], *leaving)), default=0),
+            max_slice_bytes=max((chain.whole_bytes(t) // total * length for t in crossing), default=0),
+            dense_slices=count == 1 or all(math.prod(chain.shape(t)[:-from_end]) <= 1 for t in crossing),
             h2d_bytes=read + sum(chain.whole_bytes(t) for t in fed[1]), d2h_bytes=given,
             sliced_input_tids=fed[0], host_output_tids=leaving)
     return best
@@ -349,10 +353,10 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
 
 def price_host_staged_split(spec: HostStagedSpec) -> Dict[str, int]:
     """What a planned stretch costs: the card's bytes during a slice, weights included, the host's, and the transfers.
-    Values parked in pageable memory cross one page-locked buffer of a slice."""
+    Values parked in pageable memory, and slices that are not one run of bytes there, cross one buffer of a slice."""
     return {"device_bytes": spec.peak_device_bytes + spec.weight_bytes,
             "host_bytes": spec.in_host_bytes + spec.out_host_bytes,
-            "transit_bytes": 0 if spec.pinned else spec.max_slice_bytes,
+            "transit_bytes": 0 if spec.pinned and spec.dense_slices else spec.max_slice_bytes,
             "h2d_bytes": spec.h2d_bytes, "d2h_bytes": spec.d2h_bytes, "num_slices": spec.num_slices}
 
 
@@ -374,9 +378,10 @@ def _measure(value: Any, device: Any) -> Any:
 
 
 class _HostTransitStage:
-    """The way between host RAM and the card for one slice. A dense page-locked window crosses as it is; any other goes
-    through one page-locked buffer, `uint8`, read in each slice's own dtype: a stretch that reads fp16 and writes fp32
-    allocates it once. Both ways are synchronous, so the buffer is free again when a call returns."""
+    """The way between host RAM and the card for one slice. A dense window crosses as it is, page-locked where CUDA is
+    there to read it; any other goes through one buffer, `uint8`, page-locked there too, read in each slice's own dtype:
+    a stretch that reads fp16 and writes fp32 allocates it once. Both ways are synchronous, so the buffer is free again
+    when a call returns."""
 
     def __init__(self, device: Any, max_slice_bytes: int):
         self._device, self._max = device, int(max_slice_bytes)
@@ -394,18 +399,22 @@ class _HostTransitStage:
             self.allocations += 1
         return self._buf[:need].view(like.dtype).view(like.shape)
 
+    @staticmethod
+    def _crosses_as_it_is(window: Any) -> bool:
+        return window.is_contiguous() and (window.is_pinned() or not torch.cuda.is_available())
+
     def stage_to_device(self, view: Any) -> Any:
         """A slice of an input, dense, on the device."""
         if not is_parked(view, self._device):
             return to_device(view, self._device).contiguous()
-        if not (view.is_pinned() and view.is_contiguous()):
+        if not self._crosses_as_it_is(view):
             view = self._window(view).copy_(view)
         return to_device(view, self._device)
 
     def copy_from_device(self, part: Any, place: Any) -> None:
         """A slice of an output into its place in host RAM."""
         crosses = is_parked(place, self._device) and not is_parked(part, self._device)
-        if crosses and not (place.is_pinned() and place.is_contiguous()):
+        if crosses and not self._crosses_as_it_is(place):
             part = self._window(part).copy_(part)
         place.copy_(part)
 

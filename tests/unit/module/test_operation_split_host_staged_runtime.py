@@ -20,6 +20,7 @@ from nbxtensor import device as nbx_device
 from neurobrix.core.module.operation_splitter import OperationSplitPlan
 from neurobrix.core.optim.passes.normalize import graph_fingerprint
 from neurobrix.core.runtime.graph_executor import GraphExecutor
+from tests.unit._compute_kept import declare_profile
 
 COMPONENT = "vae"
 SHAPE = [1, 24, 8, 8]          # 64 values a channel: Torch's host GELU rounds the rest of a vector otherwise
@@ -185,11 +186,11 @@ def place(request, branch, monkeypatch):
         if not nbx_device.available():
             pytest.skip("no accelerator on this machine")
         if branch == "triton":
-            request.getfixturevalue("declared_profile")
+            declare_profile(monkeypatch)
         else:
             from neurobrix import branch_door
             monkeypatch.setattr(branch_door, "_CHOSEN", ["pytorch"])
-        kind = "cuda:0" if _cuda() else "mps"
+        kind = "cuda:0" if _cuda() else ("metal:0" if branch == "triton" else "mps")
         yield branch, kind, "float16"
         return
     before = dtype.compute()
@@ -350,7 +351,7 @@ def test_a_staged_component_answers_what_the_whole_one_answers(place, stages, sw
         for n, v in want[seed].items():
             np.testing.assert_array_equal(_numpy(out[n]), v, err_msg=f"{n}, inputs {seed}")
     for stage in stages:
-        crosses = place[1] != "cpu" and not pinned
+        crosses = place[1] not in ("cpu", "mps") and not pinned         # Torch has no page to lock for Metal
         assert stage.allocations == int(crosses), "one buffer for fp16 read and fp32 written, none when page-locked"
         assert stage.buffer_bytes == (spec.max_slice_bytes if crosses else 0)
     assert stages
@@ -370,6 +371,18 @@ def test_a_held_stretch_keeps_its_weights_and_nothing_of_its_run(place):
     assert not piece._loaded and not piece._weights_loaded
     with pytest.raises(RuntimeError, match="run before load_weights"):
         piece.run({})
+
+
+def test_a_stretch_evicted_between_two_runs_keeps_its_compiled_sequence(place):
+    """`_evict_piece_weights`: the next denoising step binds fresh weights to the sequence already compiled."""
+    base, strategy, _ = _streamed(place)
+    piece, kept = strategy._installed_pieces[COMPONENT][1], []
+    attribute = {"compiled": "_compiled_seq", "triton": "_triton_seq"}[place[0]]
+    for _ in range(2):
+        base.run(_inputs(place))
+        assert not piece._loaded and not piece._splitter._ex._weights_loaded
+        kept.append(getattr(piece._splitter._ex, attribute))
+    assert kept[0] is not None and kept[0] is kept[1]
 
 
 def test_a_value_protected_inside_the_stretch_is_kept_whole(place):
@@ -546,6 +559,105 @@ def test_one_buffer_serves_every_dtype_of_a_stretch(branch, monkeypatch):
     assert (stage.allocations, stage.buffer_bytes) == (1, wide)
 
 
+def _every_dtype(mode):
+    """(dtype, bytes of an element) of the branch's tensors."""
+    if mode == "triton":
+        return [(d, Tensor.empty_host((1,), d, pinned=False).nbytes()) for d in DType]
+    import torch
+    names = ("float16 bfloat16 float32 float64 int8 int16 int32 int64 uint8 bool complex64 complex128").split()
+    return [(getattr(torch, n), getattr(torch, n).itemsize) for n in names]
+
+
+def _of_bits(mode, bits, dtype, shape):
+    """The host tensor of `dtype` over `bits` (a `uint8` array)."""
+    if mode == "triton":
+        out = Tensor.empty_host(shape, dtype, pinned=False)
+        out.host_view().reshape(-1).view(np.uint8)[...] = bits
+        return out
+    import torch
+    return torch.from_numpy(bits.copy()).view(dtype).view(shape)
+
+
+def _bits(mode, value):
+    if mode == "triton":
+        return np.ascontiguousarray(value.contiguous().host_view()).reshape(-1).view(np.uint8)
+    import torch
+    return value.contiguous().view(-1).view(torch.uint8).numpy()
+
+
+def test_every_dtype_crosses_the_buffer_bit_for_bit(branch, monkeypatch):
+    """Both ways, and a slice of no element at all."""
+    host = _side(branch).module("core.module.operation_split_host")
+    monkeypatch.setattr(host, "is_parked", lambda v, device: v is not part)
+    monkeypatch.setattr(host, "to_device", lambda v, device: v)
+    part = None
+    for dtype, width in _every_dtype(branch):
+        bits = np.random.default_rng(3).integers(0, 2, 12 * width, dtype=np.uint8)      # 0 and 1: a bool's own bytes
+        rows = bits.reshape(2, 6, width)
+        stage = host._HostTransitStage("cuda:0", 6 * width)
+        crossed = stage.stage_to_device(_of_bits(branch, bits, dtype, (2, 6)).narrow(1, 2, 3))
+        np.testing.assert_array_equal(_bits(branch, crossed), rows[:, 2:5].reshape(-1), err_msg=str(dtype))
+        whole = _of_bits(branch, np.zeros_like(bits), dtype, (2, 6))
+        part = _of_bits(branch, rows[:, :3].reshape(-1), dtype, (2, 3))
+        stage.copy_from_device(part, whole.narrow(1, 3, 3))
+        np.testing.assert_array_equal(_bits(branch, whole).reshape(2, 6, width)[:, 3:], rows[:, :3], err_msg=str(dtype))
+        assert (stage.allocations, stage.buffer_bytes) == (1, 6 * width), dtype
+        assert tuple(stage._window(whole.narrow(1, 0, 0)).shape) == (2, 0)
+        assert host._HostTransitStage("cuda:0", 8)._window(whole.narrow(1, 0, 0)).shape[1] == 0
+
+
+@pytest.mark.parametrize("card_reads_locked_pages", [True, False], ids=["cuda", "mps"])
+def test_a_dense_pageable_window_takes_the_buffer_only_where_pages_are_locked(card_reads_locked_pages, branch,
+                                                                              monkeypatch):
+    """Torch has no page to lock for Metal: the window crosses as it is. nbxtensor's Metal reads shared memory, so the
+    Triton branch locks on both."""
+    host, put = _side(branch).module("core.module.operation_split_host"), _side(branch).put
+    if branch == "compiled":
+        import torch
+        real = torch.empty
+        monkeypatch.setattr(torch, "empty", lambda *a, pin_memory=False, **k: real(*a, **k))
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: card_reads_locked_pages)
+        monkeypatch.setattr(torch.Tensor, "is_pinned", lambda self, *a: False)
+    monkeypatch.setattr(host, "is_parked", lambda v, device: v is not part)
+    monkeypatch.setattr(host, "to_device", lambda v, device: v)
+    window, part = put(np.ones((4, 8)), "float16", "cpu"), None
+    for step in ("in", "out"):
+        stage = host._HostTransitStage("cuda:0", 64)
+        if step == "in":
+            part = stage.stage_to_device(window)
+        else:
+            stage.copy_from_device(part, window)
+        assert stage.allocations == int(branch == "triton" or card_reads_locked_pages), step
+
+
+@pytest.mark.parametrize("asked, locked", [({}, True), ({"pinned": True}, True), ({"pinned": False}, False)],
+                         ids=["unsaid", "pinned", "pageable"])
+def test_a_value_waits_in_page_locked_memory_unless_told_otherwise(branch, asked, locked, monkeypatch):
+    """What `value_parking.to_host` asks of an NVIDIA card's value, the card doubled."""
+    to_host = _side(branch).module("strategies.value_parking").to_host
+    if branch == "triton":
+        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), to_host=lambda *, pinned: ("host", pinned))
+        assert to_host(value, **asked) == ("host", locked)
+        return
+    import torch
+
+    class OnCard(torch.Tensor):
+        device = SimpleNamespace(type="cuda")
+
+        def to(self, *args, **kwargs):
+            return self.as_subclass(torch.Tensor).clone()
+    asked_for, real = [], torch.empty_like
+
+    def empty_like(value, *, pin_memory=False, **kwargs):
+        asked_for.append(pin_memory)
+        return real(value.as_subclass(torch.Tensor), **kwargs)
+    monkeypatch.setattr(torch, "empty_like", empty_like)
+    plain = torch.arange(6.0).view(2, 3).t()
+    held = to_host(plain.as_subclass(OnCard), **asked)
+    assert asked_for == ([True] if locked else []) and torch.equal(held.as_subclass(torch.Tensor), plain)
+    assert held.is_contiguous() or not locked, "a transposed value waits dense"
+
+
 # -- what is refused ---------------------------------------------------------------------------------
 
 
@@ -588,6 +700,15 @@ def test_a_component_run_whole_refuses_a_stretch_staged_from_the_host(branch):
         splitter(plan).register_into_graph_executor(SimpleNamespace())
 
 
+def test_a_stretch_whose_op_is_dropped_leaves_the_plan():
+    plan = OperationSplitPlan(COMPONENT)
+    first, second = ({"first_op": u[0], "last_op": u[-1], "op_uids": u} for u in (["a", "b", "c"], ["d", "e"]))
+    plan.host_staged_chains += [first, second]
+    assert plan.drop_ops({"z"}) == 0 and plan.host_staged_chains == [first, second]
+    assert plan.drop_ops({"b", "z"}) == 1 and plan.host_staged_chains == [second]
+    assert plan.drop_ops({"d", "e"}) == 1 and plan.is_empty()
+
+
 # -- the plan ----------------------------------------------------------------------------------------
 
 
@@ -609,6 +730,19 @@ def _t(name):
 
 def _v(value):
     return {"type": "none"} if value is None else {"type": "scalar", "value": value}
+
+
+def _times_its_rows(shape):
+    """x * x.shape[0]: its first axis is not to be cut."""
+    dag, shapes, widths = _one_op("aten::mul", [_t("a"), {"type": "symbol", "id": "n", "symbol_id": "n"}],
+                                  {"a": shape, "out": shape})
+    dag["tensors"]["input::a"] = {**dag["tensors"].pop("a"), "tensor_id": "input::a", "input_name": "a"}
+    dag["ops"]["op::0"]["input_tensor_ids"] = dag["input_tensor_ids"] = ["input::a"]
+    dag["ops"]["op::0"]["attributes"]["args"][0] = _t("input::a")
+    dag["symbolic_context"] = {"symbols": {"n": {"source": "input::a::dim_0", "trace_value": shape[0],
+                                               "constraints": {}}}}
+    shapes["input::a"], widths["input::a"] = shapes.pop("a"), widths.pop("a")
+    return dag, shapes, widths
 
 
 def _planned(branch, graph, budget, **kw):
@@ -635,6 +769,65 @@ def test_a_broadcast_operand_is_read_whole_where_it_does_not_carry_the_cut(branc
     assert price["d2h_bytes"] == 2 * int(np.prod(one)) and price["device_bytes"] == spec.peak_device_bytes
     _, pageable = _planned(branch, graph, need // 3, pinned=False)
     assert host.price_host_staged_split(pageable)["transit_bytes"] == pageable.max_slice_bytes > 0
+
+
+def _chain_of(shape, widths):
+    """silu after silu, the value `v<n>` of element width `widths[n]`: v0 is read, the last one is given back."""
+    names = [f"v{n}" for n in range(len(widths))]
+    tensors = {n: {"tensor_id": n, "shape": list(shape), "is_input": n == "v0"} for n in names}
+    ops = {f"op::{n}": {"op_uid": f"op::{n}", "op_type": "aten::silu", "input_tensor_ids": [a],
+                        "output_tensor_ids": [b], "attributes": {"args": [_t(a)], "kwargs": {}}}
+           for n, (a, b) in enumerate(zip(names, names[1:]))}
+    return ({"execution_order": list(ops), "tensors": tensors, "input_tensor_ids": names[:1], "ops": ops,
+             "output_tensor_ids": names[-1:]}, {n: list(shape) for n in names}, dict(zip(names, widths)))
+
+
+def test_an_intermediate_counts_until_its_last_reader_and_no_further(branch):
+    """v0 -> v1 -> v2 -> v3 -> v4: the input stays to the end of the slice, two of the others live at a time."""
+    plan = _side(branch).module("core.module.operation_split_host").plan_host_staged_stretch
+    dag, shapes, widths = _chain_of([6, 10], [2, 4, 8, 4, 2])
+    row = 10 * (2 + 4 + 8)                                  # v0 with v1 and v2, or with v2 and v3: the fullest op
+    spec = plan(dag, 0, 3, shapes, widths, lambda uid: 0, 2 * row)
+    assert spec.op_uids == list(dag["ops"]) and (spec.slice_len, spec.num_slices) == (2, 3)
+    assert spec.peak_device_bytes == 2 * row
+
+
+@pytest.mark.parametrize("batch, axis, budget, dense", [(2, 1, 100, False), (1, 1, 100, True), (6, 0, 200, True),
+                                                       (2, 1, 1000, True)],
+                         ids=["inner_axis", "batch_of_one", "outermost_axis", "one_slice"])
+def test_the_price_says_the_buffer_the_run_allocates(branch, batch, axis, budget, dense, monkeypatch):
+    """Page-locked values: a slice that is not one run of bytes crosses the buffer all the same."""
+    shape = [batch, 12, 4]
+    graph = (_times_its_rows(shape) if axis == 1 and batch > 1
+             else _one_op("aten::silu", [_t("a")], {"a": shape, "out": shape}))
+    host, spec = _planned(branch, graph, budget)
+    assert isinstance(spec, host.HostStagedSpec), spec.message()
+    assert (spec.split_axis, spec.pinned, spec.num_slices == 1) == (axis, True, budget == 1000)
+    transit = host.price_host_staged_split(spec)["transit_bytes"]
+    assert transit == (0 if dense else spec.max_slice_bytes) and spec.max_slice_bytes > 0
+    # the values as the card's own page-locked memory would hold them
+    monkeypatch.setattr(host, "is_parked", lambda v, device: v is not part)
+    monkeypatch.setattr(host, "to_device", lambda v, device: v)
+    parked = _side(branch).put(np.ones(shape), "float16", "cpu")
+    _locked(host, branch, monkeypatch)
+    stage = host._HostTransitStage("cuda:0", spec.max_slice_bytes)
+    window, part = parked.narrow(axis, 0, spec.slice_len), None
+    part = stage.stage_to_device(window)
+    stage.copy_from_device(part, window)
+    assert stage.buffer_bytes == transit
+
+
+def _locked(host, mode, monkeypatch):
+    """Every host tensor answers that its pages are locked, and a card is there to read them."""
+    if mode == "triton":
+        monkeypatch.setattr(Tensor, "is_pinned", property(lambda self: True))
+        return
+    import torch
+    monkeypatch.setattr(torch.Tensor, "is_pinned", lambda self, *a: True)
+    if not torch.cuda.is_available():
+        real = torch.empty
+        monkeypatch.setattr(torch, "empty", lambda *a, pin_memory=False, **k: real(*a, **k))
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
 
 
 def test_the_weights_of_a_stretch_take_their_share_of_the_budget(branch):
@@ -688,14 +881,7 @@ def test_what_is_not_cut_is_refused_with_its_name_and_its_bytes(branch, op_type,
 
 def test_the_axis_a_length_is_read_from_is_not_cut(branch):
     """x * x.shape[0]: a slice would read its own length, so the other axis is the one cut."""
-    dag, shapes, widths = _one_op("aten::mul", [_t("a"), {"type": "symbol", "id": "n", "symbol_id": "n"}],
-                                  {"a": [8, 4], "out": [8, 4]})
-    dag["tensors"]["input::a"] = {**dag["tensors"].pop("a"), "tensor_id": "input::a", "input_name": "a"}
-    dag["ops"]["op::0"]["input_tensor_ids"] = dag["input_tensor_ids"] = ["input::a"]
-    dag["ops"]["op::0"]["attributes"]["args"][0] = _t("input::a")
-    dag["symbolic_context"] = {"symbols": {"n": {"source": "input::a::dim_0", "trace_value": 8, "constraints": {}}}}
-    shapes["input::a"], widths["input::a"] = shapes.pop("a"), widths.pop("a")
-    host, spec = _planned(branch, (dag, shapes, widths), 100)
+    host, spec = _planned(branch, _times_its_rows([8, 4]), 100)
     assert isinstance(spec, host.HostStagedSpec) and spec.split_axis == 1
 
 
