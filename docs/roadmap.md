@@ -27,7 +27,7 @@ single responsibility and a written contract.
 
 ## Where we stand
 
-Each published version is on the [releases page](https://github.com/NeuroBrix/neurobrix/releases). The hub lists **49
+Each published version is on the [releases page](https://github.com/NeuroBrix/neurobrix/releases). The hub lists **65
 models** in seven families (language and code, vision-language and omni, speech recognition and
 audio understanding, speech synthesis, image generation, video generation, upscaling). Each one
 runs through the same command line. There are two engines: the Triton engine, built on nbxtensor

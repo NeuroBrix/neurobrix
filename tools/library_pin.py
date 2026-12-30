@@ -69,9 +69,11 @@ def installed_matches(pin: Pin) -> bool:
 
 def at_least(version: str, floor: str) -> bool:
     """Whether `version` is `floor` or newer, compared as whole PEP 440 versions: a pre-release of the floor
-    (0.1.16rc1) sorts BELOW it and is refused; an unparsable version is refused."""
+    (0.1.16rc1) sorts BELOW it, and one above it (0.2.2rc1 for 0.2.1) is no published release: both are refused, as pip
+    and the engine's own check do (`core/library_pin.py`); an unparsable version is refused."""
     from packaging.version import InvalidVersion, Version
     try:
-        return Version(version) >= Version(floor)
+        got, least = Version(version), Version(floor)
     except InvalidVersion:
         return False
+    return got >= least and (least.is_prerelease or not got.is_prerelease)
