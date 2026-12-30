@@ -65,11 +65,40 @@ def test_the_pinned_library_carries_every_name_the_engine_imports():
     assert not missing, f"the library the pin {pin} admits lacks what the engine imports: {missing}"
 
 
+def _workflow_fault(pin, workflows):
+    """None when the workflows (name -> text) install the library the pin names, else what is wrong."""
+    named = {(name, commit) for name, text in sorted(workflows.items())
+             for commit in re.findall(r"nbxtensor(?:\.git)?@([0-9a-f]{7,40})\b", text)}
+    if pin.commit is not None:
+        if not named:
+            return "no workflow installs the library by a commit: this comparison reads nothing"
+        return None if {commit for _, commit in named} == {pin.commit} else f"{sorted(named)} against {pin}"
+    if named:
+        return f"the pin is the floor {pin.release} and a workflow still installs a commit: {sorted(named)}"
+    floors = {(name, floor) for name, text in sorted(workflows.items())
+              for floor in re.findall(r"""["' ]nbxtensor>=([^"'\s]+)""", text)}
+    return None if {floor for _, floor in floors} == {pin.release} else f"{sorted(floors)} against {pin}"
+
+
 def test_every_workflow_installs_the_library_the_engine_pins():
-    """A workflow that installs the library by a commit names the engine's own pin: on 2026-12-25 the Windows host tier
-    still installed the commit of an older pin, so its green said nothing of the engine it was read for."""
+    """A workflow that installs the library names the engine's own pin, a commit between releases and the floor at a
+    release: on 2026-12-25 the Windows host tier still installed the commit of an older pin, so its green said nothing
+    of the engine it was read for."""
     pin = _library_pin().pin_of(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"])
-    named = {(path.name, commit) for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
-             for commit in re.findall(r"nbxtensor(?:\.git)?@([0-9a-f]{7,40})\b", path.read_text(encoding="utf-8"))}
-    assert named, "no workflow installs the library by a commit: this comparison reads nothing"
-    assert {commit for _, commit in named} == {pin.commit}, (named, pin)
+    fault = _workflow_fault(pin, {path.name: path.read_text(encoding="utf-8")
+                                  for path in (ROOT / ".github" / "workflows").glob("*.y*ml")})
+    assert fault is None, fault
+
+
+def test_the_workflow_rule_on_both_forms_of_the_pin():
+    lp, sha, other = _library_pin(), "a" * 40, "b" * 40
+    at = 'pip install "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@{}"'.format
+    floor = 'pip install "nbxtensor>={}"'.format
+    commit, release = lp.Pin(sha, None), lp.Pin(None, "0.2.1")
+    assert _workflow_fault(commit, {"w": at(sha), "x": "echo"}) is None
+    assert _workflow_fault(release, {"w": floor("0.2.1"), "x": "echo"}) is None
+    for pin, workflows in ((commit, {"w": "echo"}), (commit, {"w": at(sha), "x": at(other)}),
+                           (commit, {"w": floor("0.2.1")}), (release, {"w": "echo"}), (release, {"w": at(sha)}),
+                           (release, {"w": floor("0.2.1"), "x": at(sha)}), (release, {"w": floor("0.2.10")}),
+                           (release, {"w": floor("0.2.0")}), (release, {"w": floor("0.2.1"), "x": floor("0.2.0")})):
+        assert _workflow_fault(pin, workflows) is not None, (pin, workflows)

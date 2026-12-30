@@ -22,6 +22,9 @@ PUBLISHED = {
     # natively on a Windows ARM64 runner by the same wheels workflow (its machine reports ARM64); no 32-bit Windows wheel
     "0.1.2": {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64"),
               ("win32", "ARM64")},
+    # 0.1.3: the same six wheels
+    "0.1.3": {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64"),
+              ("win32", "ARM64")},
 }
 
 

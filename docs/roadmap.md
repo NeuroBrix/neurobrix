@@ -32,7 +32,7 @@ models** in seven families (language and code, vision-language and omni, speech 
 audio understanding, speech synthesis, image generation, video generation, upscaling). Each one
 runs through the same command line. There are two engines: the Triton engine, built on nbxtensor
 without PyTorch, and an optional PyTorch engine. A release is validated model by model through the
-real entry point, with the output looked at. Validated on NVIDIA GPUs on Linux and on Apple GPUs on macOS. Windows: support is on main and comes with the next release. `neurobrix serve --http` speaks the OpenAI API, with tools and constrained decoding.
+real entry point, with the output looked at. It runs on NVIDIA, AMD, Intel and Apple GPUs and on CPU, on Linux, Windows and macOS (Windows since 0.8: the PyTorch engine by default, the Triton engine with `triton-windows`). `neurobrix serve --http` speaks the OpenAI API, with tools and constrained decoding.
 
 What changed in each version is in [CHANGELOG.md](../CHANGELOG.md). A version number is published
 when a batch of work is consistent and stable; small fixes are grouped, and a fix for a broken

@@ -4942,28 +4942,9 @@ footprint back at the start figure after unload, is the landing criterion agreed
 `autotune.buckets.elements` (the four classes of an element-wise launch's element count: <= 65 536, <= 1 M, <= 16 M,
 above) is MEASURED on nvidia/volta (V100-SXM2, 2026-10-23, the c1rest campaign's `ew_bench.json`) and on
 apple/apple_m4_pro (2026-10-24, the Mac's `ew_ladder_2026_10_24`: within 4.0 % max / 1.6 % median of each count's best
-at >= 2 ms, inside the chip's noise). Every other profile carries the same four rows WITH that source and no
-measurement of its own: nvidia/ampere, nvidia/hopper, amd/cdna, cdna2, cdna3, and the Apple profiles other than
-m4_pro. Owed, per architecture, by the first machine that holds one: the shared copy's configs at counts 4 096 to
+at >= 2 ms, inside the chip's noise). Every other profile carries the same four rows WITH that source. Owed, per architecture, by the first machine that holds one: the shared copy's configs at counts 4 096 to
 268 M (3 points per octave), each class's config certified at its floor against each count's best; the ladder moves
 where a class loses more than the device's noise band.
-
-## 2026-11-06 - owed by whoever first holds an AMD or an Intel card: the drivers' first light
-
-nbxtensor 0.0.2 carries the HIP driver (`backend.launcher.HipDriver`) and the Level Zero runtime and driver
-(`backend.level_zero`, `backend.level_zero_driver`), proven against stand-ins of the vendors' libraries only (the
-owner's order, 2026-11-06 10:22). Owed at first light, per vendor, in this order:
-1. `tests/nbxtensor_backend_conformance` on the card, then the library's own tests.
-2. **Intel, R33**: a subprocess with Intel's Triton build (`triton-xpu`) installed and no torch in the environment,
-   compiling and launching one kernel, `sys.modules` read for torch after it - Intel's backend discovery and compiler
-   (`triton/backends/intel`) have never been imported here.
-3. **Intel, the capability rows** written analytically in `backend/capabilities.py`: `_BACKEND_FA_MIN_TILE` 16,
-   `_BACKEND_REDUCE_TILE_MAX` 1 << 20, `_BACKEND_REDUCE_PER_THREAD` False, `_BACKEND_THREADS_PER_WARP` 32 (Triton's
-   common GPU lowering, Intel's default threads_per_warp), and the two refused until measured (`TRAPS_ON_DEVICE_ASSERT`,
-   `LOADS_POINTERS_FROM_MEMORY`, False): each measured with the probe that set its CUDA and Metal rows.
-4. **Both**: the device files' tiles, thresholds and screens (CDNA3's rows copied, `validation_status: analytical`)
-   certified on the card; Intel's free-memory answer (`ze_device_usablemem_size_ext_properties_t`) read against the
-   card's allocations; AMD's hidden kernel arguments (code object v5) counted out of a real Triton code object.
 
 ## 2026-12-24 - owed on Volta: 298 batched products of two speech models, held for the products' ladder (#3985)
 

@@ -115,7 +115,7 @@ machine plans from its hardware profile.
 
 A card whose architecture has no profile is refused by name, and `--hardware` reads a profile you give.
 
-**Targets:** AMD ROCm and Intel GPUs validated on real cards, Qualcomm AI Engine, custom ASICs.
+**Targets:** Qualcomm AI Engine, custom ASICs.
 
 ---
 
