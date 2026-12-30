@@ -148,12 +148,13 @@ def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin:
 def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, prompt_margin: int, serve: bool,
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
                   max_context: Optional[int] = None,
-                  prompt_rows: int = 0) -> Dict[str, int]:
+                  prompt_rows: int = 0, page: Optional[Callable[[], int]] = None) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
     request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin; a package
     without max_tokens: the request + margin when the run's prompt is counted, `prompt_rows` > 0, else the window) or the
     effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
-    minimum."""
+    minimum. The cache allocates whole pages (`page()`: the positions of one, read once the room holds the minimum), so
+    the room affords whole pages: a length the room cuts ends on one, never below the minimum."""
     cap = validate_max_context(max_context)
     raw_window = int(entry.get("window") or 0)
     if serve and not raw_window and cap is None:
@@ -183,6 +184,9 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
         raise RuntimeError(
             f"ZERO FALLBACK: KV cache budget too small: {floor} positions need {floor * token_bytes / 1e6:.0f} MB of cache, "
             f"{remaining_bytes / 1e6:.0f} MB left.{hint}")
+    if page is not None:
+        rows = int(page())
+        grown = max(grown // rows * rows, floor)
     length = min(grown, upper)
     initial = min(int(max_tokens) + int(prompt_margin), length) if (serve and max_tokens) else 0
     return {"max_cache_len": length, "initial_cache_len": initial, "memory_bytes": length * int(token_bytes)}

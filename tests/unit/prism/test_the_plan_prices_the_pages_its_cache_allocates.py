@@ -99,3 +99,37 @@ def test_the_plan_records_whole_pages(branch, monkeypatch):
     page = _page(branch, profile.devices[0])
     assert plan.max_cache_len % page                         # a request that ends inside a page
     assert plan.memory_bytes == _allocated(branch, page, plan.max_cache_len) > plan.max_cache_len * TOKEN
+
+
+def _sized(branch, monkeypatch, room_of, asked=4096):
+    """(plan, page, room) of a run that asks `asked` positions, its cache sized in `room_of(page)` positions of room."""
+    solver, profile = _twin(branch, "solver"), _profile(branch, 0)
+    s = solver.PrismSolver()
+    for name, value in {"_kv_declared": ("lm", ENTRY), "_read_defaults": {"max_tokens": asked, "prompt_margin": 128},
+                        "_kv_dtype": "float16", "_kv_token_bytes": TOKEN, "_max_context": None,
+                        "_request_max_tokens": 32, "_request_prompt_rows": 0, "_prefill_chunk": (None, "unit")}.items():
+        monkeypatch.setattr(s, name, lambda *a, _v=value, **k: _v)
+    s._serve_mode = False
+    page = _page(branch, profile.devices[0])
+    room = room_of(page) * TOKEN
+    return s._compute_kv_cache_plan(SimpleNamespace(cache_path=None), room, profile=profile, kv_devices={"cuda:0"}), page, room
+
+
+@BRANCHES
+@pytest.mark.parametrize("beyond", (0, 1, -1))
+def test_a_cache_cut_to_the_room_left_never_allocates_past_it(branch, monkeypatch, beyond):
+    """A cache that takes all the room left ended inside a page and its last page passed the room (24 MB over on a
+    decoder of 38349 positions): its own plan was then refused by the card it was sized for."""
+    from neurobrix.core.state.price import kv_min_tokens
+    pages = lambda page: kv_min_tokens(32, 128, False) // page + 3
+    plan, page, room = _sized(branch, monkeypatch, lambda page: pages(page) * page + beyond)
+    assert plan.memory_bytes <= room
+    assert plan.max_cache_len == (pages(page) - (beyond < 0)) * page     # and no whole page of the room is left unused
+
+
+@BRANCHES
+def test_the_room_s_pages_never_cut_the_minimum_a_request_needs(branch, monkeypatch):
+    from neurobrix.core.state.price import kv_min_tokens
+    floor = kv_min_tokens(32, 128, False)
+    plan, page, _room = _sized(branch, monkeypatch, lambda page: floor)
+    assert floor % page and plan.max_cache_len == floor

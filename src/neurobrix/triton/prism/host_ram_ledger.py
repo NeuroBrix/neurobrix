@@ -458,6 +458,39 @@ def zero3_device_peak_mb(
     return best_mb
 
 
+def whole_held_bytes(mem: Mapping[str, Any], transient, live_act_mb: Callable, sliced: Optional[Mapping[str, float]] = None) -> int:
+    """What components held whole on one card keep there: every persistent one's weights together, and beside them the
+    dearest pass (they run one after another): a persistent one's activation, or a `transient` one's weights and
+    activation, loaded for its pass alone and released before the next.
+    `sliced`: the MB a tiled or streamed component holds, its weights and one tile or chunk, in place of its whole
+    activation."""
+    def loaded(m) -> int:
+        return int(m.weight_bytes + m.overhead_bytes)
+
+    def activation(n, m) -> int:
+        if sliced and n in sliced:
+            return max(int(sliced[n] * 1024 * 1024) - loaded(m), 0)
+        return int(live_act_mb(m) * 1024 * 1024)
+    kept = {n: m for n, m in mem.items() if n not in transient}
+    return sum(loaded(m) for m in kept.values()) + max(
+        max((activation(n, m) for n, m in kept.items()), default=0),
+        max((loaded(m) + activation(n, m) for n, m in mem.items() if n in transient), default=0))
+
+
+def eager_held_mb(plan, container, dev, held_mb: Mapping[str, float], lm: Optional[str], kv_planned: int, *,
+                  whole_held: Callable, kv_priced: Callable, unloaded) -> float:
+    """The most `dev` holds under an eager plan (every component whole there from the start to the end): the figure the
+    plan was accepted on and its cache was sized beside (`whole_held`), with that cache as granted. `held_mb`:
+    what each component holds as the plan places it, read for the tiled and the streamed ones. `unloaded`: the
+    components this request never loads."""
+    parts = {n: plan.component_memory[n] for n in held_mb if n not in unloaded}
+    granted = kv_planned if lm in parts else 0
+    priced = kv_priced(container) if granted else 0
+    cut = {*(getattr(plan, "component_tiling", None) or {}), *(getattr(plan, "component_stream", None) or {})} & held_mb.keys()
+    whole = whole_held(plan.strategy, parts, priced, container, dev, {n: held_mb[n] for n in cut})
+    return (whole + granted) / (1024 * 1024)
+
+
 def held_with_grants_mb(ops: Mapping[str, Callable], plan, container, dev, held_mb: Mapping[str, float],
                         lm: Optional[str], kv_priced: int, kv_planned: int) -> float:
     """The most `dev` holds at one moment under a settled plan that keeps a zero3 component or an expert store there:

@@ -268,15 +268,20 @@ def kv_page_bytes(entry, kv_dtype: str, dev, cache_bytes: int, kv_quant: str = "
     return k_bytes, v_bytes
 
 
+def kv_plan_page(entry, kv_dtype: str, kv_devices, profile, room_bytes: int, kv_quant: str = "none") -> int:
+    """The positions of one page of the decode cache, the largest among its cards (`kv_page_tokens`); 1 for a cache on
+    the host alone, which names no card."""
+    specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
+    return max((kv_page_tokens(entry, kv_dtype, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), room_bytes, kv_quant)
+                for d in (kv_devices or ()) if specs and ":" in str(d)), default=1)
+
+
 def kv_paged_bytes(positions: int, token_bytes: int, entry, kv_dtype: str, kv_devices, profile, room_bytes: int,
                    kv_quant: str = "none") -> int:
-    """The bytes the decode cache allocates for `positions`: its pools are cut in whole pages (`kv_page_tokens`), the
-    largest among its cards. A cache on the host alone names no card: its positions are what it is priced at. Priced at
+    """The bytes the decode cache allocates for `positions`: its pools are cut in whole pages (`kv_plan_page`). A cache on the host alone names no card: its positions are what it is priced at. Priced at
     its positions, a 47-layer cache was planned at 177 MB and held 235 MB beside an expert store sized to the rest of a
     32 GB card, which ran out of memory (2026-12-29)."""
-    specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
-    page = max((kv_page_tokens(entry, kv_dtype, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), room_bytes, kv_quant)
-                for d in (kv_devices or ()) if specs and ":" in str(d)), default=1)
+    page = kv_plan_page(entry, kv_dtype, kv_devices, profile, room_bytes, kv_quant)
     return -(-int(positions) // page) * page * int(token_bytes)
 
 

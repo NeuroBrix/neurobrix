@@ -47,7 +47,10 @@ def _solve_smart(branch, monkeypatch, readings, held, second):
 def test_the_figure_said_and_recorded_is_the_others(branch, readings, held, others, monkeypatch):
     plan = _solve_smart(branch, monkeypatch, readings, held, _plan("layer_streaming", None))
     assert plan.busy_replan["held_by_others_mb"] == others
-    assert f"machine busy: {others} MB taken by other applications" in plan.selection_reason
+    blamed = f"machine busy: {others} MB taken by other applications" in plan.selection_reason
+    told_to_close = "close an application" in plan.selection_reason
+    assert blamed == told_to_close == bool(others), plan.selection_reason
+    assert ("no other application holds memory there" in plan.selection_reason) == (not others), plan.selection_reason
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
