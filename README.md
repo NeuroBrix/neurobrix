@@ -13,7 +13,6 @@
   <a href="https://pypi.org/project/neurobrix/"><img src="https://img.shields.io/pypi/v/neurobrix?color=blue" alt="PyPI"/></a>
   <a href="https://github.com/NeuroBrix/neurobrix/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License: Apache 2.0"/></a>
   <a href="https://neurobrix.org/models"><img src="https://img.shields.io/badge/hub-neurobrix.org-orange" alt="NeuroBrix Hub"/></a>
-  <a href="https://github.com/NeuroBrix/neurobrix/stargazers"><img src="https://img.shields.io/github/stars/NeuroBrix/neurobrix?style=social" alt="GitHub stars"/></a>
   <a href="https://www.pythonweekly.com/p/python-weekly-issue-771-november-12-2026"><img src="https://img.shields.io/badge/featured%20in-Python%20Weekly%20%23771-3776AB?logo=python&logoColor=white" alt="Featured in Python Weekly #771"/></a>
   <a href="https://github.com/sponsors/NeuroBrix"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor NeuroBrix"/></a>
 </p>
@@ -57,8 +56,6 @@ neurobrix run --model hexgrad/Kokoro-82M --prompt "Hello from my own GPU." --spe
 neurobrix run --model openai/whisper-large-v3-turbo --audio recording.wav                                          # speech to text
 neurobrix run --model ostris/Flex.1-alpha --prompt "a lighthouse at dusk" --output lighthouse.png                  # text to image
 ```
-
-If NeuroBrix runs a model for you, a ⭐ helps other people find it.
 
 <p align="center">
   <a href="https://neurobrix.org/models">Hub</a> &nbsp;|&nbsp;
@@ -494,6 +491,6 @@ respect your license, open an issue on this repository.
 The NeuroBrix engine, CLI, runtime and container tooling are released under the
 [Apache License 2.0](./LICENSE). The license does not cover model weights.
 
-© 2025–2026 Hocine Benkelaya. NeuroBrix engine released under the Apache License 2.0.
+© 2025–2026 Hocine Benkelaya. NeuroBrix AI ecosystem released under the Apache License 2.0.
 
 Developed by Hocine Benkelaya · Supported and funded by [Neural Network Holding Ltd](https://neuralnetworkholding.com) · Commercial distribution by [WizWorks OÜ](https://wizworks.io).
