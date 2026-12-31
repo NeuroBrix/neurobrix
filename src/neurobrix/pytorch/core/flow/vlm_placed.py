@@ -39,7 +39,7 @@ def _runs_of(flow, component: str, runs: Iterable[Mapping[str, Any]], outputs: S
         vectors = flow.run_component(component, bound)
         made.append([vectors.reshape(1, *vectors.shape) if vectors.ndim == 2 else vectors,
                      *(resolved.get(f"{component}.output_{k}") for k in outputs)])
-    if not ctx.persistent_mode:
+    if not ctx.persistent_mode and not (resolved.get("global.duplex") or resolved.get("duplex")):
         flow.unload_component_weights(component)
         release_flow_memory(ctx.primary_device)
     return made

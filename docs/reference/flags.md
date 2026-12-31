@@ -93,7 +93,7 @@ Applicable across neural containers (`serve_options.weight_quant` and `serve_opt
 | `--profile-kernels` `JSON` | `run` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
 | `--proof-card` `N` | `run` | - | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
 
-## 3. Container request options (129 options)
+## 3. Container request options (131 options)
 
 Every request option judged by `neurobrix.core.runtime.request_options` across CLI (`run`, `upscale`)
 and HTTP serving. An option not read by the loaded container is ignored with a single info line on CLI
@@ -230,3 +230,5 @@ and HTTP serving. An option not read by the loaded container is ignored with a s
 | `stack_frames` | `--stack-frames` | `stack_frames` | `integer` | multimodal, vlm | Container video preprocessor accepts a frame-stacking factor. (Active when a video input is passed.) |
 | `video_sound` | `--video-sound` | `video_sound` | `boolean` | multimodal, vlm | Container video preprocessor hears the audio track of input videos. (Active when a video input is passed.) |
 | `frame_sampling` | `--frame-sampling` | `frame_sampling` | `string` | multimodal, vlm | Container video preprocessor accepts a frame sampling strategy. (Active when a video input is passed.) |
+| `duplex` | `--duplex` | - | `boolean` | multimodal | Container declares topology.json flow.duplex. |
+| `duplex_window` | `--duplex-window` | `window` | `string` | multimodal | Container declares topology.json flow.duplex. |

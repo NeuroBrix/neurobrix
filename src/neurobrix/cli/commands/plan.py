@@ -117,6 +117,8 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         mode=overrides.get("mode"),
         no_resolution_binning=bool(overrides.get("no_resolution_binning", False)),
         scoring=overrides.get("scoring"),
+        duplex=bool(overrides.get("duplex", False)),
+        duplex_window=overrides.get("duplex_window"),
         ssd_stream_budget_mb=int(overrides.get("ssd_stream_budget_mb", 0) or 0),
     )
 
@@ -454,7 +456,7 @@ def _overrides_from_args(args: Any) -> Dict[str, Any]:
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
         "batch_size", "mode", "prompt", "input", "input_image", "last_image", "video", "video_at",
         "video_frames", "audio", "input_video", "messages", "no_resolution_binning",
-        "ssd_stream_budget_mb", *(name for name in DETAIL if name != "fps"),
+        "duplex", "duplex_window", "ssd_stream_budget_mb", *(name for name in DETAIL if name != "fps"),
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 

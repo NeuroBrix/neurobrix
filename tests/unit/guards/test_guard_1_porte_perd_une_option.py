@@ -332,8 +332,19 @@ def _build_models(tmp_path: Path) -> dict[str, Model]:
                                            "formulas": {"image_then_text": "u + gi (i - u) + gt (f - i)", "image_only": "u + gi (i - u)"},
                                            "default": "image_then_text"}}},
     )
+    mm_duplex = _container(
+        tmp_path / "mm_duplex",
+        "multimodal",
+        {
+            "type": "vlm",
+            "vlm": {"vision_component": "vis", "image_variable": "global.visual", "prompt_variable": "global.prompt"},
+            "duplex": {"components": {"audio_encoder": "apm_stream"}},
+        },
+        defaults={"max_context": 4096, "max_tokens": 128},
+    )
     return {
         "mm_edit": mm_edit,
+        "mm_duplex": mm_duplex,
         "llm": llm,
         "image": img,
         "video": vid,
@@ -492,6 +503,9 @@ def _option_cases(tmp_path: Path) -> dict[str, tuple[str, object, dict]]:
         "segment_gap_threshold": ("stt_rnnt", 0.5, {"audio": aud_f}),
         "ngram_lm_model": ("stt_rnnt", lm_f, {"audio": aud_f}),
         "ngram_lm_alpha": ("stt_rnnt", 0.4, {"audio": aud_f}),
+        # Multimodal duplex
+        "duplex": ("mm_duplex", True, {"prompt": "hi", "mode": "audio"}),
+        "duplex_window": ("mm_duplex", "basic", {"prompt": "hi", "mode": "audio", "duplex": True}),
         # Upscaler
         "outscale": ("upscaler", 4.0, {"input_image": img_f}),
         "alpha_upsampler": ("upscaler", "realesrgan", {"input_image": img_f}),

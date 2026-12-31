@@ -35,7 +35,7 @@
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    194,
+    193,
     3
    ],
    "src/neurobrix/cli/commands/validate.py::cmd_validate": [
@@ -415,7 +415,7 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [
-    67,
+    66,
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
@@ -726,9 +726,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2022,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5009,
+   "src/neurobrix/pytorch/prism/solver.py": 5008,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5524,
+   "src/neurobrix/triton/prism/solver.py": 5523,
    "src/neurobrix/triton/sequence.py": 1709
   },
   "mute": [],

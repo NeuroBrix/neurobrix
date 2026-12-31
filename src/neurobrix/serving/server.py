@@ -525,6 +525,22 @@ class ServingDaemon:
         engine bound it to the artefact it loads (InferenceEngine.one_name)."""
         return self._engine.one_name()
 
+    @property
+    def duplex_engine(self):
+        """Active InferenceEngine backing duplex WebSocket and half-duplex routes."""
+        return self._engine
+
+    def has_duplex_support(self) -> bool:
+        """True when the served model declares `flow.duplex` in its container topology."""
+        return bool(self._engine.has_duplex_support())
+
+    def call_on_worker(self, fn, name: str = "duplex"):
+        """Execute `fn` on the daemon's single inference worker thread."""
+        worker = self._worker
+        if worker is None:
+            raise RuntimeError("ServingDaemon inference worker is not active.")
+        return worker.call(fn, name)
+
     def open_http_door(self) -> Dict[str, Any]:
         """Open the OpenAI-compatible door (serving/openai_api/door.py) on this daemon; its endpoint record."""
         from neurobrix.serving.openai_api.door import HttpDoor, read_api_key

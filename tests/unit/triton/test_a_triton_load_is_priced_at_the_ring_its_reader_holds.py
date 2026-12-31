@@ -175,14 +175,16 @@ def test_the_price_is_the_most_the_direct_reader_holds(monkeypatch, tmp_path, sl
     _Counted.live = _Counted.peak = 0
     fd = os.open(path, os.O_RDONLY)
     try:
-        ld = D._Load(fd, layout, held, bound, _CountingReader())
+        ld = D._Load(fd, layout, held, bound, _CountingReader(), workspace.direct_read_chunk_bytes())
         device = {k: np.zeros(n * 2, np.uint8) for k in layout.entries}   # the card's bytes (host bytes when unified)
         D._to_card(ld, sorted(layout.entries), _CountingCard(unified), workspace.pinned_uploads_in_flight(),
                    lambda k: device[k].ctypes.data)
     finally:
         os.close(fd)
     assert _Counted.live == 0
-    assert _Counted.peak == H.triton_load_transient_bytes({"lm": sizes}, unified=unified)
+    priced = H.triton_load_transient_bytes({"lm": sizes}, unified=unified)
+    assert _Counted.peak <= priced
+    assert _Counted.peak == (0 if unified else slots * bound)
 
 
 # ---- a key the loader places whole: read alone in a run of its own past the bound, converted or laid out beside it
@@ -354,7 +356,7 @@ def test_a_chunk_converted_on_the_host_is_priced_with_its_workspace(monkeypatch,
     fd = os.open(path, os.O_RDONLY)
 
     def load():
-        D._to_card(D._Load(fd, layout, {"w": target}, bound, _ReadIntoReader()), ["w"], _CountingCard(unified),
+        D._to_card(D._Load(fd, layout, {"w": target}, bound, _ReadIntoReader(), workspace.direct_read_chunk_bytes()), ["w"], _CountingCard(unified),
                    workspace.pinned_uploads_in_flight(), lambda k: device.ctypes.data)
 
     try:

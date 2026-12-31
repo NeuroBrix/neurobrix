@@ -23,7 +23,7 @@ from neurobrix.core.runtime.lm_facts import (
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, not_finer, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
-from neurobrix.core.runtime.tied_weights import bind_ties_across
+from neurobrix.core.runtime.tied_weights import bind_ties_across, is_purely_tied
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
 from neurobrix.nbx.cache import ensure_extracted
@@ -1849,7 +1849,9 @@ class RuntimeExecutor(RunReplanSteps):
                 executor._weights_loaded = True
                 return
 
-        if shard_map:
+        if is_purely_tied(self.pkg.topology, Path(nbx_path), comp_name):
+            pass
+        elif shard_map:
             executor.load_weights(nbx_path, component, shard_map)
         else:
             executor.load_weights(nbx_path, component)

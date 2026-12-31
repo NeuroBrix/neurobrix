@@ -453,9 +453,9 @@ class HostSpill:
     def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
         """Return `(acc, m, l)` attention partial over `layer`'s spilled positions from `first` on (none at or past it:
         the merge's neutral partial)."""
+        k_dim, v_dim = self._k_dims[layer], self._v_dims[layer]
         a = min(max(int(first), 0), self.held[layer])
         left = max(0, self.budget_bytes - self.nbytes()) if self.held[layer] else None
-        k_dim, v_dim = self._k_dims[layer], self._v_dims[layer]
         if q.shape[1] != k_dim:
             raise ValueError(f"HostSpill: q {q.shape} against keys {k_dim} wide")
         # one widened slice stays within a staging buffer's bytes; a float32 spill is read in place, uncut
@@ -483,10 +483,42 @@ class HostSpill:
             b = min(a + int(positions), self.held[layer])
             yield self._slice(layer, a, b) if stored else self._read(layer, a, b)
 
+    def turn_keys(self, layer: int, start: int, end: int, turn, shift: int, round_dtype: str) -> None:
+        """Layer `layer`'s keys `[start, end)` turned by `shift` positions where they are: widened, turned
+        (`turn.turn(keys, shift)`), rounded to `round_dtype` and written back in the spill's format."""
+        if not 0 <= start <= end <= self.held[layer]:
+            raise RuntimeError(
+                f"ZERO FALLBACK: turning positions {start} to {end} of the host spill; it holds {self.held[layer]}"
+            )
+        if start == end:
+            return
+        from neurobrix.pytorch.core.dtype.config import get_torch_dtype
+        k, _, ks, _, kz, _ = self._slice(layer, start, end)
+        turned = turn.turn(self.format.decode(k, ks, kz), shift)
+        target_dt = get_torch_dtype(round_dtype)
+        if target_dt != torch.float32:
+            turned = torch.from_numpy(np.ascontiguousarray(turned)).to(target_dt).float().numpy()
+        for kept, new in zip((k, ks, kz), self.format.parts(turned)):
+            if new is not None:
+                kept[...] = new
+
     def truncate(self, length: int) -> None:
         if length > self.length:
             raise RuntimeError(f"ZERO FALLBACK: truncating the host spill to {length} positions; it holds {self.length}")
         self.held = [min(h, int(length)) for h in self.held]
+
+    def evict(self, start: int, count: int) -> None:
+        """Drop the spilled positions `[start, start + count)` of every layer; the later ones move down bit for bit."""
+        start, count = int(start), int(count)
+        if start < 0 or count <= 0 or start + count > self.length:
+            raise RuntimeError(
+                f"ZERO FALLBACK: evicting positions {start} to {start + count} of the host spill; it holds {self.length}"
+            )
+        for i, held in enumerate(self.held):
+            for arrs in self._arrays():
+                if arrs[i] is not None:
+                    arrs[i][:, start:held - count] = arrs[i][:, start + count:held]
+            self.held[i] = held - count
 
     def clear(self) -> None:
         self.k, self.v, self.k_scales, self.v_scales, self.k_zps, self.v_zps = (

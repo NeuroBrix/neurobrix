@@ -104,7 +104,8 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "max_slices": "--max-slices", "sampled_frames": "--sampled-frames",
          "min_sampled_frames": "--min-sampled-frames", "max_sampled_frames": "--max-sampled-frames",
          "stack_frames": "--stack-frames", "video_sound": "--video-sound",
-         "frame_sampling": "--frame-sampling"}
+         "frame_sampling": "--frame-sampling",
+         "duplex": "--duplex", "duplex_window": "--duplex-window"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
@@ -616,7 +617,29 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "pre_pad": lambda m, g: m.family == "upscaler",
     "patches_size": lambda m, g: m.family == "upscaler",
     "padding": lambda m, g: m.family == "upscaler",
-    "pad_size": lambda m, g: m.family == "upscaler"}
+    "pad_size": lambda m, g: m.family == "upscaler",
+    "duplex": lambda m, g: _has_duplex(m),
+    "duplex_window": lambda m, g: _has_duplex(m) and bool(g.get("duplex"))}
+
+
+def _has_duplex(m: Model) -> bool:
+    from neurobrix.core.config.duplex_contract import has_duplex_contract
+    return has_duplex_contract(m.topology)
+
+
+def _check_duplex_request(model: Model, given: Mapping[str, Any]) -> None:
+    if given.get("duplex") and not _has_duplex(model):
+        raise RefusedInput(
+            "--duplex",
+            f"{model.name}: --duplex requires topology.json flow.duplex, which this container does not declare.",
+        )
+    if given.get("duplex_window") is not None and _has_duplex(model) and bool(given.get("duplex")):
+        from neurobrix.core.config.duplex_contract import WINDOW_MODES
+        if given["duplex_window"] not in WINDOW_MODES:
+            raise RefusedInput(
+                "--duplex-window",
+                f"{model.name}: unknown --duplex-window {given['duplex_window']!r}; expected one of {WINDOW_MODES}.",
+            )
 
 
 def _has_masked_start(m: Model) -> bool:
@@ -645,6 +668,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     names = {SERVED.get(name, name): name for name in request}
     given = {option: request[name] for option, name in names.items() if request[name] not in (None, "", [], ())}
+    _check_duplex_request(model, given)
     inputs = get_family_config(model.family).get("inputs") or {}
     declared = {FLAG_OPTIONS[f] for f in declared_flags([inputs.get("required"), inputs.get("optional")])}
     asked = [option for option in given if option in FLAGS]
@@ -655,13 +679,13 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         kept["messages"] = conversation.stated(kept["messages"])
     mode = resolve_mode(model.family, SimpleNamespace(**kept), required=mode_required)
     if several and mode is not None:
-        heard = ("speaker", "reference_audio") if "task" in kept and voice_tasks(model.defaults) else ()
+        heard = ("speaker", "reference_audio") if (("task" in kept and voice_tasks(model.defaults)) or kept.get("duplex")) else ()
         edited = ("input_image", "messages", "image_min_pixels", "image_max_pixels") if (
             mode == "image" and isinstance((model.flow.get("image_gen") or {}).get("reference"), Mapping)
         ) else ()
         unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,)) and o not in heard and o not in edited
                    and not (o == "system" and "system_prompt" in model.defaults)]
-    given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
+    given_text = not kept.get("duplex") and mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]
     said_again = says_a_sound_again(model.topology) and "audio" in kept
@@ -674,7 +698,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     unread.sort(key=asked.index)
     said = []
     lists = [o for o in (*VOICES, *ASKED_ABOUT) if o in kept and o not in unread and isinstance(kept[o], (list, tuple))]
-    turns = asked_turns(model, {o: value for o, value in kept.items() if o not in unread}, mode)
+    turns = None if kept.get("duplex") else asked_turns(model, {o: value for o, value in kept.items() if o not in unread}, mode)
     several = {*(o for o in VOICES if _reads_each_of(model, o)), *(ASKED_ABOUT if _converses(model, given) else ())}
     runs_as = {o: kept[o][0] for o in lists if o not in several or len(kept[o]) == 1}
     for some, where in ((VOICES, "speaks in one voice"), (ASKED_ABOUT, "reads one at a time")):
@@ -856,9 +880,10 @@ _HTTP_ALIASES: Dict[str, str] = {
     "phonemes": "input_type",
     "height": "size",
     "width": "size",
+    "duplex_window": "window",
 }
 #: Options that are CLI-only or passed inside nested HTTP payloads (`messages`, `chat_template_kwargs`).
-_CLI_OR_NESTED_ONLY = frozenset({"turns", "system", "chat_mode", "citations", "hallucinations", "clear_thinking"})
+_CLI_OR_NESTED_ONLY = frozenset({"turns", "system", "chat_mode", "citations", "hallucinations", "clear_thinking", "duplex"})
 #: Real `/v1/...` HTTP field name for each option in `FLAGS` (None when CLI-only or nested in messages/chat_template_kwargs).
 API_FIELDS: Dict[str, Optional[str]] = {
     opt: (None if opt in _CLI_OR_NESTED_ONLY else _HTTP_ALIASES.get(opt, opt))
@@ -997,6 +1022,8 @@ OPTION_SPECS: Dict[str, OptionSpec] = {
     "stack_frames": OptionSpec("integer", "Container video preprocessor accepts a frame-stacking factor.", conditional=True, condition="Active when a video input is passed."),
     "video_sound": OptionSpec("boolean", "Container video preprocessor hears the audio track of input videos.", conditional=True, condition="Active when a video input is passed."),
     "frame_sampling": OptionSpec("string", "Container video preprocessor accepts a frame sampling strategy.", conditional=True, condition="Active when a video input is passed."),
+    "duplex": OptionSpec("boolean", "Container declares topology.json flow.duplex."),
+    "duplex_window": OptionSpec("string", "Container declares topology.json flow.duplex.", static_choices=("off", "basic", "context")),
 }
 
 

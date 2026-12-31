@@ -491,6 +491,11 @@ def _add_run_arguments(p):
     chat_group.add_argument('--no-chat', action='store_false', dest='chat_mode',
                             help='Force raw text completion')
     _add_diffusion_and_thinking_args(p)
+    p.add_argument('--duplex', action='store_true', default=None, dest='duplex',
+                   help='Run a simultaneous full-duplex streaming conversation (models declaring flow.duplex)')
+    p.add_argument('--duplex-window', default=None, dest='duplex_window',
+                   choices=['off', 'basic', 'context'],
+                   help='Duplex sliding-window mode when running with --duplex (off, basic, context)')
 
 
 def _add_calibrate_arguments(calibrate_parser) -> None:
@@ -616,6 +621,11 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--messages', default=None, metavar='FILE', help='Optional JSON file of a whole conversation, as `run` reads it')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
                    help='Disable vendor resolution binning when sizing')
+    p.add_argument('--duplex', action='store_true', default=False,
+                   help='Plan for a simultaneous full-duplex streaming session')
+    p.add_argument('--duplex-window', default=None, dest='duplex_window',
+                   choices=['off', 'basic', 'context'],
+                   help='Duplex sliding-window mode when planning with --duplex')
     p.add_argument('--json', action='store_true',
                    help='Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr')
 

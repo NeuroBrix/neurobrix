@@ -248,6 +248,45 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
                 self.cache, self._is_prefill, self._call_count, self._position_offset)
             b.decode_actual_seq_len = getattr(self, "_decode_actual_seq_len", None)
 
+    def begin_forward_step(self, seq_len: int) -> bool:
+        """Configure prefill / single-token decode / chunked prefill state; return True if decode step."""
+        cur_len = int(self.cache.get_seq_len())
+        if cur_len == 0:
+            self._is_prefill = True
+            self._whole_pages = False
+            self._call_count = 0
+            self._position_offset = 0
+            return False
+        if seq_len == 1:
+            self.set_decode_mode(actual_seq_len=1)
+            self.update_position_offset()
+            return True
+        self.begin_chunk(cur_len, seq_len, whole_pages=True)
+        return False
+
+    def end_forward_step(self) -> None:
+        """Clear transient chunked-prefill and decode-step state after a forward pass."""
+        self._whole_pages = False
+        self._chunk_real = None
+        self._chunk_start = 0
+        self._chunk_masks = {}
+        self._decode_actual_seq_len = None
+
+    def evict_span(self, start: int, count: int, rotary=None) -> None:
+        """Drop positions `[start, start + count)` from the KV cache, rotating later keys by `-count`."""
+        self.cache.evict(start, count, rotary=rotary)
+        self._position_offset = self.cache.get_seq_len()
+        self._chunk_start, self._chunk_real, self._whole_pages, self._chunk_masks = 0, None, False, {}
+        spans = getattr(self, "image_spans", ())
+        if spans:
+            s0, end = int(start), int(start) + int(count)
+            self.image_spans = tuple(
+                (a, b) if b <= s0 else (a - int(count), b - int(count))
+                for a, b in spans
+                if b <= s0 or a >= end
+            )
+        self._sync_branch()
+
     def intercept_attention(
         self,
         q: torch.Tensor,

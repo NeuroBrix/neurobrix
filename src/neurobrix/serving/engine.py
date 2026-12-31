@@ -493,7 +493,7 @@ class InferenceEngine:
                         "tile_overlap": "global.tile_overlap", "pre_pad": "global.pre_pad",
                         "patches_size": "global.patches_size", "padding": "global.padding",
                         "pad_size": "global.pad_size", "batch_image_index": "global.batch_image_index",
-                        "mask_path": "global.mask_path", "input_video": "global.input_video"}
+                        "mask_path": "global.mask_path", "input_video": "global.input_video", "duplex": "global.duplex", "duplex_window": "global.duplex_window", "duplex_input": "global.duplex_input", "duplex_output": "global.duplex_output"}
     #: What a request to a model that answers about what it sees or hears states beside: its turns, and the functions it may call.
     _CONVERSATION_INPUTS = {"messages": "global.messages", "tools": "global.tools"}
 
@@ -501,6 +501,47 @@ class InferenceEngine:
         """The served model answers about what it sees or hears."""
         flow = (getattr(self._pkg, "topology", None) or {}).get("flow") or {}
         return bool(flow.get("vlm")) or flow.get("type") == "audio_llm"
+
+    def has_duplex_support(self) -> bool:
+        """True when the loaded container declares `topology.json :: flow.duplex`."""
+        pkg = getattr(self, "_pkg", None)
+        if pkg is None or not getattr(pkg, "topology", None):
+            return False
+        from neurobrix.core.config.duplex_contract import has_duplex_contract
+        return has_duplex_contract(pkg.topology)
+
+    def get_duplex_runner(self, *, duplex_window: Optional[str] = None):
+        """Return the active flow's duplex runner, replanning with `duplex=True` when needed."""
+        if not self.has_duplex_support():
+            raise ValueError(
+                f"Model {self.one_name()!r} does not declare flow.duplex in its container topology."
+            )
+        params: Dict[str, Any] = {"duplex": True}
+        if duplex_window is not None:
+            params["duplex_window"] = duplex_window
+        if self._input_config is not None:
+            self._plan_for(params)
+        flow = getattr(self, "_flow", None)
+        if flow is not None and callable(getattr(flow, "duplex_runner", None)):
+            return flow.duplex_runner()
+        executor = getattr(self, "_executor", None)
+        if executor is not None and callable(getattr(executor, "duplex_runner", None)):
+            return executor.duplex_runner()
+        cached = getattr(self, "_duplex_runner", None)
+        if cached is not None and getattr(self, "_duplex_executor", None) is executor:
+            return cached
+        if executor is None:
+            raise RuntimeError("Duplex runner requested before the serving executor was initialized.")
+        inputs: Dict[str, Any] = {"global.duplex": True, "global.duplex_open_runner": True}
+        if duplex_window is not None:
+            inputs["global.duplex_window"] = duplex_window
+        opened = executor.execute(inputs)
+        runner = opened.get("duplex_runner") if isinstance(opened, dict) else None
+        if runner is None:
+            raise RuntimeError("Flow executor did not return a duplex_runner for global.duplex_open_runner.")
+        self._duplex_runner = runner
+        self._duplex_executor = executor
+        return runner
 
     def _settle(self, prompt: str, kwargs, asked=None) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -585,7 +626,7 @@ class InferenceEngine:
 
     def _apply_request_extras(self, inputs: dict, kwargs, cache_path, detail) -> None:
         """Apply VLM video inputs, `--no-resolution-binning`, and `--set` overrides onto executor inputs."""
-        if kwargs.get("input_video") and (self._pkg.topology.get("flow") or {}).get("vlm"):
+        if kwargs.get("input_video") and not kwargs.get("duplex") and (self._pkg.topology.get("flow") or {}).get("vlm"):
             from neurobrix.core.module.vision.input_processor import prepare_video_inputs
             inputs.update(prepare_video_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"), kwargs["input_video"], cache_path, detail))
@@ -724,7 +765,14 @@ class InferenceEngine:
         # Build result - DATA-DRIVEN by family output_format
         extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
-        if isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
+        if isinstance(outputs, dict) and "global.duplex_result" in outputs:
+            dr = outputs["global.duplex_result"]
+            result["duplex_result"] = dr
+            if isinstance(dr, dict):
+                result["output_path"] = dr.get("output_path")
+                result["duplex_json"] = dr.get("sidecar_path")
+                result["duplex_units"] = dr.get("units", [])
+        elif isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
             result["outputs"] = outputs
         else:
             result.update(extract_result(outputs, self._family or "",
@@ -1137,6 +1185,9 @@ class InferenceEngine:
         stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
         self._plan_loaded(stamp_plan(plan, self._hw_profile))   # the consent to the plan it replaces covered that plan
         self._warm_serving = bool(self._executor._persistent_mode)
+        self._duplex_flow = None
+        self._duplex_runner = None
+        self._duplex_executor = None
         if plan.strategy != old:
             _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
                          f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")

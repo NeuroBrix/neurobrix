@@ -67,6 +67,28 @@ def flow_of(params: Mapping[str, Any], topology: Mapping[str, Any], cache_path: 
         sound_path=params.get("audio_path"), messages=params.get("messages"), voice=voice)
 
 
+def _duplex_resolved(params: Mapping[str, Any], planned: Any):
+    """Whether duplex mode (or duplex_window) changed relative to `planned`, and the updated `resolved` dict."""
+    planned_resolved = dict(getattr(planned, "resolved", None) or {})
+    planned_duplex = bool(planned_resolved.get("global.duplex"))
+    req_duplex = bool(params.get("duplex"))
+    req_window = params.get("duplex_window")
+    planned_window = planned_resolved.get("global.duplex_window")
+    changed = (
+        req_duplex != planned_duplex
+        or (req_duplex and req_window is not None and req_window != planned_window)
+    )
+    next_resolved = dict(planned_resolved)
+    if req_duplex:
+        next_resolved["global.duplex"] = True
+        if req_window is not None:
+            next_resolved["global.duplex_window"] = req_window
+    else:
+        next_resolved.pop("global.duplex", None)
+        next_resolved.pop("global.duplex_window", None)
+    return changed, next_resolved
+
+
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
                     cache_path: Any, decode_session: bool, max_cache_len: Optional[int] = None) -> Optional[Any]:
     """The `InputConfig` the request is planned with, None when `planned` holds it."""
@@ -77,6 +99,9 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
     fields = {"batch_size": batch_size, "guidance_passes": guidance_passes}
     if hasattr(planned, "lora_path") or params.get("lora_path") is not None:
         fields["lora_path"] = params.get("lora_path")
+    duplex_changed, next_resolved = _duplex_resolved(params, planned)
+    if duplex_changed:
+        fields["resolved"] = next_resolved
     if decode_session:
         spoken = _spoken_config(params, planned, defaults, topology, cache_path, max_cache_len=max_cache_len)
         rf = params.get("rope_factor")
@@ -90,7 +115,9 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
         if spoken is not None:
             return dataclasses.replace(spoken, **fields)
         return (dataclasses.replace(planned, **fields)
-                if batch_size > planned.batch_size or fields.get("lora_path") != getattr(planned, "lora_path", None)
+                if batch_size > planned.batch_size
+                or fields.get("lora_path") != getattr(planned, "lora_path", None)
+                or duplex_changed
                 else None)
     from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
     clip = vace_video_geometry(cache_path, topology, defaults, asked.video, asked.mask_image) if asked.video else None
@@ -217,7 +244,7 @@ def _never_loaded(config: Any, mode: Optional[str]) -> set:
     said = {name.removeprefix("global."): value for name, value in flow.voice.items()}
     carried = inputs_carried(SimpleNamespace(**{**said, "input_image": media.get("image"), "input_video": media.get("video"),
                                                  "audio": next(iter(flow.heard), None)}))
-    return unloaded_by_request(flow.topology, mode=mode, inputs=carried)
+    return unloaded_by_request(flow.topology, mode=mode, inputs=carried, duplex=bool((getattr(config, "resolved", None) or {}).get("global.duplex")))
 
 
 def _outgrown(asked: Any, planned: Any, topology: Mapping[str, Any]) -> list:
@@ -266,6 +293,10 @@ def said_beyond(asked: Any, planned: Any, topology: Mapping[str, Any]) -> str:
             f"; {comp} {name(comp, symbol)} {now} (planned {held})"
             for comp, symbol, held, now in _outgrown(asked, planned, topology)
         )
+    asked_dup = bool((getattr(asked, "resolved", None) or {}).get("global.duplex"))
+    planned_dup = bool((getattr(planned, "resolved", None) or {}).get("global.duplex"))
+    if asked_dup != planned_dup:
+        parts.append("; duplex on" if asked_dup else "; duplex off")
     return "".join(parts)
 
 
