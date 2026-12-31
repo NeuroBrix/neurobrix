@@ -3,7 +3,7 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 0.2.1
-# engine_lines: 144039
+# engine_lines: 146333
 # findings: 118
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
@@ -126,3 +126,5 @@ wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.tri
 wrapper	src/neurobrix/triton/vision_resize.py	bicubic	the resize the shared image code is handed by each branch: the Triton one is the library's, under the name both branches give it
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
 ## never by hand; not a finding; EMPTY at the release gate: --release). pending, path, symbol, hand-in, date
+pending	src/neurobrix/pytorch/neurotax/__init__.py	order_keys_for_first_read	4256	2026-12-31
+pending	src/neurobrix/pytorch/neurotax/__init__.py	weight_residency_tier	4255	2026-12-31

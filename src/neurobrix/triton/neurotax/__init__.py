@@ -22,8 +22,8 @@ V4 Changes:
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
-from dataclasses import dataclass
+from typing import Dict, Iterable, List, Optional, Tuple
+from dataclasses import dataclass, replace
 
 #: The neurotaxe's version; the container builder writes it in the manifest (`neurotax_version`).
 #: VERSION RULE: the MINOR rises when the vocabulary is EXTENDED (names added, nothing renamed,
@@ -1023,7 +1023,7 @@ class SynonymRegistry:
 
     #: A token that carries its index glued to it (`conv3`, `tdnnd12`, `feed_forward1`, `linear_1`):
     #: the stem, the optional underscore, the index.
-    _GLUED_INDEX = re.compile(r"^(.*?[A-Za-z])(_?)(\d+)$")
+    GLUED_INDEX = re.compile(r"^(.*?[A-Za-z])(_?)(\d+)$")
 
     @classmethod
     def _explicit(cls, token: str) -> Optional[str]:
@@ -1046,7 +1046,7 @@ class SynonymRegistry:
         hit = cls._explicit(token)
         if hit is not None:
             return hit
-        m = cls._GLUED_INDEX.match(token)
+        m = cls.GLUED_INDEX.match(token)
         if m is None:
             return None
         stem, sep, idx = m.groups()
@@ -1407,3 +1407,167 @@ def refuse_non_canonical(names, container: str, component: str, what: str = "wei
         f"  FIX: rewrite it with the container builder's single-write pass ("
         f"names move, weights never do), or install the container published for this engine.")
 
+
+#: The words `weight_residency_tier` reads a canonical key by. Each is a token this registry emits or keeps.
+_ROUTER_WORDS = frozenset({"router", "shared_router", "audio_router", "image_router", "e_score_correction_bias"})
+_NORM_WORDS = frozenset({"ln_1", "ln_2", "ln_final", "bn_act", "out_bn_act"})  # beside every token that says `norm`
+_MODULATION_WORDS = frozenset({"adaln", "adaln_mod", "mod", "ctx_mod", "scale_shift", "time", "time_embed", "time_proj",
+                               "t_embed", "time_text_embed", "guidance"})
+_FFN_WORDS = frozenset({"ffn", "ffn_context", "ffn_gate", "ffn_gate_up", "ffn_out", "ffn_scale", "ffw_layer",
+                        "proj_mlp", "act_mlp", "query_ffn", "query_ffn_out", "value_ffn"})
+_RECURRENT_WORDS = frozenset({"lstm", "gru", "rnn", "weight_ih_l", "weight_hh_l", "bias_ih_l", "bias_hh_l"})
+#: A block by its own word, and the words that hold a stack only when a whole-number token follows them.
+_BLOCK_WORDS = frozenset({"enc_layer", "up_enc_layer", "dense_layer", "layer_group", "res_group", "res_unit", "stage",
+                          "mid", "resnet", "dec_resnet", "enc_resnet", "source_resnet"})
+_STACK_WORDS = frozenset({"model", "encoder", "decoder", "trunk", "up", "down", "up_sample", "down_sample",
+                          "source_down", "energy", "pitch"})
+#: The roles that work in one phase of a request: before the loop (towers, encoders of the condition) or after it.
+#: A bare `encoder` or `decoder` is not one: it is also the network the loop itself runs.
+_SINGLE_PHASE_ROLES = frozenset({"vision", "vision_embed", "audio_tower", "audio_embed", "perception",
+                                 "multi_modal_projector", "image_encoder", "text_encoder", "voice_encoder",
+                                 "cond_encoder", "bert", "vae", "vocoder"})
+
+
+@dataclass(frozen=True)
+class WeightResidencyInfo:
+    """Where one weight belongs in the residency cascade: its tier (0 to 3), its block and expert, and its role."""
+    tier: int
+    block_idx: Optional[int]
+    expert_idx: Optional[int]
+    is_router: bool
+    is_shared_expert: bool
+    is_norm: bool
+    demote_after_phase: bool
+
+
+def _unglued(token: str) -> Tuple[str, Optional[int]]:
+    """A token without its glued index, and that index (`ffn1` -> `ffn`, 1; `block` -> `block`, None).
+
+    The matrix of the backward pass of a recurrent layer (`weight_ih_l0_reverse`) is read as the forward one."""
+    m = SynonymRegistry.GLUED_INDEX.match(token.removesuffix("_reverse"))
+    return (token, None) if m is None else (m.group(1), int(m.group(3)))
+
+
+def _is_block_word(stem: str) -> bool:
+    """Whether a token without its glued index names a block of layers."""
+    return stem.endswith(("block", "refiner")) or stem in _BLOCK_WORDS
+
+
+def _block_position(tokens: List[str], stems: List[Tuple[str, Optional[int]]]) -> Optional[Tuple[int, Optional[int]]]:
+    """The outermost block a key lies in, as (position of the first token inside it, its index), or None outside.
+
+    The outermost whole number that follows a block or a stack is the order of use; a block with a glued index
+    (`block1`) or none (`mid`) is read only when no such number exists, and not under an embedding or a head."""
+    for at in range(1, len(tokens)):
+        if tokens[at].isdigit() and (_is_block_word(stems[at - 1][0]) or tokens[at - 1] in _STACK_WORDS):
+            return at + 1, int(tokens[at])
+    for at, (stem, glued) in enumerate(stems):
+        if "embed" in stem or stem.endswith("head"):
+            return None
+        if _is_block_word(stem):
+            return at + 1, glued
+    return None
+
+
+def _read_key(canonical_key: str) -> Tuple[List[str], Optional[int], WeightResidencyInfo]:
+    """One canonical key: its words without glued index, the position its block opens at (None outside), its tier."""
+    refused = first_non_canonical([canonical_key]) if canonical_key else (canonical_key, "a weight key")
+    if refused is not None:
+        raise ValueError(f"NEUROTAX KEYS: {canonical_key!r} is not a NeuroTax {NEUROTAX_VERSION} key: "
+                         f"expected {refused[1]}")
+    tokens = canonical_key.split(".")
+    stems = [_unglued(t) for t in tokens]
+    words = {s for s, _ in stems}.union(tokens)
+    block = _block_position(tokens, stems)
+    expert_idx = None
+    is_router = is_shared_expert = is_norm = False
+    if "expert" in tokens:
+        tier = 3
+        after = tokens[tokens.index("expert") + 1:][:1]
+        expert_idx = int(after[0]) if after and after[0].isdigit() else None
+    elif "shared_expert" in tokens:
+        tier, is_shared_expert = 1, True
+    elif words & _ROUTER_WORDS:
+        tier, is_router = 0, True
+    elif words & _NORM_WORDS or any("norm" in w for w in words):
+        tier, is_norm = 0, True
+    elif words & _MODULATION_WORDS:
+        tier = 0
+    elif block is None:
+        tier = 1 if words & _RECURRENT_WORDS or any("attn" in w for w in words) else 0
+    else:
+        # `up` and `down` alone under the block are the two matrices of its feed-forward.
+        inside = tokens[block[0]:-1]
+        tier = 2 if words & _FFN_WORDS or inside in (["up"], ["down"]) else 1
+    return [s for s, _ in stems], None if block is None else block[0], WeightResidencyInfo(
+        tier=tier, block_idx=None if block is None else block[1], expert_idx=expert_idx, is_router=is_router,
+        is_shared_expert=is_shared_expert, is_norm=is_norm, demote_after_phase=False)
+
+
+# CALLER PENDING: 4255 2026-12-31
+def weight_residency_tier(canonical_key: str, *, component_role: Optional[str] = None,
+                          single_phase: bool = False) -> WeightResidencyInfo:
+    """The residency tier and the role of one weight, read from its canonical key alone.
+
+    0: light and always active (norms, routers, modulation, embeddings, heads and stems outside the blocks);
+    1: active at every step (attention, recurrent state, convolution of a block, shared experts);
+    2: dense feed-forward of a block; 3: routed experts (`expert_idx` is None for a slab that stacks them all).
+    `demote_after_phase`: the caller says `single_phase`, or `component_role` holds the NeuroTax word of a component
+    that works in one phase. An empty or non-canonical key raises a ValueError that names it."""
+    info = _read_key(canonical_key)[2]
+    roles = {_unglued(SynonymRegistry.resolve(w))[0] for w in (component_role or "").split(".")}
+    return replace(info, demote_after_phase=bool(single_phase or roles & _SINGLE_PHASE_ROLES))
+
+
+#: The words `order_keys_for_first_read` places a key by: the part of a component, then the stack inside a part.
+_PART_WORDS = {"encoder": 1, "decoder": 3, "vocoder": 3}
+_WRAPPER_WORDS = frozenset({"model", "transformer", "backbone", "bridge", "text", "vision", "trunk"})
+_LEAD_STACK_WORDS = frozenset({"context_refiner", "latent_refiner", "ref_refiner", "control_block", "in_block"})
+_DOWN_STACK_WORDS = frozenset({"down", "down_sample", "source_down", "enc_resnet"})
+_MID_STACK_WORDS = frozenset({"mid", "bottleneck_block"})
+_UP_STACK_WORDS = frozenset({"up", "up_sample", "up_enc_layer", "dec_resnet"})
+_LAST_STACK_WORDS = frozenset({"single_block", "out_block"})
+#: The first word, after the part and the wrappers, of a weight read once the blocks are done.
+_TAIL_WORDS = frozenset({"norm", "final_norm", "ln_final", "norm_out", "post_norm", "fast_norm", "out_bn_act",
+                         "trunk_conv", "pre_up_conv", "mm_proj", "enc_proj", "conv_out", "temporal_conv_out",
+                         "proj_out", "out", "fast_out", "head_proj", "pred_proj", "pool_attn", "all_final_layer",
+                         "up_sample", "hr_conv", "joint", "logit_scale"})
+
+
+def _first_read_rank(key: str) -> Tuple[int, ...]:
+    """The place of one canonical key in the order of first read."""
+    stems, at, info = _read_key(key)
+    before = stems[:at]
+    part = next((_PART_WORDS[s] for s in before if s in _PART_WORDS), None)
+    if at is None:
+        first = next((s for s in before if s not in _PART_WORDS and s not in _WRAPPER_WORDS), "")
+        tail = first in _TAIL_WORDS or first.endswith("head")
+        if part is None:
+            part = 4 if tail else 2 if "quant" in first else 0
+        return part, 2 if tail else 0, 0, 0, 0 if info.is_norm or not tail else 1
+    stack = set(before)
+    if stack & _LEAD_STACK_WORDS or "head" in stack:  # blocks under a head: the front a trunk stands behind
+        rank = 0
+    elif stack & _LAST_STACK_WORDS:
+        rank = 6
+    elif stack & _MID_STACK_WORDS:
+        rank = 3
+    elif stack & _DOWN_STACK_WORDS:
+        rank = 1
+    elif stack & _UP_STACK_WORDS:
+        rank = 5
+    else:
+        rank = 2 if part == 1 else 4  # the middle of an encoder follows its blocks, that of a decoder leads them
+    return 2 if part is None else part, 1, rank, -1 if info.block_idx is None else info.block_idx, info.tier
+
+
+# CALLER PENDING: 4256 2026-12-31
+def order_keys_for_first_read(canonical_keys: Iterable[str]) -> List[str]:
+    """The weights of one component in the order a forward pass first reads them, from their canonical keys alone.
+
+    The embeddings and stems outside the blocks, then the blocks by index, each in tier order (0, 1, 2, 3), then the
+    final norm and the head. An encoder comes whole before a decoder, and the stacks of one part in the order of use
+    (refiners, down, middle, up, single blocks); stacks no word sets apart advance together by index. Equal keys keep
+    the order given, every key is returned as often as it came, and a non-canonical key raises a ValueError. It is an
+    order to read ahead by, never a proof of use: a name does not say that a stack counts its blocks backwards."""
+    return sorted(canonical_keys, key=_first_read_rank)
