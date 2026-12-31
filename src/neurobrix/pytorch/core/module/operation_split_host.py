@@ -1442,6 +1442,7 @@ class HostStagedSplitter:
                     feed[f"{_CAUSAL_ROWS}::{uid}"] = _on_card(np.arange(count) <= rows + offset, device)
                 feed.update(self._window_feed(part, extents, fed, device))
                 self._write(done, ex.run({**whole, **feed}, *args, **kwargs), extents, part)
+                ex.release_run_tensors()         # the price counts one slice's values: none stays through the next
         finally:
             self._statistics = None
             ex.unload_weights(keep_compiled=True)

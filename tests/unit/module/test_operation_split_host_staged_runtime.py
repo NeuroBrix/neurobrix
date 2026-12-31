@@ -7,11 +7,12 @@ nothing is doubled but the container the weights come from. No line here needs T
 from __future__ import annotations
 
 import copy
+import gc
 import importlib
 import importlib.util
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+from types import FrameType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -389,6 +390,28 @@ def test_a_stretch_evicted_between_two_runs_keeps_its_compiled_sequence(place):
         assert not piece._loaded and not piece._splitter._ex._weights_loaded
         kept.append(getattr(piece._splitter._ex, attribute))
     assert kept[0] is not None and kept[0] is kept[1]
+
+
+def test_a_slice_starts_with_nothing_of_the_one_before_on_the_card(place, monkeypatch):
+    """The price of a stretch counts one slice's values: what the arena of the last one still held came on top of it
+    (Allegro at 8 GB: 2475 MiB of the slice before, refused by the card)."""
+    base, strategy, spec = _streamed(place)
+    base.run(_inputs(place))
+    slices, before, alive = strategy._installed_pieces[COMPONENT][1]._splitter._ex, {}, []
+    run = slices.run
+
+    def watched(feed, *args, **kwargs):
+        gc.collect()
+        alive.append([n for n in before if any(r is not before and not isinstance(r, FrameType)
+                                               for r in gc.get_referrers(before[n]))])
+        made = run(feed, *args, **kwargs)
+        before.clear()
+        before.update(made)                      # a Triton tensor takes no weak reference: who else holds it is asked
+        return made
+    monkeypatch.setattr(slices, "run", watched)
+    base.run(_inputs(place))
+    assert len(alive) == spec.num_slices > 2 and before
+    assert alive == [[]] * spec.num_slices
 
 
 def test_a_value_protected_inside_the_stretch_is_kept_whole(place):
