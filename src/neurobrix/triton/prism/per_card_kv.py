@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 def chosen_kv_quant(solver) -> str:
@@ -27,14 +27,14 @@ def cut_beside_the_cache(cut, room_bytes: int, wanted_bytes: int):
 
 def fgp_per_card_weights_bytes(
     parse_blocks_fn, container, comp_name: str, mem, shard_map: Dict[str, str],
-    layer_weights: Optional[Sequence[int]] = None,
     *, lm_name: Optional[str] = None, kv_declared_fn=None,
 ) -> Tuple[Dict[str, int], Dict[str, int]]:
     """Per-card compute-dtype weight bytes and KV cache share weight (sum of `k_dim + v_dim` of each card's blocks
-    when `layer_weights` or LM KV declaration is provided, else layer counts) for a block-sharded (`fgp:`) component."""
+    when the LM KV declaration specifies per-layer widths, else layer counts) for a block-sharded (`fgp:`) component."""
     if container is None or not shard_map:
         return {}, {}
-    if layer_weights is None and kv_declared_fn is not None and comp_name == lm_name:
+    layer_weights = None
+    if kv_declared_fn is not None and comp_name == lm_name:
         declared = kv_declared_fn(container)
         if declared is not None and declared[1].get("per_layer") is not None:
             from neurobrix.core.state.price import kv_layer_dims
