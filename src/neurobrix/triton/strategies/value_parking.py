@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+# what a strided value may hold twice on the card while it leaves: a device-to-host copy reads one dense run of bytes, so
+# a view that is not one is packed on the card first - whole, a 1 GB view of a 3 GB map asked a full card for 1 GB more
+_PACKED_BYTES = 32 << 20
+
 
 def _refuse_foreign(value: Any) -> Any:
     """`value` itself when it is no tensor; a tensor that is no NBXTensor is refused by name."""
@@ -17,11 +21,30 @@ def _refuse_foreign(value: Any) -> Any:
     return value
 
 
+def _cross_in_runs(value: Any, place: Any) -> Any:
+    """`value` into `place`, its dense twin on the host, `_PACKED_BYTES` packed on the card at most; returns `place`."""
+    size = value.numel() * value.element_size()
+    if value.is_contiguous() or size <= _PACKED_BYTES:
+        place.copy_(value)
+        return place
+    axis = next(i for i, extent in enumerate(value.shape) if extent > 1)
+    extent = value.shape[axis]
+    step = max(1, extent * _PACKED_BYTES // size)
+    for start in range(0, extent, step):
+        length = min(step, extent - start)
+        _cross_in_runs(value.narrow(axis, start, length), place.narrow(axis, start, length))
+    return place
+
+
 def to_host(value: Any, *, pinned: bool = True) -> Any:
     """`value` on the host (itself when it already is, or is no tensor)."""
     if hasattr(value, "to_host") and hasattr(value, "device"):          # nbxtensor.Tensor
-        on_device = value.device.kind != "cpu"
-        return value.to_host(pinned=bool(pinned)) if on_device else value
+        if value.device.kind == "cpu":
+            return value
+        if value.is_contiguous():
+            return value.to_host(pinned=bool(pinned))
+        from nbxtensor import Tensor
+        return _cross_in_runs(value, Tensor.empty_host(value.shape, value.nbx_dtype, pinned=bool(pinned)))
     return _refuse_foreign(value)
 
 

@@ -55,7 +55,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             # the compiled engine's conservative fp16 GEMM reads half operands through torch's `.dtype` overload on a
             # device torch runs as `cuda`: its width pass asks the plan's profile; the Triton GEMMs align their operands
             # in the kernel wrapper and ask nothing
-            "runtime_widths.py": {"profile_runs_cuda"}}
+            "runtime_widths.py": {"profile_runs_cuda"},
+            # the compiled engine alone may run a component on the processor: a plan cut from host memory is weighed
+            # against it in seconds; the Triton branch computes on the card in every plan and has nothing to weigh
+            "time_estimate.py": {"cpu_first_when_faster"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

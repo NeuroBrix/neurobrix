@@ -7,6 +7,7 @@ never copied here.
 from __future__ import annotations
 
 import logging
+from itertools import groupby
 from pathlib import Path
 from typing import List, Optional
 
@@ -67,8 +68,7 @@ def each_rank_priced(ranked, priced, estimates):
     KV cache that does not fit), the streamed or host-placed plan that wins is ordered by its measured time, never by
     the figure taken before its facts existed (review finding-2). A rank never reached is never measured."""
     from neurobrix.triton.prism.solver import STRATEGY_RANK, order_candidates
-    for i, rank in enumerate(dict.fromkeys(STRATEGY_RANK.get(c[1], 9) for c in ranked)):
-        group = [c for c in ranked if STRATEGY_RANK.get(c[1], 9) == rank]
+    for i, group in enumerate(list(g) for _, g in groupby(ranked, key=lambda c: STRATEGY_RANK.get(c[1], 9))):
         if i:
             estimates.update(priced(group))
             group = order_candidates(group, estimates)

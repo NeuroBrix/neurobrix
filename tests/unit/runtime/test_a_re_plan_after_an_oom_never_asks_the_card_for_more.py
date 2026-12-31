@@ -17,6 +17,9 @@ COMP, OTHER = "decoder", "encoder"
 MODES = pytest.mark.parametrize("mode", ["compiled", "triton"])
 
 
+ORDER = ["a::0", "a::1", "b::4", "c::0", "c::1"]
+
+
 def _chunk(slice_, first="a::0"):
     return {"first_op": first, "last_op": "b::4", "symbol": "s1", "unit": 1, "slice": slice_, "host_reads": False}
 
@@ -27,7 +30,17 @@ def _plan(**slices):
         strategy="layer_streaming", cfg_split_components=(),
         components={c: SimpleNamespace(strategy="layer_streaming", devices=["cuda:0"], dtype="float16") for c in slices},
         layer_stream_chunks={c: [_chunk(s)] for c, s in slices.items()},
-        layer_stream_sizes={c: {"s1": 128} for c in slices})
+        layer_stream_sizes={c: {"s1": 128} for c in slices},
+        layer_stream_graph={c: "9f2c41d07be3" for c in slices})          # the fingerprint of the graph, never the graph
+
+
+def _staged(slice_len, first="a::0", last="b::4", axis=2):
+    """A plan whose decoder is cut from host memory in one chain."""
+    plan = _plan(decoder=8)
+    plan.layer_stream_chunks = {}
+    plan.layer_stream_host_staged = {COMP: [{"first_op": first, "last_op": last, "split_axis": axis,
+                                             "slice_len": slice_len}]}
+    return plan
 
 
 def _asked(mode, before, after, failed=COMP, live=None, asked=None):
@@ -35,8 +48,10 @@ def _asked(mode, before, after, failed=COMP, live=None, asked=None):
     E = branch_door.module("core.runtime.executor", mode=mode).RuntimeExecutor
     rt = E.__new__(E)
     rt.plan, rt.executors = before, {c: SimpleNamespace() for c in before.components}
-    piece = before.layer_stream_chunks[failed][0]
-    rt.strategy = SimpleNamespace(failed_pieces={failed: {**piece, "weight_bytes": 0}})
+    cut = before.layer_stream_chunks or {c: [{k: s[k] for k in ("first_op", "last_op")} for s in staged]
+                                         for c, staged in before.layer_stream_host_staged.items()}
+    piece = cut[failed][0]
+    rt.strategy = SimpleNamespace(failed_pieces={failed: {**piece, "order": ORDER, "weight_bytes": 0}})
     rt._completed, rt._oom_strategies, rt._oom_observed = set(), set(), {}
     if live is not None:
         rt._live_left = live
@@ -82,12 +97,20 @@ def test_two_names_of_the_same_real_slice_are_the_same_slice(mode):
 def test_a_stretch_drawn_otherwise_over_the_same_ops_is_compared_too(mode):
     after = _plan(decoder=8)
     after.layer_stream_chunks[COMP] = [_chunk(8, first="a::1")]
-    after.layer_stream_graph = {COMP: {"execution_order": ["a::0", "a::1", "b::4", "c::0", "c::1"]}}
     with pytest.raises(RuntimeError, match=r"'a::1'"):
         _asked(mode, _plan(decoder=8), after)
     elsewhere = {**_chunk(64, first="c::0"), "last_op": "c::1"}
     after.layer_stream_chunks[COMP] = [_chunk(7), elsewhere]             # another stretch may run as coarse as it fits
     assert _asked(mode, _plan(decoder=8), after)[1] == [COMP]
+
+
+@MODES
+def test_a_chain_cut_from_host_memory_is_compared_by_its_axis_and_slice(mode):
+    for again in (_staged(96), _staged(64, first="a::1")):
+        with pytest.raises(RuntimeError, match=r"cut from host memory in slices of \d+, no finer than the 64"):
+            _asked(mode, _staged(64), again)
+    for other in (_staged(32), _staged(64, axis=1), _staged(64, first="c::0", last="c::1")):
+        assert _asked(mode, _staged(64), other)[1] == [COMP]
 
 
 @MODES

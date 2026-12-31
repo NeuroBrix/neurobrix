@@ -32,10 +32,11 @@ from neurobrix.core.runtime.symbols import (
     InputSource, OutputSource, lengths_read, mentioned_symbols, source_of, symbol_table)
 from neurobrix.core.runtime.symexpr import SHAPE, ExpressionError, evaluate
 from neurobrix.core.runtime.tied_weights import ties_of
+from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.io.weight_loader import load_component_weights
 from neurobrix.pytorch.core.module.operation_split_host_rules import (
     ATTENTION, BANDED, BATCH_NORMS, EFFICIENT_ATTENTION, ELEMENTWISE, GROUP_NORMS, PADS,
-    PURE_VIEWS, REDUCTIONS, RULES, SCALES, SIZES, SOFTMAXES, UPSAMPLES, NoCut, OpCut, asked_by, keys_axis,
+    PURE_VIEWS, REDUCTIONS, RESHAPES, RULES, SCALES, SIZES, SOFTMAXES, UPSAMPLES, NoCut, OpCut, asked_by, keys_axis,
     reduced_axes, sizes_follow)
 from neurobrix.pytorch.core.runtime.graph_executor_torch import placement_torch_dtype
 from neurobrix.pytorch.prism import layer_partition as _layer_partition
@@ -223,8 +224,10 @@ class _Chain:
     """A graph as the planner reads it: its order, what is stored, what is owed, who reads a value last."""
 
     def __init__(self, dag: Mapping[str, Any], shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int],
-                 protected: Sequence[str]):
+                 protected: Sequence[str], beside: Optional[Mapping[str, int]] = None,
+                 casts: Optional[Mapping[str, Mapping[str, int]]] = None):
         self.dag, self.shapes, self.widths = dag, shapes, widths
+        self.beside, self.casts = beside or {}, casts or {}
         self.tensors, self.ops = dag["tensors"], dag["ops"]
         self.order: List[str] = list(dag["execution_order"])
         self.views = _layer_partition.weight_views(dag)
@@ -301,6 +304,7 @@ class _Cutting:
         self.kept: Set[str] = set()              # the stored tensors a slice loads whole
         self.causal_bytes = 0                    # of the causal rows fed to a slice, per entry of the cut
         self.row_bytes: Dict[str, int] = {}      # an op's own, beside its tensors, per entry
+        self.two_pass: Set[str] = set()          # the ops whose `row_bytes` are their casts too
         self.statistics: Optional[str] = None    # the input read whole, a slice at a time, before the chain runs
         self.statistic_bytes = 0                 # what that first pass keeps beside the values of the chain
 
@@ -319,7 +323,7 @@ class _Cutting:
         reason: Optional[NoCut] = None
         for axis, unit in ([only] if only else self._candidates(op)):
             try:
-                self.commit(uid, self._checked(op, axis, unit))
+                self.commit(uid, self._checked(uid, op, axis, unit))
                 return
             except NoCut as no:
                 reason = no if reason is None or isinstance(no, _Beyond) else reason
@@ -333,11 +337,13 @@ class _Cutting:
         if op["op_type"] == "aten::pixel_shuffle":
             factor = optional_argument(op.get("attributes") or {}, "upscale_factor", 1)
             units |= {u * factor for u in units if isinstance(factor, int)}
+        elif op["op_type"] in RESHAPES:
+            units |= {n // self.total for n in out if n % self.total == 0}
         places = {len(self.chain.shape(t)) - cut[0] for t, cut in known}
         found = [(axis, unit) for axis, n in enumerate(out) for unit in sorted(units) if n == self.total * unit]
         return sorted(found, key=lambda c: len(out) - c[0] not in places)
 
-    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+    def _checked(self, uid: str, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
         op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
         if op.window:
             raise _Beyond(f"a slice of it reads a window of {op.read[0]} wider than its share")
@@ -394,6 +400,7 @@ class _Cutting:
                                    * int(_known(self.chain.widths, op.made[0], "element width")))
         elif op.two_pass:                        # its slice in fp32, beside two values computed from it
             self.row_bytes[uid] = 3 * 4 * math.prod(op.out) // self.total
+            self.two_pass.add(uid)
             self.statistics = op.read[0]
             if op.kind in SOFTMAXES:            # two values kept, two of a slice, and what puts them together
                 self.statistic_bytes = 6 * 4 * (math.prod(op.out) // op.extent)
@@ -426,6 +433,19 @@ class _Cutting:
             total += max(0, int(weight_bytes_of(uid)) - banded)
         return total
 
+    def copies(self, uid: str) -> Tuple[int, Dict[str, int], int]:
+        """What an op holds beside its values (`beside`): (the casts of its operands a slice reads whole, {operand read in
+        slices: its cast, whole}, the rest, whole)."""
+        left, whole, cut = self.chain.beside.get(uid, 0), 0, {}
+        for t, size in self.chain.casts.get(uid, {}).items():
+            size = min(size, left)
+            left -= size
+            if self.cuts.get(t):
+                cut[t] = size
+            else:
+                whole += size
+        return whole, cut, left
+
     def peak(self, leaving: Sequence[str], first: int) -> Callable[[int], int]:
         """slice length -> bytes the card holds at the fullest op of a slice, the weights apart: every input to the end
         of the slice, an intermediate until its last reader, an output to the end."""
@@ -439,11 +459,13 @@ class _Cutting:
             new = {t for t in op["output_tensor_ids"] if t in entry and t in self.made}
             live |= new
             per_row += sum(entry[t] for t in new)
-            steps.append(per_row + self.row_bytes.get(uid, 0))
+            whole, cut, rest = self.copies(uid)
+            own, copied = self.row_bytes.get(uid, 0), -(-(sum(cut.values()) + rest) // total)
+            steps.append((whole, per_row + (max(own, copied) if uid in self.two_pass else own + copied)))
             done = {t for t in live if t not in leaving and chain.last_read.get(t, i) <= i}
             per_row -= sum(entry[t] for t in done)
             live -= done
-        return lambda length: fixed + max(steps) * length
+        return lambda length: fixed + max(whole + row * length for whole, row in steps)
 
     def entries(self) -> int:
         """The entries of the cut: a slice's length is counted in them."""
@@ -592,11 +614,11 @@ class _WindowCutting(_Cutting):
         rank = len(self.chain.shape(op["output_tensor_ids"][0]))
         return sorted(_axes_of(op, self.chain.shape), key=lambda c: rank - c[0] not in known)
 
-    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+    def _checked(self, uid: str, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
         op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
         if op.causal_keys:
             raise NoCut("it is causal along the cut axis, whose windows are no rows of its triangle")
-        step = {"op": spec["op_uid"], **(op.window or {"kind": "units"}),
+        step = {"op": uid, **(op.window or {"kind": "units"}),
                 "reads": {t: op.asked[t][1] for t in op.read if op.asked[t]},
                 "made": {t: op.asked[t][1] for t in op.made if op.asked.get(t)}}
         if self.made and not any(t in self.cuts for t in step["reads"]):
@@ -674,8 +696,13 @@ class _WindowCutting(_Cutting):
                 else:
                     beside += sum(entry[t] * (b - a) for t in step["reads"]
                                   for a, b in [part.reads[uid, t]] if (a, b) != part.held[t])
+                whole, cut, rest = self.copies(uid)
+                copied = -(-rest * rows // extents[made])
+                for t, size in cut.items():
+                    a, b = part.reads[uid, t]
+                    copied += -(-size * (b - a) // extents[t])
                 now += new
-                most = max(most, now + beside)
+                most = max(most, now + whole + (max(beside, copied) if uid in self.two_pass else beside + copied))
                 done = {t for t in live if t not in leaving and chain.last_read.get(t, -1) <= index[uid]}
                 now -= sum(span[t] for t in done)
                 live -= done
@@ -783,8 +810,7 @@ def _longest_slice(peak: Callable[[int], int], room: int, total: int) -> int:
     return low
 
 
-def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int, peak: int, weights: int, axis: int,
-             pinned: bool) -> HostStagedSpec:
+def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int, peak: int, weights: int, axis: int) -> HostStagedSpec:
     """The plan of a chain in `count` slices of `length` entries, whose card bytes are priced."""
     chain, uids = cutting.chain, cutting.uids
     kinds = {chain.ops[u]["op_type"] for u in uids}
@@ -795,7 +821,7 @@ def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int,
     given = sum(map(chain.whole_bytes, leaving))
     return HostStagedSpec(
         first_op=uids[0], last_op=uids[-1], op_uids=list(uids), op_class="two_pass" if first_pass else one_way,
-        split_axis=axis, num_slices=count, slice_len=length, total_extent=cutting.entries(), pinned=pinned,
+        split_axis=axis, num_slices=count, slice_len=length, total_extent=cutting.entries(),
         weight_bytes=weights, peak_device_bytes=peak, in_host_bytes=sum(map(chain.whole_bytes, cutting.sliced)),
         out_host_bytes=given, max_slice_bytes=largest,
         dense_slices=count == 1 or all(t not in chain.views and math.prod(chain.shape(t)[:cutting.cuts[t][0]]) <= 1
@@ -807,7 +833,7 @@ def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int,
 
 
 def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes_of: Callable[[str], int],
-                   budget: int, pinned: bool) -> Union[HostStagedSpec, HostStagedRefusal]:
+                   budget: int) -> Union[HostStagedSpec, HostStagedRefusal]:
     """A reduction over `axis` of its input, which its output does not have: its statistic is taken from every slice of
     the input, and the output is whole on the card."""
     uid = chain.order[head]
@@ -822,17 +848,19 @@ def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes
         return chain.refuse(uid, chain.bytes_of_op(uid), budget, why)
     entry, weights = chain.whole_bytes(x) // cutting.total, cutting.weights(weight_bytes_of)
     beside = 3 * 8 * math.prod(chain.shape(out))     # the running value, a slice's, and the two put together
+    _, cut, rest = cutting.copies(uid)               # it reads one tensor, its input
+    narrowed = entry * chain.widths[out] // chain.widths[x] if chain.widths[out] < chain.widths[x] else 0
+    entry += max(narrowed, -(-(sum(cut.values()) + rest) // cutting.total))     # a slice in the dtype it is reduced in
     length = _longest_slice(lambda n: entry * n + beside, budget - weights, cutting.total)
     if not length:
         return chain.refuse(uid, entry + beside + weights, budget, "one entry of the cut axis is over the budget")
     count = -(-cutting.total // length)
     length = -(-cutting.total // count)
-    return _spec_of(cutting, cutting.host_outputs(head + 1), count, length, entry * length + beside, weights, axis,
-                    pinned)
+    return _spec_of(cutting, cutting.host_outputs(head + 1), count, length, entry * length + beside, weights, axis)
 
 
 def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int, int], banding: bool,
-                 weight_bytes_of: Callable[[str], int], budget: int, pinned: bool,
+                 weight_bytes_of: Callable[[str], int], budget: int,
                  windows: bool = False) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain from `order[first]` cut along `cut`, (axis, unit) of what `order[head]` makes, its first op
     that reads more than weights; or why that op is not cut. `windows`: its ops may read a halo, and every value is
@@ -847,7 +875,7 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
         except _Beyond as no:
             if banding:
                 return best or chain.refuse(uid, chain.bytes_of_op(uid), budget, str(no))
-            wide = _chain_along(chain, first, head, last, cut, banding, weight_bytes_of, budget, pinned, windows=True)
+            wide = _chain_along(chain, first, head, last, cut, banding, weight_bytes_of, budget, windows=True)
             longer = isinstance(wide, HostStagedSpec) and best is not None and len(wide.op_uids) > len(best.op_uids)
             return wide if best is None or longer else best
         except NoCut as no:
@@ -865,21 +893,25 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
             for how, stored in ((" beside its stored ", cutting.kept), (", read in bands: ", cutting.banded)):
                 why += how + ", ".join(sorted(map(chain.named, stored))) if stored else ""
             return best or chain.refuse(uid, peak(1) + weights, budget, why)
-        best = _spec_of(cutting, leaving, count, length, peak(length), weights, cut[0], pinned)
+        best = _spec_of(cutting, leaving, count, length, peak(length), weights, cut[0])
     return best or chain.refuse(chain.order[head], chain.bytes_of_op(chain.order[head]), budget, "it only moves values")
 
 
 def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx: int,
                              shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int],
-                             weight_bytes_of: Callable[[str], int], budget_bytes: int, *, pinned: bool = True,
-                             protected: Sequence[str] = ()) -> Union[HostStagedSpec, HostStagedRefusal]:
+                             weight_bytes_of: Callable[[str], int], budget_bytes: int, *,
+                             protected: Sequence[str] = (), beside: Optional[Mapping[str, int]] = None,
+                             casts: Optional[Mapping[str, Mapping[str, int]]] = None
+                             ) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain of `dag` from `execution_order[first_idx]`, no further than `max_end_idx`, that runs in slices
     from the host within `budget_bytes`; the refusal of its first op where there is none.
 
+    `beside`: {op: bytes it holds beside its values when it runs whole}, the copies of its operands among them, which
+    `casts` states apart: {op: {tensor: bytes of its cast}}. A slice holds its share of what it reads in slices.
     `shapes`, `widths`: each tensor's extents and bytes per element at the request priced. Every axis of the first
     output is tried; the longest chain wins, then the outermost axis. Where none fits with the stored tensors whole on
     the card, a stored matrix may be read from the host in bands of the cut axis."""
-    chain = _Chain(dag, shapes, widths, protected)
+    chain = _Chain(dag, shapes, widths, protected, beside, casts)
     if not 0 <= first_idx <= max_end_idx < len(chain.order):
         raise ValueError(f"host-staged split: ops {first_idx}..{max_end_idx} of {len(chain.order)}")
     budget = int(budget_bytes)
@@ -892,7 +924,7 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
         return chain.refuse(uid, chain.bytes_of_op(uid), budget, why)
     refused: List[HostStagedRefusal] = []
     for banding in (False, True):
-        found = [_chain_along(chain, first_idx, head, max_end_idx, cut, banding, weight_bytes_of, budget, pinned)
+        found = [_chain_along(chain, first_idx, head, max_end_idx, cut, banding, weight_bytes_of, budget)
                  for cut in _axes_of(chain.ops[uid], chain.shape)]
         specs = [s for s in found if isinstance(s, HostStagedSpec)]
         if specs:
@@ -900,7 +932,7 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
         refused += found
     if chain.ops[uid]["op_type"] in REDUCTIONS:
         for axis in _axes_reduced_whole(chain.ops[uid], chain.shape):
-            whole = _reduced_whole(chain, first_idx, head, axis, weight_bytes_of, budget, pinned)
+            whole = _reduced_whole(chain, first_idx, head, axis, weight_bytes_of, budget)
             if isinstance(whole, HostStagedSpec):
                 return whole
             refused.append(whole)
@@ -1298,22 +1330,24 @@ def _softmax_statistics(slices: Iterable[Any], dim: int) -> Tuple[Any, Any]:
     return top, total
 
 
-def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int], keepdim: bool, count: int) -> Any:
-    """A reduction over all of its input, from slices of it: floats are summed in fp32, integers as they are."""
+def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int], keepdim: bool, count: int,
+                          asked: Any = None) -> Any:
+    """A reduction over all of its input, from slices of it: a float sum is held in fp32 or in the wider dtype `asked`,
+    an integer one as it is; `_from_statistics` casts what is found once, to the dtype the op returns."""
     found = None
     for x in slices:
-        dtype = x.dtype
         if kind in ("aten::sum", "aten::mean"):
-            narrow = dtype.is_floating_point and torch.finfo(dtype).bits < 32
-            part = x.sum(list(dims), keepdim=keepdim, dtype=torch.float32 if narrow else None)
+            narrow = (asked or x.dtype) in (torch.float16, torch.bfloat16)
+            if narrow and asked:                 # its entries are those of the dtype asked, as the op casts them
+                x = x.to(asked)
+            part = x.sum(list(dims), keepdim=keepdim, dtype=torch.float32 if narrow else asked)
             put = torch.add
         else:
             part = getattr(x, kind.removeprefix("aten::"))(list(dims), keepdim=keepdim)
             put = torch.maximum if kind == "aten::amax" else torch.minimum
         del x                                    # before the next slice comes
         found = part if found is None else put(found, part)
-    found = found / count if kind == "aten::mean" else found
-    return found.to(dtype) if dtype.is_floating_point else found
+    return found / count if kind == "aten::mean" else found
 
 
 def _statistics_of(slices: Iterable[Any], op: Mapping[str, Any], shape: Sequence[int]) -> Any:
@@ -1325,10 +1359,13 @@ def _statistics_of(slices: Iterable[Any], op: Mapping[str, Any], shape: Sequence
         eps = optional_argument(attributes, "eps", 4 if kind == "aten::group_norm" else 7)
         return norm_statistics_of_slices(slices, int(group), 1e-5 if eps is None else float(eps))
     if kind in SOFTMAXES:
-        return _softmax_statistics(slices, op_argument(attributes, "dim", 1, op=kind) % len(shape))
+        top, total = _softmax_statistics(slices, op_argument(attributes, "dim", 1, op=kind) % len(shape))
+        # a line of -inf alone sums to 0: `_safe_softmax` returns 0 there, the two others 0 / 0
+        return top, total.masked_fill(total == 0, 1) if kind == "aten::_safe_softmax" else total
     dims = reduced_axes(op, len(shape))
+    asked = optional_argument(attributes, "dtype", None)
     return _reduction_statistics(slices, kind, dims, bool(optional_argument(attributes, "keepdim", 2)),
-                                 math.prod(shape[d] for d in dims))
+                                 math.prod(shape[d] for d in dims), parse_dtype(asked) if asked else None)
 
 
 def _from_statistics(op: Mapping[str, Any], found: Callable[[], Any]) -> Callable[..., Any]:
@@ -1342,12 +1379,13 @@ def _from_statistics(op: Mapping[str, Any], found: Callable[[], Any]) -> Callabl
         return made[0] if kind == "aten::group_norm" else made
 
     def softmax(x: Any, *args: Any, **kwargs: Any) -> Any:
-        dtype = args[1] if kind == "aten::softmax" and len(args) > 1 else kwargs.get("dtype")
+        last = args[1] if len(args) > 1 else kwargs.get("half_to_float" if kind == "aten::_softmax" else "dtype")
+        dtype = (torch.float32 if last else None) if kind == "aten::_softmax" else last
         top, total = found()
         return x.float().sub(top).exp_().div_(total).to(dtype or x.dtype)
 
-    def reduction(_x: Any, *_args: Any, **kwargs: Any) -> Any:
-        dtype = kwargs.get("dtype")
+    def reduction(x: Any, *_args: Any, **kwargs: Any) -> Any:
+        dtype = kwargs.get("dtype") or (x.dtype if x.is_floating_point() else None)
         return found() if dtype is None else found().to(dtype)
 
     of_slice = norm if kind in GROUP_NORMS else softmax if kind in SOFTMAXES else reduction
@@ -1439,6 +1477,7 @@ class HostStagedSplitter:
                     feed[f"{_CAUSAL_ROWS}::{uid}"] = _on_card(np.arange(count) <= rows + offset, device)
                 feed.update(self._window_feed(part, extents, fed, device))
                 self._write(done, ex.run({**whole, **feed}, *args, **kwargs), extents, part)
+                ex.release_run_tensors()         # the price counts one slice's values: none stays through the next
         finally:
             self._statistics = None
             ex.unload_weights(keep_compiled=True)

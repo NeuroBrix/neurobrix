@@ -37,6 +37,7 @@ class DeviceFacts:
     memory_bps: float                       # device memory bandwidth, bytes/s
     h2d_bps: float                          # host -> device, page-locked, bytes/s
     h2d_pageable_bps: Optional[float] = None  # host -> device from pageable memory, bytes/s (`h2d_pageable_gbps`)
+    d2h_bps: Optional[float] = None         # device -> host, page-locked, bytes/s (`d2h_gbps`)
     #: the engine's own LOADER, GB landed/s (`weight_load_gbps`, tools/profile_facts.py): {engine: {stored dtype ("BF16",
     #: "F32", "F16"): {"device"|"host": {"cold": GB/s, "warm": GB/s}}}} - read + decode + convert + land; None: not measured
     load_rates: Optional[Mapping[str, Any]] = None
@@ -90,10 +91,11 @@ def device_facts(
             mem_gbps = declared_memory_gbps
         if mem_gbps is None:
             raise KeyError("memory_gbps")
-        pageable = measured.get("h2d_pageable_gbps")
+        pageable, back = measured.get("h2d_pageable_gbps"), measured.get("d2h_gbps")
         return DeviceFacts(matmul_flops={k: float(v) * 1e12 for k, v in measured["matmul_tflops"].items()},
                            memory_bps=float(mem_gbps) * 1e9, h2d_bps=float(measured["h2d_gbps"]) * 1e9,
                            h2d_pageable_bps=float(pageable) * 1e9 if pageable is not None else None,
+                           d2h_bps=float(back) * 1e9 if back is not None else None,
                            load_rates=measured.get("weight_load_gbps"), gemv_rates=measured.get("gemv_gbps"),
                            expert_copy_bps=(float(measured["expert_copy"]["gbps"]) * 1e9
                                             if (measured.get("expert_copy") or {}).get("gbps") else None))
@@ -224,6 +226,30 @@ def in_time_order(group: list, estimates: Mapping[str, Any]) -> list:
     place_first = any(not timed[name] and not hosted[name] for name in hosted)
     return sorted(group, key=lambda c: (place_first and hosted[c[1]], not timed[c[1]],
                                         estimates[c[1]] if timed[c[1]] else 0.0))
+
+
+def host_staged_seconds(name: str, part: Any, device: DeviceFacts, host: Optional[HostFacts], work_seconds: Any) -> float:
+    """What the values waiting on the host add to one run of the streamed component `name` (`Partition.host_staged`,
+    `Partition.swapped_moved_bytes`): the bytes that cross the link, each way at its own measured rate (page-locked or
+    pageable as the plan parks them, the way back never above the pageable rate when it is not page-locked); the host
+    copies of a chain cut on an inner axis, at `host_slab_gbps`; and the device's work on the rows a chain's slices read
+    again (`work_seconds(ops)`, times the share read twice). A rate that is not measured is refused by name."""
+    pinned = part.swapped_pinned is not False
+    (up, down), slabs, again = part.swapped_moved_bytes, 0, 0.0
+    for chain in part.host_staged:
+        up, down = up + chain["h2d_bytes"], down + chain["d2h_bytes"]
+        slabs += 0 if chain["dense_slices"] else chain["in_host_bytes"] + chain["out_host_bytes"]
+        if chain["op_class"] in ("windows", "two_pass") and chain["in_host_bytes"]:
+            again += max(0.0, chain["h2d_bytes"] / chain["in_host_bytes"] - 1.0) * work_seconds(set(chain["op_uids"]))
+    pageable, back = device.h2d_pageable_bps, device.d2h_bps
+    legs = ((up, device.h2d_bps if pinned else pageable, "h2d_gbps" if pinned else "h2d_pageable_gbps"),
+            (down, back if pinned or not (back and pageable) else min(back, pageable), "d2h_gbps"),
+            (slabs, host.slab_bps if host is not None else None, "host_slab_gbps"))
+    for moved, rate, fact in legs:
+        if moved and not rate:
+            raise MissingFact(f"{name} moves values between the host and the device and the profile carries no measured "
+                              f"`{fact}`")
+    return again + sum(moved / rate for moved, rate, _fact in legs if moved)
 
 
 def said_of_the_times(estimated_s: Optional[float], estimates: Mapping[str, Any]) -> list:
@@ -364,7 +390,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                  links: Optional[Mapping[tuple, float]] = None, engine: Optional[str] = None,
                  stored: Optional[Mapping[str, str]] = None, held: Optional[Mapping[str, float]] = None,
                  resident: Optional[Mapping[str, float]] = None,
-                 flow: Optional[Mapping[str, Any]] = None) -> float:
+                 flow: Optional[Mapping[str, Any]] = None, tiles: Optional[Mapping[str, int]] = None) -> float:
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
     runs per request}; `dtype`: {component: the dtype it computes in}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
     absent); `prompt`: {component: the work of its one prompt pass} for a generating component whose `works` entry is
@@ -373,7 +399,8 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
     the fraction of its weights a streaming strategy keeps loaded between uses} (`LayerPartitioner.hybrid`) - loaded
     once, only the rest reloaded at every later use; `resident`: {component: the MB of a host-held component's weights
     its card keeps between uses} (the plan's zero3 grant, `PrismSolver._zero3_resident_budgets`) where the allocation
-    does not carry it."""
+    does not carry it; `tiles`: {component: how many times one use of it plays its pieces} for a streaming strategy (its
+    vendor's tiles, each of which loads them again), 1 when absent."""
     total = 0.0
     for comp, alloc in allocations.items():
         if comp not in works:
@@ -421,8 +448,9 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
             # the pieces held between uses (`held`, S5 2026-10-27) load once: only the rest is reloaded
             moved = w.weight_bytes * (1.0 - float((held or {}).get(comp, 0.0)))
             total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev)
-            if passes > 1 and moved > 0:
-                total += (passes - 1) * moved / reload_bps(host, engine, st)
+            rounds = passes * int((tiles or {}).get(comp, 1))
+            if rounds > 1 and moved > 0:
+                total += (rounds - 1) * moved / reload_bps(host, engine, st)
         else:
             total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev) + \
                 (loads - 1) * w.weight_bytes / loader_bps(f, engine, st, "device", "warm", dev)

@@ -7,10 +7,12 @@ nothing is doubled but the container the weights come from. No line here needs T
 from __future__ import annotations
 
 import copy
+import gc
 import importlib
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+from types import FrameType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -259,11 +261,12 @@ def _plan(dag, mode, *, pinned=True, rows=5, first=CHAIN[0], last=CHAIN[-1]):
 
     def plan(budget):
         return host.plan_host_staged_stretch(dag, order.index(first), order.index(last), shapes, widths,
-                                             lambda uid: 32 if uid == CHAIN[0] else 0, budget, pinned=pinned)
+                                             lambda uid: 32 if uid == CHAIN[0] else 0, budget)
     whole = plan(1 << 30)
     assert isinstance(whole, host.HostStagedSpec), whole
     fixed = 32 + 64 * widths["input::carrier"]
-    return plan(fixed + (whole.peak_device_bytes - fixed + 32) * rows // SHAPE[1])
+    spec = plan(fixed + (whole.peak_device_bytes - fixed + 32) * rows // SHAPE[1])
+    return replace(spec, pinned=pinned)
 
 
 def _chunk(dag, mode):
@@ -389,6 +392,28 @@ def test_a_stretch_evicted_between_two_runs_keeps_its_compiled_sequence(place):
     assert kept[0] is not None and kept[0] is kept[1]
 
 
+def test_a_slice_starts_with_nothing_of_the_one_before_on_the_card(place, monkeypatch):
+    """The price of a stretch counts one slice's values: what the arena of the last one still held came on top of it
+    (Allegro at 8 GB: 2475 MiB of the slice before, refused by the card)."""
+    base, strategy, spec = _streamed(place)
+    base.run(_inputs(place))
+    slices, before, alive = strategy._installed_pieces[COMPONENT][1]._splitter._ex, {}, []
+    run = slices.run
+
+    def watched(feed, *args, **kwargs):
+        gc.collect()
+        alive.append([n for n in before if any(r is not before and not isinstance(r, FrameType)
+                                               for r in gc.get_referrers(before[n]))])
+        made = run(feed, *args, **kwargs)
+        before.clear()
+        before.update(made)                      # a Triton tensor takes no weak reference: who else holds it is asked
+        return made
+    monkeypatch.setattr(slices, "run", watched)
+    base.run(_inputs(place))
+    assert len(alive) == spec.num_slices > 2 and before
+    assert alive == [[]] * spec.num_slices
+
+
 def test_a_value_protected_inside_the_stretch_is_kept_whole(place):
     """`protect_tensor_id` on a value the chain makes and does not hand out: what `get_hidden_states` reads of a streamed base after the run."""
     base, _, spec = _streamed(place)
@@ -418,7 +443,9 @@ def test_a_stretch_that_fails_is_named_and_releases_its_weights(place, monkeypat
     with pytest.raises(RuntimeError, match="provoked"):
         base.run(_inputs(place))
     failed = strategy.failed_pieces[COMPONENT]
-    assert set(failed) == {"first_op", "last_op", "weight_bytes"}
+    assert set(failed) == {"first_op", "last_op", "order", "priced_bytes", "weight_bytes"}
+    assert failed["priced_bytes"] == spec.peak_device_bytes              # what a re-plan compares its measure with
+    assert failed["order"] == base._dag["execution_order"]               # what tells a re-plan the ops two cuts share
     assert (failed["first_op"], failed["last_op"]) == (spec.first_op, spec.last_op) == (CHAIN[0], CHAIN[-1])
     if place[1] != "cpu":
         assert failed["weight_bytes"] >= 8 * WIDTH[place[2]]
@@ -640,7 +667,8 @@ def test_a_value_waits_in_page_locked_memory_unless_told_otherwise(branch, asked
     """What `value_parking.to_host` asks of an NVIDIA card's value, the card doubled."""
     to_host = _side(branch).module("strategies.value_parking").to_host
     if branch == "triton":
-        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), to_host=lambda *, pinned: ("host", pinned))
+        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), is_contiguous=lambda: True,
+                                to_host=lambda *, pinned: ("host", pinned))
         assert to_host(value, **asked) == ("host", locked)
         return
     import torch
@@ -658,8 +686,59 @@ def test_a_value_waits_in_page_locked_memory_unless_told_otherwise(branch, asked
     monkeypatch.setattr(torch, "empty_like", empty_like)
     plain = torch.arange(6.0).view(2, 3).t()
     held = to_host(plain.as_subclass(OnCard), **asked)
-    assert asked_for == ([True] if locked else []) and torch.equal(held.as_subclass(torch.Tensor), plain)
-    assert held.is_contiguous() or not locked, "a transposed value waits dense"
+    assert asked_for == [locked] and torch.equal(held.as_subclass(torch.Tensor), plain)
+    assert held.is_contiguous(), "a transposed value waits dense"
+
+
+class _Place:
+    """A host tensor that notes the bytes of every strided source it is handed: what the card packs to send it."""
+
+    def __init__(self, tensor, packed):
+        self.tensor, self.packed = tensor, packed
+
+    def narrow(self, *window):
+        return _Place(self.tensor.narrow(*window), self.packed)
+
+    def copy_(self, source):
+        self.packed.append(0 if source.is_contiguous() else source.numel() * source.element_size())
+        self.tensor.copy_(source)
+
+
+@pytest.mark.parametrize("view, packs", [
+    (lambda t: t.narrow(2, 5, 7), 0), (lambda t: t.transpose(1, 2), 64), (lambda t: t.narrow(3, 1, 3), 64),
+    (lambda t: t.narrow(1, 0, 1).expand(1, 6, 21, 4), 64), (lambda t: t, 0), (lambda t: t.narrow(2, 0, 0), 0)],
+    ids=["split", "transposed", "inner", "expanded", "dense", "empty"])
+def test_a_strided_value_leaves_the_card_without_being_packed_there_whole(branch, view, packs, monkeypatch):
+    """A split of a decoder's map is a view of it: Sana 4K's asked a card of 4 GB for 1 GB more to send 1 GB away."""
+    parking = _side(branch).module("strategies.value_parking")
+    monkeypatch.setattr(parking, "_PACKED_BYTES", 64)
+    put = _side(branch).put
+    value = view(put(np.arange(6 * 21 * 4).reshape(1, 6, 21, 4), "float32", "cpu"))
+    packed, held = [], put(np.zeros(tuple(value.shape)), "float32", "cpu")
+    parking._cross_in_runs(value, _Place(held, packed))
+    seen = [np.asarray(t.contiguous().numpy()) for t in (value, held)]
+    assert np.array_equal(*seen) and max(packed) <= packs, packed
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_the_door_to_the_host_sends_a_strided_value_in_runs(branch, pinned, monkeypatch):
+    parking, sent = _side(branch).module("strategies.value_parking"), []
+    monkeypatch.setattr(parking, "_cross_in_runs", lambda value, place: sent.append(place) or place)
+    if branch == "triton":
+        from nbxtensor import Tensor
+        monkeypatch.setattr(Tensor, "empty_host", staticmethod(lambda shape, dt, pinned: (shape, dt, pinned)))
+        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), is_contiguous=lambda: False, shape=(3, 2),
+                                nbx_dtype="float16", to_host=None)
+        assert parking.to_host(value, pinned=pinned) == ((3, 2), "float16", pinned) and len(sent) == 1
+        return
+    import torch
+    real = torch.empty_like
+    monkeypatch.setattr(torch, "empty_like", lambda v, *, pin_memory, **kw: (pin_memory, real(v, **kw)))
+
+    class OnCard(torch.Tensor):
+        device = SimpleNamespace(type="cuda")
+    locked, held = parking.to_host(torch.arange(6.0).view(2, 3).t().as_subclass(OnCard), pinned=pinned)
+    assert locked is pinned and held.is_contiguous() and len(sent) == 1
 
 
 # -- what is refused ---------------------------------------------------------------------------------
@@ -771,7 +850,7 @@ def test_a_broadcast_operand_is_read_whole_where_it_does_not_carry_the_cut(branc
     price = host.price_host_staged_split(spec)
     assert price["transit_bytes"] == 0 and price["h2d_bytes"] == 2 * (int(np.prod(one)) + int(np.prod(two)))
     assert price["d2h_bytes"] == 2 * int(np.prod(one)) and price["device_bytes"] == spec.peak_device_bytes
-    _, pageable = _planned(branch, graph, need // 3, pinned=False)
+    pageable = replace(spec, pinned=False)
     assert host.price_host_staged_split(pageable)["transit_bytes"] == pageable.max_slice_bytes > 0
 
 
@@ -971,6 +1050,12 @@ def _ref_scatter(x, dim, index, src):
     return out
 
 
+def _ref_slice_scatter(x, src, dim=0, start=None, end=None, step=1):
+    out = x.copy()
+    _ref_slice(out, dim, start, end, step)[...] = src
+    return out
+
+
 def _ref_slice(x, dim=0, start=None, end=None, step=1):
     return x[(slice(None),) * (dim % x.ndim) + (slice(start, end, step),)]
 
@@ -1069,6 +1154,12 @@ def _ref_softmax(x, dim, *_, **__):
     return e / e.sum(dim, keepdims=True)
 
 
+def _ref_safe_softmax(x, dim, *_, **__):
+    """A softmax whose row of nothing but -inf is zero."""
+    masked = np.isneginf(x).all(dim, keepdims=True)
+    return np.where(masked, 0, _ref_softmax(np.where(masked, 0, x), dim)).astype(x.dtype)
+
+
 def _ref_reduced(fn):
     return lambda x, dim=None, keepdim=False, **_: fn(x, axis=None if dim in (None, []) else tuple(np.atleast_1d(dim)),
                                                       keepdims=keepdim)
@@ -1096,8 +1187,11 @@ REFERENCE = {
     "aten::group_norm": lambda x, groups, w=None, b=None, eps=1e-5, *_: _ref_native_group_norm(
         x, w, b, *x.shape[:2], int(np.prod(x.shape[2:])), groups, eps)[0],
     "aten::_softmax": _ref_softmax, "aten::softmax": _ref_softmax,
+    "aten::_safe_softmax": _ref_safe_softmax,
     "aten::sum": _ref_reduced(np.sum), "aten::mean": _ref_reduced(np.mean),
     "aten::amax": _ref_reduced(np.max), "aten::amin": _ref_reduced(np.min),
+    "aten::linalg_vector_norm": lambda x, ord=2.0, dim=None, keepdim=False, **_: _ref_reduced(
+        lambda v, **kw: np.sum(np.abs(v) ** ord, **kw) ** (1 / ord))(x, dim, keepdim),
     "aten::cat": _ref_cat, "aten::stack": lambda tensors, dim=0: np.stack(tensors, dim),
     "aten::split": _ref_split, "aten::split_with_sizes": _ref_split,
     "aten::chunk": lambda x, chunks, dim=0: _ref_split(x, -(-x.shape[dim] // chunks), dim),
@@ -1117,7 +1211,7 @@ REFERENCE = {
     "aten::native_batch_norm": lambda x, w, b, rm, rv, *a: (_ref_batch_norm(x, w, b, rm, rv, *a),
                                                           np.zeros(0, np.float32), np.zeros(0, np.float32)),
     "aten::scaled_dot_product_attention": _ref_attention, "aten::_scaled_dot_product_efficient_attention": _ref_efficient,
-    "aten::pixel_shuffle": _ref_shuffle, "aten::scatter": _ref_scatter,
+    "aten::pixel_shuffle": _ref_shuffle, "aten::scatter": _ref_scatter, "aten::slice_scatter": _ref_slice_scatter,
     "aten::view": lambda x, size: x.reshape(size), "aten::reshape": lambda x, shape: x.reshape(shape),
     "aten::_unsafe_view": lambda x, size: x.reshape(size), "aten::flatten": _ref_flatten,
     "aten::unsqueeze": np.expand_dims, "aten::squeeze": _ref_squeeze, "aten::permute": np.transpose,
@@ -1125,7 +1219,8 @@ REFERENCE = {
     "aten::select": lambda x, dim, index: np.take(x, index, dim),
     "aten::expand": lambda x, size, *_: np.broadcast_to(x, [n if s == -1 else s for s, n in zip(
         size, [1] * (len(size) - x.ndim) + list(x.shape))]),
-    "aten::alias": lambda x: x, "aten::detach": lambda x: x,
+    "aten::empty_like": lambda x, *_: np.full_like(x, np.nan), "aten::zeros_like": lambda x, *_: np.zeros_like(x),
+    "aten::ones_like": lambda x, *_: np.ones_like(x), "aten::alias": lambda x: x, "aten::detach": lambda x: x,
     "aten::view_as_complex": lambda x: x[..., 0] + 1j * x[..., 1],
     "aten::view_as_real": lambda x: np.stack([x.real, x.imag], -1)}
 VIEWS = {"aten::view", "aten::reshape", "aten::_unsafe_view", "aten::flatten", "aten::unsqueeze", "aten::squeeze",
@@ -1347,7 +1442,9 @@ def _host_statistics(place, monkeypatch):
     monkeypatch.setattr(brick, "nbxtensor", SimpleNamespace(
         add=of(np.add), sub=of(np.subtract), mul=of(np.multiply), div=of(np.divide), exp=of(np.exp),
         maximum=of(np.maximum), minimum=of(np.minimum), clamp=of(lambda x, min: np.maximum(x, min)),
-        sum=of(lambda x, dim, keepdim=False: x.sum(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        sum=of(lambda x, dim, keepdim=False: x.astype(np.float64).sum(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        eq=lambda a, b: of(np.equal)(a, b, dtype=nbxtensor.DType.bool_), ones_like=of(np.ones_like),
+        where=lambda c, a, b: of(np.where)(c, a, b, dtype=a.nbx_dtype),
         amax=of(lambda x, dim, keepdim=False: x.max(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
         min=least, finfo=nbxtensor.finfo))
     monkeypatch.setattr(brick, "norm_statistics_of_slices", norm)
@@ -1591,6 +1688,27 @@ def test_the_three_outputs_of_a_layer_norm_are_made(place, monkeypatch):
     assert len(spec.host_output_tids) == 3 and spec.num_slices > 2
 
 
+def _statistics_at_the_build(outputs=(), dtype="float16"):
+    """A layer norm whose mean and inverse deviation a container records at its build length, 5 rows for the 11 asked."""
+    net = _Net(dict(x=R(2, 11, 8)), dict(w=R(8), b=R(8)), [_op("aten::native_layer_norm", "x", [8], "w", "b", 1e-5)],
+               dtype, outputs=outputs)
+    for n in (1, 2):
+        net.tensors[f"aten.native_layer_norm::0::out_{n}"].update(
+            shape=[2, 5, 1], symbolic_shape={"dims": [2, 5, 1], "concrete": [2, 5, 1]})
+    return net
+
+
+def test_the_statistics_no_op_reads_do_not_refuse_a_layer_norm(place, monkeypatch):
+    spec = _staged_as_whole(_statistics_at_the_build(dtype=place[2]), place, monkeypatch, cut=(1, 1))
+    assert spec.split_axis == 1 and spec.num_slices > 2
+    assert not [t for t in spec.cuts if t.endswith(("out_1", "out_2"))]
+
+
+def test_the_statistics_an_op_reads_refuse_it_at_another_length(branch, monkeypatch):
+    assert "no slice makes a part of it" in _refused(
+        branch, _statistics_at_the_build(("aten.native_layer_norm::0::out_1",)), (1, 1), monkeypatch)
+
+
 def _attention(q, k, v, *rest, params=None, efficient=False, k_last=False, v_last=False, cut=(2, 1), corner=True,
                attrs=None, before=(), key="k", **kw):
     kind = "aten::_scaled_dot_product_efficient_attention" if efficient else "aten::scaled_dot_product_attention"
@@ -1690,7 +1808,23 @@ MOVED = {
     "scatter_a_number": (dict(x=W(2, 11, 8), i=INTEGERS.integers(0, 8, (2, 11, 1))), {},
                          [_op("aten::scatter", "x", -1, "i", 1.0)], (1, 1), 1),
     "scatter_a_tensor": (dict(x=W(11, 8), i=INTEGERS.permuted(np.tile(np.arange(8), (11, 1)), axis=1)[:, :3], s=W(11, 3)),
-                         {}, [_op("aten::scatter", "x", 1, "i", "s")], (0, 1), 1)}
+                         {}, [_op("aten::scatter", "x", 1, "i", "s")], (0, 1), 1),
+    "slice_scatter_pairs": (dict(x=W(1, 11, 3, 8), even=W(1, 11, 3, 4), odd=W(1, 11, 3, 4)), {}, [
+        _op("aten::slice_scatter", "x", "even", 3, 0, FAR, 2), _op("aten::slice_scatter", "last", "odd", 3, 1, FAR, 2)],
+        (1, 1), 2),
+    "slice_scatter_from_the_end": (dict(x=W(8, 11), s=W(3, 11)), {}, [_op("aten::slice_scatter", "x", "s", -2, -5, -2)],
+                                   (1, 1), 1),
+    "pairs_put_in_an_empty_value": (dict(x=W(11, 3, 8), even=W(11, 3, 4), odd=W(11, 3, 4)), {}, [
+        _op("aten::empty_like", "x"), _op("aten::slice_scatter", "last", "even", 2, 0, FAR, 2),
+        _op("aten::slice_scatter", "last", "odd", 2, 1, FAR, 2)], (0, 1), 3),
+    "added_to_zeros_and_ones": (dict(x=W(11, 8)), {}, [_op("aten::zeros_like", "x", out="nought"), _op("aten::ones_like", "x"),
+                                _op("aten::add", "last", "nought", kw=dict(alpha=1)), _op("aten::mul", "last", "x")], (0, 1), 4),
+    "rows_folded_into_the_batch": (dict(x=W(7, 5, 8)), dict(w=W(8, 6), b=W(6)), [
+        _op("aten::silu", "x"), _op("aten::view", "last", [35, 8]), _op("aten::addmm", "b", "last", "w"),
+        _op("aten::view", "last", [7, 5, 6]), _op("aten::neg", "last")], (0, 1), 5),
+    "rows_folded_beside_an_axis_before": (dict(x=W(2, 11, 3, 4)), {}, [
+        _op("aten::silu", "x"), _op("aten::reshape", "last", [2, 33, 4]), _op("aten::neg", "last"),
+        _op("aten::flatten", "last", 1, 2), _op("aten::neg", "last")], (1, 1), 5)}
 
 
 @pytest.mark.parametrize("name", MOVED)
@@ -1703,9 +1837,9 @@ def test_a_value_moved_beside_the_cut_axis_stays_in_the_chain(place, name, monke
 @pytest.mark.parametrize("name, inputs, params, ops, refused", [
     ("view", dict(x=W(1, 16, 16)), {}, [_op("aten::silu", "x"), _op("aten::view", "last", [4, 16, 4])], (1, 2)),
     ("view_linear", dict(x=W(2, 8, 4)), dict(w=W(5, 4)), [_op("aten::silu", "x"), _op("aten::view", "last", [16, 4]),
-                                                          _op("aten::linear", "last", "w", None)], (0, 1)),
+                                                          _op("aten::linear", "last", "w", None)], (1,)),
     ("flatten_linear", dict(x=W(2, 8, 4)), dict(w=W(5, 4)), [_op("aten::silu", "x"), _op("aten::flatten", "last", 0, 1),
-                                                             _op("aten::linear", "last", "w", None)], (0, 1)),
+                                                             _op("aten::linear", "last", "w", None)], (1,)),
     ("transpose_linear", dict(x=W(2, 16, 8)), dict(w=W(5, 8)), [_op("aten::silu", "x"), _op("aten::transpose", "last", 0, 1),
                                                                 _op("aten::linear", "last", "w", None)], ()),
     ("unsqueeze_linear", dict(x=W(16, 8)), dict(w=W(5, 8)), [_op("aten::silu", "x"), _op("aten::unsqueeze", "last", 0),
@@ -1777,6 +1911,8 @@ REFUSED = {
     "pixel_shuffle_channels": (dict(x=W(1, 8, 4, 4)), {}, _op("aten::pixel_shuffle", "x", 2), (1, 1), {}, "channels"),
     "scatter_its_axis": (dict(x=W(4, 8), i=np.zeros((4, 1), np.int64)), {}, _op("aten::scatter", "x", -1, "i", 1.0), (1, 1), {},
                          "scatters along"),
+    "slice_scatter_its_axis": (dict(x=W(8, 4), s=W(6, 4)), {}, _op("aten::slice_scatter", "x", "s", 0, 0, -2, 1), (0, 1), {},
+                               "writes a part of"),
     "slice_of_the_cut": (dict(x=W(8, 4)), {}, _op("aten::slice", "x", 0, 0, -2, 1), (0, 1), {}, "a part of the cut axis"),
     "slice_step_on_the_cut": (dict(x=W(8, 4)), {}, _op("aten::slice", "x", 0, 0, FAR, 2), (0, 1), {}, "a part of the cut axis"),
     "real_pair": (dict(x=W(1, 4, 6, 2)), {}, _op("aten::view", "x", [1, 24, 2]), (1, 1), {}, "mixes the cut axis"),
@@ -1798,7 +1934,9 @@ REFUSED = {
     "split_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split", "x", 3, 0), (0, 1), {}, "it splits"),
     "split_with_sizes_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split_with_sizes", "x", [6, 2], -2), (0, 1), {},
                                        "it splits"),
-    "chunk_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::chunk", "x", 2, 0), (0, 1), {}, "it splits")}
+    "chunk_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::chunk", "x", 2, 0), (0, 1), {}, "it splits"),
+    "vector_norm_its_axis": (dict(x=R(4, 8)), {}, _op("aten::linalg_vector_norm", "x", 2.0, [1], True), (1, 1), {}, "another extent"),
+    "vector_norm_of_all": (dict(x=R(4, 8)), {}, _op("aten::linalg_vector_norm", "x", 2.0, None, True), (0, 1), {}, "another extent")}
 
 
 @pytest.mark.parametrize("name", REFUSED)
@@ -2000,6 +2138,13 @@ WINDOWS = {
     "conv2d_columns": (dict(x=R(2, 4, 6, 19)), dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), 3),
     "conv3d": (dict(x=R(1, 4, 13, 5, 5)), dict(w=R(4, 4, 3, 3, 3), b=R(4)),
                _conv(None, "x", "w", [1, 1, 1], [1, 1, 1], [1, 1, 1], b="b"), 2),
+    # one op, along an axis its kernel does not slide on
+    "conv2d_batch": (dict(x=R(11, 4, 7, 6)), dict(w=R(6, 4, 3, 3), b=R(6)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1], b="b"), 0),
+    "conv3d_batch": (dict(x=R(11, 4, 3, 5, 5)), dict(w=R(4, 4, 3, 3, 3)), _conv(None, "x", "w", [1, 1, 1], [1, 1, 1], [1, 1, 1]), 0),
+    "nearest2d_batch": (dict(x=R(11, 4, 5, 5)), {}, [_op("aten::upsample_nearest2d", "x", [10, 10], 2.0, 2.0)], 0),
+    "nearest2d_channels": (dict(x=R(2, 11, 5, 5)), {}, [_op("aten::upsample_nearest2d", "x", [10, 10], 2.0, 2.0)], 1),
+    "bilinear2d_batch": (dict(x=R(11, 4, 5, 5)), {}, [_op("aten::upsample_bilinear2d", "x", [10, 10], False, 2.0, 2.0)], 0),
+    "bilinear2d_channels": (dict(x=R(2, 11, 5, 5)), {}, [_op("aten::upsample_bilinear2d", "x", [10, 10], False, 2.0, 2.0)], 1),
     "conv2d_stride": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [2, 2], [1, 1], [1, 1]), 2),
     "conv2d_stride_no_padding": (G2, dict(w=R(6, 4, 2, 2)), _conv(None, "x", "w", [2, 2], [0, 0], [1, 1]), 2),
     "conv2d_dilation": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [2, 2], [2, 2]), 2),
@@ -2072,6 +2217,9 @@ WINDOWS = {
     "conv_silu_conv": (G2, dict(w=R(4, 4, 3, 3), v=R(6, 4, 3, 3), b=R(6)),
                        [*_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::silu", "last", out="mid"),
                         *_conv(None, "mid", "v", [2, 2], [1, 1], [1, 1], b="b")], 2),
+    "conv_then_rows_taken_apart": (dict(x=R(2, 4, 24, 5)), dict(w=R(4, 4, 3, 3)), [
+        *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::view", "last", [2, 4, 6, 4, 5]),
+        _op("aten::neg", "last")], 2),
     "conv_beside_what_it_read": (G2, dict(w=R(4, 4, 3, 3)), [
         *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::add", "last", "x", kw=dict(alpha=1))], 2)}
 
@@ -2217,6 +2365,23 @@ def test_the_part_an_op_reads_of_a_wider_value_is_priced(branch, monkeypatch):
     assert len(spec.op_uids) == 2 and spec.num_slices > 2
     wide, rows = spec.slice_len + 2, spec.slice_len
     assert spec.peak_device_bytes == 16 * (2 * wide + rows + 2 * rows) <= 600
+
+
+@pytest.mark.parametrize("which, row, whole", [("x", 32, 0), ("w", 0, 144), ("rest", 32, 0)])
+def test_a_window_is_priced_with_the_copies_of_what_its_op_reads(branch, which, row, whole, monkeypatch):
+    """The casts of a convolution: of its rows, as many as the slice reads; of its kernel, whole; the rest follows the
+    rows it makes."""
+    net = _Net(dict(x=R(1, 2, 32, 4)), dict(w=R(2, 2, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    uid = net.chain[0]
+    x, w = net.ops[uid]["input_tensor_ids"][:2]
+    more = whole or 32 * row
+    casts = {"x": {x: more}, "w": {w: more}, "rest": {}}[which]
+    spec = net.planner(net.dag(), branch, beside={uid: more}, casts={uid: casts})(600 + net.params["w"].size * 2)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "windows" and spec.num_slices > 2, spec
+    rows = spec.slice_len + 2                                  # read, and made before the edges are dropped; 16 bytes each
+    assert spec.peak_device_bytes == (16 + 16 + row) * rows + whole <= 600
 
 
 @pytest.mark.parametrize("n, made", [(100, 73), (64, 27), (40, 59), (171, 168), (161, 79)])
@@ -2406,6 +2571,80 @@ def test_a_reduction_over_the_cut_axis_is_priced_and_runs_its_op_once(branch, mo
     assert len(parts) == 1
 
 
+@pytest.mark.parametrize("cast, held", [({}, 0), ({"x": 4}, 4), ({"x": 1}, 2)])
+def test_a_reduction_is_priced_with_the_wider_of_its_two_copies(branch, cast, held, monkeypatch):
+    """Its slice in the narrower dtype it is asked (2 bytes an entry of fp32), or the op's own cast of it."""
+    net = _Net(dict(x=R(12, 5)), {}, [_op("aten::sum", "x", [0], False)], "float32")
+    host = _side(branch).module("core.module.operation_split_host")
+    monkeypatch.setattr(host, "_axes_of", lambda *a: [])
+    dag, uid = net.dag(), net.chain[0]
+    dag["tensors"][dag["ops"][uid]["output_tensor_ids"][0]]["dtype"] = "float16"
+    casts = {uid: {net.ops[uid]["input_tensor_ids"][0]: 60 * n for n in cast.values()}}
+    spec = net.planner(dag, branch, casts=casts, beside={u: sum(c.values()) for u, c in casts.items()})(300)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "two_pass", spec
+    assert spec.peak_device_bytes == 5 * (4 + max(held, 2)) * spec.slice_len + 3 * 8 * 5
+
+
+@pytest.mark.parametrize("cast, more", [(4, 0), (12, 0), (16, 4)])
+@pytest.mark.parametrize("windowed", [False, True])
+def test_the_casts_of_an_op_in_two_passes_are_in_what_it_works_in(branch, windowed, cast, more, monkeypatch):
+    """A normalisation holds 12 bytes an entry beside its slice, its fp32 cast among them: only a wider one adds."""
+    after = _conv(None, "last", "v", [1, 1], [1, 1], [1, 1]) if windowed else []
+    params = dict(w=R(4), b=R(4), **({"v": R(4, 4, 3, 3)} if windowed else {}))
+    net = _Net(dict(x=R(1, 4, 32, 6)), params,
+               [_op("aten::native_group_norm", "x", "w", "b", 1, 4, 192, 2, 1e-5), *after], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    uid, big = net.chain[0], 1 << 30
+    x, most = net.ops[uid]["input_tensor_ids"][0], []
+    for n in (0, cast):
+        said = {uid: {x: n * 768}}
+        spec = net.planner(net.dag(), branch, casts=said, beside={uid: n * 768})(big)
+        assert isinstance(spec, host.HostStagedSpec) and bool(spec.windows) == windowed, spec
+        most.append((spec.num_slices, spec.peak_device_bytes))
+    (slices, bare), (same, held) = most
+    rows = spec.slice_len + windowed * min(slices - 1, 2)      # and the edges the convolution after it reads
+    assert same == slices and held - bare == more * 4 * 6 * rows
+
+
+@pytest.mark.parametrize("asked", ["float16", "bfloat16"])
+def test_a_reduction_adds_entries_of_the_dtype_it_is_asked(branch, asked, monkeypatch):
+    host = _side(branch).module("core.module.operation_split_host")
+    if branch != "triton":
+        import torch
+    x = np.full((4, 6), 1 + 2.0 ** -12, np.float32)            # 1 in either dtype, once cast
+    if branch == "triton":
+        monkeypatch.setattr(host.nbxtensor, "sum", lambda t, dims, keepdim, dtype: _nbx(
+            _numpy(t).astype(np.float32).sum(tuple(dims), keepdims=keepdim), dtype.name))
+        monkeypatch.setattr(host.nbxtensor, "add", lambda a, b: _nbx(_numpy(a) + _numpy(b), a.nbx_dtype.name))
+        if asked == "bfloat16":                                # numpy has none: the cast asked is what is read
+            seen, was = [], Tensor.to
+            monkeypatch.setattr(Tensor, "to", lambda t, d: seen.append(d) or was(t, DType.float16))
+        dtype, value = getattr(DType, asked), lambda a: _nbx(a, "float32")
+    else:
+        dtype, value = getattr(torch, asked), torch.from_numpy
+    found = host._reduction_statistics(iter([value(x[:3]), value(x[3:])]), "aten::sum", [0], False, 4, dtype)
+    np.testing.assert_array_equal(_numpy(found), np.full(6, 4.0, np.float32))
+    if branch == "triton" and asked == "bfloat16":
+        assert seen == [DType.bfloat16] * 2
+
+
+@pytest.mark.parametrize("which", ["sliced", "whole", "rest"])
+def test_an_op_of_a_chain_is_priced_with_the_copies_of_its_operands(branch, which):
+    """`x + w`, x in slices and w a line read whole: the cast of x and what has no operand follow the slice."""
+    op_type, shapes = "aten::add", {"x": [12, 5], "w": [1, 5], "out": [12, 5]}
+    graph = _one_op(op_type, [_t("x"), _t("w")], shapes)
+    uid = graph[0]["execution_order"][0]
+    host, plain = _planned(branch, graph, 170)
+    said = {"sliced": {"x": 240}, "whole": {"w": 20}, "rest": {}}[which]
+    more = {"sliced": 240, "whole": 20, "rest": 120}[which]
+    host, spec = _planned(branch, graph, 170, beside={uid: more}, casts={uid: said})
+    assert isinstance(spec, host.HostStagedSpec), spec.message()
+    fixed = plain.peak_device_bytes - 5 * 2 * 2 * plain.slice_len
+    row, whole = {"sliced": (20, 0), "whole": (0, 20), "rest": (10, 0)}[which]
+    assert spec.peak_device_bytes == fixed + whole + (5 * 2 * 2 + row) * spec.slice_len <= 170
+
+
 def test_a_reduction_of_a_whole_stored_tensor_is_refused_by_its_name(branch, monkeypatch):
     net = _Net(dict(x=R(3)), dict(w=R(12, 5)), [_op("aten::sum", "w", [0, 1], False)], "float16")
     host = _side(branch).module("core.module.operation_split_host")
@@ -2437,10 +2676,17 @@ TWO_PASS = {
     "_softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::_softmax", "x", 1, False)], 0, "one_pass"),
     "softmax_along": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", -1, None)], 1, "two_pass"),
     "_softmax_along": (dict(x=R(41, 3)), {}, [_op("aten::_softmax", "x", 0, False)], 0, "two_pass"),
+    "_safe_softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::_safe_softmax", "x", -1)], 0, "one_pass"),
+    "_safe_softmax_along": (dict(x=R(3, 41)), {}, [_op("aten::_safe_softmax", "x", -1)], 1, "two_pass"),
     "softmax_then_silu": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", 1, None), _op("aten::silu", "last")], 1, "two_pass"),
     **{f"{said}_beside_{'kept' if keep else 'dropped'}": (
         dict(x=R(11, 7, 3)), {}, [_op(f"aten::{said}", "x", [1], keep)], 0, "one_pass")
        for said in ("sum", "mean", "amax", "amin") for keep in (True, False)},
+    **{f"vector_norm_{ord:g}_beside_{'kept' if keep else 'dropped'}": (
+        dict(x=R(11, 7, 3)), {}, [_op("aten::linalg_vector_norm", "x", ord, [1], keep, kw=dict(dtype=None))], 2 if keep else 1,
+        "one_pass") for ord in (1.0, 2.0) for keep in (True, False)},
+    "vector_norm_of_an_axis_before": (
+        dict(x=R(7, 11, 3)), {}, [_op("aten::linalg_vector_norm", "x", 2.0, [0], False)], 0, "one_pass"),
     "sum_of_an_axis_before": (dict(x=R(7, 11, 3)), {}, [_op("aten::sum", "x", [0], False)], 0, "one_pass")}
 
 
@@ -2483,6 +2729,82 @@ def test_a_reduction_of_the_cut_axis_is_put_together_from_its_slices(place, said
     for got in _in_slices(net, place, spec, base, dag):
         np.testing.assert_allclose(got["end"], net.want["end"], rtol=2e-3 if place[2] == "float16" else 1e-5,
                                    atol=1e-2 if place[2] == "float16" else 1e-5)
+
+
+@pytest.mark.parametrize("axis, kind", [(0, "one_pass"), (1, "two_pass")])
+def test_a_masked_line_of_a_safe_softmax_is_zero_and_never_a_nan(place, axis, kind, monkeypatch):
+    if place[0] == "triton" and kind == "one_pass":
+        pytest.skip("one pass runs the library's own kernel, whole or cut: nothing of this brick to compare")
+    _host_statistics(place, monkeypatch)
+    _cut_along(axis, place[0], monkeypatch)
+    x = R(11, 41)
+    x[2], x[5, ::3] = -np.inf, -np.inf
+    net = _Net(dict(x=x), {}, [_op("aten::_safe_softmax", "x", 1)], place[2])
+    base = net.executor(place)
+    dag = _cut(base)
+    host = _side(place[0]).module("core.module.operation_split_host")
+    spec = net.planner(dag, place[0])(11 * 41 * WIDTH[place[2]])
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == kind and spec.num_slices > 1, spec
+    assert not net.want["end"][2].any() and np.isfinite(net.want["end"]).all()
+    for got in _in_slices(net, place, spec, base, dag):
+        near = 2e-2 if place[2] == "float16" else 1e-5
+        np.testing.assert_allclose(got["end"], net.want["end"], rtol=near, atol=near)
+
+
+def _two_passes(place, op, x, *args, **kwargs):
+    """`op` on `x` from two slices of its rows, as the splitter calls the two passes: (the answer, its dtype's name)."""
+    side = _side(place[0])
+    host = side.module("core.module.operation_split_host")
+    slices = [side.put(part, place[2], place[1]) for part in np.split(x, 2)]
+    found = host._statistics_of(iter(slices), op, x.shape)
+    made = [host._from_statistics(op, lambda: found)(part, *args, **kwargs) for part in slices]
+    said = made[0].nbx_dtype.name if place[0] == "triton" else str(made[0].dtype)
+    return [_numpy(m) for m in made], said.removeprefix("torch.").replace("fp", "float")
+
+
+@pytest.mark.parametrize("op_type, args, kwargs, wide", [
+    ("aten::_softmax", (0, True), {}, True), ("aten::_softmax", (0, False), {}, False),
+    ("aten::_softmax", (0,), {"half_to_float": True}, True), ("aten::softmax", (0,), {}, False)])
+def test_a_softmax_in_two_passes_answers_in_the_dtype_its_call_asks(place, op_type, args, kwargs, wide, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    place = (*place[:2], "float16")
+    x = R(8, 3)
+    op = {"op_type": op_type, "attributes": {"args": [_t("x"), *map(_v, args)], "kwargs": {k: _v(v) for k, v in kwargs.items()}}}
+    made, dtype = _two_passes(place, op, x, *args, **kwargs)
+    assert dtype == ("float32" if wide else "float16")
+    np.testing.assert_allclose(np.concatenate(made), _ref_softmax(x, 0), rtol=2e-2, atol=1e-2)
+
+
+@pytest.mark.parametrize("op_type, zero", [("aten::softmax", False), ("aten::_softmax", False), ("aten::_safe_softmax", True)])
+def test_only_the_safe_softmax_answers_a_masked_line_with_zeros(place, op_type, zero, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    x = R(8, 3)
+    x[:, 1] = -np.inf
+    args = (0, False) if op_type == "aten::_softmax" else (0,)
+    op = {"op_type": op_type, "attributes": {"args": [_t("x"), *map(_v, args)], "kwargs": {}}}
+    made = np.concatenate(_two_passes(place, op, x, *args)[0])
+    assert np.isfinite(made[:, [0, 2]]).all()
+    assert (made[:, 1] == 0).all() if zero else np.isnan(made[:, 1]).all()
+
+
+@pytest.mark.parametrize("asked", ["float32", None])
+def test_a_sum_in_two_passes_is_not_cut_short_by_the_width_it_reads(place, asked, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    place = (*place[:2], "float16")
+    x = np.full((8, 2), 20000.0, np.float32)
+    x[4:, 1] = -20000.0
+    dtype = asked and _side(place[0]).put(np.zeros(1), asked, "cpu")
+    dtype = dtype if dtype is None else dtype.nbx_dtype if place[0] == "triton" else dtype.dtype
+    kwargs = {} if asked is None else {"dtype": dtype}
+    op = {"op_type": "aten::sum", "attributes": {
+        "args": [_t("x"), {"type": "list", "value": [0]}, _v(False)],
+        "kwargs": {} if asked is None else {"dtype": _v(f"torch.{asked}")}}}
+    made, said = _two_passes(place, op, x, [0], False, **kwargs)
+    # 160000 is over the greatest fp16: an answer asked in fp32 keeps it, one in fp16 is what the
+    # branch narrows it to (infinite, or the greatest fp16); the slices add up in fp32 on the way either way
+    assert said == (asked or "float16")
+    assert made[0][0] == 160000.0 if asked else made[0][0] >= 65504.0
+    assert made[0][1] == 0.0
 
 
 A, B_, C = R(11, 4, 3), R(11, 2, 3), R(11, 4, 3)

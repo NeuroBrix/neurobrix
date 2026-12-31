@@ -36,7 +36,7 @@ OBSERVED_METHOD = "oom-component-activation-floor-v3"
 
 #: what names one measured stretch: two measures that differ in any of these are two stretches
 _STRETCH_KEYS = ("first_op", "last_op", "symbol", "unit", "slice", "host_reads", "host_outputs", "sizes", "split",
-                 "card_mb")
+                 "card_mb", "priced_bytes")
 
 
 def merged_stretches(*lists: Any) -> List[Dict[str, Any]]:
@@ -104,33 +104,51 @@ def failed_stretch(strategy: Any, plan: Any, name: str, split: bool, activation_
     return {"stretch": one}, len(merged_stretches(known, [one])) > len(known)
 
 
+def _overlap(one: Any, other: Any, order: Any) -> bool:
+    """Whether two runs of ops share an op of `order`; where it does not name them, whether they start at the same one."""
+    at = {uid: i for i, uid in enumerate(order)}
+    ends = [at.get(run[end]) for run in (one, other) for end in ("first_op", "last_op")]
+    if None in ends:
+        return one["first_op"] == other["first_op"]
+    return ends[0] <= ends[3] and ends[2] <= ends[1]
+
+
+def _chain_not_finer(piece: Any, plan: Any, new_plan: Any, name: str) -> Optional[str]:
+    """`not_finer` of a chain cut from host memory (`layer_stream_host_staged`): the chain of `new_plan` over the ops of
+    the one that ran out, cut on the same axis in slices as long, named; None where the piece was no such chain."""
+    old, new = (((getattr(p, "layer_stream_host_staged", None) or {}).get(name) or ()) for p in (plan, new_plan))
+    order = piece.get("order") or ()
+    ran = next((c for c in old if (c["first_op"], c["last_op"]) == (piece.get("first_op"), piece.get("last_op"))), None)
+    for one in new if ran is not None else ():
+        if _overlap(one, ran, order) and one["split_axis"] == ran["split_axis"] and one["slice_len"] >= ran["slice_len"]:
+            return (f"the chain {one['first_op']!r}..{one['last_op']!r} cut from host memory in slices of {one['slice_len']}, "
+                    f"no finer than the {ran['slice_len']} it ran out in")
+    return None
+
+
 def not_finer(strategy: Any, plan: Any, new_plan: Any, name: str) -> Optional[str]:
     """What `new_plan` asks again of the card that refused `name`'s piece (`failed_piece`), named; None where every
     stretch it runs over those ops takes fewer rows of the axis at once. Compared at the same request sizes and the
     same guidance state only: another request is another measure. The rows are those a slice really runs, its axis
-    shared out as evenly as whole slices allow, not the slice asked."""
+    shared out as evenly as whole slices allow, not the slice asked. `order` of the piece: its component's ops, in the
+    order they run, the one both plans cut (a plan carries of its graph the fingerprint alone)."""
     piece = failed_piece(strategy, name) or {}
     sizes = [dict((getattr(p, "layer_stream_sizes", None) or {}).get(name) or {}) for p in (plan, new_plan)]
     split = [name in (getattr(p, "cfg_split_components", None) or ()) for p in (plan, new_plan)]
     symbol = piece.get("symbol")
-    if piece.get("slice") is None or symbol not in sizes[0] or sizes[0] != sizes[1] or split[0] != split[1]:
+    if sizes[0] != sizes[1] or split[0] != split[1]:
         return None
-    graph = (getattr(new_plan, "layer_stream_graph", None) or {}).get(name) or {}
-    at = {uid: i for i, uid in enumerate(graph.get("execution_order") or ())}
+    if piece.get("slice") is None or symbol not in sizes[0]:
+        return _chain_not_finer(piece, plan, new_plan, name)
+    order = piece.get("order") or ()
 
     def rows(one) -> int:
         unit = int(one.get("unit", 1))
         total = int(sizes[0][symbol]) // unit
         return -(-total // -(-total // int(one["slice"]))) * unit
 
-    def over_it(one) -> bool:
-        ends = [at.get(one["first_op"]), at.get(one["last_op"]), at.get(piece["first_op"]), at.get(piece["last_op"])]
-        if None in ends:
-            return one["first_op"] == piece["first_op"]
-        return ends[0] <= ends[3] and ends[2] <= ends[1]
-
     for one in (getattr(new_plan, "layer_stream_chunks", None) or {}).get(name) or ():
-        if one["symbol"] == symbol and over_it(one) and rows(one) >= rows(piece):
+        if one["symbol"] == symbol and _overlap(one, piece, order) and rows(one) >= rows(piece):
             return (f"the stretch {one['first_op']!r}..{one['last_op']!r} in slices of {rows(one)} {symbol}, no finer "
                     f"than the {rows(piece)} it ran out in")
     return None

@@ -563,7 +563,7 @@ def summary(hf: Mapping) -> str:
             + (f"  [held: {held}]" if held else ""))
 
 
-def streamed_loads(plan, partitions, components) -> Dict:
+def streamed_loads(plan, partitions, components, topology: Optional[Mapping] = None) -> Dict:
     """The host estimate's view of what a plan loads at a time: each streamed component's segments as weight-key sets
     (only the partitions this plan WON, `plan.layer_stream_plan`, out of `partitions` {component: its partition}), and the
     loader's pinned uploads in flight (core.workspace, the loader's own source) - for every plan, as a load the loader
@@ -571,13 +571,20 @@ def streamed_loads(plan, partitions, components) -> Dict:
     neural components: a parameter the graph EMBEDS (`constant: True`, its bytes in graph.json - HAT's RGB `mean`) is
     loaded with the graph by every executor, never from a shard: a segment reading only that is no load (the footprint
     refused it as reading "another key space", 2026-10-22). The partition keeps pricing it as it did: its cuts do not
-    move."""
-    parts = partitions or {}
+    move. A weight the container declares TIED (`topology`, `core.runtime.tied_weights`) is read under the name it is stored
+    by, and never by this component when another one stores it: canary's language model runs its head on the token table
+    its embedding component loads."""
+    from neurobrix.core.runtime.tied_weights import ties_across, ties_within
+    parts, topology = partitions or {}, topology or {}
     graphs = {getattr(c, "name", None): getattr(c, "graph", None) or {} for c in (components or [])}
 
     def embedded(name):
         return {t.get("weight_name") or tid for tid, t in (graphs.get(name, {}).get("tensors") or {}).items()
                 if t.get("is_parameter") and t.get("constant")}
-    return {"streamed_loads": {name: [set(seg.weight_names) - embedded(name) for seg in parts[name].segments]
+
+    def read(name, names):
+        within = ties_within(topology, name)
+        return {within.get(n, n) for n in set(names) - embedded(name) - set(ties_across(topology, name))}
+    return {"streamed_loads": {name: [read(name, seg.weight_names) for seg in parts[name].segments]
                                for name in (plan.layer_stream_plan or ())},
             "pinned_in_flight": pinned_uploads_in_flight()}

@@ -150,6 +150,20 @@ def decoded_constants_mb(
     return out
 
 
+def swapped_parked_mb(
+    partitions: Optional[Mapping[str, Any]], allocations: Mapping[str, Any], container, *,
+    ops: Mapping[str, Callable], exclude: Optional[str] = None, holding: Optional[str] = None,
+) -> Dict[str, float]:
+    """{`swapped_parked:<components>`: MB} of the values a `layer_streaming` plan parks on the host between its pieces
+    and around the chains it cuts from there (`Partition.peak_host_parked_bytes`): one entry, the most that components
+    running in one phase hold together, a component giving its own back when its run ends. {} when nothing is parked."""
+    parked = {name: int(getattr(part, "peak_host_parked_bytes", 0)) for name, part in (partitions or {}).items()
+              if name != exclude and name in allocations and getattr(part, "peak_host_parked_bytes", 0)}
+    if not parked:
+        return {}
+    return {f"swapped_parked:{','.join(sorted(parked))}": ops["phase_peak"](container, parked, holding=holding) / (1024 * 1024)}
+
+
 def discrete_entry_host_mb(
     allocations, comp_mem, devices, profile, container, strategy: str, name: str, alloc, *,
     ops: Mapping[str, Callable], topologies: Mapping, mode: str,
@@ -205,9 +219,9 @@ def solver_host_ram_ledger(
     disk_stream_tensors: Optional[Mapping[str, Any]] = None,
 ) -> HostRamLedger:
     """Compute the plan-wide host-RAM ledger for candidate allocations or a settled `ExecutionPlan`: a
-    `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`) and the constants they keep
-    decoded (`decoded_constants_mb` over `stream_partitions`, on the graphs they were cut on: `stream_graphs`) beside
-    the components' holders."""
+    `layer_streaming` plan's streamed pieces held in host RAM (`layer_stream_host_held`), the constants they keep
+    decoded (`decoded_constants_mb` over `stream_partitions`, on the graphs they were cut on: `stream_graphs`) and the
+    values they park there (`swapped_parked_mb`) beside the components' holders."""
     from neurobrix.triton.disk_stream_specs import disk_stream_saved_mb as _disk_stream_saved_mb, subtract_disk_stream_saved_mb as _subtract_saved_mb
     per_comp = {
         name: _subtract_saved_mb(discrete_entry_host_mb(
@@ -229,8 +243,10 @@ def solver_host_ram_ledger(
             ops["phase_peak"](container, {k: int(round(v * mib)) for k, v in m.items()}, holding=holding) / mib
         ),
         layer_stream_host_held=layer_stream_host_held,
-        extra_mb=(decoded_constants_mb(stream_partitions, stream_graphs, allocations, devices, ops=ops,
-                                       mode=mode, exclude=exclude) if strategy == "layer_streaming" else None),
+        extra_mb=({**decoded_constants_mb(stream_partitions, stream_graphs, allocations, devices, ops=ops,
+                                          mode=mode, exclude=exclude),
+                   **swapped_parked_mb(stream_partitions, allocations, container, ops=ops, exclude=exclude,
+                                       holding=holding)} if strategy == "layer_streaming" else None),
         exclude=exclude,
     )
 
@@ -331,7 +347,9 @@ def settle_candidate_host_budget(
         disk_stream_tensors=getattr(plan, "disk_stream_tensors", None),
     )
     if not ledger.fits:
-        return _decline(f"settled host RAM {ledger.total_mb:.0f} MB exceeds host budget {ledger.budget_mb:.0f} MB")
+        parked = sum(mb for key, mb in (getattr(ledger, "extra_mb", None) or {}).items() if key.startswith("swapped_parked:"))
+        return _decline(f"settled host RAM {ledger.total_mb:.0f} MB exceeds host budget {ledger.budget_mb:.0f} MB"
+                        + (f", {parked:.0f} MB of it values parked between pieces" if parked else ""))
     return plan, cand_mem, None
 
 

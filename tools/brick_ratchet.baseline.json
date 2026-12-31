@@ -295,7 +295,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._greedy_swapped": [
-    70,
+    68,
     4
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._new_region": [
@@ -359,7 +359,7 @@
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._solve_at_rung": [
-    389,
+    385,
     3
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -395,7 +395,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    95,
+    91,
     3
    ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
@@ -643,7 +643,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    409,
+    402,
     3
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -679,7 +679,7 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    98,
+    94,
     3
    ],
    "src/neurobrix/triton/replay.py::maybe_run": [
@@ -726,9 +726,9 @@
   "modules": {
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2022,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5008,
+   "src/neurobrix/pytorch/prism/solver.py": 5098,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5523,
+   "src/neurobrix/triton/prism/solver.py": 5610,
    "src/neurobrix/triton/sequence.py": 1709
   },
   "mute": [],

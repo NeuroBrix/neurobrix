@@ -37,9 +37,10 @@ PYTHON = os.environ.get("NEUROBRIX_PYTHON", sys.executable)
 
 #: What of an explained plan decides "the same plan": the strategy, the loading mode, each
 #: component's placement (device count, dtype, expert store), the operation split, the conv3d chunks,
-#: the component tiling and the KV cache. The figures (planned MB) are not compared: two rungs of one
+#: the component tiling, the KV cache and the chains of ops cut from host memory. The figures (planned MB) are not compared: two rungs of one
 #: strategy are one plan for the cell.
-SIGNATURE_KEYS = ("strategy", "loading_mode", "operation_split", "conv3d_chunks", "component_tiling", "kv_cache")
+SIGNATURE_KEYS = ("strategy", "loading_mode", "operation_split", "conv3d_chunks", "component_tiling", "kv_cache",
+                  "layer_stream_host_staged", "layer_stream_swapped_pinned")
 
 
 def signature(plan: Dict[str, Any]) -> str:

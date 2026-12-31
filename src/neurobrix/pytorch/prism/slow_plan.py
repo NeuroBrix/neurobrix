@@ -95,16 +95,24 @@ def _sliced_stretches(plan: Any) -> int:
     return sum(len(v or ()) for v in chunks.values()) if isinstance(chunks, dict) else 0
 
 
+def _chains_from_the_host(plan: Any) -> int:
+    """How many chains of ops the plan cuts in slices whose whole values stay in system RAM (`layer_stream_host_staged`)."""
+    return sum(len(chains) for chains in (getattr(plan, "layer_stream_host_staged", None) or {}).values())
+
+
 def plan_strategy_label(plan: Any, strategy: str) -> str:
     """The label of the strategy `plan` runs, as the plan places it: a layer-streaming plan says where its weights
-    come from and how many stretches run in slices of a token axis, read from the plan (never the fixed "weights
-    streamed from disk" of a plan that holds them, nor silence on the slices); any other strategy its fixed label."""
+    come from, how many stretches run in slices of a token axis and how many chains of ops are cut from system RAM, read
+    from the plan (never the fixed "weights streamed from disk" of a plan that holds them, nor silence on the slices);
+    any other strategy its fixed label."""
     if strategy != "layer_streaming":
         return strategy_label(strategy)
     parts = [w for w in (_streamed_weights(plan),) if w]
     sliced = _sliced_stretches(plan)
     if sliced:
         parts.append(f"{sliced} stretch{'es' if sliced != 1 else ''} in slices of a token axis")
+    if chains := _chains_from_the_host(plan):
+        parts.append(f"{chains} chain{'s' if chains != 1 else ''} of ops cut from system RAM")
     return f"Layer streaming ({', '.join(parts)})" if parts else strategy_label(strategy)
 
 

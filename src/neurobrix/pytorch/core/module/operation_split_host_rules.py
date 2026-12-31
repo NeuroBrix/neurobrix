@@ -54,8 +54,10 @@ UPSAMPLES = {**{f"aten::{name}{n}d": (n, how, 2) for name, how in (("upsample_ne
 SCALES = {1: ("scales",), 2: ("scales_h", "scales_w"), 3: ("scales_d", "scales_h", "scales_w")}
 #: group norm -> where its weight, bias and groups sit
 GROUP_NORMS = {"aten::native_group_norm": (1, 2, 6), "aten::group_norm": (2, 3, 1)}
-SOFTMAXES = ("aten::softmax", "aten::_softmax")
+SOFTMAXES = ("aten::softmax", "aten::_softmax", "aten::_safe_softmax")
 REDUCTIONS = ("aten::sum", "aten::mean", "aten::amax", "aten::amin")
+#: a reduction cut only along an axis it leaves: its `ord` comes before its axes
+VECTOR_NORM = "aten::linalg_vector_norm"
 _SPLITS = {"aten::split": "split_size", "aten::split_with_sizes": "split_sizes", "aten::chunk": "chunks"}
 
 
@@ -235,8 +237,11 @@ def _cut_layer_norm(op: OpCut) -> None:
     _outside(op, len(op.listed("normalized_shape", 1)))
     op.take(op.tensor("input", 0), op.axis)
     op.whole(op.maybe("weight", 2), op.maybe("bias", 3))
-    for tid in op.made[1:]:
-        op.take(tid, op.axis)
+    for tid in op.made[1:]:                      # its statistics, recorded at the build's extent where no op reads them
+        if op.shape(tid)[op.axis] == op.extent:
+            op.take(tid, op.axis)
+        else:
+            op.unread += (tid,)
 
 
 def _cut_rms_norm(op: OpCut) -> None:
@@ -293,14 +298,15 @@ def keys_axis(attributes: Mapping[str, Any]) -> int:
 
 
 def _cut_reshape(op: OpCut) -> None:
-    """The input's axis of the same extent with as many entries before it: no other axis is mixed with the cut's."""
+    """The input's axis with as many entries before it that is a whole number of the cut's: an axis after the cut's may
+    be folded into it (a batch and its rows, seen as rows), never one before it."""
     source = op.read[0]
     if op.kind in SIZES and len(op.listed(*SIZES[op.kind])) != len(op.out):
         raise NoCut("its sizes are not its output's axes")
-    shape, before = op.shape(source), math.prod(op.out[:op.axis])
+    shape, before, entries = op.shape(source), math.prod(op.out[:op.axis]), op.extent // op.unit
     for axis, extent in enumerate(shape):
-        if extent == op.extent and math.prod(shape[:axis]) == before:
-            return op.take(source, axis)
+        if extent > 1 and extent % entries == 0 and math.prod(shape[:axis]) == before:
+            return op.take(source, axis, extent // entries)
     raise NoCut("it mixes the cut axis with another")
 
 
@@ -372,6 +378,13 @@ def _cut_scatter(op: OpCut) -> None:
     op.take(index, op.axis)
     if src is not None:
         op.take(src, op.axis)
+
+
+def _cut_slice_scatter(op: OpCut) -> None:
+    if op.dim("dim", 2, len(op.out), 0) == op.axis:
+        raise NoCut("the cut axis is the one it writes a part of")
+    op.take(op.tensor("self", 0), op.axis)
+    op.take(op.tensor("src", 1), op.axis)
 
 
 def _cut_convolution(op: OpCut) -> None:
@@ -464,7 +477,7 @@ def _cut_softmax(op: OpCut) -> None:
 
 def reduced_axes(op: Mapping[str, Any], rank: int) -> List[int]:
     """The axes a reduction goes over: those its call names, all where it names none."""
-    said = optional_argument(op.get("attributes") or {}, "dim", 1)
+    said = optional_argument(op.get("attributes") or {}, "dim", 2 if op["op_type"] == VECTOR_NORM else 1)
     said = [said] if isinstance(said, int) else said
     if not all(isinstance(d, int) for d in said or ()):
         raise NoCut(f"its dim is {said!r}")
@@ -474,8 +487,9 @@ def reduced_axes(op: Mapping[str, Any], rank: int) -> List[int]:
 def _cut_reduction(op: OpCut) -> None:
     x = op.read[0]
     rank = len(op.shape(x))
-    gone = reduced_axes({"attributes": op.attributes}, rank)
-    left = list(range(rank)) if op.value("keepdim", 2) else [a for a in range(rank) if a not in gone]
+    gone = reduced_axes({"op_type": op.kind, "attributes": op.attributes}, rank)
+    kept = op.value("keepdim", 3 if op.kind == VECTOR_NORM else 2)
+    left = list(range(rank)) if kept else [a for a in range(rank) if a not in gone]
     op.take(x, left[op.axis])
 
 
@@ -498,9 +512,16 @@ def _cut_split(op: OpCut) -> None:
         op.take(tid, op.axis)
 
 
+def _cut_shaped_like(op: OpCut) -> None:
+    """What it makes has the shape of its input and none of its values."""
+    op.take(op.tensor("self", 0), op.axis)
+
+
+#: the reshapes: they may fold the axes after the cut's into it, or take them apart
+RESHAPES = tuple(f"aten::{n}" for n in ("view", "reshape", "_unsafe_view", "flatten"))
 #: the views: they move no value, and a chain of nothing else is not worth a slice
 PURE_VIEWS: Dict[str, Callable[[OpCut], None]] = {
-    **{f"aten::{n}": _cut_reshape for n in ("view", "reshape", "_unsafe_view", "flatten")},
+    **{kind: _cut_reshape for kind in RESHAPES},
     **{f"aten::{n}": _cut_moved_axes for n in ("unsqueeze", "squeeze", "permute", "transpose", "t", "select", "alias",
                                                "detach", "view_as_complex", "view_as_real")},
     "aten::slice": _cut_slice, "aten::expand": _cut_expand}
@@ -515,9 +536,11 @@ RULES: Dict[str, Callable[[OpCut], None]] = {
     "custom::residual_rms_norm_fused": _cut_residual_rms_norm,
     **{kind: _cut_batch_norm for kind in BATCH_NORMS}, **{kind: _cut_attention for kind in ATTENTION},
     "aten::pixel_shuffle": _cut_pixel_shuffle, "aten::scatter": _cut_scatter,
+    "aten::slice_scatter": _cut_slice_scatter,
+    **{f"aten::{n}_like": _cut_shaped_like for n in ("empty", "zeros", "ones")},
     **{kind: _cut_convolution for kind in CONVOLUTIONS}, **{kind: _cut_pad for kind in PADS},
     **{kind: _cut_upsample for kind in UPSAMPLES}, **{kind: _cut_group_norm for kind in GROUP_NORMS},
-    **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in REDUCTIONS},
+    **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in (*REDUCTIONS, VECTOR_NORM)},
     "aten::cat": _cut_joined, "aten::stack": _cut_joined, **{kind: _cut_split for kind in _SPLITS}}
 
 

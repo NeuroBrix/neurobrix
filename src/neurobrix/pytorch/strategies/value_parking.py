@@ -8,6 +8,25 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+# what a strided value may hold twice on the card while it leaves: a device-to-host copy reads one dense run of bytes, so
+# a view that is not one is packed on the card first - whole, a 1 GB view of a 3 GB map asked a full card for 1 GB more
+_PACKED_BYTES = 32 << 20
+
+
+def _cross_in_runs(value: Any, place: Any) -> Any:
+    """`value` into `place`, its dense twin on the host, `_PACKED_BYTES` packed on the card at most; returns `place`."""
+    size = value.numel() * value.element_size()
+    if value.is_contiguous() or size <= _PACKED_BYTES:
+        place.copy_(value)
+        return place
+    axis = next(i for i, extent in enumerate(value.shape) if extent > 1)
+    extent = value.shape[axis]
+    step = max(1, extent * _PACKED_BYTES // size)
+    for start in range(0, extent, step):
+        length = min(step, extent - start)
+        _cross_in_runs(value.narrow(axis, start, length), place.narrow(axis, start, length))
+    return place
+
 
 def to_host(value: Any, *, pinned: bool = True) -> Any:
     """`value` on the host (itself when it already is, or is no tensor), dense and in page-locked memory when `pinned`
@@ -19,9 +38,9 @@ def to_host(value: Any, *, pinned: bool = True) -> Any:
     kind = getattr(dev, "type", None) or str(dev or "cpu").split(":", 1)[0]
     if hasattr(value, "to") and dev is not None and kind != "cpu":
         import torch
-        if pinned and kind == "cuda" and isinstance(value, torch.Tensor):
-            host = torch.empty_like(value, device="cpu", pin_memory=True, memory_format=torch.contiguous_format)
-            return host.copy_(value)
+        if kind == "cuda" and isinstance(value, torch.Tensor) and (pinned or not value.is_contiguous()):
+            host = torch.empty_like(value, device="cpu", pin_memory=pinned, memory_format=torch.contiguous_format)
+            return _cross_in_runs(value, host)
         return value.to("cpu")
     return value
 

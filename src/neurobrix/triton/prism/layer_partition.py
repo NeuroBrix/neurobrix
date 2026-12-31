@@ -37,7 +37,7 @@ reported with its arithmetic rather than approximated.
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 import nbxtensor.dtype.itemsize as _itemsize
@@ -108,6 +108,18 @@ class Partition:
     budget_bytes: int = 0
     #: The memory of the card the cut was made for, in MB: what tells a measure of a smaller card of the same chip.
     card_mb: float = 0.0
+    #: The chains of ops cut in slices whose whole values stay in host RAM (`LayerPartitioner._staged_from_host`), each
+    #: one segment of its own, as `HostStagedSpec.to_dict` writes it. Empty: no op needed it.
+    host_staged: List[Dict[str, Any]] = field(default_factory=list)
+    #: Whether the values parked on the host are page-locked: the solver's answer once it knows the host's budget
+    #: (`HostRamLedger`). None: the strategy's own rule, page-locked.
+    swapped_pinned: Optional[bool] = None
+    #: The most the host holds at once of values parked by a cut with `host_staged` chains allowed
+    #: (`LayerPartitioner._host_traffic`); 0 for every other cut.
+    peak_host_parked_bytes: int = 0
+    #: The bytes such a cut moves between its pieces per run, (to the device, back to the host), beside those its
+    #: `host_staged` chains count themselves; (0, 0) for every other cut.
+    swapped_moved_bytes: Tuple[int, int] = (0, 0)
 
     @property
     def fits(self) -> bool:
@@ -185,7 +197,8 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     margin, less what the plan's host-RAM ledger counts beside the footprint: the graph constants its pieces keep decoded,
     `host_ram_ledger.decoded_constants_mb`), less what the plan already holds and loads on the host beyond what this
     process holds now (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident).
-    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
+    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`), less
+    the page-locked values the plan parks between its pieces (`Partition.swapped_pinned`).
 
     Nothing is held for a plan that streams no re-entered component (a piece read once per request gains nothing
     held), on a unified device (the host IS the card's memory, which the rung already prices), or without a priced
@@ -200,7 +213,8 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     budget = int(host_budget_mb * (1 << 20)) - (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0)))
     cpu = getattr(profile, "cpu", None)
     cap = int(pinned_cap_mb(cpu.ram_mb) * (1 << 20)) if cpu is not None else 0
-    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, cap)
+    cap -= max((p.peak_host_parked_bytes for p in partitions.values() if getattr(p, "swapped_pinned", None)), default=0)
+    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, max(0, cap))
     plan.layer_stream_host_held = held
     for name, entry in sorted(held.items()):
         part = partitions[name]
@@ -218,6 +232,19 @@ class LayerPartitioner:
     #: what this branch's engine copies of a value that does not lie row-major (`operand_layout.LayoutRules`), the
     #: one rule of both walks (`_walk_liveness`, `_value_intervals`)
     _layout_rules = LibraryRules()
+    #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here; none
+    #: while `_refuted_prices` prices them
+    _refuted: Sequence[Tuple[int, int, int]] = ()
+    #: (first, last, price of the worst slice or None where it forbids none, bytes over it) of the refused host chains
+    _refused_chains: Sequence[Tuple[int, int, Optional[int], int]] = ()
+    #: what the graph's ops name of the request's symbols, once read
+    _op_syms: Optional[Dict[str, Any]] = None
+    #: (the sliced stretches of the last cut, its live peak), once cut
+    _regions_used: Optional[Tuple[List["_Region"], int]] = None
+    #: the views of weights alone (`weight_views`), once read
+    _weight_views: Optional[Dict[str, Tuple[str, List[str]]]] = None
+    #: the smallest budget, in bytes, a refused cut of these sizes was made under; None where none was
+    _budget_cap: Optional[int] = None
 
     def __init__(self, graph: Dict[str, Any],
                  weight_sizes: Optional[Dict[str, int]] = None,
@@ -228,7 +255,7 @@ class LayerPartitioner:
                  op_extra: Optional[Dict[str, int]] = None, activation_factor: float = 1.0,
                  intercepted_op_types: Optional[Iterable[str]] = None,
                  intercepted_op_uids: Optional[Iterable[str]] = None,
-                 cached_keys: bool = False, seen: Iterable[Dict[str, Any]] = (), host_outputs: bool = False):
+                 cached_keys: bool = False, seen: Iterable[Dict[str, Any]] = (), host_outputs: bool = False, allow_host_staged_ops: bool = False):
         self._dag = graph
         if intercepted_op_types is None:
             if cached_keys:
@@ -270,15 +297,15 @@ class LayerPartitioner:
         # Whether a stretch no slice of which fits beside its whole output may assemble that output on the host, where
         # the values between pieces already wait (`_Region.host_outputs`): the solver's last stretch rung.
         self._out_ok = bool(host_outputs) and self._swap and self._token_split
+        # Whether an op that does not fit even alone, every other value parked, may be read from the host a slice at a
+        # time (`_staged_from_host`): the solver's third rung, once every cut before it refused.
+        self._host_staged_ok = bool(allow_host_staged_ops) and self._swap
         # Tensors the runtime keeps past their last reader (the strategy's protected ids): a sliced
         # stretch must hand them out whole.
         self.protected: FrozenSet[str] = frozenset()
         self._axes: Dict[str, Any] = {}
-        self._op_syms: Optional[Dict[str, Any]] = None
         self._pass_peak_memo: Dict[Tuple[Tuple[str, ...], str, int], int] = {}
-        self._regions_used: Optional[Tuple[List["_Region"], int]] = None
         self.tensors: Dict[str, Any] = graph.get("tensors") or {}
-        self._weight_views: Optional[Dict[str, Tuple[str, List[str]]]] = None
         # Activations are sized AT THE REQUEST when the caller gives the request's symbol map: the
         # profiler's resolver (symbolic_shape at the request's symbols) and its compute-dtype rule,
         # the same numbers Prism's placement estimate uses. Without it a tensor's `shape` is the
@@ -312,16 +339,17 @@ class LayerPartitioner:
 
         def count(t: str) -> int:
             return _numel(self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map))
-        self._casts: Dict[str, Dict[str, int]] = {uid: {t: count(t) * int(w) for t, w in pairs} for uid, pairs in casts.items()}
+        self._casts: Dict[str, Dict[str, int]] = {}
+        for uid, pairs in casts.items():
+            sizes = self._casts.setdefault(uid, {})
+            for t, w in pairs:
+                sizes[t] = sizes.get(t, 0) + count(t) * int(w)
         # and the wide result an op brings back: a priced graph's op holds the worse of the two moments (`held_beside`)
         raised = (getattr(self._widths, "raised", None) if self._resolver is not None else None) or {}
         for uid in {*casts, *raised}:
             self._op_extra[uid] = self._op_extra.get(uid, 0) + self._widths.held_beside(uid, count)
-        #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
-        self._refuted: List[Tuple[int, int, int]] = []
         self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
         self._refused_rows: List[Tuple[int, int, str, int]] = []
-        self._budget_cap: Optional[int] = None
         self._refuted = self._refuted_prices(seen)
 
     def _keep_refused(self, one: Dict[str, Any], first: int, last: int) -> None:
@@ -365,6 +393,11 @@ class LayerPartitioner:
             if first is None or last is None or last < first or one["sizes"] != self._sizes:
                 continue
             self._keep_refused(one, first, last)
+            if one.get("priced_bytes"):
+                priced = int(one["priced_bytes"])
+                self._refused_chains = [*self._refused_chains, (first, last, None if one.get("smaller_card") else priced,
+                                                                int(float(one["activation_mb"]) * _MB) - priced)]
+                continue
             held = int(float(one["activation_mb"]) * _MB / scale)
             if one.get("slice") is None:
                 priced = self._parked_piece_bytes(first, last) if self._swap else max(self.op_peak_curve()[first:last + 1])
@@ -670,6 +703,17 @@ class LayerPartitioner:
         return peak
 
     def partition(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+        """The first cut that fits, those that read nothing from the host in slices before the one that does: a component
+        the pieces, the parked values or the token slices hold keeps that cut under the solver's third rung too."""
+        part = self._partition_whole_reads(budget_bytes, max_arena_bytes)
+        if part.fits or not self._host_staged_ok or self._resolver is None:
+            return part
+        staged = self._greedy_swapped(self.capped(budget_bytes), max_arena_bytes, host_staged=True)
+        if not staged.fits:
+            staged.refusal = f"{part.refusal} Nor with its ops read from the host in slices: {staged.refusal}"
+        return staged
+
+    def _partition_whole_reads(self, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The cut between ops (`_greedy_on` over the activation curve); when it refuses and the
         solver allows it, the same cut over the curve that running some stretches in slices of a
         token axis leaves (`_chunk_regions`), each such stretch a piece of its own."""
@@ -768,45 +812,34 @@ class LayerPartitioner:
         return prod, last, size, root
 
     def _greedy_swapped(self, budget_bytes: int, max_arena_bytes: Optional[int] = None,
-                        regions: Sequence["_Region"] = ()) -> Partition:
+                        regions: Sequence["_Region"] = (), host_staged: bool = False) -> Partition:
         """The cut when the values between pieces wait on the HOST: a piece holds on the device its
         weights, every input it reads that an earlier piece (or the caller) produced - uploaded when it
         starts, held to its end - and the tensors it produces while they live (their in-op figure: an
         op's inputs not yet freed beside its outputs). Everything else is parked
         (`LayerStreamingStrategy._run_pieces`, the same rule). A piece grows while that sum fits;
         one op that cannot fit alone is refused by name. SwapAdvisor's swap plan, decided before the
-        run from the dataflow graph (Huang et al., ASPLOS 2020), at the granularity of a piece."""
+        run from the dataflow graph (Huang et al., ASPLOS 2020), at the granularity of a piece.
+        `host_staged`: an op that cannot fit alone starts a chain read from the host in slices (`_staged_from_host`)."""
         n = len(self.order)
         segments: List[Segment] = []
         peak_resident = peak_live = total = 0
         starts = {r.first: r for r in regions}
+        staged: List[Dict[str, Any]] = []
         s = 0
         while s < n:
-            region = starts.get(s)
-            if region is not None:
-                # a stretch run in slices is ONE piece, priced parked (`_region_peak`: the buffers it reads, its outputs,
-                # its accumulators and its worst pass)
-                rw = sum(self._bytes_for(m) for m in region.weight_names)
-                if rw + region.peak_bytes > budget_bytes:
-                    return _refused_swapped(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
-                                            f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
-                                            f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget")
-                segments.append(Segment(index=len(segments), first_op=region.first_op, last_op=region.last_op,
-                                        op_count=region.last - region.first + 1, weight_names=set(region.weight_names),
-                                        weight_bytes=rw, live_bytes_at_exit=0))
-                total += rw
-                peak_resident = max(peak_resident, rw + region.peak_bytes)
-                peak_live = max(peak_live, region.peak_bytes)
-                s = region.last + 1
-                continue
+            chain = self._region_parked(starts[s], budget_bytes) if s in starts else None
             e = s - 1
-            for i, piece in enumerate(self._parked_walk(s), s):
+            for i, piece in enumerate(self._parked_walk(s) if chain is None else (), s):
                 if i in starts and i > s:
                     break                      # a stretch starts: the plain piece ends before it
                 op_w, op_in, held = piece[1:4]
                 need = op_w + op_in + held
                 arena_over = max_arena_bytes is not None and op_w > max_arena_bytes
                 if need > budget_bytes or arena_over:
+                    if i == s and host_staged:
+                        chain = self._staged_from_host(s, budget_bytes, max_arena_bytes)
+                        break
                     if i == s:
                         return _refused_swapped(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
                                                 f"between pieces parked (weights {op_w / _MB:.1f}, the inputs it reads "
@@ -816,6 +849,16 @@ class LayerPartitioner:
                                                    f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else ""))
                     break
                 e, (names, wbytes, in_bytes, run_peak, act_bytes) = i, piece
+            if chain is not None and chain.refusal is not None:
+                return chain
+            if chain is not None:
+                segments.append(replace(chain.segments[0], index=len(segments)))
+                staged += chain.host_staged
+                total += chain.total_weight_bytes
+                peak_resident = max(peak_resident, chain.peak_resident_bytes)
+                peak_live = max(peak_live, chain.peak_live_bytes)
+                s += segments[-1].op_count
+                continue
             segments.append(Segment(index=len(segments), first_op=self.order[s], last_op=self.order[e],
                                     op_count=e - s + 1, weight_names=names, weight_bytes=wbytes,
                                     live_bytes_at_exit=act_bytes))
@@ -823,8 +866,142 @@ class LayerPartitioner:
             peak_resident = max(peak_resident, wbytes + in_bytes + run_peak)
             peak_live = max(peak_live, in_bytes + run_peak)
             s = e + 1
-        return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
-                         peak_live_bytes=peak_live, swapped=True, sizes=self._sizes)
+        return self._handed_back(Partition(
+            segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident, peak_live_bytes=peak_live,
+            swapped=True, sizes=self._sizes, host_staged=staged), budget_bytes)
+
+    def _handed_back(self, part: Partition, budget_bytes: int) -> Partition:
+        """`part` with what its values take on the host, and with the values the component returns counted together on
+        the card, where they all are once its last chain is done; refused when those are over the budget."""
+        owed = self._owed_from_host(part.host_staged)
+        if owed > budget_bytes:
+            return _refused_swapped(f"the values the component returns hold {owed / _MB:.1f} MB together, over the "
+                                    f"{budget_bytes / _MB:.1f} MB budget")
+        part.peak_resident_bytes, part.peak_live_bytes = max(part.peak_resident_bytes, owed), max(part.peak_live_bytes, owed)
+        if self._host_staged_ok:
+            parked, *moved = self._host_traffic(part.segments, part.host_staged)
+            part.peak_host_parked_bytes, part.swapped_moved_bytes = parked, tuple(moved)
+        return part
+
+    def _region_parked(self, region: "_Region", budget_bytes: int) -> Partition:
+        """A stretch run in slices, one segment priced parked (`_region_peak`: the buffers it reads, its outputs, its
+        accumulators and its worst pass); refused by its ops when it is over the budget."""
+        rw = sum(self._bytes_for(m) for m in region.weight_names)
+        if rw + region.peak_bytes > budget_bytes:
+            return _refused_swapped(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
+                                    f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
+                                    f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget")
+        return Partition(
+            segments=[Segment(index=0, first_op=region.first_op, last_op=region.last_op,
+                              op_count=region.last - region.first + 1, weight_names=set(region.weight_names),
+                              weight_bytes=rw, live_bytes_at_exit=0)],
+            total_weight_bytes=rw, peak_resident_bytes=rw + region.peak_bytes, peak_live_bytes=region.peak_bytes,
+            swapped=True)
+
+    def _staged_from_host(self, s: int, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
+        """The chain of ops from op `s` that runs in slices read from the host and written back there, one segment: the
+        longest one whose weights and worst slice fit the budget (`plan_host_staged_stretch`). It stops before an op an
+        interceptor runs in the graph's place, whose state one slice would not see. Refused by the op's name."""
+        # the planner reads this module's segment graphs: imported when asked
+        from neurobrix.triton.core.module.operation_split_host import HostStagedRefusal, plan_host_staged_stretch
+        n = len(self.order)
+        ours = next((i for i in range(s, n) if self._intercepted(self.order[i])), n)
+        if ours == s:
+            return _refused_swapped(f"op {self.order[s]!r} is run by the component's cache or state, which reads its "
+                                    f"inputs whole, over the {budget_bytes / _MB:.1f} MB budget")
+        shapes, widths = self._extents_and_widths()
+        room, spec = budget_bytes, None
+        while spec is None:
+            spec = plan_host_staged_stretch(
+                self._dag, s, ours - 1, shapes, widths,
+                lambda uid: sum(self._bytes_for(m) for m in self._op_weight_names(uid)), room,
+                protected=sorted(self.protected), beside={u: self._held_beside(u) for u in self.order[s:ours]},
+                casts=self._casts)
+            if isinstance(spec, HostStagedRefusal):
+                return _refused_swapped(spec.message())
+            over = self._over_a_refused_chain(s, self.order.index(spec.last_op, s), spec.peak_device_bytes)
+            held = spec.weight_bytes + spec.peak_device_bytes
+            if over is not None and (over < 0 or held + over > budget_bytes):
+                room, spec = min(held - 1, budget_bytes - max(over, 0)), None
+        if max_arena_bytes is not None and spec.weight_bytes > max_arena_bytes:
+            return _refused_swapped(f"the weights of {spec.first_op!r}..{spec.last_op!r}, {spec.weight_bytes / _MB:.1f} MB, "
+                                    f"are over the device's largest allocation, {max_arena_bytes / _MB:.1f} MB")
+        last = self.order.index(spec.last_op, s)
+        names = set().union(*(self._op_weight_names(uid) for uid in self.order[s:last + 1]))
+        return Partition(
+            segments=[Segment(index=0, first_op=spec.first_op, last_op=spec.last_op, op_count=last - s + 1,
+                              weight_names=names, weight_bytes=spec.weight_bytes)],
+            total_weight_bytes=spec.weight_bytes, peak_resident_bytes=spec.weight_bytes + spec.peak_device_bytes,
+            peak_live_bytes=spec.peak_device_bytes, swapped=True, host_staged=[spec.to_dict()])
+
+    def _over_a_refused_chain(self, first: int, last: int, peak: int) -> Optional[int]:
+        """What a chain over ops `first`..`last` holds beside its price, as the chains of these ops that ran out of
+        device memory at this request held over theirs; -1 where its worst slice, `peak` bytes, is priced no smaller
+        than one this card refused (a smaller card's measure forbids no slice); None where none of its ops ran in such
+        a chain."""
+        ran = [(priced, over) for f, l, priced, over in self._refused_chains if f <= last and first <= l]
+        if not ran:
+            return None
+        refused = [priced for priced, _over in ran if priced is not None]
+        return -1 if refused and peak >= min(refused) else max(0, *(over for _priced, over in ran))
+
+    def _intercepted(self, uid: str) -> bool:
+        return uid in self._intercepted_op_uids or (self.ops.get(uid) or {}).get("op_type") in self._intercepted_op_types
+
+    def _extents_and_widths(self) -> Tuple[Dict[str, Sequence[int]], Dict[str, int]]:
+        """Every tensor's extents and bytes per element at the request priced; a stored one at what its weight holds on
+        the device."""
+        if getattr(self, "_extents_memo", None) is None:
+            shapes = {tid: tuple(int(n) for n in self._shape(tid)) for tid in self.tensors}
+            widths: Dict[str, int] = {}
+            for tid, t in self.tensors.items():
+                count = max(1, _numel(shapes[tid]))
+                held = self._bytes_for(t.get("weight_name") or tid) if t.get("is_parameter") else 0
+                widths[tid] = int(self._widths.get(tid) or (held or self._activation_bytes(tid, t)) // count)
+            self._extents_memo = shapes, widths
+        return self._extents_memo
+
+    def _owed_from_host(self, staged: Sequence[Dict[str, Any]]) -> int:
+        """The bytes the device holds once the component returned, where a chain wrote one of the values it returns on the
+        host: it comes back whole (`layer_streaming._declared_outputs`), beside the others. 0 where none did."""
+        returned = set(self._dag.get("output_tensor_ids") or ())
+        back = returned & {t for spec in staged for t in spec["host_output_tids"]}
+        if not back:
+            return 0
+        _, _, size, root = self._value_intervals()
+        return (sum(self._activation_bytes(t, self.tensors[t]) for t in back)
+                + sum(size.get(t, 0) for t in {root.get(t, t) for t in returned - back}))
+
+    def _host_traffic(self, segments: Sequence[Segment], staged: Sequence[Dict[str, Any]]) -> Tuple[int, int, int]:
+        """(the most the host holds at once of the values parked between pieces, the bytes that go to the device between
+        pieces, those that come back), as the strategy places them (`layer_streaming._place_values`): a piece brings what
+        it reads and parks every other value still read, a component's output staying where it was made; no copy stays on
+        the host, so a value read then parked crosses twice. A chain staged from the host reads its sliced inputs there
+        and writes its outputs there, whose own crossings its spec counts."""
+        prod, last, size, root = self._value_intervals()
+        outputs = {root.get(t, t) for t in self._dag.get("output_tensor_ids") or []}
+        chains = {spec["first_op"]: spec for spec in staged}
+        # each value a chain writes is a buffer of its own on the host, a view beside its source too
+        apart: Dict[str, int] = {}
+        for spec in staged:
+            for t in spec["host_output_tids"]:
+                apart[root.get(t, t)] = apart.get(root.get(t, t), 0) + self._activation_bytes(t, self.tensors[t])
+        apart = {t: max(0, n - size[t]) for t, n in apart.items()}
+        peak = up = down = first = 0
+        on_card: Set[str] = set()
+        for seg in segments:
+            after, spec = first + seg.op_count, chains.get(seg.first_op)
+            sliced = {root.get(t, t) for t in (spec["sliced_input_tids"] if spec else ())}
+            waiting = {t for t, at in prod.items() if at < first and (last.get(t, -1) >= first or t in outputs)}
+            whole = waiting & {root.get(t, t) for uid in self.order[first:after] for t in
+                               (*((self.ops.get(uid) or {}).get("input_tensor_ids") or ()), *self._lengths.get(uid, ()))} - sliced
+            parked = (on_card & waiting) - whole - (outputs - sliced)
+            peak = max(peak, sum(size[t] for t in waiting - whole) + sum(apart.get(t, 0) for t in waiting)
+                       + (spec["out_host_bytes"] if spec else 0))
+            up, down = up + sum(size[t] for t in whole - on_card), down + sum(size[t] for t in parked)
+            on_card = whole | ((on_card & waiting) - parked) | (set() if spec else {t for t, at in prod.items() if first <= at < after})
+            first = after
+        return peak, up, down
 
     def _parked_walk(self, s: int):
         """The piece that starts at op `s`, one op longer each time, when the values between pieces wait on the host:

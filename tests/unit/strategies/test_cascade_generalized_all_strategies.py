@@ -543,6 +543,50 @@ def test_phase_cascade_respects_ram_budget_and_metal_inert(branch, tmp_path):
 # =========================================================================
 
 
+@pytest.mark.skipif(not _HAS_NBX, reason="nbxtensor not installed")
+@pytest.mark.parametrize("site", ["piece", "component"])
+def test_a_triton_slot_read_ahead_hands_its_weights_over_under_the_librarys_own_dtype(site, tmp_path):
+    """The weights of a prefetched slot reach the loader as (bytes, shape, dtype), the dtype being an
+    `nbxtensor.DType`: it is what `stored_dtype_in_compute` compares and what the library reads the bytes by. The
+    dtype a tensor shows (`Tensor.dtype`) is Triton's, equal to none of them, and fp32 bytes were then read as fp64."""
+    from nbxtensor import DType
+    from neurobrix.triton.strategies.base import StrategyContext
+    from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+    from neurobrix.triton.strategies.single_gpu import SingleGPUStrategy
+    from neurobrix.triton.strategies.ssd_readahead import scan_shard_spans
+    from neurobrix.triton.weight_loader import stored_dtype_in_compute
+
+    shard = tmp_path / "components" / "text" / "weights" / "model-00001-of-00001.safetensors"
+    arrays = {"full": np.arange(4, dtype=np.float32).reshape(2, 2), "half": np.arange(6, dtype=np.float16),
+              "brain": np.arange(16000, 16008, dtype=np.uint16).reshape(2, 4)}
+    _write_safetensors(shard, arrays)
+    ctx = StrategyContext(strategy_name="layer_streaming", allocations={"text": ("cpu", {})}, cpu_ram_mb=256,
+                          runtime_package=SimpleNamespace(root_path=str(tmp_path)))
+    strat = LayerStreamingStrategy(ctx, "layer_streaming")
+    handed: Dict[str, tuple] = {}
+
+    class _Reads(_FakePiece):
+        def load_weights(self, nbx_path, component, host_held=None):
+            handed.update({k: (bytes(raw), shape, dtype) for k, (raw, shape, dtype) in host_held.host.items()})
+
+    piece = _Reads(0, "cpu", list(arrays))
+    ring = strat._ssd_ring_for("text", "cpu")
+    slot = ("text", 0) if site == "piece" else "text"
+    assert ring.prefetch(slot, tuple(scan_shard_spans([str(shard)]).values()))
+    if site == "piece":
+        assert strat._load_from_ssd_ring(ring, slot, "text", piece, str(tmp_path))
+    else:
+        whole = SingleGPUStrategy(ctx, "single_gpu")
+        whole.resolve_artifact_path = lambda name: str(tmp_path)
+        assert whole._apply_ring_host_load(ring, piece, "text", ring.acquire(slot), "cpu")
+
+    assert {k: v[2] for k, v in handed.items()} == {
+        "full": DType.float32, "half": DType.float16, "brain": DType.bfloat16}
+    assert {k: stored_dtype_in_compute(v[2], DType.float16) for k, v in handed.items()} == dict.fromkeys(
+        arrays, DType.float16)
+    assert {k: v[:2] for k, v in handed.items()} == {k: (a.tobytes(), a.shape) for k, a in arrays.items()}
+
+
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
 def test_stream_linear_chunks_ssd_readahead_ring_bit_identical_and_bounded(branch, tmp_path, monkeypatch):
     if branch == "pytorch" and not _HAS_TORCH:
