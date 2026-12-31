@@ -53,7 +53,7 @@ class SingleGPUStrategy(SingleGPUSteps, ExecutionStrategy):
 
     def _keeps(self, component_name: str) -> bool:
         """True when this component stays resident once loaded."""
-        return self._eager and component_name not in self._transient
+        return self._eager and component_name not in self._transient and not self._should_demote_after_phase(component_name)
 
     def execute_component(
         self,
@@ -79,13 +79,17 @@ class SingleGPUStrategy(SingleGPUSteps, ExecutionStrategy):
         # Load weights if not already loaded
         # In eager mode, track what's loaded to avoid redundant loads
         if component_name not in self._loaded_components:
-            self.load_weights(component_name)
+            if not self._load_component_via_cascade(component_name, device=self.device):
+                self.load_weights(component_name)
             if self._keeps(component_name):
                 self._loaded_components.add(component_name)
 
         # Prepare inputs (ensure on correct device)
         if inputs:
             inputs = self.prepare_inputs(component_name, inputs)
+
+        # Prefetch next phase/component SSD->RAM while GPU computes current component
+        self._prefetch_next_component(component_name, device=self.device)
 
         # Execute
         outputs = executor.run(inputs or {})
@@ -106,7 +110,8 @@ class SingleGPUStrategy(SingleGPUSteps, ExecutionStrategy):
             return
         self._loaded_components.discard(component_name)
 
-        # Lazy mode: actually unload
+        # Lazy or transient/mono-phase: release VRAM first, then host RAM
         super().unload_weights(component_name)
+        self._demote_component_ram(component_name)
 
 
