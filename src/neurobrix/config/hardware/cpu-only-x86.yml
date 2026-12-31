@@ -4,6 +4,8 @@
 
 id: cpu-only-x86
 vendor: generic
+# Platform reference RAM bandwidth: Intel Xeon Gold 6230 (Cascade Lake-SP, PCIe 3.0, 6-channel DDR4-2933, 140.8 GB/s per socket; Intel ARK SKU 192437: https://www.intel.com/content/www/us/en/products/sku/192437/intel-xeon-gold-6230-processor-27-5m-cache-2-10-ghz/specifications.html)
+host_memory_bandwidth_gbps: 140.8
 summary:
   total_gpus: 0
   total_vram_gb: 0

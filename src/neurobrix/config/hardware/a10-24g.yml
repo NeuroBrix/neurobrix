@@ -3,6 +3,8 @@
 
 id: a10-24g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 4.0 datacenter platform (8-channel DDR4-3200, 204.8 GB/s per socket; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 204.8
 summary:
   total_gpus: 1
   total_vram_gb: 24
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA A10
   memory_mb: 24576
+  # NVIDIA A10 datasheet (24 GB GDDR6, 384-bit): https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/a10/pdf/a10-datasheet.pdf
+  memory_bandwidth_gbps: 600
   compute_capability: '8.6'
   supports_dtypes:
   - float32

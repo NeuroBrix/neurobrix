@@ -3,6 +3,8 @@
 
 id: rtx3080-10g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 3.0/4.0 desktop platform (dual-channel DDR4-3200, 51.2 GB/s; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 51.2
 summary:
   total_gpus: 1
   total_vram_gb: 10
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA GeForce RTX 3080
   memory_mb: 10240
+  # NVIDIA GeForce RTX 3080 10GB specs (GDDR6X, 320-bit, 19 Gbps): https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3080-3080ti/
+  memory_bandwidth_gbps: 760
   compute_capability: '8.6'
   supports_dtypes:
   - float32

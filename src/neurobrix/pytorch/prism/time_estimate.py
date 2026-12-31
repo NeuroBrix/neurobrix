@@ -67,14 +67,28 @@ class HostFacts:
     slab_bps: Optional[float] = None
 
 
-def device_facts(measured: Optional[Mapping[str, Any]], where: str) -> DeviceFacts:
-    """A device's `measured:` block of the hardware profile (TFLOP/s and GB/s as `profile_facts.py` prints them)."""
+def device_facts(
+    measured: Optional[Mapping[str, Any]],
+    where: str,
+    *,
+    declared_memory_gbps: Optional[float] = None,
+) -> DeviceFacts:
+    """A device's `measured:` block of the hardware profile (TFLOP/s and GB/s as `profile_facts.py` prints them).
+
+    Measured `memory_gbps` always wins over `declared_memory_gbps` (the vendor datasheet figure on static profiles).
+    When neither is present, raises MissingFact naming `memory_gbps` (zero fallback).
+    """
     if not measured:
         raise MissingFact(f"{where}: no `measured:` facts on the hardware profile (tools/profile_facts.py)")
     try:
+        mem_gbps = measured.get("memory_gbps")
+        if mem_gbps is None:
+            mem_gbps = declared_memory_gbps
+        if mem_gbps is None:
+            raise KeyError("memory_gbps")
         pageable = measured.get("h2d_pageable_gbps")
         return DeviceFacts(matmul_flops={k: float(v) * 1e12 for k, v in measured["matmul_tflops"].items()},
-                           memory_bps=float(measured["memory_gbps"]) * 1e9, h2d_bps=float(measured["h2d_gbps"]) * 1e9,
+                           memory_bps=float(mem_gbps) * 1e9, h2d_bps=float(measured["h2d_gbps"]) * 1e9,
                            h2d_pageable_bps=float(pageable) * 1e9 if pageable is not None else None,
                            load_rates=measured.get("weight_load_gbps"), gemv_rates=measured.get("gemv_gbps"))
     except KeyError as exc:
@@ -108,15 +122,28 @@ def reload_bps(host: Optional[HostFacts], engine: Optional[str], stored: Optiona
                           f"profile)") from exc
 
 
-def host_facts(measured: Optional[Mapping[str, Any]]) -> HostFacts:
-    """The host's measured facts; refused by name when the profile states none. The host GEMM and copy are None until
-    measured (a plan with no host-placed component never reads them): refused where a host-placed component is priced."""
+def host_facts(
+    measured: Optional[Mapping[str, Any]],
+    *,
+    declared_memory_gbps: Optional[float] = None,
+) -> HostFacts:
+    """The host's measured facts; refused by name when the profile states neither measured nor declared facts.
+
+    Measured `host_memory_gbps` always wins over `declared_memory_gbps` (the platform reference figure on static
+    profiles). The host GEMM (`host_matmul_gflops`) is None until measured lazily when a host-placed component is
+    priced, and refused by name if missing there.
+    """
     if not measured:
+        if declared_memory_gbps is not None:
+            return HostFacts(matmul_flops=None, memory_bps=float(declared_memory_gbps) * 1e9)
         raise MissingFact("host: no measured `host_measured` block on the hardware profile (tools/profile_facts.py)")
     s = measured.get("storage_read_gbps")
     r = measured.get("weight_reload_gbps")
     sl = measured.get("host_slab_gbps")
-    g, m = measured.get("host_matmul_gflops"), measured.get("host_memory_gbps")
+    g = measured.get("host_matmul_gflops")
+    m = measured.get("host_memory_gbps")
+    if m is None:
+        m = declared_memory_gbps
     return HostFacts(matmul_flops=float(g) * 1e9 if g is not None else None,
                      memory_bps=float(m) * 1e9 if m is not None else None,
                      storage_bps=float(s) * 1e9 if s is not None else None,

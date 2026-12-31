@@ -1,11 +1,12 @@
 """A stretch of a streamed component run in slices whose whole values stay in host RAM.
 
-Rung 3 of the memory ladder: a chain of ops cut in one pass (elementwise, matrix products, embeddings, normalizations
-by row, attention, and the views that keep the cut axis whole) whose inputs and outputs do not fit the card together
-reads each input a slice at a time from the host, and writes each output back there. `_RULES` says what a slice of each
-op reads. `plan_host_staged_stretch` cuts the chain and prices it, `HostStagedSplitter` runs it, `HostStagedPiece` is
-the piece `LayerStreamingStrategy` holds. `plan_host_staged_stretch` cuts
-the chain and prices it, `HostStagedSplitter` runs it, `HostStagedPiece` is the piece `LayerStreamingStrategy` holds.
+Rung 3 of the memory ladder: a chain of ops whose inputs and outputs do not fit the card together reads each input a
+slice at a time from the host, and writes each output back there. `RULES` says what a slice of each op reads:
+its own share of each input (elementwise, matrix products, embeddings, normalizations by row, attention, joins, and the
+views that keep the cut axis whole); a window with its halo (convolutions, paddings, upsamplings), placed in the frame
+of the whole axis by `_windows`; or the statistics of the whole input, taken in a first pass over it (group norm,
+softmax and reductions over the cut axis), which only the first op of a chain does. `plan_host_staged_stretch` cuts the
+chain and prices it, `HostStagedSplitter` runs it, `HostStagedPiece` is the piece `LayerStreamingStrategy` holds.
 Each slice goes through the engine's own executor on a graph of the chain (`build_segment_graph`) whose cut axis is a
 length of its own, so an op computes here exactly what it computes whole. An op this file does not cut is refused by
 name (`HostStagedRefusal`).
@@ -18,9 +19,10 @@ from dataclasses import asdict, dataclass, field, fields
 import json
 import math
 import os
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
+import nbxtensor
 from nbxtensor import Tensor, device as _nbx_device
 from nbxtensor.dtype import DType, parse_dtype
 from nbxtensor.io import ShardMaps
@@ -31,368 +33,33 @@ from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.core.runtime.op_arguments import op_argument, optional_argument
 from neurobrix.core.runtime.symbols import (
     InputSource, OutputSource, lengths_read, mentioned_symbols, source_of, symbol_table)
+from neurobrix.core.runtime.symexpr import SHAPE, ExpressionError, evaluate
 from neurobrix.core.runtime.tied_weights import ties_of
+from neurobrix.triton.core.module.operation_split_host_rules import (
+    ATTENTION, BANDED, BATCH_NORMS, EFFICIENT_ATTENTION, ELEMENTWISE, GROUP_NORMS, PADS,
+    PURE_VIEWS, REDUCTIONS, RULES, SCALES, SIZES, SOFTMAXES, UPSAMPLES, NoCut, OpCut, asked_by, keys_axis,
+    reduced_axes, sizes_follow)
 from neurobrix.triton.mapped_pages import read_mapped_tensor
 from neurobrix.triton.prism import layer_partition as _layer_partition
 from neurobrix.triton.strategies.chunked_piece import SlicedPiece
+from neurobrix.triton.strategies.tiled_norm import group_norm_apply, norm_statistics_of_slices
 from neurobrix.triton.strategies.value_parking import is_parked, to_device
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
 
 __all__ = ["HostStagedSpec", "HostStagedRefusal", "can_split_host_staged", "plan_host_staged_stretch",
            "price_host_staged_split", "HostStagedSplitter", "HostStagedPiece"]
 
-_UNARY = (1, 1, ())
-_BINARY = (1, 2, (("other", 1),))
-#: op type -> (fewest tensors it reads, most, its mandatory arguments as (name, position)). Each output element of
-#: these comes from the elements of the same place in its inputs, broadcast to its shape.
-_ELEMENTWISE: Dict[str, Tuple[int, int, Tuple[Tuple[str, int], ...]]] = {
-    **{f"aten::{n}": _UNARY for n in (
-        "silu", "gelu", "leaky_relu", "relu", "sigmoid", "tanh", "sin", "cos", "neg", "abs", "exp", "rsqrt", "sqrt",
-        "reciprocal", "clone", "contiguous", "to", "_to_copy")},
-    **{f"aten::{n}": _BINARY for n in ("add", "sub", "rsub", "mul", "div")},
-    "aten::pow": (1, 2, (("exponent", 1),)),
-    "aten::clamp": (1, 3, ()),
-    "aten::clamp_min": (1, 2, (("min", 1),)),
-    "aten::masked_fill": (2, 3, (("mask", 1), ("value", 2))),
-    "aten::where": (1, 3, (("self", 1), ("other", 2))),
-    "custom::swiglu_fused": (1, 2, (("up", 1),)),
-    "custom::geglu_fused": (1, 2, (("up", 1),)),
-}
 #: the kinds of argument whose value a slice reads as the whole does
 _READABLE = frozenset({"tensor", "scalar", "dtype", "device", "layout", "none", "symbol", "add", "sub", "mul", "neg",
                        "mod", "floordiv", "truediv"})
-#: the ops whose sizes are written out, and where: a slice has its own length at the cut axis
-_SIZES = {"aten::view": ("size", 1), "aten::_unsafe_view": ("size", 1), "aten::reshape": ("shape", 1),
-          "aten::expand": ("size", 1)}
-_EFFICIENT = "aten::_scaled_dot_product_efficient_attention"
-#: attention op -> where its mask, dropout and causal flag sit
-_ATTENTION = {"aten::scaled_dot_product_attention": (("attn_mask", 3), ("dropout_p", 4), ("is_causal", 5)),
-              _EFFICIENT: (("attn_bias", 3), ("dropout_p", 5), ("is_causal", 6))}
-_BATCH_NORMS = ("aten::batch_norm", "aten::native_batch_norm")
 _SLICE_SYMBOL = "host_staged_slice"
 _CAUSAL_ROWS = "host_staged_causal"
+_WINDOW = "host_staged_window"
+_GATHER = "host_staged_gather"
 
 
-# -- one rule per op: what a slice of its output reads -----------------------------------------
-
-
-class _NoCut(Exception):
-    """Why an op is not cut along an axis."""
-
-
-class _Op:
-    """One op cut along `axis` of its first output, `unit` entries of it per entry of the cut: its arguments by their
-    place in the schema, and `asked`, what a slice needs of each tensor: (axis, unit), or None for the whole of it."""
-
-    def __init__(self, op: Mapping[str, Any], shape_of: Callable[[str], Sequence[int]], axis: int, unit: int = 1):
-        self.kind, self.attributes = op["op_type"], op.get("attributes") or {}
-        self.read = tuple(dict.fromkeys(op.get("input_tensor_ids") or ()))
-        self.made = tuple(op.get("output_tensor_ids") or ())
-        self._shape_of = shape_of
-        self.axis, self.unit = axis, unit
-        self.out = self.shape(self.made[0])
-        self.extent, self.from_end = self.out[axis], len(self.out) - axis
-        self.asked: Dict[str, Optional[Tuple[int, int]]] = {self.made[0]: (axis, unit)}
-        self.unread: Tuple[str, ...] = ()        # outputs no slice gives
-        self.causal_keys = 0                     # the keys a row of its causal mask covers, where the cut needs one
-
-    def shape(self, tid: str) -> List[int]:
-        return [int(n) for n in self._shape_of(tid)]
-
-    def value(self, name: str, position: Optional[int]) -> Any:
-        return optional_argument(self.attributes, name, position)
-
-    def integer(self, name: str, position: int, default: Optional[int] = None) -> int:
-        value = self.value(name, position)
-        value = default if value is None else value
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise _NoCut(f"its {name} is {value!r}, not a number")
-        return value
-
-    def dim(self, name: str, position: int, rank: int, default: Optional[int] = None) -> int:
-        value = self.integer(name, position, default)
-        return value + rank if value < 0 else value
-
-    def listed(self, name: str, position: int) -> List[Any]:
-        value = self.value(name, position)
-        if not isinstance(value, (list, tuple)):
-            raise _NoCut(f"its {name} is {value!r}, not a list")
-        return list(value)
-
-    def maybe(self, name: str, position: int) -> Optional[str]:
-        """The tensor at a place of the schema; None where there is none."""
-        value = self.value(name, position)
-        return value["tensor_id"] if isinstance(value, dict) and value.get("tensor_id") else None
-
-    def tensor(self, name: str, position: int) -> str:
-        tid = self.maybe(name, position)
-        if tid is None:
-            raise _NoCut(f"its {name} is no tensor")
-        return tid
-
-    def _ask(self, tid: str, cut: Optional[Tuple[int, int]]) -> None:
-        if self.asked.setdefault(tid, cut) != cut:
-            raise _NoCut(f"its tensor {tid} is needed in two ways")
-
-    def whole(self, *tids: Optional[str]) -> None:
-        for tid in tids:
-            if tid is not None:
-                self._ask(tid, None)
-
-    def take(self, tid: str, axis: int, unit: Optional[int] = None) -> None:
-        """A slice needs the slice of `tid` along `axis`, which has the extent of the output's (`unit`: its share)."""
-        unit = self.unit if unit is None else unit
-        shape = self.shape(tid)
-        if not 0 <= axis < len(shape) or shape[axis] * self.unit != self.extent * unit:
-            raise _NoCut(f"its input {tid} has another extent on the cut axis")
-        self._ask(tid, (axis, unit))
-
-    def slice_or_whole(self, tid: Optional[str], from_end: Optional[int] = None, dropped: int = 0) -> None:
-        """A tensor broadcast to the output: its slice, or the whole of it where it has one entry there. `from_end`:
-        the cut axis' place from the last; `dropped`: the last axes of `tid` that are no batch axis."""
-        if tid is None:
-            return
-        shape = self.shape(tid)
-        axis = len(shape) - dropped - (self.from_end if from_end is None else from_end)
-        if axis < 0 or shape[axis] == 1:
-            self.whole(tid)
-        else:
-            self.take(tid, axis)
-
-
-def _cut_elementwise(op: _Op) -> None:
-    for tid in op.read:
-        op.slice_or_whole(tid)
-
-
-def _cut_product(op: _Op, left: str, right: str) -> None:
-    """`left @ right`: a row reads its row of `left`, a column its column of `right`, a batch entry both."""
-    a, b = op.shape(left), op.shape(right)
-    places = (["column"] if len(b) > 1 else []) + (["row"] if len(a) > 1 else [])
-    if op.from_end > len(places):
-        for tid, shape in ((left, a), (right, b)):
-            op.slice_or_whole(tid, op.from_end - len(places), dropped=min(2, len(shape)))
-    elif places[op.from_end - 1] == "row":
-        op.take(left, len(a) - 2)
-        op.whole(right)
-    else:
-        op.take(right, len(b) - 1)
-        op.whole(left)
-
-
-def _cut_matmul(op: _Op) -> None:
-    _cut_product(op, op.tensor("self", 0), op.tensor("mat2", 1))
-
-
-def _cut_matmul_other(op: _Op) -> None:
-    _cut_product(op, op.tensor("self", 0), op.tensor("other", 1))
-
-
-def _cut_addmm(op: _Op) -> None:
-    second = "batch" if op.kind == "aten::baddbmm" else "mat"
-    _cut_product(op, op.tensor(f"{second}1", 1), op.tensor(f"{second}2", 2))
-    op.slice_or_whole(op.tensor("self", 0))
-
-
-def _cut_linear(op: _Op) -> None:
-    x, weight, bias = op.tensor("input", 0), op.tensor("weight", 1), op.maybe("bias", 2)
-    if len(op.shape(weight)) != 2:
-        raise _NoCut(f"its weight {weight} is no matrix")
-    if op.from_end > 1:
-        op.take(x, op.axis)
-        op.whole(weight, bias)
-        return
-    op.take(weight, 0)
-    if bias is not None:
-        op.take(bias, 0)
-    op.whole(x)
-
-
-def _cut_embedding(op: _Op) -> None:
-    weight, indices = op.tensor("weight", 0), op.tensor("indices", 1)
-    if op.from_end == 1:
-        op.take(weight, 1)
-        op.whole(indices)
-    else:
-        op.take(indices, op.axis)
-        op.whole(weight)
-
-
-def _outside(op: _Op, normalized: int) -> None:
-    if op.from_end <= normalized:
-        raise _NoCut("the cut axis is one it normalizes over")
-
-
-def _cut_layer_norm(op: _Op) -> None:
-    _outside(op, len(op.listed("normalized_shape", 1)))
-    op.take(op.tensor("input", 0), op.axis)
-    op.whole(op.maybe("weight", 2), op.maybe("bias", 3))
-    for tid in op.made[1:]:
-        op.take(tid, op.axis)
-
-
-def _cut_rms_norm(op: _Op) -> None:
-    own = op.kind == "custom::rms_norm"
-    _outside(op, 1 if own else len(op.listed("normalized_shape", 1)))
-    op.take(op.tensor("input", 0), op.axis)
-    op.whole(op.tensor("weight", 1) if own else op.maybe("weight", 2))
-
-
-def _cut_residual_rms_norm(op: _Op) -> None:
-    """(norm(x + residual), x + residual)"""
-    _outside(op, 1)
-    op.slice_or_whole(op.tensor("x", 0))
-    op.slice_or_whole(op.tensor("residual", 1))
-    op.whole(op.tensor("weight", 2))
-    for tid in op.made[1:]:
-        op.take(tid, op.axis)
-
-
-def _cut_batch_norm(op: _Op) -> None:
-    if op.axis == 1:
-        raise _NoCut("the cut axis is its channels', which its statistics are read along")
-    op.take(op.tensor("input", 0), op.axis)
-    op.whole(op.maybe("weight", 1), op.maybe("bias", 2), op.tensor("running_mean", 3), op.tensor("running_var", 4))
-    op.whole(*op.made[1:])                       # the statistics it read: the same in every slice
-
-
-def _cut_attention(op: _Op) -> None:
-    (mask_name, mask_at), _, (causal_name, causal_at) = _ATTENTION[op.kind]
-    query, key, value = op.tensor("query", 0), op.tensor("key", 1), op.tensor("value", 2)
-    mask = op.maybe(mask_name, mask_at)
-    if op.from_end == 1:
-        raise _NoCut("the cut axis is its heads' width")
-    op.take(query, op.axis)
-    op.slice_or_whole(mask)
-    if op.from_end == 2:
-        op.whole(key, value)
-        if op.value(causal_name, causal_at):
-            if mask is not None:
-                raise _NoCut("it is causal and has a mask besides")
-            op.causal_keys = op.shape(key)[_keys_axis(op.attributes)]
-    else:
-        op.slice_or_whole(key)
-        op.slice_or_whole(value)
-    op.unread = op.made[1:]
-
-
-def _keys_axis(attributes: Mapping[str, Any]) -> int:
-    """K's axis of keys, from the layout recorded on the whole graph (`core/runtime/graph/sdpa_layout`)."""
-    layout = attributes.get("nbx_k_pre_transposed")
-    if layout is None:
-        raise _NoCut("it carries no recorded layout of K (nbx_k_pre_transposed)")
-    return -1 if layout else -2
-
-
-def _cut_reshape(op: _Op) -> None:
-    """The input's axis of the same extent with as many entries before it: no other axis is mixed with the cut's."""
-    source = op.read[0]
-    if op.kind in _SIZES and len(op.listed(*_SIZES[op.kind])) != len(op.out):
-        raise _NoCut("its sizes are not its output's axes")
-    shape, before = op.shape(source), math.prod(op.out[:op.axis])
-    for axis, extent in enumerate(shape):
-        if extent == op.extent and math.prod(shape[:axis]) == before:
-            return op.take(source, axis)
-    raise _NoCut("it mixes the cut axis with another")
-
-
-def _cut_expand(op: _Op) -> None:
-    if len(op.listed("size", 1)) != len(op.out):
-        raise _NoCut("its sizes are not its output's axes")
-    op.slice_or_whole(op.read[0])
-
-
-def _cut_moved_axes(op: _Op) -> None:
-    """The views that keep, drop, add or swap whole axes."""
-    source, rank = op.read[0], len(op.shape(op.read[0]))
-    axis = op.axis
-    if op.kind == "aten::permute":
-        dims = op.listed("dims", 1)
-        if not all(isinstance(d, int) for d in dims):
-            raise _NoCut(f"its dims are {dims!r}")
-        axis = dims[axis] % rank
-    elif op.kind in ("aten::transpose", "aten::t"):
-        swapped = ((op.dim("dim0", 1, rank), op.dim("dim1", 2, rank)) if op.kind == "aten::transpose"
-                   else (0, rank - 1))
-        axis = {swapped[0]: swapped[1], swapped[1]: swapped[0]}.get(axis, axis)
-    elif op.kind == "aten::unsqueeze":
-        axis -= axis > op.dim("dim", 1, rank + 1)
-    elif op.kind == "aten::select":
-        axis += axis >= op.dim("dim", 1, rank)
-    elif op.kind == "aten::squeeze":
-        said = op.value("dim", 1)
-        said = [said] if isinstance(said, int) else said
-        if not isinstance(said, (list, tuple)) or not all(isinstance(d, int) for d in said):
-            raise _NoCut("it drops every axis of one entry, a slice's own among them")
-        shape = op.shape(source)
-        gone = {d % rank for d in said if shape[d % rank] == 1}
-        axis = [a for a in range(rank) if a not in gone][axis]
-        if axis in {d % rank for d in said}:
-            raise _NoCut("it drops the cut axis where a slice has one entry")
-    op.take(source, axis)
-
-
-def _cut_slice(op: _Op) -> None:
-    source = op.read[0]
-    shape = op.shape(source)
-    if op.dim("dim", 1, len(shape), 0) == op.axis:
-        end = op.value("end", 3)
-        kept = op.integer("start", 2, 0) == 0 and op.integer("step", 4, 1) == 1 and (
-            end is None or (isinstance(end, int) and end >= shape[op.axis]))
-        if not kept:
-            raise _NoCut("it takes a part of the cut axis")
-    op.take(source, op.axis)
-
-
-def _cut_pixel_shuffle(op: _Op) -> None:
-    factor = op.integer("upscale_factor", 1)
-    if op.from_end == 3:
-        raise _NoCut("the cut axis is its channels', which it spreads over the plane")
-    unit = op.unit
-    if op.from_end < 3:
-        if unit % factor:
-            raise _NoCut(f"a slice of {unit} is not a whole number of its {factor} rows")
-        unit //= factor
-    op.take(op.tensor("self", 0), op.axis, unit)
-
-
-def _cut_scatter(op: _Op) -> None:
-    source, index, src = op.tensor("self", 0), op.tensor("index", 2), op.maybe("src", 3)
-    if op.dim("dim", 1, len(op.out)) == op.axis:
-        raise _NoCut("the cut axis is the one it scatters along")
-    op.take(source, op.axis)
-    op.take(index, op.axis)
-    if src is not None:
-        op.take(src, op.axis)
-
-
-#: the views: they move no value, and a chain of nothing else is not worth a slice
-_PURE_VIEWS: Dict[str, Callable[[_Op], None]] = {
-    **{f"aten::{n}": _cut_reshape for n in ("view", "reshape", "_unsafe_view", "flatten")},
-    **{f"aten::{n}": _cut_moved_axes for n in ("unsqueeze", "squeeze", "permute", "transpose", "t", "select", "alias",
-                                               "detach", "view_as_complex", "view_as_real")},
-    "aten::slice": _cut_slice, "aten::expand": _cut_expand}
-#: the products and the table a stored matrix too large for the card is read from in bands
-_BANDED: Dict[str, Callable[[_Op], None]] = {
-    "aten::mm": _cut_matmul, "aten::bmm": _cut_matmul, "aten::matmul": _cut_matmul_other, "aten::addmm": _cut_addmm,
-    "aten::baddbmm": _cut_addmm, "aten::linear": _cut_linear, "aten::embedding": _cut_embedding}
-_RULES: Dict[str, Callable[[_Op], None]] = {
-    **{kind: _cut_elementwise for kind in _ELEMENTWISE}, **_PURE_VIEWS, **_BANDED,
-    "aten::layer_norm": _cut_layer_norm, "aten::native_layer_norm": _cut_layer_norm,
-    "aten::rms_norm": _cut_rms_norm, "custom::rms_norm": _cut_rms_norm,
-    "custom::residual_rms_norm_fused": _cut_residual_rms_norm,
-    **{kind: _cut_batch_norm for kind in _BATCH_NORMS}, **{kind: _cut_attention for kind in _ATTENTION},
-    "aten::pixel_shuffle": _cut_pixel_shuffle, "aten::scatter": _cut_scatter}
-
-
-def _asked_by(op: Mapping[str, Any], shape_of: Callable[[str], Sequence[int]], axis: int, unit: int = 1) -> _Op:
-    """`op` cut along `axis` of its first output, every tensor of it accounted for."""
-    cut = _Op(op, shape_of, axis, unit)
-    _RULES[cut.kind](cut)
-    lost = [t for t in (*cut.read, *cut.made) if t not in cut.asked and t not in cut.unread]
-    if lost:
-        raise _NoCut(f"no rule says what a slice needs of its tensor {lost[0]}")
-    return cut
+class _Beyond(NoCut):
+    """A slice of the op reads more than its share: only a chain of windows takes it."""
 
 
 @dataclass(frozen=True)
@@ -417,7 +84,9 @@ class HostStagedSpec:
     """One chain, the axis it is cut along and what a slice of it holds. `split_axis` is the first op's output's.
     `cuts`: for every value a slice reads or makes, [axis, unit], `unit` entries of that axis per entry of the cut, or
     None for one that is whole in each slice. `banded_tids`: the stored matrices read from the host in slices too.
-    `dense_slices`: every slice read from the host or written to it is one run of bytes there."""
+    `dense_slices`: every slice read from the host or written to it is one run of bytes there. `windows`: for a chain
+    with halos, how the window of each op is placed (`_read_window`); its cut is counted on the last op's output, every
+    unit of `cuts` is 1, and `slice_len` and `total_extent` are entries of that output."""
     first_op: str
     last_op: str
     op_uids: List[str]
@@ -439,6 +108,7 @@ class HostStagedSpec:
     host_output_tids: List[str] = field(default_factory=list)
     cuts: Dict[str, Optional[List[int]]] = field(default_factory=dict)
     banded_tids: List[str] = field(default_factory=list)
+    windows: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -464,7 +134,7 @@ def _unreadable_argument(attributes: Mapping[str, Any], lists: bool) -> Optional
             readable = lists
         else:
             readable = not isinstance(arg, dict) or arg.get("type") in _READABLE or (
-                lists and arg.get("type") == "list")
+                lists and arg.get("type") in ("list", "tensor_tuple"))
         if not readable:
             return name
     return None
@@ -472,13 +142,13 @@ def _unreadable_argument(attributes: Mapping[str, Any], lists: bool) -> Optional
 
 def _why_not_one_pass(op_type: str, op: Optional[Mapping[str, Any]]) -> Optional[str]:
     """None where `op` is cut in one pass along some axis, as far as its call says; else the reason it is not."""
-    if op_type not in _RULES:
+    if op_type not in RULES:
         return "not a one-pass elementwise op"
     if op is None:
         return None
     attributes = op.get("attributes") or {}
-    if op_type in _ELEMENTWISE:
-        fewest, most, mandatory = _ELEMENTWISE[op_type]
+    if op_type in ELEMENTWISE:
+        fewest, most, mandatory = ELEMENTWISE[op_type]
         read, made = len(set(op.get("input_tensor_ids") or ())), len(op.get("output_tensor_ids") or ())
         if not fewest <= len(op.get("input_tensor_ids") or ()) <= most or not read or made != 1:
             return f"it reads {read} tensor(s) and makes {made}"
@@ -486,7 +156,7 @@ def _why_not_one_pass(op_type: str, op: Optional[Mapping[str, Any]]) -> Optional
         mandatory = ()
     if not op.get("input_tensor_ids") or not op.get("output_tensor_ids"):
         return "it reads or makes no tensor"
-    unreadable = _unreadable_argument(attributes, op_type not in _ELEMENTWISE)
+    unreadable = _unreadable_argument(attributes, op_type not in ELEMENTWISE)
     if unreadable is not None:
         return f"its argument {unreadable!r} is of no kind a slice can read"
     for name, position in mandatory:
@@ -496,15 +166,15 @@ def _why_not_one_pass(op_type: str, op: Optional[Mapping[str, Any]]) -> Optional
         mode = mode.get("value") if isinstance(mode, dict) else mode
         if mode not in (None, "trunc", "floor"):
             return f"its rounding_mode is {mode!r}"
-    if op_type in _BATCH_NORMS:
+    if op_type in BATCH_NORMS:
         training = op_argument(attributes, "training", 5, op=op_type)
         if training is not False:
             return f"its training is {training!r}: its statistics are the whole batch's"
         for name, position in (("running_mean", 3), ("running_var", 4)):
             if optional_argument(attributes, name, position) is None:
                 return f"it has no {name}: its statistics are the whole batch's"
-    if op_type in _ATTENTION:
-        dropout = optional_argument(attributes, *_ATTENTION[op_type][1])
+    if op_type in ATTENTION:
+        dropout = optional_argument(attributes, *ATTENTION[op_type][1])
         if dropout:
             return f"its dropout is {dropout!r}"
     return None
@@ -520,11 +190,20 @@ def can_split_host_staged(op_type: str, op_spec: Optional[Mapping[str, Any]] = N
         return True
     for axis, unit in _axes_of(op_spec, lambda t: _known(shapes, t, "shape")):
         try:
-            _asked_by(op_spec, lambda t: _known(shapes, t, "shape"), axis, unit)
+            asked_by(op_spec, lambda t: _known(shapes, t, "shape"), axis, unit)
             return True
-        except _NoCut:
+        except NoCut:
             continue
-    return False
+    return op_type in REDUCTIONS and bool(_axes_reduced_whole(op_spec, lambda t: _known(shapes, t, "shape")))
+
+
+def _axes_reduced_whole(op: Mapping[str, Any], shape_of: Callable[[str], Sequence[int]]) -> List[int]:
+    """The axes of a reduction's input that it goes over and that have entries to read apart."""
+    shape = shape_of(op["input_tensor_ids"][0])
+    try:
+        return [a for a in reduced_axes(op, len(shape)) if int(shape[a]) > 1]
+    except NoCut:
+        return []
 
 
 def _axes_of(op: Mapping[str, Any], shape_of: Callable[[str], Sequence[int]]) -> List[Tuple[int, int]]:
@@ -565,6 +244,18 @@ class _Chain:
             return self.tensors[tid]["shape"]
         return _known(self.shapes, tid, "shape")
 
+    def number(self, node: Any) -> int:
+        """A number of an op's call at the request priced: written out, or an expression of the lengths fed."""
+        def length(sid: str, _node: Any) -> int:
+            at = _source_axis(source_of(symbol_table(self.dag).get(sid)), self.dag)
+            if at is None or at[0] not in self.shapes:
+                raise NoCut(f"its call reads the symbol {sid}, which is no length known here")
+            return int(self.shapes[at[0]][at[1]])
+        try:
+            return int(evaluate(node, length, SHAPE))
+        except ExpressionError as error:
+            raise NoCut(f"its call says {node!r}, not a number: {error}") from error
+
     def whole_bytes(self, tid: str) -> int:
         return int(_known(self.widths, tid, "element width")) * math.prod(int(n) for n in self.shape(tid))
 
@@ -591,7 +282,10 @@ class _Chain:
             return tid
         uid, roots = self.views[tid]
         op = self.ops[uid]
-        swaps = op["op_type"] in ("aten::t", "aten::transpose") and len(self.shape(tid)) == 2
+        attributes = op.get("attributes") or {}
+        swaps = len(self.shape(tid)) == 2 and (op["op_type"] == "aten::t" or op["op_type"] == "aten::transpose" and (
+            op_argument(attributes, "dim0", 1, op=op["op_type"]) - op_argument(attributes, "dim1", 2, op=op["op_type"])
+        ) % 2 == 1)
         return roots[0] if swaps and list(op["input_tensor_ids"]) == roots[:1] else None
 
 
@@ -610,27 +304,29 @@ class _Cutting:
         self.kept: Set[str] = set()              # the stored tensors a slice loads whole
         self.causal_bytes = 0                    # of the causal rows fed to a slice, per entry of the cut
         self.row_bytes: Dict[str, int] = {}      # an op's own, beside its tensors, per entry
+        self.statistics: Optional[str] = None    # the input read whole, a slice at a time, before the chain runs
+        self.statistic_bytes = 0                 # what that first pass keeps beside the values of the chain
 
     def add(self, uid: str, only: Optional[Tuple[int, int]] = None) -> None:
-        """Take the next op; `_NoCut` says why it is not cut with the others. `only`: the one cut tried."""
+        """Take the next op; `NoCut` says why it is not cut with the others. `only`: the one cut tried."""
         chain, op = self.chain, self.chain.ops[uid]
         if chain.makes_a_weight(uid):
             owed = [t for t in op["output_tensor_ids"] if t in chain.owed]
             if owed:
-                raise _NoCut(f"it hands out {chain.named(owed[0])}, a view of a weight")
+                raise NoCut(f"it hands out {chain.named(owed[0])}, a view of a weight")
             self.uids.append(uid)
             return
         why = _why_not_one_pass(op["op_type"], op)
         if why:
-            raise _NoCut(why)
-        reason: Optional[_NoCut] = None
+            raise NoCut(why)
+        reason: Optional[NoCut] = None
         for axis, unit in ([only] if only else self._candidates(op)):
             try:
-                self._commit(uid, self._checked(op, axis, unit))
+                self.commit(uid, self._checked(op, axis, unit))
                 return
-            except _NoCut as no:
-                reason = reason or no
-        raise reason or _NoCut(f"its output does not carry the {self.total} entries of the cut axis")
+            except NoCut as no:
+                reason = no if reason is None or isinstance(no, _Beyond) else reason
+        raise reason or NoCut(f"its output does not carry the {self.total} entries of the cut axis")
 
     def _candidates(self, op: Mapping[str, Any]) -> List[Tuple[int, int]]:
         """The axes of an op's output that may carry on its inputs' cut, the same place from the last first."""
@@ -644,36 +340,45 @@ class _Cutting:
         found = [(axis, unit) for axis, n in enumerate(out) for unit in sorted(units) if n == self.total * unit]
         return sorted(found, key=lambda c: len(out) - c[0] not in places)
 
-    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> _Op:
-        chain, op = self.chain, _asked_by(spec, self.chain.shape, axis, unit)
+    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+        op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
+        if op.window:
+            raise _Beyond(f"a slice of it reads a window of {op.read[0]} wider than its share")
+        return self._agreed(op)
+
+    def _agreed(self, op: OpCut) -> OpCut:
+        """`op`, where what it asks is what the chain has."""
+        chain = self.chain
+        if op.two_pass and self.made:
+            raise NoCut("it reads the whole of its input before it makes a slice: a chain starts with it")
         for t in op.read:
             cut = op.asked[t]
             if t in self.cuts and self.cuts[t] != cut:
-                raise _NoCut(f"its input {t} is needed {'whole' if cut is None else 'along another axis'}, and the "
+                raise NoCut(f"its input {t} is needed {'whole' if cut is None else 'along another axis'}, and the "
                              f"chain has it {'whole' if self.cuts[t] is None else 'in slices'}")
             if t in chain.stored:
                 self._check_stored(op, t, cut)
         for t in op.unread:
             if t in chain.owed or t in chain.last_read:
-                raise _NoCut(f"its output {t} is read, and no slice makes a part of it")
+                raise NoCut(f"its output {t} is read, and no slice makes a part of it")
         return op
 
-    def _check_stored(self, op: _Op, tid: str, cut: Optional[Tuple[int, int]]) -> None:
+    def _check_stored(self, op: OpCut, tid: str, cut: Optional[Tuple[int, int]]) -> None:
         source = self.chain.band_source(tid)
         if cut is None:
             if source in {self.chain.band_source(t) for t in self.banded} or tid in self.banded:
-                raise _NoCut(f"it needs the whole of {self.chain.named(tid)}, read in bands")
+                raise NoCut(f"it needs the whole of {self.chain.named(tid)}, read in bands")
             return
         varies = f"its stored tensor {self.chain.named(tid)} varies along the cut axis"
-        if not self.banding or op.kind not in _BANDED or source is None:
-            raise _NoCut(varies)
+        if not self.banding or op.kind not in BANDED or source is None:
+            raise NoCut(varies)
         if tid not in self.chain.widths:
-            raise _NoCut(f"{varies}, and no element width is given for it")
+            raise NoCut(f"{varies}, and no element width is given for it")
         roots = {r for t in self.kept for r in (self.chain.views[t][1] if t in self.chain.views else (t,))}
         if source in roots:
-            raise _NoCut(f"{varies}, and another op needs the whole of it")
+            raise NoCut(f"{varies}, and another op needs the whole of it")
 
-    def _commit(self, uid: str, op: _Op) -> None:
+    def commit(self, uid: str, op: OpCut) -> None:
         for t in op.read:
             if t in self.chain.stored and op.asked[t] is None:
                 self.kept.add(t)
@@ -687,9 +392,14 @@ class _Cutting:
                 self.cuts[t] = op.asked[t]
                 self.made.add(t)
         self.causal_bytes += op.causal_keys * op.unit
-        if op.kind == _EFFICIENT:                # the zeros both branches make for its second output
+        if op.kind == EFFICIENT_ATTENTION:                # the zeros both branches make for its second output
             self.row_bytes[uid] = (math.prod(op.out[:-1]) // self.total
                                    * int(_known(self.chain.widths, op.made[0], "element width")))
+        elif op.two_pass:                        # its slice in fp32, beside two values computed from it
+            self.row_bytes[uid] = 3 * 4 * math.prod(op.out) // self.total
+            self.statistics = op.read[0]
+            if op.kind in SOFTMAXES:            # two values kept, two of a slice, and what puts them together
+                self.statistic_bytes = 6 * 4 * (math.prod(op.out) // op.extent)
         self.uids.append(uid)
 
     def why_not_bound(self) -> Optional[str]:
@@ -702,7 +412,7 @@ class _Cutting:
         return None
 
     def only_moves(self) -> bool:
-        return all(self.chain.makes_a_weight(u) or self.chain.ops[u]["op_type"] in _PURE_VIEWS for u in self.uids)
+        return all(self.chain.makes_a_weight(u) or self.chain.ops[u]["op_type"] in PURE_VIEWS for u in self.uids)
 
     def host_outputs(self, end: int) -> List[str]:
         """What the chain makes that is read after it (`end`: the index past its last op), or owed."""
@@ -724,7 +434,7 @@ class _Cutting:
         of the slice, an intermediate until its last reader, an output to the end."""
         chain, total = self.chain, self.total
         entry = {t: chain.whole_bytes(t) // total for t, cut in self.cuts.items() if cut}
-        fixed = sum(chain.whole_bytes(t) for t, cut in self.cuts.items() if cut is None)
+        fixed = self.statistic_bytes + sum(chain.whole_bytes(t) for t, cut in self.cuts.items() if cut is None)
         per_row = sum(entry[t] for t in self.sliced) + self.causal_bytes
         steps, live = [], set()
         for i, uid in enumerate(self.uids, start=first):
@@ -737,6 +447,243 @@ class _Cutting:
             per_row -= sum(entry[t] for t in done)
             live -= done
         return lambda length: fixed + max(steps) * length
+
+    def entries(self) -> int:
+        """The entries of the cut: a slice's length is counted in them."""
+        return self.total
+
+    def longest(self, leaving: Sequence[str], first: int, room: int) -> Tuple[int, int]:
+        """(slices, entries of each) for the longest slice whose peak fits `room`; (0, 0) where one entry does not."""
+        length = _longest_slice(self.peak(leaving, first), room, self.total)
+        count = -(-self.total // length) if length else 0
+        return count, -(-self.total // count) if count else 0
+
+    def crossing(self, leaving: Sequence[str], length: int) -> Tuple[int, int]:
+        """(bytes read in slices from the host over the whole run, bytes of the largest slice that crosses)"""
+        whole = self.chain.whole_bytes
+        return (sum(map(whole, self.sliced)),
+                max((whole(t) // self.total * length for t in (*self.sliced, *leaving) if self.cuts[t]), default=0))
+
+
+# -- the windows of a chain with halos ----------------------------------------------------------
+
+_Window = Tuple[int, int]
+
+
+def _extent_made(step: Mapping[str, Any], n: int) -> int:
+    """The entries of the cut axis an op with a halo makes from `n`."""
+    if step["kind"] == "reach":
+        return (n + 2 * step["pad"] - step["reach"] - 1) // step["stride"] + 1
+    if step["kind"] == "pad":
+        return n + step["left"] + step["right"]
+    return step["size"] if step["size"] is not None else math.floor(n * step["scale"])
+
+
+def _extents(steps: Sequence[Mapping[str, Any]], fed: Mapping[str, int]) -> Dict[str, int]:
+    """The entries of the cut axis of each value of the chain, from those of its inputs."""
+    found = dict(fed)
+    for step in steps:
+        shares = {found[t] / unit for t, unit in step["reads"].items()}
+        if len(shares) != 1 or shares != {int(min(shares))}:
+            raise RuntimeError(f"host-staged split: the inputs of {step['op']} differ on the cut axis: "
+                               f"{ {t: found[t] for t in step['reads']} }")
+        share = int(shares.pop())
+        if step.get("of") not in (None, share):
+            raise RuntimeError(f"ZERO FALLBACK: host-staged split: {step['op']} was planned on {step['of']} entries of "
+                               f"the cut axis, which its sizes are read from, and is fed {share}")
+        found.update({t: share * unit if step["kind"] == "units" else _extent_made(step, share)
+                      for t, unit in step["made"].items()})
+    return found
+
+
+def _samples(step: Mapping[str, Any], window: _Window, n: int,
+             made: int) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+    """The entries of `n` that those of `window` of `made` are read from, counted on the whole axis in fp32 as ATen
+    does (`UpSample.h`): (the entry, None, None), or the two around it and the share of the second."""
+    at = np.arange(*window, dtype=np.float32)
+    ratio = np.float32(1.0 / step["scale"]) if step["scale"] else np.float32(n) / np.float32(made)
+    if step["how"] != "linear":
+        at = at + np.float32(0.5) if step["how"] == "exact" else at
+        return np.minimum(np.floor(at * ratio).astype(np.int64), n - 1), None, None
+    if step["align"]:
+        at = at * (np.float32(n - 1) / np.float32(made - 1) if made > 1 else np.float32(0))
+    else:
+        at = np.maximum((at + np.float32(0.5)) * ratio - np.float32(0.5), np.float32(0))
+    low = np.minimum(np.floor(at).astype(np.int64), n - 1)
+    return low, np.minimum(low + 1, n - 1), (at - low).astype(np.float32)
+
+
+def _read_window(step: Mapping[str, Any], window: _Window, n: int, made: int) -> Tuple[_Window, _Window]:
+    """(what an op reads of the `n` entries of its input to make `window` of its `made`, what it makes of it): run on a
+    part, it also makes entries the part's own edges are padded for, which are right nowhere and nobody reads."""
+    lo, hi = window
+    if step["kind"] == "reach":
+        stride = step["stride"]
+        first = max(0, lo - -(-step["pad"] // stride))              # an output whose own step starts inside the axis
+        start = min(first * stride, (n - 1) // stride * stride)
+        stop = max(start + 1, min(n, (hi - 1) * stride - step["pad"] + step["reach"] + 1))
+        return (start, stop), (start // stride, start // stride + _extent_made(step, stop - start))
+    if step["kind"] == "pad":
+        left, right = step["left"], step["right"]
+        start, stop = min(max(0, lo - left), n - 1), max(1, min(n, hi - left))
+        if step["mode"] == "reflect" and stop - start <= max(left, right):
+            stop = min(n, start + max(left, right) + 1)             # a part holds what its own edges mirror
+            start = max(0, stop - max(left, right) - 1)
+        return (start, stop), (start, stop + left + right)
+    low, high, _ = _samples(step, window, n, made)
+    return (int(low.min()), int((low if high is None else high).max()) + 1), window
+
+
+def _hull(one: Optional[_Window], other: _Window) -> _Window:
+    return other if one is None else (min(one[0], other[0]), max(one[1], other[1]))
+
+
+@dataclass
+class _Part:
+    """One slice of a chain on the cut axis: what the card holds of each value (`held`), what each op reads of its input
+    (`reads`, by (op, tensor)), and what is written of each output."""
+    held: Dict[str, _Window]
+    reads: Dict[Tuple[str, str], _Window]
+    written: Dict[str, _Window]
+
+
+def _windows(steps: Sequence[Mapping[str, Any]], extents: Mapping[str, int], outputs: Sequence[str], start: int,
+             stop: int) -> _Part:
+    """The slice `start`..`stop` of the last op's output: each output's own share of it, and back from there, what each
+    op needs of what is before it."""
+    total = extents[next(iter(steps[-1]["made"]))]
+    written = {t: (start * extents[t] // total, stop * extents[t] // total) for t in outputs}
+    needed = {t: w for t, w in written.items() if w[0] < w[1]}
+    held: Dict[str, _Window] = {}
+    reads: Dict[Tuple[str, str], _Window] = {}
+    for step in reversed(steps):
+        window: Optional[_Window] = None
+        for t in step["made"]:
+            if t in needed:
+                window = _hull(window, needed[t])
+        made = next(iter(step["made"]))
+        if window is None:                       # nobody reads it for this slice: an op still makes one entry
+            at = start * extents[made] // total
+            window = (at, at + 1)
+        if step["kind"] == "units":
+            unit = step["made"][made]
+            first, last = window[0] // unit, -(-window[1] // unit)
+            found = {t: (first * u, last * u) for t, u in step["reads"].items()}
+            window = (first * unit, last * unit)
+        else:
+            source = next(iter(step["reads"]))
+            found = {}
+            found[source], window = _read_window(step, window, extents[source], extents[made])
+        held.update(dict.fromkeys(step["made"], window))
+        for t, w in found.items():
+            reads[step["op"], t] = w
+            needed[t] = _hull(needed.get(t), w)
+    fed = {t for step in steps for t in step["reads"]} - set(held)
+    held.update({t: needed[t] for t in fed})
+    return _Part(held, reads, written)
+
+
+class _WindowCutting(_Cutting):
+    """A chain cut along one axis whose ops may have halos: each value is held on a window of its own (`steps`)."""
+
+    def __init__(self, chain: _Chain, total: int, banding: bool):
+        super().__init__(chain, total, banding)
+        self.steps: List[Dict[str, Any]] = []
+
+    def _candidates(self, op: Mapping[str, Any]) -> List[Tuple[int, int]]:
+        known = {len(self.chain.shape(t)) - self.cuts[t][0] for t in op["input_tensor_ids"] if self.cuts.get(t)}
+        rank = len(self.chain.shape(op["output_tensor_ids"][0]))
+        return sorted(_axes_of(op, self.chain.shape), key=lambda c: rank - c[0] not in known)
+
+    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+        op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
+        if op.causal_keys:
+            raise NoCut("it is causal along the cut axis, whose windows are no rows of its triangle")
+        step = {"op": spec["op_uid"], **(op.window or {"kind": "units"}),
+                "reads": {t: op.asked[t][1] for t in op.read if op.asked[t]},
+                "made": {t: op.asked[t][1] for t in op.made if op.asked.get(t)}}
+        if self.made and not any(t in self.cuts for t in step["reads"]):
+            raise NoCut("nothing it reads is cut in the chain yet: its slices would be placed by nothing")
+        if op.window and sizes_follow(spec):
+            step["of"] = op.shape(op.read[0])[axis]
+        op.window = step
+        op.asked = {t: (cut[0], 1) if cut else None for t, cut in op.asked.items()}
+        return self._agreed(op)
+
+    def commit(self, uid: str, op: OpCut) -> None:
+        super().commit(uid, op)
+        self.steps.append(op.window)
+
+    def extents(self) -> Dict[str, int]:
+        return {t: int(self.chain.shape(t)[cut[0]]) for t, cut in self.cuts.items() if cut}
+
+    def parts(self, leaving: Sequence[str], length: int, some: bool = False) -> List[_Part]:
+        """The slices of `length` entries of the last output; `some`: those of its edges and a few between."""
+        extents = self.extents()
+        total = extents[next(iter(self.steps[-1]["made"]))]
+        starts: Iterable[int] = range(0, total, length)
+        if some and len(starts) > 9:
+            starts = sorted({starts[i * (len(starts) - 1) // 8] for i in range(9)} | {starts[1], starts[-2]})
+        cut = [t for t in leaving if self.cuts[t]]
+        return [_windows(self.steps, extents, cut, s, min(s + length, total)) for s in starts]
+
+    def entries(self) -> int:
+        return self.extents()[next(iter(self.steps[-1]["made"]))]
+
+    def peak(self, leaving: Sequence[str], first: int) -> Callable[[int], int]:
+        held = self.held_bytes(leaving)
+        return lambda length: max(held(part) for part in self.parts(leaving, length))
+
+    def longest(self, leaving: Sequence[str], first: int, room: int) -> Tuple[int, int]:
+        """As its parent's, found on some slices and held to on all: their windows are not all as wide."""
+        total, held, peak = self.entries(), self.held_bytes(leaving), self.peak(leaving, first)
+        length = _longest_slice(lambda n: max(map(held, self.parts(leaving, n, some=True))), room, total)
+        while length:
+            count = -(-total // length)
+            length = -(-total // count)
+            if peak(length) <= room:
+                return count, length
+            length -= max(1, length // 16)
+        return 0, 0
+
+    def crossing(self, leaving: Sequence[str], length: int) -> Tuple[int, int]:
+        extents, parts = self.extents(), self.parts(leaving, length)
+        entry = {t: self.chain.whole_bytes(t) // n for t, n in extents.items()}
+        read = [entry[t] * (p.held[t][1] - p.held[t][0]) for p in parts for t in self.sliced]
+        given = [entry[t] * (b - a) for p in parts for t, (a, b) in p.written.items()]
+        return sum(read), max((*read, *given), default=0)
+
+    def held_bytes(self, leaving: Sequence[str]) -> Callable[[_Part], int]:
+        """slice -> bytes the card holds at its fullest op, the weights apart: as `peak`, each value on its window, and
+        for the length of an op the copies of what it reads of a wider one."""
+        chain, extents = self.chain, self.extents()
+        entry = {t: chain.whole_bytes(t) // extents[t] for t in extents}
+        fixed = self.statistic_bytes + sum(chain.whole_bytes(t) for t, cut in self.cuts.items() if cut is None)
+        index = {uid: i for i, uid in enumerate(chain.order)}
+
+        def size(part: _Part) -> int:
+            span = {t: entry[t] * (b - a) for t, (a, b) in part.held.items()}
+            now = fixed + sum(span[t] for t in self.sliced)
+            most, live = now, set()
+            for step in self.steps:
+                uid, made = step["op"], next(iter(step["made"]))
+                live |= set(step["made"])
+                new = sum(span[t] for t in step["made"])
+                rows = part.held[made][1] - part.held[made][0]
+                beside = self.row_bytes.get(uid, 0) * self.total // extents[made] * rows
+                if step["kind"] == "resample":
+                    gathered = entry[next(iter(step["reads"]))] * rows
+                    beside += max(gathered, 3 * gathered - new if step["how"] == "linear" else 0) + 24 * rows
+                else:
+                    beside += sum(entry[t] * (b - a) for t in step["reads"]
+                                  for a, b in [part.reads[uid, t]] if (a, b) != part.held[t])
+                now += new
+                most = max(most, now + beside)
+                done = {t for t in live if t not in leaving and chain.last_read.get(t, -1) <= index[uid]}
+                now -= sum(span[t] for t in done)
+                live -= done
+            return most
+        return size
 
 
 def _source_axis(source: Any, dag: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
@@ -752,21 +699,57 @@ def _dims(meta: Mapping[str, Any]) -> List[Any]:
     return list((meta.get("symbolic_shape") or {}).get("dims") or meta["shape"])
 
 
-def _with_size(op: Mapping[str, Any], axis: int, size: Any) -> Mapping[str, Any]:
-    """`op` with `size` written at `axis` of its sizes, where it has some and that one is not left to infer (-1)."""
-    if op["op_type"] not in _SIZES:
-        return op
-    name, position = _SIZES[op["op_type"]]
+def _value(number: float) -> Dict[str, Any]:
+    return {"type": "scalar", "value": number}
+
+
+def _with_argument(op: Mapping[str, Any], name: str, position: int, change: Callable[[Any], Any]) -> Mapping[str, Any]:
+    """`op` with one argument rewritten wherever its call says it."""
     attributes = dict(op.get("attributes") or {})
     args, kwargs = list(attributes.get("args") or ()), dict(attributes.get("kwargs") or {})
-    held, at = (args, position) if len(args) > position else (kwargs, name)
-    raw = held[at]
-    sizes = list(raw["value"] if isinstance(raw, dict) else raw)
-    if sizes[axis] in (-1, {"type": "scalar", "value": -1}):
-        return op
-    sizes[axis] = size
-    held[at] = {**raw, "value": sizes} if isinstance(raw, dict) else sizes
+    if len(args) > position:
+        args[position] = change(args[position])
+    for held in (kwargs, attributes):
+        if name in held:
+            held[name] = change(held[name])
     return {**op, "attributes": {**attributes, "args": args, "kwargs": kwargs}}
+
+
+def _entry_set(at: int, value: Any) -> Callable[[Any], Any]:
+    """A list argument with `value` as its entry `at`; one that is not said stays."""
+    def change(raw: Any) -> Any:
+        entries = raw["value"] if isinstance(raw, dict) and "value" in raw else raw
+        if not isinstance(entries, (list, tuple)) or not at < len(entries):
+            return raw
+        entries = list(entries)
+        entries[at] = value
+        return {**raw, "value": entries} if isinstance(raw, dict) else entries
+    return change
+
+
+def _with_size(op: Mapping[str, Any], axis: int, rank: int, size: Any,
+               padded: Sequence[int] = (0, 0)) -> Mapping[str, Any]:
+    """`op` with `size` written where its call writes the length of its output's `axis`, of `rank`, and `padded` where
+    it writes what it adds there."""
+    kind = op["op_type"]
+    if kind in SIZES:
+        return _with_argument(op, *SIZES[kind], _entry_set(axis, size))
+    if kind == "aten::native_group_norm":
+        # its count of samples; the entries it is told each channel has are nobody's in a chain of two passes
+        return _with_argument(op, *(("N", 3) if axis == 0 else ("HxW", 5)), lambda _: size if axis == 0 else _value(1))
+    if kind in UPSAMPLES and axis > 1:
+        # a slice has its entries of the cut axis already: the op leaves that one as it is
+        axes, _, position = UPSAMPLES[kind]
+        op = _with_argument(op, "output_size", 1, _entry_set(axis - 2, size))
+        if isinstance(optional_argument(op["attributes"], "scale_factors", position), (list, tuple)):
+            return _with_argument(op, "scale_factors", position, _entry_set(axis - 2, 1.0))
+        return _with_argument(op, SCALES[axes][axis - 2], position + axis - 2,
+                              lambda raw: None if raw is None else _value(1.0))
+    if kind in PADS:
+        name, at = PADS[kind][0], 2 * (rank - 1 - axis)
+        for side in (0, 1):
+            op = _with_argument(op, name, 1, _entry_set(at + side, padded[side]))
+    return op
 
 
 def _axis_bound_symbol(dag: Mapping[str, Any], uids: Sequence[str],
@@ -784,8 +767,9 @@ def _axis_bound_symbol(dag: Mapping[str, Any], uids: Sequence[str],
             del dims[cuts[t][0]]
         mentioned_symbols(dims, symbols, read)
     for u in uids:
-        cut = cuts.get(ops[u]["output_tensor_ids"][0])
-        mentioned_symbols((_with_size(ops[u], cut[0], 0) if cut else ops[u]).get("attributes"), symbols, read)
+        made = ops[u]["output_tensor_ids"][0]
+        op = _with_size(ops[u], cuts[made][0], len(_dims(tensors[made])), 0) if cuts.get(made) else ops[u]
+        mentioned_symbols(op.get("attributes"), symbols, read)
     for sid in sorted(read):
         at = _source_axis(source_of(symbols[sid]), dag)
         if at is not None and cuts.get(at[0]) and at[1] == cuts[at[0]][0]:
@@ -802,20 +786,74 @@ def _longest_slice(peak: Callable[[int], int], room: int, total: int) -> int:
     return low
 
 
+def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int, peak: int, weights: int, axis: int,
+             pinned: bool) -> HostStagedSpec:
+    """The plan of a chain in `count` slices of `length` entries, whose card bytes are priced."""
+    chain, uids = cutting.chain, cutting.uids
+    kinds = {chain.ops[u]["op_type"] for u in uids}
+    windows = getattr(cutting, "steps", [])
+    one_way = "windows" if windows else "elementwise" if kinds <= set(ELEMENTWISE) else "one_pass"
+    read, largest = cutting.crossing(leaving, length)
+    first_pass = chain.whole_bytes(cutting.statistics) if cutting.statistics else 0
+    given = sum(map(chain.whole_bytes, leaving))
+    return HostStagedSpec(
+        first_op=uids[0], last_op=uids[-1], op_uids=list(uids), op_class="two_pass" if first_pass else one_way,
+        split_axis=axis, num_slices=count, slice_len=length, total_extent=cutting.entries(), pinned=pinned,
+        weight_bytes=weights, peak_device_bytes=peak, in_host_bytes=sum(map(chain.whole_bytes, cutting.sliced)),
+        out_host_bytes=given, max_slice_bytes=largest,
+        dense_slices=count == 1 or all(t not in chain.views and math.prod(chain.shape(t)[:cutting.cuts[t][0]]) <= 1
+                                       for t in (*cutting.sliced, *leaving) if cutting.cuts[t]),
+        h2d_bytes=read + first_pass + sum(map(chain.whole_bytes, cutting.whole)) + cutting.causal_bytes * cutting.total,
+        d2h_bytes=given, sliced_input_tids=list(cutting.sliced), host_output_tids=list(leaving),
+        cuts={t: list(c) if c else None for t, c in cutting.cuts.items()}, banded_tids=list(cutting.banded),
+        windows=list(windows))
+
+
+def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes_of: Callable[[str], int],
+                   budget: int, pinned: bool) -> Union[HostStagedSpec, HostStagedRefusal]:
+    """A reduction over `axis` of its input, which its output does not have: its statistic is taken from every slice of
+    the input, and the output is whole on the card."""
+    uid = chain.order[head]
+    x, out = chain.ops[uid]["input_tensor_ids"][0], chain.ops[uid]["output_tensor_ids"][0]
+    if x in chain.stored:
+        return chain.refuse(uid, chain.bytes_of_op(uid), budget, f"it reads {chain.named(x)}, a stored tensor")
+    cutting = _Cutting(chain, int(chain.shape(x)[axis]), False)
+    cutting.uids, cutting.made = chain.order[first:head + 1], {out}
+    cutting.cuts, cutting.sliced, cutting.statistics = {x: (axis, 1), out: None}, [x], x
+    why = cutting.why_not_bound()
+    if why:
+        return chain.refuse(uid, chain.bytes_of_op(uid), budget, why)
+    entry, weights = chain.whole_bytes(x) // cutting.total, cutting.weights(weight_bytes_of)
+    beside = 3 * 8 * math.prod(chain.shape(out))     # the running value, a slice's, and the two put together
+    length = _longest_slice(lambda n: entry * n + beside, budget - weights, cutting.total)
+    if not length:
+        return chain.refuse(uid, entry + beside + weights, budget, "one entry of the cut axis is over the budget")
+    count = -(-cutting.total // length)
+    length = -(-cutting.total // count)
+    return _spec_of(cutting, cutting.host_outputs(head + 1), count, length, entry * length + beside, weights, axis,
+                    pinned)
+
+
 def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int, int], banding: bool,
-                 weight_bytes_of: Callable[[str], int], budget: int,
-                 pinned: bool) -> Union[HostStagedSpec, HostStagedRefusal]:
+                 weight_bytes_of: Callable[[str], int], budget: int, pinned: bool,
+                 windows: bool = False) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain from `order[first]` cut along `cut`, (axis, unit) of what `order[head]` makes, its first op
-    that reads more than weights; or why that op is not cut."""
+    that reads more than weights; or why that op is not cut. `windows`: its ops may read a halo, and every value is
+    held on a window of its own; a chain is tried so where an op stops the one whose values are cut alike."""
     out = chain.shape(chain.ops[chain.order[head]]["output_tensor_ids"][0])
-    total = int(out[cut[0]]) // cut[1]
-    cutting = _Cutting(chain, total, banding)
+    cutting = (_WindowCutting if windows else _Cutting)(chain, int(out[cut[0]]) // cut[1], banding)
     best: Union[HostStagedSpec, HostStagedRefusal, None] = None
     for i in range(first, last + 1):
         uid = chain.order[i]
         try:
             cutting.add(uid, cut if i == head else None)
-        except _NoCut as no:
+        except _Beyond as no:
+            if banding:
+                return best or chain.refuse(uid, chain.bytes_of_op(uid), budget, str(no))
+            wide = _chain_along(chain, first, head, last, cut, banding, weight_bytes_of, budget, pinned, windows=True)
+            longer = isinstance(wide, HostStagedSpec) and best is not None and len(wide.op_uids) > len(best.op_uids)
+            return wide if best is None or longer else best
+        except NoCut as no:
             return best or chain.refuse(uid, chain.bytes_of_op(uid), budget, str(no))
         why = cutting.why_not_bound()
         if why:
@@ -824,29 +862,13 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
             continue
         weights, leaving = cutting.weights(weight_bytes_of), cutting.host_outputs(i + 1)
         peak = cutting.peak(leaving, first)
-        length = _longest_slice(peak, budget - weights, total)
+        count, length = cutting.longest(leaving, first, budget - weights)
         if not length:
             why = "one entry of the cut axis is over the budget"
             for how, stored in ((" beside its stored ", cutting.kept), (", read in bands: ", cutting.banded)):
                 why += how + ", ".join(sorted(map(chain.named, stored))) if stored else ""
             return best or chain.refuse(uid, peak(1) + weights, budget, why)
-        count = -(-total // length)
-        length = -(-total // count)
-        parted = [t for t in leaving if cutting.cuts[t]]
-        crossing = (*cutting.sliced, *parted)
-        read, given = (sum(chain.whole_bytes(t) for t in part) for part in (cutting.sliced, leaving))
-        kinds = {chain.ops[u]["op_type"] for u in cutting.uids}
-        best = HostStagedSpec(
-            first_op=chain.order[first], last_op=uid, op_uids=list(cutting.uids),
-            op_class="elementwise" if kinds <= set(_ELEMENTWISE) else "one_pass", split_axis=cut[0],
-            num_slices=count, slice_len=length, total_extent=total, pinned=pinned, weight_bytes=weights,
-            peak_device_bytes=peak(length), in_host_bytes=read, out_host_bytes=given,
-            max_slice_bytes=max((chain.whole_bytes(t) // total * length for t in crossing), default=0),
-            dense_slices=count == 1 or all(
-                t not in chain.views and math.prod(chain.shape(t)[:cutting.cuts[t][0]]) <= 1 for t in crossing),
-            h2d_bytes=read + sum(chain.whole_bytes(t) for t in cutting.whole) + cutting.causal_bytes * total,
-            d2h_bytes=given, sliced_input_tids=list(cutting.sliced), host_output_tids=leaving,
-            cuts={t: list(c) if c else None for t, c in cutting.cuts.items()}, banded_tids=list(cutting.banded))
+        best = _spec_of(cutting, leaving, count, length, peak(length), weights, cut[0], pinned)
     return best or chain.refuse(chain.order[head], chain.bytes_of_op(chain.order[head]), budget, "it only moves values")
 
 
@@ -879,6 +901,12 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
         if specs:
             return max(specs, key=lambda s: len(s.op_uids))
         refused += found
+    if chain.ops[uid]["op_type"] in REDUCTIONS:
+        for axis in _axes_reduced_whole(chain.ops[uid], chain.shape):
+            whole = _reduced_whole(chain, first_idx, head, axis, weight_bytes_of, budget, pinned)
+            if isinstance(whole, HostStagedSpec):
+                return whole
+            refused.append(whole)
     if refused:
         return min(refused, key=lambda r: (r.required_bytes <= budget, r.required_bytes))
     return chain.refuse(uid, chain.bytes_of_op(uid), budget, "its output has no axis to cut")
@@ -1015,11 +1043,11 @@ def _causal_rows(dag: Mapping[str, Any], spec: HostStagedSpec) -> Dict[str, Tupl
     found = {}
     for uid in spec.op_uids:
         op = dag["ops"][uid]
-        if op["op_type"] not in _ATTENTION:
+        if op["op_type"] not in ATTENTION:
             continue
         cut, attributes = spec.cuts[op["output_tensor_ids"][0]], op.get("attributes") or {}
         rank = len(_dims(dag["tensors"][op["output_tensor_ids"][0]]))
-        if cut[0] == rank - 2 and optional_argument(attributes, *_ATTENTION[op["op_type"]][2]):
+        if cut[0] == rank - 2 and optional_argument(attributes, *ATTENTION[op["op_type"]][2]):
             found[uid] = (op_argument(attributes, "key", 1, op=op["op_type"])["tensor_id"], tuple(cut),
                           _queries_are_last(attributes))
     return found
@@ -1029,8 +1057,8 @@ def _with_causal_rows(sub: Dict[str, Any], uid: str, key: str, unit: int) -> Non
     """`uid` reading its causal rows from an input of their own, in place of the flag."""
     name = f"{_CAUSAL_ROWS}::{uid}"
     tid, op = f"input::{name}", sub["ops"][uid]
-    (mask_name, mask_at), _, (causal_name, causal_at) = _ATTENTION[op["op_type"]]
-    attributes = {k: v for k, v in op["attributes"].items() if k != CAUSAL_FROM_MASK}
+    (mask_name, mask_at), _, (causal_name, causal_at) = ATTENTION[op["op_type"]]
+    attributes = {k: v for k, v in op["attributes"].items() if k not in (CAUSAL_FROM_MASK, causal_name)}
     args, kwargs = list(attributes.get("args") or ()), dict(attributes.get("kwargs") or {})
     kwargs.pop(mask_name, None)
     if causal_name in kwargs:
@@ -1042,7 +1070,7 @@ def _with_causal_rows(sub: Dict[str, Any], uid: str, key: str, unit: int) -> Non
     sub["ops"] = {**sub["ops"], uid: {**op, "input_tensor_ids": [*read[:3], tid, *read[3:]],
                                       "attributes": {**attributes, "args": args, "kwargs": kwargs}}}
     keys = sub["tensors"][key]
-    axis = _keys_axis(attributes)
+    axis = keys_axis(attributes)
     sub["tensors"][tid] = {
         "tensor_id": tid, "shape": [1, keys["shape"][axis]], "dtype": "bool", "device": keys.get("device"),
         "producer_op_uid": None, "output_index": None, "consumer_op_uids": [uid], "is_parameter": False,
@@ -1066,39 +1094,276 @@ def _without_bands(dag: Dict[str, Any], spec: HostStagedSpec) -> Tuple[Dict[str,
             [u for u in spec.op_uids if u not in gone])
 
 
-def _slice_graph(dag: Dict[str, Any], spec: HostStagedSpec, index: int, outputs: Sequence[str]) -> Dict[str, Any]:
+_Key = Tuple[str, ...]
+
+
+def _numbers_of(part: _Part, narrowed: Sequence[Tuple[str, str]]) -> Dict[_Key, int]:
+    """The numbers a slice of a chain of windows writes in its graph: the length held of each value, and where, in what
+    is held of its input, an op reads."""
+    found: Dict[_Key, int] = {("held", t): b - a for t, (a, b) in part.held.items()}
+    for uid, t in narrowed:
+        (a, b), start = part.reads[uid, t], part.held[t][0]
+        found.update({("from", uid, t): a - start, ("to", uid, t): b - start})
+    return found
+
+
+def _narrowed(steps: Sequence[Mapping[str, Any]], parts: Sequence[_Part]) -> Tuple[Tuple[str, str], ...]:
+    """The (op, input) where some slice holds more of the input than the op reads; a resampling reads by index."""
+    return tuple((step["op"], t) for step in steps if step["kind"] != "resample" for t in step["reads"]
+                 if any(p.reads[step["op"], t] != p.held[t] for p in parts))
+
+
+def _reading(node: Any, names: Mapping[str, str]) -> Any:
+    """A record of the graph reading other tensors in place of some."""
+    if isinstance(node, dict):
+        return {k: _reading(v, names) for k, v in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [_reading(v, names) for v in node]
+    return names.get(node, node) if isinstance(node, str) else node
+
+
+class _WindowGraph:
+    """The graph of a slice of a chain of windows, from the chain's own: a value is as long on the cut axis as what is
+    held of it, an op is given the part it reads, and a resampling its entries by their place on the whole axis."""
+
+    def __init__(self, sub: Dict[str, Any], spec: HostStagedSpec, keys: Sequence[_Key],
+                 narrowed: Sequence[Tuple[str, str]]):
+        self.sub, self.spec, self.narrowed = sub, spec, set(narrowed)
+        self.places = {key: i for i, key in enumerate(keys)}
+        self.order: List[str] = []
+
+    def number(self, *key: str) -> Dict[str, Any]:
+        sid = f"{_WINDOW}_{self.places[key]}"
+        return {"type": "symbol", "symbol_id": sid, "id": sid}
+
+    def symbols(self) -> Dict[str, Any]:
+        return {f"{_WINDOW}_{i}": {"source": f"input::{_WINDOW}::val_{i}", "trace_value": 1, "constraints": {}}
+                for i in self.places.values()}
+
+    def _tensor(self, tid: str, dims: Sequence[Any], dtype: Any, like: Mapping[str, Any], maker: Optional[str],
+               name: Optional[str] = None) -> str:
+        self.sub["tensors"][tid] = {
+            "tensor_id": tid, "shape": [n if isinstance(n, int) else 1 for n in dims], "dtype": dtype,
+            "device": like.get("device"), "producer_op_uid": maker, "output_index": None if maker is None else 0,
+            "consumer_op_uids": [], "is_parameter": False, "is_input": name is not None, "weight_name": None,
+            "input_name": name, "output_name": None, "symbolic_shape": {"dims": list(dims)}}
+        return tid
+
+    def _feed(self, name: str, dims: Sequence[Any], dtype: Any, like: Mapping[str, Any]) -> str:
+        self.sub["input_tensor_ids"] = [*self.sub["input_tensor_ids"], f"input::{name}"]
+        self.sub["segment_input_names"] = [*self.sub["segment_input_names"], name]
+        return self._tensor(f"input::{name}", dims, dtype, like, None, name)
+
+    def _op(self, kind: str, name: str, read: Sequence[str], args: Sequence[Any], dims: Sequence[Any],
+            like: Mapping[str, Any], **kwargs: Any) -> str:
+        """One more op, before the one being placed: what it makes."""
+        made = self._tensor(name, dims, like["dtype"], like, name)
+        self.sub["ops"][name] = {"op_uid": name, "op_type": kind, "input_tensor_ids": list(read),
+                                 "output_tensor_ids": [made], "attributes": {"args": list(args), "kwargs": kwargs}}
+        self.order.append(name)
+        return made
+
+    def _part_read(self, uid: str, tid: str, held: str, axis: int) -> str:
+        like = self.sub["tensors"][held]
+        start, stop = self.number("from", uid, tid), self.number("to", uid, tid)
+        dims = _dims(like)
+        dims[axis] = {"type": "sub", "left": stop, "right": start}
+        return self._op("aten::slice", f"{uid}::{_WINDOW}::{tid}", [held],
+                        [{"type": "tensor", "tensor_id": held}, _value(axis), start, stop, _value(1)], dims, like)
+
+    def _gathered(self, step: Mapping[str, Any], held: str, axis: int) -> str:
+        """The input of a resampling at the entries its output reads: one for each, or two and their shares."""
+        uid, like = step["op"], self.sub["tensors"][held]
+        rows = self.number("held", next(iter(step["made"])))
+        dims = _dims(like)
+        dims[axis] = rows
+        place = [1] * axis + [rows] + [1] * (len(dims) - axis - 1)
+
+        def tensor(tid: str) -> Dict[str, Any]:
+            return {"type": "tensor", "tensor_id": tid}
+
+        def gather(side: str) -> str:
+            index = self._feed(f"{_GATHER}::{uid}::{side}", [rows], "int64", like)
+            return self._op("aten::index_select", f"{uid}::{_GATHER}::{side}", [held, index],
+                            [tensor(held), _value(axis), tensor(index)], dims, like)
+
+        def shared(side: str) -> str:
+            value, share = gather(side), self._feed(f"{_GATHER}::{uid}::{side}_share", place, like["dtype"], like)
+            return self._op("aten::mul", f"{uid}::{_GATHER}::{side}_part", [value, share],
+                            [tensor(value), tensor(share)], dims, like)
+
+        if step["how"] != "linear":
+            return gather("low")
+        parts = [shared("low"), shared("high")]
+        return self._op("aten::add", f"{uid}::{_GATHER}::both", parts, list(map(tensor, parts)), dims, like,
+                        alpha=_value(1))
+
+    def build(self) -> Dict[str, Any]:
+        steps = {step["op"]: step for step in self.spec.windows}
+        for uid in self.sub["execution_order"]:
+            step, op = steps.get(uid), self.sub["ops"][uid]
+            names: Dict[str, str] = {}
+            for t in step["reads"] if step else ():
+                held, axis = t if t in op["input_tensor_ids"] else f"input::{t}", self.spec.cuts[t][0]
+                if step["kind"] == "resample":
+                    names[held] = self._gathered(step, held, axis)
+                elif (uid, t) in self.narrowed:
+                    names[held] = self._part_read(uid, t, held, axis)
+            if names:
+                self.sub["ops"][uid] = {**op, "input_tensor_ids": _reading(op["input_tensor_ids"], names),
+                                        "attributes": _reading(op["attributes"], names)}
+            self.order.append(uid)
+        self.sub["execution_order"] = self.order
+        self._feed(_WINDOW, [len(self.places)], "int64", {})
+        return self.sub
+
+
+def _slice_graph(dag: Dict[str, Any], spec: HostStagedSpec, index: int, outputs: Sequence[str],
+                 keys: Sequence[_Key] = (), narrowed: Sequence[Tuple[str, str]] = ()) -> Dict[str, Any]:
     """The chain as a graph of its own whose cut axis has the length of the slice it is fed: that axis of every value
-    carrying it is the symbol `_SLICE_SYMBOL`, bound from the first input read in slices, one for one."""
+    carrying it is the symbol `_SLICE_SYMBOL`, bound from the first input read in slices, one for one; in a chain of
+    windows, a number of the value's own among `keys`, which the slice is fed."""
     causal = _causal_rows(dag, spec)
     dag, uids = _without_bands(dag, spec)
     segment = _layer_partition.Segment(index=index, first_op=uids[0], last_op=uids[-1], op_count=len(uids))
     sub = dict(_layer_partition.build_segment_graph(dag, segment, pass_ops=uids, outputs=outputs))
     tensors = sub["tensors"] = dict(sub["tensors"])
-    fed = {t: t if t in tensors and t.startswith("input::") else f"input::{t}" for t in spec.sliced_input_tids}
-    for tid, cut in spec.cuts.items():
-        for t in {tid, fed.get(tid, tid)} & set(tensors):
-            if cut:
-                dims = _dims(tensors[t])
-                dims[cut[0]] = _entries(cut[1])
-                tensors[t] = {**tensors[t],
-                              "symbolic_shape": {**(tensors[t].get("symbolic_shape") or {}), "dims": dims}}
     sub["ops"] = dict(sub["ops"])
+    fed = {t: t if t in tensors and t.startswith("input::") else f"input::{t}" for t in spec.sliced_input_tids}
+    windows = _WindowGraph(sub, spec, keys, narrowed) if spec.windows else None
+    lengths = {t: windows.number("held", t) if windows else _entries(cut[1]) for t, cut in spec.cuts.items() if cut}
+    for tid, length in lengths.items():
+        for t in {tid, fed.get(tid, tid)} & set(tensors):
+            dims = _dims(tensors[t])
+            dims[spec.cuts[tid][0]] = length
+            tensors[t] = {**tensors[t], "symbolic_shape": {**(tensors[t].get("symbolic_shape") or {}), "dims": dims}}
+    padded = {step["op"]: (step["left"], step["right"]) for step in spec.windows if step["kind"] == "pad"}
     for uid in uids:
-        cut = spec.cuts.get(dag["ops"][uid]["output_tensor_ids"][0])
-        if cut:
-            sub["ops"][uid] = _with_size(sub["ops"][uid], cut[0], _entries(cut[1]))
+        made = dag["ops"][uid]["output_tensor_ids"][0]
+        if made in lengths:
+            sub["ops"][uid] = _with_size(sub["ops"][uid], spec.cuts[made][0], len(_dims(dag["tensors"][made])),
+                                         lengths[made], padded.get(uid, (0, 0)))
     for uid, (key, cut, _) in causal.items():
         _with_causal_rows(sub, uid, key if key in tensors else f"input::{key}", cut[1])
     context = dict(sub.get("symbolic_context") or {})
     symbols = dict(context.get("symbols") or {})
+    if windows:
+        sub = windows.build()
+        own = windows.symbols()
+    else:
+        first = next(t for t in spec.sliced_input_tids if spec.cuts[t][1] == 1)
+        own = {_SLICE_SYMBOL: {"source": f"{fed[first]}::dim_{spec.cuts[first][0]}", "trace_value": spec.slice_len,
+                               "constraints": {}}}
     read = mentioned_symbols([sub["ops"], [_dims(m) for m in tensors.values()]], symbols)
-    first = next(t for t in spec.sliced_input_tids if spec.cuts[t][1] == 1)
-    context["symbols"] = {**{s: info for s, info in symbols.items() if s in read}, _SLICE_SYMBOL: {
-        "source": f"{fed[first]}::dim_{spec.cuts[first][0]}", "trace_value": spec.slice_len, "constraints": {}}}
+    context["symbols"] = {**{s: info for s, info in symbols.items() if s in read}, **own}
     sub["symbolic_context"] = context
     return sub
 
 
+def _first_pass(dag: Mapping[str, Any], spec: HostStagedSpec) -> Optional[Tuple[str, str, int]]:
+    """(op, its input, the axis) of the statistics taken over the whole input before a slice is made; None for a chain
+    that needs none. Only the first op of a chain takes some."""
+    uid = next((u for u in spec.op_uids if dag["ops"][u]["output_tensor_ids"][0] in spec.cuts), None)
+    if uid is None:
+        return None
+    op = dag["ops"][uid]
+    x, kind, attributes = op["input_tensor_ids"][0], op["op_type"], op.get("attributes") or {}
+    cut = spec.cuts.get(x)
+    if not cut:
+        return None
+    if kind in SOFTMAXES:
+        over = op_argument(attributes, "dim", 1, op=kind) % len(_dims(dag["tensors"][x])) == cut[0]
+    else:
+        over = kind in GROUP_NORMS and cut[0] > 1 or kind in REDUCTIONS and (
+            spec.cuts[op["output_tensor_ids"][0]] is None)
+    return (uid, x, cut[0]) if over else None
+
+
+def _on_card(value: np.ndarray, device: Any, like: Any = None) -> Any:
+    """A small array of the slice on `device`, in the dtype of `like` where one is given."""
+    if like is None:
+        return to_device(Tensor.from_numpy(value, dtype=parse_dtype(str(value.dtype)), device="cpu"), device)
+    value = Tensor.from_numpy(value.astype(np.float32), dtype=DType.float32, device="cpu")
+    return to_device(value, device).to(dtype=like.nbx_dtype)
+
+
+def _softmax_statistics(slices: Iterable[Any], dim: int) -> Tuple[Any, Any]:
+    """(the greatest entry along `dim`, the sum of exp(x - it)) in fp32, from slices that follow each other there."""
+    top = total = None
+    for x in slices:
+        x = x.float()
+        greatest = nbxtensor.clamp(nbxtensor.amax(x, dim, keepdim=True), min=nbxtensor.finfo(DType.float32).min)
+        summed = nbxtensor.sum(nbxtensor.exp(nbxtensor.sub(x, greatest)), dim, keepdim=True)
+        del x                                    # before the next slice comes
+        if top is None:
+            top, total = greatest, summed
+            continue
+        new = nbxtensor.maximum(top, greatest)
+        total = nbxtensor.add(nbxtensor.mul(total, nbxtensor.exp(nbxtensor.sub(top, new))),
+                              nbxtensor.mul(summed, nbxtensor.exp(nbxtensor.sub(greatest, new))))
+        top = new
+    return top, total
+
+
+def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int], keepdim: bool, count: int) -> Any:
+    """A reduction over all of its input, from slices of it: floats are summed in fp32, integers as they are."""
+    found = None
+    for x in slices:
+        dtype = x.nbx_dtype
+        if kind in ("aten::sum", "aten::mean"):
+            narrow = x.is_floating_point() and nbxtensor.finfo(dtype).bits < 32
+            part = nbxtensor.sum(x, list(dims), keepdim=keepdim, dtype=DType.float32 if narrow else None)
+            put = nbxtensor.add
+        elif kind == "aten::amax":
+            part, put = nbxtensor.amax(x, list(dims), keepdim=keepdim), nbxtensor.maximum
+        else:
+            part, put = x, nbxtensor.minimum
+            for d in sorted(dims, reverse=True):
+                part = nbxtensor.min(part, d, keepdim=keepdim)[0]
+        del x                                    # before the next slice comes
+        found = part if found is None else put(found, part)
+    found = nbxtensor.div(found, count) if kind == "aten::mean" else found
+    return found.to(dtype=dtype) if found.is_floating_point() else found
+
+
+def _statistics_of(slices: Iterable[Any], op: Mapping[str, Any], shape: Sequence[int]) -> Any:
+    """What the first pass over an op's input finds, `slices` of it on the card one at a time."""
+    kind, attributes = op["op_type"], op.get("attributes") or {}
+    if kind in GROUP_NORMS:
+        group = op_argument(attributes, "num_groups" if kind == "aten::group_norm" else "group", GROUP_NORMS[kind][2],
+                            op=kind)
+        eps = optional_argument(attributes, "eps", 4 if kind == "aten::group_norm" else 7)
+        return norm_statistics_of_slices(slices, int(group), 1e-5 if eps is None else float(eps))
+    if kind in SOFTMAXES:
+        return _softmax_statistics(slices, op_argument(attributes, "dim", 1, op=kind) % len(shape))
+    dims = reduced_axes(op, len(shape))
+    return _reduction_statistics(slices, kind, dims, bool(optional_argument(attributes, "keepdim", 2)),
+                                 math.prod(shape[d] for d in dims))
+
+
+def _from_statistics(op: Mapping[str, Any], found: Callable[[], Any]) -> Callable[..., Any]:
+    """An op of two passes on one slice of its input: the statistics of the whole of it are `found`."""
+    kind = op["op_type"]
+
+    def norm(x: Any, *args: Any, **kwargs: Any) -> Any:
+        weight, bias, group = (args[at - 1] if len(args) >= at else kwargs.get(name) for name, at in zip(
+            ("weight", "bias", "num_groups" if kind == "aten::group_norm" else "group"), GROUP_NORMS[kind]))
+        made = group_norm_apply(x, weight, bias, int(group), *found())
+        return made[0] if kind == "aten::group_norm" else made
+
+    def softmax(x: Any, *args: Any, **kwargs: Any) -> Any:
+        dtype = args[1] if kind == "aten::softmax" and len(args) > 1 else kwargs.get("dtype")
+        top, total = found()
+        share = nbxtensor.div(nbxtensor.exp(nbxtensor.sub(x.float(), top)), total)
+        return share.to(dtype=parse_dtype(dtype) if dtype else x.nbx_dtype)
+
+    def reduction(_x: Any, *_args: Any, **kwargs: Any) -> Any:
+        dtype = kwargs.get("dtype")
+        return found() if dtype is None else found().to(dtype=parse_dtype(dtype))
+
+    of_slice = norm if kind in GROUP_NORMS else softmax if kind in SOFTMAXES else reduction
+    of_slice.self_manages_dtype = of_slice is not norm     # the engine's dtype rules wrap the norm, as they do the op's
+    return of_slice
 class HostStagedSplitter:
     """Runs one planned chain, a slice at a time, through the engine's executor."""
 
@@ -1107,7 +1372,7 @@ class HostStagedSplitter:
         """`make_executor(graph, lender)`: an executor of the chain's graph that borrows what `lender` holds."""
         unsaid = [t for t in (*spec.sliced_input_tids, *spec.host_output_tids) if t not in spec.cuts]
         unsaid += [t for u in spec.op_uids if not (dag["ops"][u]["output_tensor_ids"][0] in spec.cuts
-                                                  or dag["ops"][u]["op_type"] in _PURE_VIEWS)
+                                                  or dag["ops"][u]["op_type"] in PURE_VIEWS)
                    for t in dag["ops"][u]["output_tensor_ids"][:1]]
         if unsaid:
             raise RuntimeError(f"host-staged split: the plan of {spec.first_op}..{spec.last_op} does not say how "
@@ -1120,6 +1385,9 @@ class HostStagedSplitter:
         self._index = segment_index
         self._causal = _causal_rows(dag, spec)
         self._extra: List[str] = []
+        self._first_pass = _first_pass(dag, spec)
+        self._statistics: Any = None
+        self._narrowed: Tuple[Tuple[str, str], ...] = ()
         self._ex: Any = None
         self._measured: FrozenSet[str] = frozenset()
         self._transit: Optional[_HostTransitStage] = None
@@ -1152,43 +1420,109 @@ class HostStagedSplitter:
             **kwargs: Any) -> Dict[str, Any]:
         """{tensor id: whole value in host RAM} of the chain's outputs. `inputs`: by segment input name.
         `weights`: the (container, component) its stored tensors are loaded from."""
-        if self._ex is None:
-            graph = _slice_graph(self._dag, self._spec, self._index, self.outputs)
-            self._measured = _names_only_measured(self._dag, graph)
-            self._ex = self._make(graph, self._lender)
-        ex, tensors = self._ex, self._dag["tensors"]
+        tensors = self._dag["tensors"]
         by_tid = {_tid_of(tensors, n): n for n in inputs}
         missing = [t for t in self._spec.sliced_input_tids if t not in by_tid]
         if missing:
             raise RuntimeError(f"host-staged split: {self._spec.first_op}..{self._spec.last_op} is not fed {missing}")
         sliced = {by_tid[t]: inputs[by_tid[t]] for t in self._spec.sliced_input_tids}
-        cuts = {by_tid[t]: self._spec.cuts[t] for t in self._spec.sliced_input_tids}
-        extents = {n: int(x.shape[cuts[n][0]]) / cuts[n][1] for n, x in sliced.items()}
-        total = next(iter(extents.values()))
-        if set(extents.values()) != {total}:
-            raise RuntimeError(f"host-staged split: the inputs read in slices differ on the cut axis: {extents}")
-        total = int(total)
+        fed = {t: inputs[n] for t, n in by_tid.items()}
+        extents, parts = self._parts_of(fed)
+        ex = self._executor(parts)
         device = getattr(ex, "device", None)
         whole = self._read_whole(inputs, sliced, device)
-        keys = {uid: self._keys_of(uid, {t: inputs[n] for t, n in by_tid.items()}) for uid in self._causal}
+        keys = {uid: self._keys_of(uid, fed) for uid in self._causal}
         self._transit = self._transit or _HostTransitStage(device, self._spec.max_slice_bytes)
         done: Dict[str, Any] = {}
+        if self._first_pass is not None:
+            self._statistics = self._taken_over(fed[self._first_pass[1]], parts)
         if weights is not None:
             ex.load_weights(*weights)
         try:
-            for start in range(0, total, self._spec.slice_len):
-                length = min(self._spec.slice_len, total - start)
-                feed = {n: self._transit.stage_to_device(x.narrow(cuts[n][0], start * cuts[n][1], length * cuts[n][1]))
-                        for n, x in sliced.items()}
+            for part in parts:
+                feed = {}
+                for t in self._spec.sliced_input_tids:
+                    a, b = part.held[t]
+                    feed[by_tid[t]] = self._transit.stage_to_device(
+                        sliced[by_tid[t]].narrow(self._spec.cuts[t][0], a, b - a))
                 for uid, (count, offset) in keys.items():
-                    unit = self._causal[uid][1][1]
-                    rows = np.arange(start * unit, (start + length) * unit)[:, None]
-                    seen = Tensor.from_numpy(np.arange(count) <= rows + offset, dtype=DType.bool_, device="cpu")
-                    feed[f"{_CAUSAL_ROWS}::{uid}"] = to_device(seen, device)
-                self._write(done, ex.run({**whole, **feed}, *args, **kwargs), total, start, length)
+                    rows = np.arange(*part.held[self._dag["ops"][uid]["output_tensor_ids"][0]])[:, None]
+                    feed[f"{_CAUSAL_ROWS}::{uid}"] = _on_card(np.arange(count) <= rows + offset, device)
+                feed.update(self._window_feed(part, extents, fed, device))
+                self._write(done, ex.run({**whole, **feed}, *args, **kwargs), extents, part)
         finally:
+            self._statistics = None
             ex.unload_weights(keep_compiled=True)
         return done
+
+    def _parts_of(self, fed: Mapping[str, Any]) -> Tuple[Dict[str, int], List[_Part]]:
+        """The extent of each value on the cut axis for what is fed, and the slices of the run."""
+        spec = self._spec
+        fed_extents = {t: int(fed[t].shape[spec.cuts[t][0]]) for t in spec.sliced_input_tids}
+        if spec.windows:
+            extents = _extents(spec.windows, fed_extents)
+            total = extents[next(iter(spec.windows[-1]["made"]))]
+            cut = [t for t in self.outputs if spec.cuts[t]]
+            return extents, [_windows(spec.windows, extents, cut, start, min(start + spec.slice_len, total))
+                             for start in range(0, total, spec.slice_len)]
+        shares = {t: n / spec.cuts[t][1] for t, n in fed_extents.items()}
+        total = next(iter(shares.values()))
+        if set(shares.values()) != {total}:
+            raise RuntimeError(f"host-staged split: the inputs read in slices differ on the cut axis: {shares}")
+        total, units = int(total), {t: cut[1] for t, cut in spec.cuts.items() if cut}
+        starts = range(0, total, spec.slice_len)
+        if self._first_pass is not None and not any(spec.cuts[t] for t in self.outputs):
+            starts = starts[:1]                  # the first pass has read it all: no slice makes a part of its own
+        held = [{t: (start * unit, min(start + spec.slice_len, total) * unit) for t, unit in units.items()}
+                for start in starts]
+        return {t: total * unit for t, unit in units.items()}, [_Part(h, {}, h) for h in held]
+
+    def _executor(self, parts: Sequence[_Part]) -> Any:
+        """The executor of the chain's graph, built again where the slices no longer read what it was written for."""
+        narrowed = _narrowed(self._spec.windows, parts)
+        if self._ex is None or narrowed != self._narrowed:
+            self.drop_executor()
+            self._narrowed = narrowed
+            keys = list(_numbers_of(parts[0], narrowed)) if self._spec.windows else []
+            graph = _slice_graph(self._dag, self._spec, self._index, self.outputs, keys, narrowed)
+            self._measured = _names_only_measured(self._dag, graph)
+            self._ex = self._make(graph, self._lender)
+            if self._first_pass is not None:
+                uid = self._first_pass[0]
+                self._ex.register_op_uid_interceptors(
+                    {uid: _from_statistics(self._dag["ops"][uid], lambda: self._statistics)})
+        return self._ex
+
+    def _taken_over(self, x: Any, parts: Sequence[_Part]) -> Any:
+        """The statistics of the whole of `x`, which waits in host RAM: the card holds one slice of it at a time."""
+        uid, tid, axis = self._first_pass
+        most, total = max(b - a for a, b in (p.held[tid] for p in parts)), int(x.shape[axis])
+        return _statistics_of((self._transit.stage_to_device(x.narrow(axis, a, min(most, total - a)))
+                               for a in range(0, total, most)), self._dag["ops"][uid], [int(n) for n in x.shape])
+
+    def _window_feed(self, part: _Part, extents: Mapping[str, int], fed: Mapping[str, Any],
+                     device: Any) -> Dict[str, Any]:
+        """What a slice of a chain of windows is fed beside its inputs: its numbers, and the entries its resamplings
+        read, counted from the first one held."""
+        if not self._spec.windows:
+            return {}
+        numbers = np.array(list(_numbers_of(part, self._narrowed).values()), dtype=np.int64)
+        found = {_WINDOW: Tensor.from_numpy(numbers, dtype=DType.int64, device="cpu")}
+        like = fed[self._spec.sliced_input_tids[0]]
+        for step in self._spec.windows:
+            if step["kind"] != "resample":
+                continue
+            (source,), made = step["reads"], next(iter(step["made"]))
+            low, high, share = _samples(step, part.held[made], extents[source], extents[made])
+            name, first = f"{_GATHER}::{step['op']}", part.held[source][0]
+            found[f"{name}::low"] = _on_card(low - first, device)
+            if high is not None:
+                axis = self._spec.cuts[made][0]
+                place = [1] * axis + [-1] + [1] * (len(_dims(self._dag["tensors"][made])) - axis - 1)
+                found[f"{name}::high"] = _on_card(high - first, device)
+                found[f"{name}::low_share"] = _on_card((1 - share).reshape(place), device, like)
+                found[f"{name}::high_share"] = _on_card(share.reshape(place), device, like)
+        return found
 
     def _read_whole(self, inputs: Mapping[str, Any], sliced: Mapping[str, Any], device: Any) -> Dict[str, Any]:
         """What each slice reads whole, on the device; an input read for a length alone is one element of its shape."""
@@ -1200,7 +1534,7 @@ class HostStagedSplitter:
         key, (axis, unit), last = self._causal[uid]
         op = self._dag["ops"][uid]
         shape = fed[key].shape if key in fed else self._dag["tensors"][key]["shape"]
-        count = int(shape[_keys_axis(op["attributes"])])
+        count = int(shape[keys_axis(op["attributes"])])
         if not last:
             return count, 0
         query = op_argument(op["attributes"], "query", 0, op=op["op_type"])["tensor_id"]
@@ -1215,28 +1549,31 @@ class HostStagedSplitter:
         axis, unit = self._spec.cuts[first]
         return int(fed[first].shape[axis]) // unit
 
-    def _write(self, done: Dict[str, Any], made: Mapping[str, Any], total: int, start: int, length: int) -> None:
+    def _write(self, done: Dict[str, Any], made: Mapping[str, Any], extents: Mapping[str, int], part: _Part) -> None:
         """Each output of a slice into its place in the whole value, which waits in host RAM; one that is the same in
         every slice is kept from the first."""
         for tid in self.outputs:
-            part, cut = made[output_key(self._dag["tensors"].get(tid), tid)], self._spec.cuts[tid]
-            shape = [int(n) for n in part.shape]
+            value, cut = made[output_key(self._dag["tensors"].get(tid), tid)], self._spec.cuts[tid]
+            shape = [int(n) for n in value.shape]
             if cut is None:
                 if tid not in done:
-                    done[tid] = _empty_on_host(shape, part, self._spec.pinned)
-                    self._transit.copy_from_device(part, done[tid])
+                    done[tid] = _empty_on_host(shape, value, self._spec.pinned)
+                    self._transit.copy_from_device(value, done[tid])
                 continue
-            axis, unit = cut
+            axis, (first, stop), (start, end) = cut[0], part.held[tid], part.written[tid]
             if axis >= len(shape):
-                raise RuntimeError(f"ZERO FALLBACK: host-staged split: a slice of {length} made {tid} in {shape}, which "
-                                   f"has no axis {axis} to write it on: its kernel does not give the plan's shape")
-            if shape[axis] != length * unit:
-                raise RuntimeError(f"host-staged split: a slice of {length} made {shape[axis]} entries of {tid} on its "
-                                   f"axis {axis}, not {length * unit}")
+                raise RuntimeError(f"ZERO FALLBACK: host-staged split: a slice of {stop - first} made {tid} in "
+                                   f"{shape}, which has no axis {axis} to write it on: its kernel does not give the "
+                                   f"plan's shape")
+            if shape[axis] != stop - first:
+                raise RuntimeError(f"host-staged split: a slice made {shape[axis]} entries of {tid} on its axis "
+                                   f"{axis}, not {stop - first}")
             if tid not in done:
-                shape[axis] = total * unit
-                done[tid] = _empty_on_host(shape, part, self._spec.pinned)
-            self._transit.copy_from_device(part, done[tid].narrow(axis, start * unit, length * unit))
+                shape[axis] = extents[tid]
+                done[tid] = _empty_on_host(shape, value, self._spec.pinned)
+            if start < end:
+                self._transit.copy_from_device(value.narrow(axis, start - first, end - start),
+                                               done[tid].narrow(axis, start, end - start))
 
 
 class HostStagedPiece(SlicedPiece):

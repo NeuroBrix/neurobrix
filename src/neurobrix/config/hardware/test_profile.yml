@@ -2,6 +2,8 @@
 
 id: test-volta
 vendor: test_vendor
+# Platform reference RAM bandwidth: PCIe 3.0 server platform (6-channel DDR4-2933, 140.8 GB/s per socket; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 140.8
 summary:
   total_gpus: 1
   total_vram_gb: 16
@@ -11,6 +13,8 @@ devices:
   brand: nvidia
   model: Mock V100
   memory_mb: 16000
+  # NVIDIA V100 SXM2 datasheet (models V100-SXM2-16GB HBM2, 4096-bit): https://images.nvidia.com/content/technologies/volta/pdf/volta-v100-datasheet-update-us-1165301-r5.pdf
+  memory_bandwidth_gbps: 900
   compute_capability: '7.0'
   supports_dtypes:
   - float32

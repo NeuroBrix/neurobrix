@@ -302,6 +302,8 @@ def _device_spec(d_data: dict, position: int, path) -> DeviceSpec:
         max_allocation_mb=d_data.get("max_allocation_mb"),
         runtime_total_mb=d_data.get("runtime_total_mb"),
         runtime_context_mb=own.get("runtime_context_mb"),
+        memory_bandwidth_gbps=(float(d_data["memory_bandwidth_gbps"])
+                               if d_data.get("memory_bandwidth_gbps") is not None else None),
         measured=engine_facts.of_engine(d_data.get("measured") or vendor_block(d_data, "measured"),
                                         engine_facts.DEVICE_KEYED, OWN_ENGINE, f"{where} measured"),
     )
@@ -374,6 +376,8 @@ def load_profile(hardware_id: str) -> PrismProfile:
         host_measured=engine_facts.of_engine(
             _over(next((vendor_block(d, "host_measured") for d in data.get("devices", []) if vendor_block(d, "host_measured")),
                        None), data.get("host_measured")), engine_facts.HOST_KEYED, OWN_ENGINE, f"{path}: host_measured") or None,
+        host_memory_bandwidth_gbps=(float(data["host_memory_bandwidth_gbps"])
+                                    if data.get("host_memory_bandwidth_gbps") is not None else None),
         nodes=nodes,
         node_links=node_links,
         refused_devices=list(data.get("refused_devices") or []),

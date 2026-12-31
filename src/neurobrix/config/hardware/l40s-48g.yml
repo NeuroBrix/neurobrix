@@ -3,6 +3,8 @@
 
 id: l40s-48g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 4.0 datacenter platform (8-channel DDR4-3200, 204.8 GB/s per socket; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 204.8
 summary:
   total_gpus: 1
   total_vram_gb: 48
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA L40S
   memory_mb: 49152
+  # NVIDIA L40S datasheet (48 GB GDDR6 ECC, 384-bit): https://resources.nvidia.com/en-us-l40s/l40s-datasheet-2841312
+  memory_bandwidth_gbps: 864
   compute_capability: '8.9'
   supports_dtypes:
   - float32
