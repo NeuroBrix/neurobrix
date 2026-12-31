@@ -1,0 +1,47 @@
+name: Build Fallback
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Self-hosted fallback runner label"
+        required: true
+        default: "nbx-linux"
+        type: choice
+        options:
+          - nbx-linux
+          - nbx-macos
+          - nbx-windows
+      dry_run:
+        description: "Tag-less dry run (verify toolchain and provenance)"
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  build-fallback:
+    name: fallback (${{ inputs.runner }})
+    if: >-
+      github.repository_owner == 'NeuroBrix' && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Record build provenance
+        shell: bash
+        run: |
+          mkdir -p dist
+          python3 -c 'import json,os,platform,datetime; print(json.dumps({"runner_name":os.environ.get("RUNNER_NAME",""),"os":platform.system(),"arch":platform.machine(),"sha":os.environ.get("GITHUB_SHA",""),"built_at":datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},indent=2))' > dist/build-provenance.json
+          cat dist/build-provenance.json
+      - name: Build wheel and sdist
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        run: |
+          python3 -m venv .venv-ci
+          source .venv-ci/bin/activate
+          python -m pip install --disable-pip-version-check --upgrade pip build
+          python -m build --outdir dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: dist-fallback-${{ inputs.runner }}
+          path: dist/*
