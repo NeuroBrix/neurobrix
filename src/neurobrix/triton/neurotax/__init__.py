@@ -1023,7 +1023,7 @@ class SynonymRegistry:
 
     #: A token that carries its index glued to it (`conv3`, `tdnnd12`, `feed_forward1`, `linear_1`):
     #: the stem, the optional underscore, the index.
-    _GLUED_INDEX = re.compile(r"^(.*?[A-Za-z])(_?)(\d+)$")
+    GLUED_INDEX = re.compile(r"^(.*?[A-Za-z])(_?)(\d+)$")
 
     @classmethod
     def _explicit(cls, token: str) -> Optional[str]:
@@ -1046,7 +1046,7 @@ class SynonymRegistry:
         hit = cls._explicit(token)
         if hit is not None:
             return hit
-        m = cls._GLUED_INDEX.match(token)
+        m = cls.GLUED_INDEX.match(token)
         if m is None:
             return None
         stem, sep, idx = m.groups()
@@ -1444,7 +1444,7 @@ def _unglued(token: str) -> Tuple[str, Optional[int]]:
     """A token without its glued index, and that index (`ffn1` -> `ffn`, 1; `block` -> `block`, None).
 
     The matrix of the backward pass of a recurrent layer (`weight_ih_l0_reverse`) is read as the forward one."""
-    m = SynonymRegistry._GLUED_INDEX.match(token.removesuffix("_reverse"))
+    m = SynonymRegistry.GLUED_INDEX.match(token.removesuffix("_reverse"))
     return (token, None) if m is None else (m.group(1), int(m.group(3)))
 
 

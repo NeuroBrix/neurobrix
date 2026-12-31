@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-CANONICAL_SHA256 = "ee2c6103d6a06b0abef00333d9b8aed3ecda0ffc588331c60f396220f9452243"
+CANONICAL_SHA256 = "feb2e3bee60560a473ff8c3e750530b275e442d861167e96b672475764553f6b"
 
 EXPECTED = {
     "adjust1": "adjust_conv1",
