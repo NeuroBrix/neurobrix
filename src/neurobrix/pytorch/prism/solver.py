@@ -2209,7 +2209,7 @@ class PrismSolver:
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
         self._declared_streams(container, component_memory, profile)
-        sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
+        sorted_components = sorted(component_memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
 
         # Step 3: Prepare devices
         devices = self._prepare_devices(profile)
@@ -2342,13 +2342,13 @@ class PrismSolver:
             component_dtypes, strategies, devices, shard_sizes)
         if _split is not None:
             candidates, component_memory, input_config, devices = _split
-            sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
+            sorted_components = sorted(component_memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
         _sliced = self._split_token_axis(
             candidates, container, neural_components, input_config, profile,
             component_dtypes, strategies, devices, shard_sizes)
         if _sliced is not None:
             candidates, component_memory, input_config, devices = _sliced
-            sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
+            sorted_components = sorted(component_memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
         else:
             # The last stretch rungs: a stretch encloses its same-axis neighbour and keeps the inputs it reads only in
             # slices on the host (HAT-L at 2048 px on 16 GB, 2026-10-22); and, last, its whole outputs assembled on the
@@ -2359,7 +2359,7 @@ class PrismSolver:
                     candidates = _parked; break
         from neurobrix.pytorch.prism.conv3d_chunks import try_rung1_parity as _try_rung1
         if (_r1 := _try_rung1(self, candidates, strategies, profile, container, neural_components, input_config, component_dtypes, shard_sizes)) is not None:
-            candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
+            candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
         _r2 = None if forced else self._try_zero3_with_operation_split(candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies)
         if _r2 is not None: candidates = _r2
         # Rung 3, after every cut above: the op no cut holds reads its inputs from the host in slices. Never where the host is the card.
@@ -2452,6 +2452,9 @@ class PrismSolver:
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
         ranked = order_candidates(candidates, self._time_estimates)
+        if getattr(self, "_host_staged_ops", False) and (hosted := [c for c in ranked if c[1] in TE.CPU_STRATEGIES]):
+            self._time_estimates.update(_priced(hosted))
+            ranked = TE.cpu_first_when_faster(ranked, self._time_estimates)
         self._candidates = [(name, float(score)) for score, name, _, _ in ranked]
         self._rejected, self._state_policy = [], None
 
@@ -2812,9 +2815,10 @@ class PrismSolver:
 
     def _streamed_loads(self, plan) -> Dict:
         """The host estimate's view of what a plan loads at a time (`host_footprint.streamed_loads`), from the
-        partitions this plan won and the neural components whose graphs say which parameters they embed."""
+        partitions this plan won, the neural components whose graphs say which parameters they embed and the ties the
+        container declares."""
         return streamed_loads(plan, getattr(self, "_layer_stream_partitions", None),
-                              getattr(self, "_neural_components", None))
+                              getattr(self, "_neural_components", None), self._flow_topology(getattr(self, "_container_for_cuts", None)))
 
     def _standalone_conv_tiles(self, graph, overflow_ops, pair_convs, card_bytes) -> Dict[str, int]:
         """{conv uid: band factor} of the 2-D convolutions operation split runs band by band on a card of `card_bytes`:
@@ -6788,7 +6792,7 @@ class PrismSolver:
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
         # Mac took this path, and the plan's door refused 86 230 MB (Apple silicon, 2026-10-26 23:27)
         self._declared_streams(container, memory, profile)
-        ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
+        ranked = sorted(memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
         split_devices = self._prepare_devices(profile)
         self._cfg_split = sorted(loop)
         split = self._evaluate_all_strategies(strategies, ranked, memory, split_devices, shard_sizes, profile, container)
@@ -6842,7 +6846,7 @@ class PrismSolver:
         memory = priced_at_observed({n: mb for n, mb in (getattr(self, "_oom_observed", None) or {}).items()
                                      if n not in split}, raw := self._compute_memory(
             container, neural_components, request, profile, component_dtypes))
-        ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
+        ranked = sorted(memory.items(), key=lambda x: (-x[1].total_bytes, x[0]))
         sliced_devices = self._prepare_devices(profile)
         sliced = self._evaluate_all_strategies(
             strategies, ranked, memory, sliced_devices, shard_sizes, profile, container)
@@ -6869,6 +6873,17 @@ class PrismSolver:
         self._cfg_split_reason = saved_reason
         self._token_split = False
         return None
+
+    def _settle_parked_pages(self, profile) -> None:
+        """Whether the values each cut of the host-staged rung parks on the host are page-locked: only while the most it
+        holds there at once is within the profile's pinned-memory cap (`cpu_config.pinned_cap_mb`), a component's values
+        being given back before another runs; pageable past it."""
+        from neurobrix.pytorch.prism.cpu_config import pinned_cap_mb
+        cap = pinned_cap_mb(profile.cpu.ram_mb) * (1 << 20)
+        for part in (self._layer_stream_partitions or {}).values() if self._host_staged_ops else ():
+            if part.swapped:
+                part.swapped_pinned = part.peak_host_parked_bytes <= cap
+                part.host_staged = [{**chain, "pinned": part.swapped_pinned} for chain in part.host_staged]
 
     def _park_values_between_pieces(self, candidates, strategies, sorted_components, component_memory, devices,
                                     shard_sizes, profile, container, beyond_walls: bool = False, host_outputs: bool = False,
@@ -6897,6 +6912,7 @@ class PrismSolver:
             logging.getLogger(__name__).debug(
                 "Prism: no plan holds the request on the accelerator otherwise; the values between a streamed "
                 "component's pieces wait on the host")
+            self._settle_parked_pages(profile)
             return parked
         rung = ("values parked on the host, stretches enclosing their neighbours and reading from the host"
                 if beyond_walls else "values parked on the host") + (", outputs assembled on the host" if host_outputs else "") + (", ops read from the host in slices" if host_staged else "")
@@ -7042,7 +7058,8 @@ class PrismSolver:
         that runs them: (1) each slice recomputes its halo - the stretch's own work (`component_work` over its ops)
         times the share its slices read beyond their rows (`slice_reads`), at the device's roofline; (2) a stretch whose
         inputs wait on the host cuts its slices from host tensors and assembles its outputs (`host_moved_bytes`), at the
-        host's measured slab rate (`host_slab_gbps`) - refused by name without it. Measured on mochi-1-preview's VAE at an
+        host's measured slab rate (`host_slab_gbps`) - refused by name without it; (3) what the values waiting on the
+        host cross and cost (`time_estimate.host_staged_seconds`). Measured on mochi-1-preview's VAE at an
         8 GB rung on the M4 Pro (Apple silicon, 2026-10-28, results/s6_price_2026_10_28/MEASURE.md): the halo +2.7 s, the two
         host-read stretches +3.3 / +3.6 s of cuts and assembly; MPS convolutions on slabs run as fast as whole."""
         from neurobrix.pytorch.prism.chunked_region import slice_reads
@@ -7051,12 +7068,13 @@ class PrismSolver:
         total_s = 0.0
         comps = {c.name: c for c in (getattr(self, "_neural_components", None) or [])}
         for comp_name, part in (getattr(self, "_layer_stream_partitions", None) or {}).items():
-            if not part.chunks or comp_name not in comps:
+            staged = any(getattr(part, "swapped_moved_bytes", ())) or bool(getattr(part, "host_staged", None))
+            if not (part.chunks or staged) or comp_name not in comps:
                 continue
             dev = TE._device_of(allocs.get(comp_name)) if comp_name in allocs else None
             if dev not in devices:
                 raise TE.MissingFact(f"{comp_name} runs sliced stretches on {dev!r}, whose facts are not measured")
-            sizing = (self.__dict__.get("_request_sizing") or {}).get(comp_name)
+            sizing = self._sizing_in_pieces(comp_name, 0)[0]
             if sizing is None:
                 raise TE.MissingFact(f"{comp_name}: no activation sizing at this request to price its slices")
             graph = comps[comp_name].graph
@@ -7081,8 +7099,23 @@ class PrismSolver:
                         raise TE.MissingFact(f"{comp_name} cuts sliced stretches from host tensors and the profile "
                                              f"carries no measured `host_slab_gbps`")
                     per_use += moved * (1.0 + widen) / host.slab_bps
-            total_s += per_use * int(runs.get(comp_name, 1))
+            if staged:
+                per_use += TE.host_staged_seconds(comp_name, part, devices[dev], host, lambda ops: TE.compute_seconds(
+                    component_work(prof, smap, widths=sizing[2] or None, ops=ops & set(at), weight_dtype=self._run_dtype(comp_name)),
+                    devices[dev], self._run_dtype(comp_name)))
+            total_s += per_use * int(runs.get(comp_name, 1)) * self._tiles_in_pieces(comp_name)
         return total_s
+
+    def _tiles_in_pieces(self, comp_name: str) -> int:
+        """How many times one run of `comp_name` plays its pieces: its vendor's tiles of this request when a tile runs in
+        pieces (`_tile_in_pieces`), counted as the vendor walks them (`core/module/vendor_tiling`), 1 otherwise."""
+        if comp_name not in (self.__dict__.get("_layer_stream_tiles") or {}):
+            return 1
+        decl = self._vendor_tiling_declaration(comp_name)
+        extents = self._tiled_extents(comp_name, decl).values()
+        if decl["method"] == "ramp_crop":
+            return math.prod(-(-n // step) for n, step in zip(extents, decl["stride"]))
+        return math.prod((n - tile) // step + 1 for n, tile, step in zip(extents, decl["tile_in"], decl["stride_in"]))
 
     def _explain_choice(self, chosen: str, chosen_score: float,
                         ranked: List, profile: "PrismProfile") -> str:
@@ -7858,7 +7891,7 @@ class PrismSolver:
             # segments that fit, instead of a plan that cannot run.
             _stores_fp64 = self._constants_store_fp64(target)
             constant_bytes = sum(_graph_constant_bytes(graphs.get(name), _stores_fp64)
-                                 for name in streamed)
+                                 for name in sorted(streamed))
             # And the weights a FLOW reads by name outside the graph - every non-block weight of a
             # streamed component (the token embedding, a head, the norms, `is_block_key`): its base
             # executor holds them resident beside every piece
@@ -7873,7 +7906,7 @@ class PrismSolver:
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _held = components_read_by_the_flow(self._flow_topology(container), lambda name: sizes_by_comp.get(name) or {})
-            _read = [name for name in streamed if name in _held]
+            _read = [name for name in sorted(streamed) if name in _held]
             _unsized = [name for name in _read if not sizes_by_comp.get(name)]
             if _unsized:
                 return _no(

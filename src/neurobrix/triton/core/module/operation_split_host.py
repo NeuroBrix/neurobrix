@@ -1305,14 +1305,15 @@ def _softmax_statistics(slices: Iterable[Any], dim: int) -> Tuple[Any, Any]:
     return top, total
 
 
-def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int], keepdim: bool, count: int) -> Any:
-    """A reduction over all of its input, from slices of it: floats are summed in fp32, integers as they are."""
+def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int], keepdim: bool, count: int,
+                          asked: Any = None) -> Any:
+    """A reduction over all of its input, from slices of it: a float sum is held in fp32 or in the wider dtype `asked`,
+    an integer one as it is; `_from_statistics` casts what is found once, to the dtype the op returns."""
     found = None
     for x in slices:
-        dtype = x.nbx_dtype
         if kind in ("aten::sum", "aten::mean"):
-            narrow = x.is_floating_point() and nbxtensor.finfo(dtype).bits < 32
-            part = nbxtensor.sum(x, list(dims), keepdim=keepdim, dtype=DType.float32 if narrow else None)
+            narrow = (asked or x.nbx_dtype) in (DType.float16, DType.bfloat16)
+            part = nbxtensor.sum(x, list(dims), keepdim=keepdim, dtype=DType.float32 if narrow else asked)
             put = nbxtensor.add
         elif kind == "aten::amax":
             part, put = nbxtensor.amax(x, list(dims), keepdim=keepdim), nbxtensor.maximum
@@ -1322,8 +1323,7 @@ def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int],
                 part = nbxtensor.min(part, d, keepdim=keepdim)[0]
         del x                                    # before the next slice comes
         found = part if found is None else put(found, part)
-    found = nbxtensor.div(found, count) if kind == "aten::mean" else found
-    return found.to(dtype=dtype) if found.is_floating_point() else found
+    return nbxtensor.div(found, count) if kind == "aten::mean" else found
 
 
 def _statistics_of(slices: Iterable[Any], op: Mapping[str, Any], shape: Sequence[int]) -> Any:
@@ -1335,10 +1335,13 @@ def _statistics_of(slices: Iterable[Any], op: Mapping[str, Any], shape: Sequence
         eps = optional_argument(attributes, "eps", 4 if kind == "aten::group_norm" else 7)
         return norm_statistics_of_slices(slices, int(group), 1e-5 if eps is None else float(eps))
     if kind in SOFTMAXES:
-        return _softmax_statistics(slices, op_argument(attributes, "dim", 1, op=kind) % len(shape))
+        top, total = _softmax_statistics(slices, op_argument(attributes, "dim", 1, op=kind) % len(shape))
+        # a line of -inf alone sums to 0: `_safe_softmax` returns 0 there, the two others 0 / 0
+        return top, nbxtensor.where(nbxtensor.eq(total, 0), nbxtensor.ones_like(total), total) if kind == "aten::_safe_softmax" else total
     dims = reduced_axes(op, len(shape))
+    asked = optional_argument(attributes, "dtype", None)
     return _reduction_statistics(slices, kind, dims, bool(optional_argument(attributes, "keepdim", 2)),
-                                 math.prod(shape[d] for d in dims))
+                                 math.prod(shape[d] for d in dims), parse_dtype(asked) if asked else None)
 
 
 def _from_statistics(op: Mapping[str, Any], found: Callable[[], Any]) -> Callable[..., Any]:
@@ -1352,13 +1355,14 @@ def _from_statistics(op: Mapping[str, Any], found: Callable[[], Any]) -> Callabl
         return made[0] if kind == "aten::group_norm" else made
 
     def softmax(x: Any, *args: Any, **kwargs: Any) -> Any:
-        dtype = args[1] if kind == "aten::softmax" and len(args) > 1 else kwargs.get("dtype")
+        last = args[1] if len(args) > 1 else kwargs.get("half_to_float" if kind == "aten::_softmax" else "dtype")
+        dtype = (DType.float32 if last else None) if kind == "aten::_softmax" else last
         top, total = found()
         share = nbxtensor.div(nbxtensor.exp(nbxtensor.sub(x.float(), top)), total)
         return share.to(dtype=parse_dtype(dtype) if dtype else x.nbx_dtype)
 
-    def reduction(_x: Any, *_args: Any, **kwargs: Any) -> Any:
-        dtype = kwargs.get("dtype")
+    def reduction(x: Any, *_args: Any, **kwargs: Any) -> Any:
+        dtype = kwargs.get("dtype") or (x.nbx_dtype if x.is_floating_point() else None)
         return found() if dtype is None else found().to(dtype=parse_dtype(dtype))
 
     of_slice = norm if kind in GROUP_NORMS else softmax if kind in SOFTMAXES else reduction

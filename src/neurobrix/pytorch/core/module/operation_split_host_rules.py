@@ -54,7 +54,7 @@ UPSAMPLES = {**{f"aten::{name}{n}d": (n, how, 2) for name, how in (("upsample_ne
 SCALES = {1: ("scales",), 2: ("scales_h", "scales_w"), 3: ("scales_d", "scales_h", "scales_w")}
 #: group norm -> where its weight, bias and groups sit
 GROUP_NORMS = {"aten::native_group_norm": (1, 2, 6), "aten::group_norm": (2, 3, 1)}
-SOFTMAXES = ("aten::softmax", "aten::_softmax")
+SOFTMAXES = ("aten::softmax", "aten::_softmax", "aten::_safe_softmax")
 REDUCTIONS = ("aten::sum", "aten::mean", "aten::amax", "aten::amin")
 _SPLITS = {"aten::split": "split_size", "aten::split_with_sizes": "split_sizes", "aten::chunk": "chunks"}
 

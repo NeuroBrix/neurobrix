@@ -115,8 +115,11 @@ class Partition:
     #: (`HostRamLedger`). None: the strategy's own rule, page-locked.
     swapped_pinned: Optional[bool] = None
     #: The most the host holds at once of values parked by a cut with `host_staged` chains allowed
-    #: (`LayerPartitioner._peak_host_parked`); 0 for every other cut.
+    #: (`LayerPartitioner._host_traffic`); 0 for every other cut.
     peak_host_parked_bytes: int = 0
+    #: The bytes such a cut moves between its pieces per run, (to the device, back to the host), beside those its
+    #: `host_staged` chains count themselves; (0, 0) for every other cut.
+    swapped_moved_bytes: Tuple[int, int] = (0, 0)
 
     @property
     def fits(self) -> bool:
@@ -194,7 +197,8 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     margin, less what the plan's host-RAM ledger counts beside the footprint: the graph constants its pieces keep decoded,
     `host_ram_ledger.decoded_constants_mb`), less what the plan already holds and loads on the host beyond what this
     process holds now (`plan.host_footprint`: total less resident, the moment's reading already excludes the resident).
-    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`).
+    The page-locked share is bounded by the pinned-memory cap of the profile's CPU (`cpu_config.pinned_cap_mb`), less
+    the page-locked values the plan parks between its pieces (`Partition.swapped_pinned`).
 
     Nothing is held for a plan that streams no re-entered component (a piece read once per request gains nothing
     held), on a unified device (the host IS the card's memory, which the rung already prices), or without a priced
@@ -209,7 +213,8 @@ def hold_on_host(plan, partitions: Optional[Dict[str, Partition]], reentered: Ca
     budget = int(host_budget_mb * (1 << 20)) - (int(fp.get("total_bytes", 0)) - int(fp.get("resident_bytes", 0)))
     cpu = getattr(profile, "cpu", None)
     cap = int(pinned_cap_mb(cpu.ram_mb) * (1 << 20)) if cpu is not None else 0
-    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, cap)
+    cap -= max((p.peak_host_parked_bytes for p in partitions.values() if getattr(p, "swapped_pinned", None)), default=0)
+    held = host_pieces({n: p for n, p in partitions.items() if n in names}, budget, max(0, cap))
     plan.layer_stream_host_held = held
     for name, entry in sorted(held.items()):
         part = partitions[name]
@@ -864,9 +869,10 @@ class LayerPartitioner:
             peak_resident = max(peak_resident, wbytes + in_bytes + run_peak)
             peak_live = max(peak_live, in_bytes + run_peak)
             s = e + 1
+        traffic = self._host_traffic(segments, staged) if self._host_staged_ok else (0, 0, 0)
         return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
                          peak_live_bytes=peak_live, swapped=True, sizes=self._sizes, host_staged=staged,
-                         peak_host_parked_bytes=self._peak_host_parked(segments, staged) if self._host_staged_ok else 0)
+                         peak_host_parked_bytes=traffic[0], swapped_moved_bytes=traffic[1:])
 
     def _staged_from_host(self, s: int, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The chain of ops from op `s` that runs in slices read from the host and written back there, one segment: the
@@ -913,24 +919,29 @@ class LayerPartitioner:
             self._extents_memo = shapes, widths
         return self._extents_memo
 
-    def _peak_host_parked(self, segments: Sequence[Segment], staged: Sequence[Dict[str, Any]]) -> int:
-        """The most the host holds at once of the values parked between pieces: while a piece runs, every value made
-        before it and still read - but those the piece holds on the device - and, for a chain staged from the host, the
-        outputs it writes there."""
+    def _host_traffic(self, segments: Sequence[Segment], staged: Sequence[Dict[str, Any]]) -> Tuple[int, int, int]:
+        """(the most the host holds at once of the values parked between pieces, the bytes that go to the device between
+        pieces, those that come back), as the strategy places them (`layer_streaming._place_values`): a piece brings what
+        it reads and parks every other value still read, a component's output staying where it was made; no copy stays on
+        the host, so a value read then parked crosses twice. A chain staged from the host reads its sliced inputs there
+        and writes its outputs there, whose own crossings its spec counts."""
         prod, last, size, root = self._value_intervals()
         outputs = {root.get(t, t) for t in self._dag.get("output_tensor_ids") or []}
         chains = {spec["first_op"]: spec for spec in staged}
-        peak = first = 0
+        peak = up = down = first = 0
+        on_card: Set[str] = set()
         for seg in segments:
-            after = first + seg.op_count
+            after, spec = first + seg.op_count, chains.get(seg.first_op)
+            sliced = {root.get(t, t) for t in (spec["sliced_input_tids"] if spec else ())}
             waiting = {t for t, at in prod.items() if at < first and (last.get(t, -1) >= first or t in outputs)}
-            spec = chains.get(seg.first_op)
-            if spec is None:
-                waiting -= {root.get(t, t) for uid in self.order[first:after]
-                            for t in (*((self.ops.get(uid) or {}).get("input_tensor_ids") or ()), *self._lengths.get(uid, ()))}
-            peak = max(peak, sum(size[t] for t in waiting) + (spec["out_host_bytes"] if spec else 0))
+            whole = waiting & {root.get(t, t) for uid in self.order[first:after] for t in
+                               (*((self.ops.get(uid) or {}).get("input_tensor_ids") or ()), *self._lengths.get(uid, ()))} - sliced
+            parked = (on_card & waiting) - whole - (outputs - sliced)
+            peak = max(peak, sum(size[t] for t in waiting - whole) + (spec["out_host_bytes"] if spec else 0))
+            up, down = up + sum(size[t] for t in whole - on_card), down + sum(size[t] for t in parked)
+            on_card = whole | ((on_card & waiting) - parked) | (set() if spec else {t for t, at in prod.items() if first <= at < after})
             first = after
-        return peak
+        return peak, up, down
 
     def _parked_walk(self, s: int):
         """The piece that starts at op `s`, one op longer each time, when the values between pieces wait on the host:
