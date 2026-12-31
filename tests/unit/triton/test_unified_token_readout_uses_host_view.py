@@ -148,15 +148,24 @@ def test_a_card_the_host_cannot_address_is_read_by_the_standard_copy(monkeypatch
     assert t.copies == 1
 
 
-def test_a_card_the_host_addresses_is_read_in_place(monkeypatch):
+def test_a_card_the_host_addresses_is_read_in_place(monkeypatch, reads):
     """The fact decides, not the device name: a non-cpu tensor is read in place when the host reads its memory."""
     facts = {"host_reads_device_address": {"value": True}}
     monkeypatch.setattr(samplers, "launch_facts", lambda *a, **k: facts)
-    t = _DiscreteCardTensor([[3, 4]])
-    viewed = []
-    t.host_view = lambda: viewed.append(1) or t._values
+    t = Tensor.from_numpy(np.array([[3, 4]], dtype=np.int64), device="cpu")
+    monkeypatch.setattr(Tensor, "device", property(lambda self: SimpleNamespace(kind="cuda")))
     assert read_host_array(t).tolist() == [[3, 4]]
-    assert viewed == [1] and t.copies == 0
+    assert reads["host_view"] == 1 and reads["numpy"] == 0
+
+
+def test_an_object_that_is_not_an_nbxtensor_tensor_is_read_by_the_copy(monkeypatch):
+    """Only an nbxtensor Tensor owns a host view: any other object is copied, even where the host reads the card."""
+    facts = {"host_reads_device_address": {"value": True}}
+    monkeypatch.setattr(samplers, "launch_facts", lambda *a, **k: facts)
+    t = _DiscreteCardTensor([[3, 4]])
+    assert read_host_array(t).tolist() == [[3, 4]]
+    assert read_scalar_int(_DiscreteCardTensor([9])) == 9
+    assert t.copies == 1
 
 
 def _greedy(temperature=0.0, presence=0.0):
