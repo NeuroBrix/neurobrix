@@ -334,6 +334,13 @@ def cpu_fp32_wrapper(func):
     return wrapper
 
 
+def _fp32_row_major(a: torch.Tensor) -> torch.Tensor:
+    """A tensor of another float dtype in fp32, row-major, in ONE copy. `.float().contiguous()` made two of a transposed
+    operand, one in its layout then one row-major, both held: a T5 feed-forward weight took 320 MB beside the op for
+    the 160 MB Prism prices."""
+    return a.to(torch.float32, memory_format=torch.contiguous_format)
+
+
 def _cast_preserving_broadcast(a: torch.Tensor, to_fp32: bool) -> torch.Tensor:
     """Upcast to fp32 (when `to_fp32`) and normalise layout WITHOUT materialising zero-stride
     broadcast axes or destroying aligned strides (e.g. constant_pad_nd -> slice -> expand on
@@ -351,10 +358,10 @@ def _cast_preserving_broadcast(a: torch.Tensor, to_fp32: bool) -> torch.Tensor:
                                       device=base.device)
             out.copy_(base)
             return out.expand(full_shape)
-        base = base.float().contiguous() if to_fp32 else (base.contiguous() if not base.is_contiguous() else base)
+        base = _fp32_row_major(base) if to_fp32 else (base.contiguous() if not base.is_contiguous() else base)
         return base.expand(full_shape)
     if to_fp32:
-        return a.float().contiguous()
+        return _fp32_row_major(a)
     return a.contiguous() if not a.is_contiguous() else a
 
 
@@ -1230,7 +1237,7 @@ class DtypeEngine:
         # Vendor keep-in-fp32 pin (see compile_op): whatever the AMP gate.
         if op_uid is not None and op_uid in self.fp32_op_uids:
             return [
-                a.float().contiguous()
+                _fp32_row_major(a)
                 if isinstance(a, torch.Tensor) and a.is_floating_point()
                 and a.dtype != torch.float32
                 else (a.contiguous() if isinstance(a, torch.Tensor)
@@ -1270,7 +1277,7 @@ class DtypeEngine:
                     for a in args
                 ]
             new_args = [
-                a.float().contiguous()
+                _fp32_row_major(a)
                 if isinstance(a, torch.Tensor) and a.is_floating_point()
                 and a.dtype != torch.float32
                 else (a.contiguous() if isinstance(a, torch.Tensor)
@@ -1294,7 +1301,7 @@ class DtypeEngine:
             if pinned or self._conv_needs_fp32(op_name) or (self.compute_dtype == torch.float16
                           and op_name in _FP16_NEED_FP32 and not gemm_ok):
                 return [
-                    a.float().contiguous()
+                    _fp32_row_major(a)
                     if isinstance(a, torch.Tensor) and a.is_floating_point()
                     and a.dtype != torch.float32
                     else (a.contiguous() if isinstance(a, torch.Tensor)

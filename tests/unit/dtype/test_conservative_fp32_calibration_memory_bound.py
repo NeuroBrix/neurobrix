@@ -433,6 +433,42 @@ def test_cast_preserving_broadcast_keeps_aligned_stride_for_fp32_and_fp16():
         assert out[1, 3, 10, 3].item() == pytest.approx(-5.0)
 
 
+@pytest.mark.parametrize("route", ("compiled", "arguments"))
+def test_a_transposed_half_operand_is_cast_to_fp32_in_one_copy(route):
+    """A transposed fp16 weight read by an op pinned to fp32: one fp32 allocation, row-major, the same values. Two
+    copies held together was 160 MB over the price on Allegro's text encoder."""
+    from torch.utils._python_dispatch import TorchDispatchMode
+    from neurobrix.pytorch.core.dtype.engine import DtypeEngine
+
+    engine = DtypeEngine(torch.float16, fp32_op_uids=frozenset({"aten.mm::0"}))
+    weight = torch.arange(12, dtype=torch.float16).reshape(3, 4)
+    x = torch.ones((2, 4), dtype=torch.float32)
+    made = []
+
+    class Allocations(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            out = func(*args, **(kwargs or {}))
+            held = {a.untyped_storage().data_ptr() for a in args if isinstance(a, torch.Tensor)}
+            if isinstance(out, torch.Tensor) and out.shape == (4, 3) and out.untyped_storage().data_ptr() not in held:
+                made.append(str(func))
+            return out
+
+    seen = []
+
+    def mm(a, b):
+        seen.append(b)
+        return torch.mm(a, b)
+
+    with Allocations():
+        if route == "compiled":
+            engine.compile_op("aten::mm", mm, {}, op_uid="aten.mm::0")(x, weight.t())
+        else:
+            mm(*engine.amp_cast_inputs("aten::mm", [x, weight.t()], op_uid="aten.mm::0"))
+    assert len(made) == 1, made
+    assert seen[0].dtype == torch.float32 and seen[0].is_contiguous()
+    assert torch.equal(seen[0], weight.t().float())
+
+
 def test_single_op_exceeds_budget_divides_batched_tried_mb_under_cfg_split():
     """Under cfg_split with 2 guidance passes, a batched-CFG tried_mb of 20 000 MB is
     10 000 MB per branch and must NOT decline layer_streaming on a 15 845 MB usable card;
