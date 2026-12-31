@@ -31,7 +31,6 @@ TRITON_ONLY_MODULES: set[str] = set()
 #: what only a PyTorch module holds, and why
 PYTORCH_ONLY = {
     "expert_store.py": {"held_torch_dtype"},       # the torch dtype of a held weight; Triton's is its weight loader's
-    "layer_streaming.py": {"_PieceWindow", "_TransferStream"},  # torch second stream and piece-prefetch window; PyTorch-only piece window (no Triton twin yet)
 }
 #: what only a Triton module holds, and why
 TRITON_ONLY = {

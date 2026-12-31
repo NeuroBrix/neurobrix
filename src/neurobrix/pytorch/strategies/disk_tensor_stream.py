@@ -103,6 +103,11 @@ def _chunk_span(
     )
 
 
+def _move_host_chunk(tensor: torch.Tensor, dev: str) -> torch.Tensor:
+    """Transfer a host `torch.Tensor` to `dev` (no-op when already on `dev`)."""
+    return tensor if str(tensor.device) == dev else tensor.to(device=dev)
+
+
 def _acquire_chunk_weight(
     ring: Optional[SSDReadaheadRing],
     shard_maps: ShardMaps,
@@ -113,7 +118,7 @@ def _acquire_chunk_weight(
     """Acquire one chunk weight on `dev` from `ring` (releasing its RAM slot immediately) or `read_mapped_tensor`."""
     if ring is not None and ring.active:
         w_host = ring.acquire(start_row, [span])["w"]
-        w_t = w_host if str(w_host.device) == dev else w_host.to(device=dev)
+        w_t = _move_host_chunk(w_host, dev)
         ring.release(start_row)
         return w_t
     return read_mapped_tensor(shard_maps, span.shard_path, span.offset, span.shape, span.sf_dtype, device=dev)
