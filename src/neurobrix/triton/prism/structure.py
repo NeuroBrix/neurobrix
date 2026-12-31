@@ -256,6 +256,8 @@ class DeviceSpec:
     # the band keys the real plan forms (Sana 4K triton 16g, gate ebm, 2026-10-27). None: not measured.
     runtime_total_mb: Optional[int] = None
     runtime_context_mb: Optional[int] = None
+    # Official vendor datasheet memory bandwidth in GB/s (declared on static profiles; measured.memory_gbps always wins).
+    memory_bandwidth_gbps: Optional[float] = None
 
     @property
     def memory_class_gb(self) -> Optional[int]:
@@ -463,6 +465,8 @@ class PrismProfile:
     cpu: Optional["CPUConfig"] = None  # CPU config from hardware profile
     # The host's MEASURED facts (`tools/profile_facts.py`: host_matmul_gflops, storage_read_gbps), with their `source`.
     host_measured: Optional[Dict[str, Any]] = None
+    # Declared platform reference host RAM bandwidth in GB/s (static profiles without host_measured; measured always wins).
+    host_memory_bandwidth_gbps: Optional[float] = None
     # Step 6: the machines and the links between them. Empty = ONE node with every device and `cpu` (__post_init__).
     nodes: List[ClusterNode] = field(default_factory=list)
     node_links: List[NodeLink] = field(default_factory=list)

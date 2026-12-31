@@ -18,6 +18,8 @@
 
 id: v100-32g-x2-split20
 vendor: dell
+# Platform reference RAM bandwidth: Intel Xeon Gold 6230 (Cascade Lake-SP, PCIe 3.0, 6-channel DDR4-2933, 140.8 GB/s per socket; Intel ARK SKU 192437: https://www.intel.com/content/www/us/en/products/sku/192437/intel-xeon-gold-6230-processor-27-5m-cache-2-10-ghz/specifications.html)
+host_memory_bandwidth_gbps: 140.8
 
 summary:
   total_gpus: 2
@@ -29,6 +31,8 @@ devices:
     brand: nvidia
     model: "Tesla V100-SXM2-32GB"
     memory_mb: 20000
+    # NVIDIA V100 SXM2 datasheet (HBM2, 4096-bit): https://images.nvidia.com/content/technologies/volta/pdf/volta-v100-datasheet-update-us-1165301-r5.pdf
+    memory_bandwidth_gbps: 900
     runtime_total_mb: 20000  # the simulated card as a run reads it: the declared pool (this profile sizes a smaller card)
     runtime_context_mb: {compiled: 306, triton: 306}  # measured 2026-11-10, the runtime's own context on the card
     compute_capability: "7.0"
@@ -39,6 +43,8 @@ devices:
     brand: nvidia
     model: "Tesla V100-SXM2-32GB"
     memory_mb: 20000
+    # NVIDIA V100 SXM2 datasheet (HBM2, 4096-bit): https://images.nvidia.com/content/technologies/volta/pdf/volta-v100-datasheet-update-us-1165301-r5.pdf
+    memory_bandwidth_gbps: 900
     runtime_total_mb: 20000  # the simulated card as a run reads it: the declared pool (this profile sizes a smaller card)
     runtime_context_mb: {compiled: 306, triton: 306}  # measured 2026-11-10, the runtime's own context on the card
     compute_capability: "7.0"

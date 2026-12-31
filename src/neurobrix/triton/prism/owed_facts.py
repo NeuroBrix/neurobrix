@@ -92,13 +92,18 @@ def measure_host_facts(hardware_id: Optional[str]) -> List[str]:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     devices = data.get("devices") or []
     from neurobrix.triton.prism.kept_launch_facts import OWN_ENGINE as engine   # its own, beside the other engine's
-    if not engine_facts.host_facts_owed(vendor_block(devices[0], "host_measured") if devices else None,
-                                        data.get("host_measured"), engine):
+    vendor_host = vendor_block(devices[0], "host_measured") if devices else None
+    host_block = data.get("host_measured")
+    need_matmul = engine_facts.host_facts_owed(vendor_host, host_block, engine)
+    need_memory = engine_facts.host_memory_owed(vendor_host, host_block, engine)
+    if not (need_matmul or need_memory):
         return []
     launch_lines.say("host")
     q = A.FIRST_LAUNCH
+    gflops = round(H.host_matmul_gflops(q["host_gemm_n"])) if need_matmul else None
+    gbps = round(H.host_memory_gbps(q["host_copy_bytes"]), 1) if need_memory else None
     written = engine_facts.put_host_facts(
-        data, engine, round(H.host_matmul_gflops(q["host_gemm_n"])), round(H.host_memory_gbps(q["host_copy_bytes"])),
+        data, engine, gflops, gbps,
         f"measured {_time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())} when a host-held plan was first priced on this "
         f"machine (autodetect, quick)")
     A.write_profile_atomically(path, data)
@@ -174,3 +179,25 @@ def measure_reload_rates(hardware_id: Optional[str], engine: str, container_dir=
             _log.info(f"   [Auto-detect] no component stored as {st} fits the memory free now: the {engine} reload "
                       f"rate stays unmeasured and a streamed plan is not estimated (measured at a later launch)")
     return measured
+
+
+def measure_first_launch_host_memory(path: Path, data: dict, devices: list, stamp: str,
+                                     write: bool = False) -> dict:
+    """Measure `host_measured.host_memory_gbps.<engine>` once at first launch (~20 ms host copy)."""
+    from neurobrix.triton.prism import autodetect as A
+    from neurobrix.triton.prism.kept_launch_facts import OWN_ENGINE as engine
+    from neurobrix.triton.prism.loader import vendor_block
+    from nbxtensor import device as _nbx_device
+    vendor_host = vendor_block(devices[0], "host_measured") if devices else None
+    if not engine_facts.host_memory_owed(vendor_host, data.get("host_measured"), engine):
+        return {}
+    q = A.FIRST_LAUNCH
+    gbps = round(_nbx_device.host_measure().host_memory_gbps(q["host_copy_bytes"]), 1)
+    engine_facts.put_host_memory(
+        data, engine, gbps,
+        f"measured {stamp} at the first launch on this machine (autodetect, quick: {q['host_copy_bytes'] >> 20} MB host copy)",
+    )
+    engine_facts.record_ram_info(data)
+    if write:
+        A.write_profile_atomically(path, data)
+    return {"host_memory_gbps": gbps}

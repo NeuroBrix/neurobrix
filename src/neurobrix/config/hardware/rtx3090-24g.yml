@@ -3,6 +3,8 @@
 
 id: rtx3090-24g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 3.0/4.0 desktop platform (dual-channel DDR4-3200, 51.2 GB/s; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 51.2
 summary:
   total_gpus: 1
   total_vram_gb: 24
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA GeForce RTX 3090
   memory_mb: 24576
+  # NVIDIA GeForce RTX 3090 24GB specs (GDDR6X, 384-bit, 19.5 Gbps): https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/
+  memory_bandwidth_gbps: 936
   compute_capability: '8.6'
   supports_dtypes:
   - float32

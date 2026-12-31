@@ -52,8 +52,8 @@ DEV = {"brand": "nvidia", "model": "Unknown-Card", "architecture": "unknownarch"
 
 def test_a_generated_profile_without_facts_is_probed_once_and_written(hw):
     _profile(hw, "default-abc", DEV)
-    # the host's GEMM and copy wait for a host-held plan's pricing (line 5 of the ruling of 22/11/2026 17:43)
-    assert set(A.ensure_measured_facts("default-abc")) == {"measured", "runtime_card_facts"}
+    # host_memory_gbps is measured at first launch (~20 ms host copy), while host_matmul_gflops stays deferred
+    assert set(A.ensure_measured_facts("default-abc")) == {"measured", "runtime_card_facts", "host_memory_gbps"}
     data = yaml.safe_load((hw / "default-abc.yml").read_text())
     for d in data["devices"]:
         # each engine's own figures, under its name (`engine_facts`, qa 1877a B4): this launch's, the compiled engine's
@@ -62,9 +62,16 @@ def test_a_generated_profile_without_facts_is_probed_once_and_written(hw):
         assert d["measured"]["h2d_gbps"] == {"compiled": 10.0}
         assert "first launch" in d["measured"]["source"] and "weight_load_gbps" not in d["measured"]
         assert "vmm_chunk_bytes" not in d["measured"]          # the Triton engine's fact: a compiled launch reads none
-    assert "host_measured" not in data and not any(c[0] in ("hmm", "hmem") for c in CALLS)
-    assert OF.measure_host_facts("default-abc") == ["host_matmul_gflops", "host_memory_gbps"]
-    assert yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]["host_memory_gbps"] == {"compiled": 20}
+    assert data["host_measured"]["host_memory_gbps"] == {"compiled": 20.0}
+    assert "host_matmul_gflops" not in data["host_measured"]
+    assert any(c[0] == "hmem" for c in CALLS) and not any(c[0] == "hmm" for c in CALLS)
+    CALLS.clear()
+    # owed_facts.measure_host_facts measures only the deferred host_matmul_gflops (never re-measures host_memory_gbps)
+    assert OF.measure_host_facts("default-abc") == ["host_matmul_gflops"]
+    assert any(c[0] == "hmm" for c in CALLS) and not any(c[0] == "hmem" for c in CALLS)
+    host_after = yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]
+    assert host_after["host_memory_gbps"] == {"compiled": 20.0}
+    assert host_after["host_matmul_gflops"] == {"compiled": 300}
     CALLS.clear()
     assert A.ensure_measured_facts("default-abc") == {} and CALLS == []
 
@@ -82,8 +89,8 @@ def test_what_the_vendor_file_states_is_not_probed_again(hw):
     does not state, wait for a host-held plan's pricing since the ruling of 22/11/2026 17:43, line 5)."""
     _profile(hw, "default-v100", {"brand": "nvidia", "model": "Tesla V100-SXM2-16GB", "architecture": "volta",
                                   "compute_capability": "7.0", "supports_dtypes": ["float16", "float32"]})
-    # the runtime's own context on the card is the machine's, which no vendor file states
-    assert set(A.ensure_measured_facts("default-v100")) == {"runtime_card_facts"}
+    # the runtime's own context on the card and host_memory_gbps are the machine's, which volta.yml does not state
+    assert set(A.ensure_measured_facts("default-v100")) == {"runtime_card_facts", "host_memory_gbps"}
     assert not any(c[0] in ("mm", "copies") for c in CALLS), CALLS
 
 
@@ -112,9 +119,11 @@ def test_the_engine_measures_its_per_token_reload_once_on_a_generated_profile(hw
     assert A.note_reload_rate("default-abc", "compiled", "bfloat16", 2 * 10 ** 9, 2.0, "m:c")
     assert not A.note_reload_rate("default-abc", "compiled", "bfloat16", 8 * 10 ** 9, 2.0, "m:c"), "written once"
     assert A.note_reload_rate("default-abc", "triton", "bfloat16", 3 * 10 ** 9, 2.0, "m:c")
+    from neurobrix.core.config import engine_facts as EF
     host = yaml.safe_load((hw / "default-abc.yml").read_text())["host_measured"]
     assert host["weight_reload_gbps"] == {"compiled": {"BF16": 1.0}, "triton": {"BF16": 1.5}}
-    assert abs(T.reload_bps(T.host_facts(host), "compiled", "bfloat16") - 1e9) < 1
+    resolved = EF.of_engine(host, EF.HOST_KEYED, "compiled", "default-abc: host_measured")
+    assert abs(T.reload_bps(T.host_facts(resolved), "compiled", "bfloat16") - 1e9) < 1
     _profile(hw, "c4140-something", DEV)
     assert not A.note_reload_rate("c4140-something", "compiled", "bfloat16", 2 * 10 ** 9, 2.0, "m:c")
 
@@ -297,3 +306,77 @@ def test_a_probe_in_a_child_reads_the_facts_measured_before_it(hw, monkeypatch, 
     A.ensure_measured_facts("default-abc", "compiled")
     OF.measure_reload_rates("default-abc", "compiled")        # asked by Prism when it prices a streamed candidate
     assert seen and all(m.get("matmul_tflops") and m.get("h2d_gbps") == {"compiled": 10.0} for m in seen), seen
+
+
+def test_cpu_only_generated_profile_measures_host_memory_gbps_at_first_launch(hw):
+    """A CPU-only generated profile (devices: []) still measures host_memory_gbps at first launch."""
+    (hw / "default-cpu.yml").write_text(yaml.safe_dump({"id": "default-cpu", "devices": []}))
+    added = A.ensure_measured_facts("default-cpu")
+    assert added == {"host_memory_gbps": 20.0}
+    data = yaml.safe_load((hw / "default-cpu.yml").read_text())
+    assert data["host_measured"]["host_memory_gbps"] == {"compiled": 20.0}
+    assert "host_matmul_gflops" not in data["host_measured"]
+    assert A.ensure_measured_facts("default-cpu") == {}
+
+
+def test_triton_first_launch_measures_host_memory_gbps_and_defers_host_matmul(tmp_path, monkeypatch):
+    """Triton twin measures host_memory_gbps via nbxtensor.device.host_measure() at first launch while keeping
+    host_matmul_gflops deferred to owed_facts.measure_host_facts."""
+    from neurobrix.triton.prism import autodetect as TA
+    from neurobrix.triton.prism import owed_facts as TOF
+    from neurobrix.triton.prism import facts_probe as TP
+    from nbxtensor import device as _nbx_device
+
+    monkeypatch.setattr(TA, "HARDWARE_DIR", tmp_path)
+    triton_calls = []
+
+    class _FakeHostMeasure:
+        def host_memory_gbps(self, nbytes):
+            triton_calls.append(("hmem", nbytes))
+            return 35.5
+
+        def host_matmul_gflops(self, n):
+            triton_calls.append(("hmm", n))
+            return 410.0
+
+    monkeypatch.setattr(_nbx_device, "host_measure", lambda: _FakeHostMeasure())
+    (tmp_path / "default-cpu-t.yml").write_text(yaml.safe_dump({"id": "default-cpu-t", "devices": []}))
+    added = TA.ensure_measured_facts("default-cpu-t")
+    assert added == {"host_memory_gbps": 35.5}
+    assert [c[0] for c in triton_calls] == ["hmem"]
+    data = yaml.safe_load((tmp_path / "default-cpu-t.yml").read_text())
+    assert data["host_measured"]["host_memory_gbps"] == {"triton": 35.5}
+    assert "host_matmul_gflops" not in data["host_measured"]
+
+    triton_calls.clear()
+    assert TOF.measure_host_facts("default-cpu-t") == ["host_matmul_gflops"]
+    assert [c[0] for c in triton_calls] == ["hmm"]
+    data2 = yaml.safe_load((tmp_path / "default-cpu-t.yml").read_text())
+    assert data2["host_measured"]["host_memory_gbps"] == {"triton": 35.5}
+    assert data2["host_measured"]["host_matmul_gflops"] == {"triton": 410}
+    assert TA.ensure_measured_facts("default-cpu-t") == {}
+
+
+def test_pytorch_time_estimate_measured_wins_over_declared_and_missing_refuses():
+    """PyTorch twin precedence: measured memory_gbps / host_memory_gbps always wins over declared datasheet/platform
+    values; declared values are used when measured lacks the key; missing both raises MissingFact."""
+    from neurobrix.pytorch.prism import time_estimate as T
+    from neurobrix.pytorch.prism import loader as L
+
+    df = T.device_facts({"matmul_tflops": {"float16": 50.0}, "memory_gbps": 779.0, "h2d_gbps": 8.0},
+                        "cuda:0", declared_memory_gbps=900.0)
+    assert df.memory_bps == pytest.approx(779e9)
+    df_decl = T.device_facts({"matmul_tflops": {"float16": 50.0}, "h2d_gbps": 8.0},
+                             "cuda:0", declared_memory_gbps=900.0)
+    assert df_decl.memory_bps == pytest.approx(900e9)
+    with pytest.raises(T.MissingFact, match="memory_gbps"):
+        T.device_facts({"matmul_tflops": {"float16": 50.0}, "h2d_gbps": 8.0}, "cuda:0")
+
+    assert T.host_facts({"host_memory_gbps": 11.0}, declared_memory_gbps=140.8).memory_bps == pytest.approx(11e9)
+    assert T.host_facts(None, declared_memory_gbps=140.8).memory_bps == pytest.approx(140.8e9)
+    with pytest.raises(T.MissingFact, match="host_measured"):
+        T.host_facts(None)
+
+    h100 = L.load_profile("h100-80g")
+    assert h100.devices[0].memory_bandwidth_gbps == 3350.0
+    assert h100.host_memory_bandwidth_gbps == 307.2

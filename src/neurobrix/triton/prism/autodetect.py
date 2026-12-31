@@ -2454,10 +2454,9 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
         return {}
     from neurobrix.triton.prism import facts_probe as P
     data, _ = read_or_remeasure_profile(path)
-    devices = data.get("devices") or []
-    if not devices:
-        return {}
-    stamp, q = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), FIRST_LAUNCH
+    devices, stamp, q = data.get("devices") or [], _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()), FIRST_LAUNCH
+    from neurobrix.triton.prism import owed_facts as _owed
+    if not devices: return _owed.measure_first_launch_host_memory(path, data, devices, stamp, write=True)
     # class facts measured ONCE per card model and machine: what a sibling card set's profile (or an identical card of
     # this one) measured is taken, never measured again (other_card_models.from_siblings)
     # (and a kept fact of another driver or library is dropped first, measured again: qa on 1215)
@@ -2498,6 +2497,7 @@ def ensure_measured_facts(hardware_id: str, engine: Optional[str] = None, contai
     if engine is not None and engine not in (first.get("gemv_gbps") or {}):
         first.setdefault("gemv_gbps", {})[engine] = {t: P.gemv_gbps(t, engine, *q["gemv_kn"], q["gemv_reps"]) for t in dtypes}
         added["gemv_gbps"] = [engine]
+    added.update(_owed.measure_first_launch_host_memory(path, data, devices, stamp))
     # every card model's chunk swept at once, each on its own first card, side by side (`kept.sweep_chunks`)
     chunks = kept.sweep_chunks(devices, first, measured_of, q, replay)
     if owed_chunk:

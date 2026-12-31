@@ -6878,12 +6878,12 @@ class PrismSolver:
         devices = {}
         for d in profile.devices:
             if getattr(d, "measured", None):
-                f = TE.device_facts(d.measured, f"device {d.index}")
+                f = TE.device_facts(d.measured, f"device {d.index}", declared_memory_gbps=getattr(d, "memory_bandwidth_gbps", None))
                 for prefix in ("cuda", "mps", "hip", "xpu"):
                     devices[f"{prefix}:{d.index}"] = (dataclasses.replace(f, unified=True)
                                                       if _device_is_unified(f"{prefix}:{d.index}", profile) else f)
         try:
-            host = TE.host_facts(getattr(profile, "host_measured", None))
+            host = TE.host_facts(getattr(profile, "host_measured", None), declared_memory_gbps=getattr(profile, "host_memory_bandwidth_gbps", None))
         except TE.MissingFact:
             host = None
         flow = self._flow_topology(container).get("flow") or {}
