@@ -133,26 +133,24 @@ def compiled_scratch(memory: Optional[Dict[str, Any]], budget: Optional[int]):
 
 
 def triton_scratch(routes, native_bf16, dtype: str):
-    """(batch, heads, Tq, Tk, D=, Dv=, Hk=, mask=, keys_upto=, operand_dtype=) -> what the Triton engines' attention
-    holds while it runs beside its inputs and its output: what THEIR route writes - the wrappers' own
-    `launch_keys.sdpa_route` over each device's facts - the deterministic math route's fp32 scores and their softmax at
-    the value's width, a chunked route one chunk of them, the flash route none; priced at the dearest device the plan may
-    run on. Unpriced, Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's math budget) wrote its
-    731 MB of scores beside a piece cut to the card's edge and ran out of memory (2026-10-28).
+    """(batch, heads, Tq, Tk, D=, Dv=, Hk=, mask=, keys_upto=, operand_dtype=, mask_dtype=, mask_shape=) -> what the
+    Triton engines' attention holds while it runs beside its inputs and its output: what THEIR route writes - the
+    wrappers' own `launch_keys.sdpa_route` over each device's facts - the deterministic math route's fp32 scores and
+    their softmax at the value's width, a chunked route one chunk of them, and on the flash route the library's
+    `nbxtensor.tuning.flash_attention_cost` when a boolean mask is converted to an additive bias (none without a mask
+    or for a floating mask already at a floating dtype); priced at the dearest device the plan may run on. Unpriced,
+    Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's math budget) wrote its 731 MB of
+    scores beside a piece cut to the card's edge and ran out of memory (2026-10-28).
 
     `routes`: per device, (its math scores budget, row block, chunk ceiling, matrix unit); `native_bf16` per device the
     run's flag, `dtype` the run dtype's name. `operand_dtype`: the dtype the wrapper runs the query, key and value at,
-    where the runtime's widths state it (`ExecutedWidths.dtypes`), `dtype` otherwise: the matrix unit takes the flash by
-    the operands' dtype and head dim, so over the scores budget an fp32 attention of a head dim its flash takes in fp16
-    alone writes the math route's scores in chunks; and the casts, the output's product and the gathered keys follow it.
-    `keys_upto`: a serving session's prefill chunk over the cached keys (`keys_met`): its explicit mask made dense, the
-    keys and values gathered from the pages as buffers of their own, at the dearest key length. Its route is a step
-    function of the key length and, within one step, what it holds only grows with the keys: the dearest is the last
-    length of a step, computed once per shape and dtype."""
+    where the runtime's widths state it (`ExecutedWidths.dtypes`), `dtype` otherwise. `mask_dtype` / `mask_shape`: the
+    explicit mask's dtype and shape when known from the graph (`"bool"` triggers the flash route's additive-bias cost;
+    a floating mask costs nothing on flash). `keys_upto`: a serving session's prefill chunk over the cached keys
+    (`keys_met`), at the dearest key length: one evaluation per route step when the mask is floating (monotonic in keys),
+    and every flash key length when the mask is boolean (where `flash_attention_cost` drops when row-slicing begins)."""
     from nbxtensor import DType, shape as _shape, tuning as _tuning
-    def _spec(shape, dt):
-        sh = tuple(shape)
-        return _tuning.OperandSpec(sh, _shape.contiguous_strides(sh), dt)
+    _spec = lambda sh, dt: _tuning.OperandSpec(tuple(sh), _shape.contiguous_strides(tuple(sh)), dt)
     takes, dearest = {}, {}                   # (device route, head dim, dtype) -> the unit runs its flash; chunk prices
 
     def way(i, b, h, tq, tk, D, Dv, run):
@@ -161,36 +159,46 @@ def triton_scratch(routes, native_bf16, dtype: str):
             takes[(i, D, run)] = _tuning.unit_flash_takes(D, DType[run], DType[run], DType[run], unit)
         return _tuning.sdpa_route(b, h, tq, tk, D, Dv, budget, min_rows, max_chunks, unit_flash=takes[(i, D, run)])
 
-    def at(b, h, tq, tk, D, Dv, hk, mask, gathered, run):
-        # the math route's buffers as the wrapper takes them (`attention_wrappers.math_attention_cost` /
-        # `chunked_math_attention_cost`: the scores' product, its scale, a mask made dense, the softmax, the casts, the
-        # output's product), less the output the walk already counts
-        q = _spec((b, h, tq, D), run)
-        k = _spec((b, hk, tk, D), run)
-        v = _spec((b, hk, tk, Dv), run)
-        m = _spec((b, 1, tq, tk), run) if mask else None
+    def at(b, h, tq, tk, D, Dv, hk, mask, gathered, run, mask_dtype=None, mask_shape=None):
+        q, k, v = _spec((b, h, tq, D), run), _spec((b, hk, tk, D), run), _spec((b, hk, tk, Dv), run)
+        m = _spec(mask_shape if mask_shape is not None else (b, 1, tq, tk), mask_dtype or run) if mask else None
         worst = 0
-        for i in range(len(routes)):
+        for i, (budget, min_rows, max_chunks, unit) in enumerate(routes):
             route, rows = way(i, b, h, tq, tk, D, Dv, run)
+            facts = dict(native_bf16=native_bf16[i], force_accum=False, contract_half=False, unit=unit)
             if route == "flash":
-                continue
-            facts = dict(native_bf16=native_bf16[i], force_accum=False, contract_half=False, unit=routes[i][3])
-            cost = (_tuning.math_attention_cost(q, k, v, m, False, **facts) if route == "math"
-                    else _tuning.chunked_math_attention_cost(q, k, v, rows, m, False, **facts))
+                if m is None or m.dtype != "bool":
+                    continue
+                cost = _tuning.flash_attention_cost(q, k, v, budget, m, False,
+                                                    min_chunk_rows=min_rows, max_chunks=max_chunks, **facts)
+            elif route == "math":
+                cost = _tuning.math_attention_cost(q, k, v, m, False, **facts)
+            else:
+                cost = _tuning.chunked_math_attention_cost(q, k, v, rows, m, False, **facts)
             worst = max(worst, cost.peak_bytes - sum(x.nbytes for x in cost.outputs))
         return worst + (k.nbytes + v.nbytes if gathered else 0)
 
-    def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False, keys_upto=None, key_dtype=None, operand_dtype=None):
-        # `key_dtype`, the cache's: the Triton engine widens the pages to the query's (`paged_kv.chunk_attention`), so
-        # its gathered keys are priced at the query's dtype, never at it
-        run = operand_dtype or dtype
-        hk = int(Hk or h)
+    def scratch(b, h, tq, tk, D, Dv, Hk=None, mask=False, keys_upto=None, key_dtype=None, operand_dtype=None,
+                mask_dtype=None, mask_shape=None):
+        run, hk = operand_dtype or dtype, int(Hk or h)
+        s = None if mask_dtype is None else (mask_dtype.name if isinstance(getattr(mask_dtype, "name", None), str)
+                                             else str(mask_dtype).rsplit(".", 1)[-1])
+        m_dt = "bool" if s == "bool_" else s
+        m_sh = tuple(int(d) for d in mask_shape) if (mask and mask_shape is not None) else None
         if not keys_upto:
-            return at(b, h, tq, tk, D, Dv, hk, mask, False, run)
-        key = (b, h, tq, tk, D, Dv, hk, int(keys_upto), run)
+            return at(b, h, tq, tk, D, Dv, hk, mask, False, run, m_dt, m_sh)
+        eff_dt = m_dt or run
+        key = (b, h, tq, tk, D, Dv, hk, int(keys_upto), run, eff_dt, m_sh)
         if key not in dearest:
-            last = {tuple(way(i, b, h, tq, n, D, Dv, run) for i in range(len(routes))): n
-                    for n in keys_met(tk, keys_upto)}
-            dearest[key] = max(at(b, h, tq, n, D, Dv, hk, True, True, run) for n in last.values())
+            last, flash_ns = {}, []
+            for n in keys_met(tk, keys_upto):
+                step = tuple(way(i, b, h, tq, n, D, Dv, run) for i in range(len(routes)))
+                if eff_dt == "bool" and any(r == "flash" for r, _ in step):
+                    flash_ns.append(n)
+                else:
+                    last[step] = n
+            dearest[key] = max(at(b, h, tq, n, D, Dv, hk, True, True, run, eff_dt,
+                                  None if m_sh is None else (*m_sh[:-1], 1 if m_sh[-1] == 1 else n))
+                               for n in (*last.values(), *flash_ns))
         return dearest[key]
     return scratch

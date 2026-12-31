@@ -1671,7 +1671,7 @@ class PrismSolver:
         serving session's prefill chunk's keys and values gathered from the pages at the cache's dtype. The Triton engines:
         what THEIR route writes - the wrappers' own `launch_keys.sdpa_route` over the device's vendor facts: the
         deterministic math route's fp32 scores and their softmax at the value's width, a chunked route one chunk of
-        them, the flash route none. Unpriced, Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's
+        them, and the flash route its boolean mask's additive bias (none without a boolean mask). Unpriced, Wan2.2-I2V-A14B's cross-attention (q 2 x 40 x 4 680, k 512, under the V100's
         math budget) wrote its 731 MB of scores beside a piece cut to the card's edge and ran out of memory (2026-10-28)."""
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
             # one per profile and dtype: a temporal stream's search prices every chunk it tries through it, and each
