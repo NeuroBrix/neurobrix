@@ -12,6 +12,7 @@ several cards. What stays here is the engine's own choice:
     layer's experts copied ahead).
 """
 import logging
+import math
 import os
 
 import numpy as np
@@ -343,8 +344,7 @@ def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
         from neurobrix.core.runtime.expert_residency import index_lookahead_routers
         from neurobrix.triton.neurotax import weight_residency_tier
         store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
-    if store.lookahead_index.get(layer_key):
-        store.lookahead_driven = True
+    store.lookahead_driven = True       # `_run_triton_lookahead` also relays the layers no router looks ahead of
 
 
 def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output) -> list:
@@ -359,8 +359,9 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         return []
     res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
     res_t = arena[res_slot] if res_slot is not None else None
-    if isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape == output.shape:
-        x = res_t + output
+    if (isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape[-1] == output.shape[-1]
+            and math.prod(res_t.shape) == math.prod(output.shape)):     # the graph reshapes the layer's output first
+        x = res_t.reshape(tuple(output.shape)) + output * target.residual_scale
     elif isinstance(hidden_states, Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
         x = hidden_states + output
     else:
@@ -370,7 +371,7 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
     if x.device != router_w.device:
         x = x.to_device(router_w.device.index)
     if x.nbx_dtype != router_w.nbx_dtype:
-        x = x.to_dtype(router_w.nbx_dtype)
+        x = x.to(dtype=router_w.nbx_dtype)
     if target.norm_tid:
         n_slot = tid_to_slot.get(target.norm_tid)
         norm_w = arena[n_slot] if n_slot is not None else None
@@ -390,7 +391,7 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         if isinstance(bias_w, Tensor) and bias_w.ndim == 1 and bias_w.shape[0] == logits.shape[-1]:
             b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
             if b_dev.nbx_dtype != logits.nbx_dtype:
-                b_dev = b_dev.to_dtype(logits.nbx_dtype)
+                b_dev = b_dev.to(dtype=logits.nbx_dtype)
             logits = logits + b_dev
     k = min(int(target.top_k), int(logits.shape[-1]))
     if k <= 0:
@@ -406,9 +407,9 @@ def _run_triton_lookahead(lookahead_ctx, store, layer_key, hidden_states, output
     _prepare_triton_lookahead(lookahead_ctx, store, layer_key)
     _, tid_to_slot, arena = lookahead_ctx
     targets = (store.lookahead_index or {}).get(layer_key) or ()
-    if not targets:
-        return 0
     routed = store.residency.last_routed.get(layer_key) or []
+    if not targets:
+        return store.prefetch_next(layer_key, routed)
     protect = {(layer_key, int(e)) for e in routed}
     preds = []
     for tgt in targets:

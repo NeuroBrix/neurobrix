@@ -145,6 +145,7 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
             self.residency.assign(layer, routed)
             for e in routed: host(e)
         def enable_device_decode(self, *a): pass
+        def settle(self): pass
     import neurobrix.triton.expert_store as tr_mod
     monkeypatch.setattr(tr_mod, "NBXExpertStore", _FakeNBXStore)
     monkeypatch.setattr(tr_es, "card_residency_applies", lambda *a: False)
@@ -193,6 +194,8 @@ def test_m2_loader_and_store_reuse_prisms_decision_without_rereading_disk(tmp_pa
 
     # Now setup store cache (using in-memory tensors for snapshot) without hitting recorded_frequency
     ex._weights = tensors
+    ex._expert_file_hosts = {(LAYER, e): tuple(tensors[k] for k in sorted(_keys(e), key=lambda k: (
+        "gate_proj" not in k, "up_proj" not in k))) for e in range(N)}
     class _Z3:
         exec_device = "cpu"
         context = SimpleNamespace(allocations={"language_model": {
@@ -300,6 +303,7 @@ def test_m9_multicard_priming_skips_layers_held_on_other_cards(monkeypatch):
             self.residency.assign(layer, routed)
             for e in routed: host(e)
         def enable_device_decode(self, *a): pass
+        def settle(self): pass
     import neurobrix.triton.expert_store as tr_mod
     monkeypatch.setattr(tr_mod, "NBXExpertStore", _FakeNBXStore)
     monkeypatch.setattr(tr_es, "card_residency_applies", lambda *a: False)

@@ -83,6 +83,17 @@ def experts_brought_into_ram(dag: dict, homes: Dict[str, Dict[int, str]]) -> Set
             for e, home in homes[layer].items() if home == PINNED for name in slabs.expert_names(e)}
 
 
+def pooled_expert_keys(dag: dict, binding: Optional[Dict[str, str]],
+                       homes: Optional[Dict[str, Dict[int, str]]]) -> Dict[Tuple[str, int], Tuple[str, str, str]]:
+    """{(layer key, expert): the loader keys of its gate, up and down} for every routed expert of a plan that pins some
+    experts and leaves others in the files: the pinned places are recycled (`expert_residency.HostRamPool`), so each
+    expert, the pinned ones included, can be read from the files. Empty when the plan does not mix the two."""
+    if not {FILE, PINNED} <= {h for of_layer in (homes or {}).values() for h in of_layer.values()}:
+        return {}
+    return {(layer, e): tuple(_key_of(ids[e], binding) for ids in ids3)
+            for layer, ids3 in routed_layers(dag or {}).items() for e in range(len(ids3[0]))}
+
+
 def locate_experts(dag: dict, binding: Optional[Dict[str, str]], nbx_path, component: str,
                    keys: Iterable[str]) -> Dict[str, ExpertFileSpan]:
     """`locate`, for keys that may name an expert's slice of a stacked slab: its span is its run of the slab's."""
@@ -294,13 +305,15 @@ def is_served_from_files(stored, compute, dtype_reader: DtypeReader) -> bool:
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
                shard_maps_cls,
-               access: int = mmap.ACCESS_COPY) -> Tuple[Dict[str, object], object]:
-    """{key: view} over `spans`, mapped once via `shard_maps_cls` and checked against `held_as`."""
+               access: int = mmap.ACCESS_COPY, converted: Iterable[str] = ()) -> Tuple[Dict[str, object], object]:
+    """{key: view} over `spans`, mapped once via `shard_maps_cls` and checked against `held_as`. The keys of `converted`
+    are only read through a conversion into host memory, so any stored dtype is mapped."""
     maps = shard_maps_cls(access)
     views: Dict[str, object] = {}
+    converted = set(converted)
     for key, span in spans.items():
         want = held_as(span.dtype)
-        if want != span.dtype and (span.dtype, want) != ("BF16", "F16"):
+        if key not in converted and want != span.dtype and (span.dtype, want) != ("BF16", "F16"):
             raise RuntimeError(
                 f"ZERO FALLBACK: routed expert {key!r} is stored {span.dtype} and this engine computes it "
                 f"as {want}; the expert store copies a file-backed expert as it is stored, or from BF16 to F16")
@@ -310,12 +323,13 @@ def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
 
 def build_expert_file_views(nbx_path, cached: Optional[str], component: str,
                             keys: Iterable[str], view_builder, note_pages: bool = False,
-                            dag: Optional[dict] = None, binding: Optional[Dict[str, str]] = None):
+                            dag: Optional[dict] = None, binding: Optional[Dict[str, str]] = None,
+                            converted: Iterable[str] = ()):
     """Resolve `nbx_path`, locate `keys` (`dag` tells the slices of a stacked slab from the stored weights), and bind
     views using the branch-supplied `view_builder` callback."""
     spans = locate_experts(dag, binding, resolved_cache_path(nbx_path, cached), component, keys)
     held_as, build, access, shard_maps_cls = view_builder()
-    views, maps = bind_views(spans, held_as, build, shard_maps_cls, access)
+    views, maps = bind_views(spans, held_as, build, shard_maps_cls, access, converted)
     view_ids = set()
     if note_pages:
         view_ids = {id(v) for v in views.values()}

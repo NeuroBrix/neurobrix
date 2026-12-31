@@ -6,14 +6,19 @@ Pure CPU, zero Torch at import time: runs in both `nbx_t214` and `nbx_notorch` (
 """
 from __future__ import annotations
 
+import importlib
+from types import SimpleNamespace
+
 import pytest
 
 from neurobrix.core.runtime.expert_residency import (
     FILE,
     FUSED_OP,
+    PINNED,
     ExpertResidency,
     HostRamPool,
     LookaheadGate,
+    expert_host_homes,
     index_lookahead_routers,
 )
 from neurobrix.core.runtime import routing_reuse as RR
@@ -49,6 +54,7 @@ def _mock_moe_dag(n_blocks: int = 4, hidden: int = 16, n_experts: int = 8, top_k
                 "num_experts": n_experts,
                 "hidden_states_tid": hs_tid,
                 "stacked_experts": {"input_linear_tid": in_tid, "output_linear_tid": out_w_tid},
+                "expert_gate_weight_ids": [f"{in_tid}::stacked::gate::{e}" for e in range(n_experts)],
             }
         else:
             gates = []
@@ -62,8 +68,13 @@ def _mock_moe_dag(n_blocks: int = 4, hidden: int = 16, n_experts: int = 8, top_k
                 "hidden_states_tid": hs_tid,
                 "expert_gate_weight_ids": gates,
             }
-        ops[f"moe_{b}"] = {"op_type": FUSED_OP, "inputs": [hs_tid], "outputs": [out_tid], "attributes": attrs}
-        ops[f"add_{b}"] = {"op_type": "aten::add", "inputs": [res_tid, out_tid], "outputs": [add_out], "attributes": {}}
+        def op(kind, inputs, output, **attributes):
+            return {"op_type": kind, "input_tensor_ids": inputs, "output_tensor_ids": [output], "attributes": attributes}
+        ops[f"moe_{b}"] = op(FUSED_OP, [hs_tid], out_tid, **attrs)
+        ops[f"view_{b}"] = op("aten::view", [out_tid], f"act::b{b}_view")
+        ops[f"mul_{b}"] = op("aten::mul", [f"act::b{b}_view"], f"act::b{b}_mul",
+                             args=[{"type": "tensor"}, {"type": "scalar", "value": 0.25}])
+        ops[f"add_{b}"] = op("aten::add", [res_tid, f"act::b{b}_mul"], add_out)
     return {"tensors": tensors, "ops": ops}
 
 
@@ -91,7 +102,7 @@ def test_index_lookahead_routers_uses_weight_residency_tier_once_and_links_l1_l2
     assert idx[l0][0].router_tid == "param::block.1.ffn.router.weight"
     assert idx[l0][0].bias_tid == "param::block.1.ffn.router.e_score_correction_bias"
     assert idx[l0][0].norm_tid == "param::block.1.pre_ffn_norm.weight"
-    assert idx[l0][0].residual_tid == "act::b0_res"
+    assert idx[l0][0].residual_tid == "act::b0_res" and idx[l0][0].residual_scale == 0.25
     assert idx[l0][1].target_layer == l2
     assert [t.offset for t in idx[l2]] == [1]
     assert idx[l2][0].target_layer == l3
@@ -103,10 +114,35 @@ def test_index_lookahead_routers_supports_stacked_experts_with_expert_idx_none()
 
     dag = _mock_moe_dag(n_blocks=3, with_bias=False, stacked=True)
     idx = index_lookahead_routers(dag, weight_residency_tier)
-    l0 = "param::block.0.ffn.expert.up.weight"
+    l0 = "param::block.0.ffn.expert.up.weight::stacked::gate::0"
     assert len(idx[l0]) == 2
-    assert idx[l0][0].target_layer == "param::block.1.ffn.expert.up.weight"
+    assert idx[l0][0].target_layer == "param::block.1.ffn.expert.up.weight::stacked::gate::0"
     assert idx[l0][0].bias_tid is None
+
+
+@pytest.mark.parametrize("chain, residual, scale", [
+    ([("custom::residual_rms_norm", ["res", "@", "param::n"], None)], "res", 1.0),
+    ([("aten::view", ["@"], None), ("aten::mul", ["@"], 0.22), ("custom::residual_rms_norm_fused", ["res", "@"], None)],
+     "res", 0.22),
+    ([("aten::add", ["@", "shared"], None), ("aten::mul", ["@"], 0.5), ("aten::add.Tensor", ["res", "@"], None)],
+     "res", 0.5),                                                       # a shared expert joins before the residual
+    ([("aten::mul", ["@", "other"], None), ("aten::add", ["res", "@"], None)], None, 1.0),      # scaled by a tensor
+    ([("aten::tanh", ["@"], None), ("aten::add", ["res", "@"], None)], None, 1.0),
+    ([], None, 1.0),
+])
+def test_the_residual_of_a_fused_layer_is_the_last_sum_of_its_block(chain, residual, scale):
+    from neurobrix.core.runtime.expert_residency import _consumers_of, _residual_of
+    ops, tid = {}, "out"
+    for i, (kind, inputs, factor) in enumerate(chain):
+        ops[i] = {"op_type": kind, "input_tensor_ids": [tid if t == "@" else t for t in inputs],
+                  "output_tensor_ids": [f"t{i}"],
+                  "attributes": {"args": [] if factor is None else [{"type": "scalar", "value": factor}]}}
+        tid = f"t{i}"
+    for i in (8, 9):                                                    # the block's output: the next norm, the next sum
+        ops[i] = {"op_type": "aten::add", "input_tensor_ids": [tid, f"x{i}"], "output_tensor_ids": [f"y{i}"]}
+    if not chain:
+        ops = {}
+    assert _residual_of("out", _consumers_of(ops)) == (residual, scale)
 
 
 def test_lookahead_gate_refuses_missing_or_nonpositive_bandwidths():
@@ -168,30 +204,159 @@ def test_routing_reuse_persists_lookahead_rates_for_prism_lot_d(tmp_path, monkey
     assert full["curve"] and full["lookahead"]["lookahead_hit_rate"] == 0.75
 
 
-def test_dynamic_host_ram_pool_ssd_to_ram_promotion_unified_eviction_and_metal_zero_copy():
-    # Discrete device: 2 pinned + 1 pageable
-    r = ExpertResidency(4)
-    pool = HostRamPool(pinned_cap=2, pageable_cap=1, unified=False)
-    assert pool.get("L0", 0) is None
-    assert pool.put("L0", 0, "e0", score_fn=r.utility_score) == "pinned"
-    assert pool.put("L0", 1, "e1", score_fn=r.utility_score) == "pinned"
-    # Mark (L0, 0) as predicted demand -> protects it over (L0, 1) when (L0, 2) arrives
-    r.set_predicted_demand("L0", [0])
-    assert pool.put("L0", 2, "e2", score_fn=r.utility_score) == "pinned"
-    assert pool.tier_of("L0", 0) == "pinned"
-    assert pool.tier_of("L0", 1) == "pageable"   # demoted from pinned to pageable
-    assert pool.tier_of("L0", 2) == "pinned"
-    # Re-use hits RAM without SSD read
-    assert pool.get("L0", 0) == "e0"
-    assert pool.get("L0", 1) == "e1"
-    assert pool.ram_hits == 2
+class _Host:
+    """Host experts as lists of values: `slots` for the pinned ones, `files` for every one, on Prism's own homes."""
 
-    # Apple Metal unified memory: zero double copy (capacity 0, get=None, put=None)
-    metal_pool = HostRamPool(pinned_cap=4, pageable_cap=4, unified=True)
-    assert metal_pool.capacity == 0
-    assert metal_pool.put("L0", 0, "e0") is None
-    assert metal_pool.get("L0", 0) is None
-    assert len(metal_pool) == 0
+    def __init__(self, layers, k, classes=None):
+        self.homes = expert_host_homes(layers, 1, k)
+        self.cls = classes or {}
+        self.files = {(la, e): [f"{la}/{e}"] for la, of in self.homes.items() for e in of}
+        self.slots = {key: list(self.files[key]) for key in self.files if self.homes[key[0]][key[1]] == PINNED}
+        self.fills, self.released = [], []
+        self.pool = HostRamPool(
+            self.slots, file_hosts=self.files, geometry=lambda p: self._class(p), held_geometry=lambda v: self._class(v),
+            fill=self._fill, serve=lambda v: list(v), release_pages=lambda v: self.released.append(v[0]),
+            address=lambda p: [id(p)])
+        self.score = {}
+
+    def _class(self, payload):
+        return self.cls.get(payload[0], "fp16")
+
+    def _fill(self, slot, views):
+        self.fills.append((slot[0], views[0]))
+        slot[:] = views
+
+    def get(self, la, e, protect=()):
+        return self.pool.get(la, e, score_fn=lambda key: self.score.get(key, 0.0), protect=protect)
+
+
+def _pinned(h):
+    return [key for key in h.files if h.homes[key[0]][key[1]] == PINNED]
+
+
+def _filed(h):
+    return [key for key in h.files if h.homes[key[0]][key[1]] == FILE]
+
+
+def test_host_ram_pool_recycles_the_pinned_places_in_place_and_brings_a_pinned_expert_back():
+    h = _Host({"L0": 4, "L1": 4}, 3)
+    memory = {id(p) for p in h.slots.values()}
+    assert h.pool.capacity == len(h.pool) == len(_pinned(h)) == 3
+    cold, *others = _pinned(h)
+    h.score = {key: 1.0 for key in others}
+    new = _filed(h)[0]
+    assert h.get(*cold)[0] == f"{cold[0]}/{cold[1]}" and (h.pool.ram_hits, h.pool.ssd_reads) == (1, 0)
+    got = h.get(*new)
+    assert got == h.files[new] and id(got) in memory            # the coldest place, rewritten: no new memory
+    assert h.fills == [(h.files[cold][0], h.files[new][0])] and h.released == h.files[new]
+    assert h.get(*new) is got and (h.pool.ram_hits, h.pool.ssd_reads, h.pool.evictions) == (2, 1, 1)
+    h.score[new] = 2.0
+    back = h.get(*cold)                                         # initially pinned, evicted: read from its file views
+    assert back == h.files[cold] and id(back) in memory and h.pool.ssd_reads == 2
+    assert h.pool.capacity == len(h.pool) == 3
+
+
+def test_host_ram_pool_is_inactive_without_slots():
+    pool = HostRamPool()
+    assert pool.capacity == len(pool) == 0 and not pool.holds("L0", 0)
+    pool.check("L0", 0, ["anything"])
+    pool.restore()
+
+
+def test_host_ram_pool_refuses_a_slot_without_file_views_and_an_unknown_expert():
+    calls = dict(geometry=len, held_geometry=len, fill=print, serve=list, release_pages=len, address=lambda p: [id(p)])
+    with pytest.raises(ValueError, match="expert 0 of 'L0' is a host slot with no view"):
+        HostRamPool({("L0", 0): [1]}, file_hosts={}, **calls)
+    with pytest.raises(ValueError, match="needs fill"):
+        HostRamPool({("L0", 0): [1]}, file_hosts={("L0", 0): [1]}, **{**calls, "fill": None})
+    pool = HostRamPool({("L0", 0): [1]}, file_hosts={("L0", 0): [1]}, **calls)
+    with pytest.raises(RuntimeError, match="expert 9 of 'L0' is in no host slot"):
+        pool.get("L0", 9, score_fn=lambda k: 0.0)
+
+
+def test_host_ram_pool_never_reuses_a_slot_an_unfinished_copy_reads():
+    h = _Host({"L0": 4}, 2)
+    a, b = _pinned(h)
+    x, y = _filed(h)
+    h.score = {a: 0.0, b: 5.0}
+    finished = []
+    h.pool.guard(*a, lambda: bool(finished))
+    h.get(*x)                                                   # a is colder, but the card still reads it
+    assert h.pool.holds(*a) and not h.pool.holds(*b)
+    finished.append(1)
+    h.get(*y)
+    assert not h.pool.holds(*a) or not h.pool.holds(*x)         # the finished copy frees its place
+
+
+def test_host_ram_pool_serves_from_the_files_when_every_slot_is_protected():
+    h = _Host({"L0": 5}, 2)
+    a, b = _pinned(h)
+    x, y, _ = _filed(h)
+    finished = []
+    for key in (a, b):
+        h.pool.guard(*key, lambda: bool(finished))
+    got = h.get(*x)
+    assert got == h.files[x] and id(got) not in {id(p) for p in h.slots.values()}
+    assert h.pool.file_serves == 1 and not h.pool.holds(*x) and h.pool.holds(*a) and h.pool.holds(*b)
+    h.pool.guard(*x, lambda: bool(finished))
+    assert h.released == []                                     # the copy still reads the file pages
+    with pytest.raises(RuntimeError, match="a copy still reads"):
+        h.pool.restore()
+    finished.append(1)
+    h.pool.reap()
+    assert h.released == h.files[x]
+    h.get(*y, protect={a, b})                                   # routed now: protected without any copy
+    assert h.pool.file_serves == 2 and h.pool.holds(*a) and h.pool.holds(*b)
+
+
+def test_host_ram_pool_keeps_each_geometry_class_to_its_own_slots():
+    h = _Host({"L0": 4}, 2, classes={"L0/3": "fp32"})
+    assert _filed(h)[-1] == ("L0", 3)
+    h.get("L0", 3)
+    assert h.pool.file_serves == 1 and h.fills == [] and len(h.pool) == 2   # no fp32 slot: never an fp16 one
+    h.get("L0", 2)
+    assert h.pool.file_serves == 1 and h.pool.holds("L0", 2)
+
+
+def test_host_ram_pool_names_both_experts_on_a_direct_read_of_a_recycled_slot():
+    h = _Host({"L0": 3}, 1)
+    (home,), new = _pinned(h), _filed(h)[0]
+    place = h.slots[home]
+    h.pool.check(*home, place)
+    h.get(*new)
+    h.pool.check(*new, place)
+    with pytest.raises(RuntimeError, match=rf"expert {home[1]} of 'L0' was read directly.*now holds expert {new[1]} of 'L0'"):
+        h.pool.check(*home, place)
+
+
+def test_host_ram_pool_restore_gives_every_place_back_even_when_two_owners_swapped():
+    h = _Host({"L0": 4}, 2)
+    a, b = _pinned(h)
+    x, _ = _filed(h)
+    h.score = {a: 0.0, b: 1.0}
+    h.get(*x)                       # x takes a's place
+    h.score = {b: 0.0, x: 1.0}
+    h.get(*a)                       # a takes b's place
+    h.score = {x: 0.0, a: 1.0}
+    h.get(*b)                       # b takes a's: the two are swapped
+    assert h.slots[a] == h.files[b] and h.slots[b] == h.files[a]
+    for _request in range(2):       # one `serve` request after another, then a replan
+        h.pool.restore()
+        assert h.slots == {key: h.files[key] for key in (a, b)}
+        assert all(h.pool.holds(*key) for key in (a, b)) and len(h.pool) == 2
+        h.pool.check(*a, h.slots[a])
+        h.get(*x)
+
+
+def test_host_ram_pool_failed_conversion_leaves_a_free_slot():
+    h = _Host({"L0": 3}, 1)
+    (home,), new = _pinned(h), _filed(h)[0]
+    real, h.pool._fill = h.pool._fill, lambda s, v: (_ for _ in ()).throw(OSError("read"))
+    with pytest.raises(OSError):
+        h.get(*new)
+    assert len(h.pool) == 0 and not h.pool.holds(*home) and not h.pool.holds(*new)
+    h.pool._fill = real
+    assert h.get(*home) == h.files[home]
 
 
 def test_residency_unified_eviction_protects_predicted_l1_l2_experts():
@@ -206,59 +371,174 @@ def test_residency_unified_eviction_protects_predicted_l1_l2_experts():
     assert r.slot_of("L2", 7) is not None
 
 
-def test_triton_expert_store_dynamic_ram_pool_and_lookahead_gate_without_torch(monkeypatch):
-    from types import SimpleNamespace
+def test_triton_store_reads_the_recycled_places_and_protects_copies_until_the_host_knows_them_done(monkeypatch):
     from nbxtensor.memory.expert_slots import ExpertSlotStore
     from neurobrix.triton.expert_store import NBXExpertStore
 
-    like = tuple(SimpleNamespace(nbx_dtype="float16") for _ in range(3))
-    ssd_reads = []
+    copied = []
 
-    def fake_ssd(e):
-        ssd_reads.append(e)
-        return tuple(SimpleNamespace(nbx_dtype="float16", tag=f"e{e}_{i}") for i in range(3))
+    def copy(self, layer, experts, read, protect=()):
+        for e in experts:
+            copied.append((layer, e, read(e)[0]))
+            self._inflight[(layer, e)] = "event"
+        return len(experts)
 
-    prefetched_calls = []
     monkeypatch.setattr(ExpertSlotStore, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(ExpertSlotStore, "prefetch", lambda self, layer, experts, read, protect: (
-        [read(e) for e in experts], prefetched_calls.append((layer, list(experts), set(protect)))
-    ) and len(experts))
+    monkeypatch.setattr(ExpertSlotStore, "prefetch", copy)
+    monkeypatch.setattr(ExpertSlotStore, "_acquire", lambda self, layer, routed, n, read: [
+        read(e) for e in routed if self._inflight.pop((layer, e), None) is None])
     monkeypatch.setattr(ExpertSlotStore, "release", lambda self: None)
 
+    h = _Host({"L0": 4, "L1": 4}, 2)
+    a, b = _pinned(h)
     gate = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0, storage_read_gbps=4.0, min_samples=2)
-    r = ExpertResidency(4, gate=gate)
-    pool = HostRamPool(pinned_cap=2, pageable_cap=0, unified=False)
-    s = NBXExpertStore(r, 0, like, in_place=False, ram_pool=pool)
-    s.residency, s.in_place = r, False
-    s.hosts = {"L1": fake_ssd}
-    s.host_homes = {"L1": {0: FILE, 1: FILE, 2: FILE}}
+    r = ExpertResidency(8, gate=gate)
+    like = tuple(SimpleNamespace(nbx_dtype="float16") for _ in range(3))
+    s = NBXExpertStore(r, 0, like, in_place=False, ram_pool=h.pool)
+    s.residency, s.in_place, s._inflight, s._stream = r, False, {}, 0
 
-    # First prefetch reads L1 expert 1 from SSD and promotes it to RAM pool
-    n = s.prefetch_lookahead("L0", [0], [("L1", [1])])
-    assert n == 1 and ssd_reads == [1] and pool.tier_of("L1", 1) == "pinned"
-    # Second fetch of L1 expert 1 hits RAM pool without reading SSD again!
-    got = s._held("L1", fake_ssd)(1)
-    assert got[0].tag == "e1_0" and ssd_reads == [1] and pool.ram_hits == 1
+    def by_name(e):
+        raise AssertionError("a routed expert was read by weight name")
+    s.hosts = {"L0": by_name, "L1": by_name}
+    s.host_homes = h.homes
+    x, y, z = [key for key in _filed(h) if key[0] == "L1"][:3]
+
+    assert s.should_lookahead("L1", set())
+    assert s.prefetch_lookahead("L0", [], [("L1", [x[1], y[1]])]) == 2
+    assert [c[2] for c in copied] == [h.files[x][0], h.files[y][0]] and h.pool.ssd_reads == 2
+    assert h.pool.holds(*x) and h.pool.holds(*y)
+    s._acquire(z[0], [z[1]], 4, by_name)                        # both places feed copies nobody has waited for
+    assert h.pool.file_serves == 1 and h.pool.holds(*x) and h.pool.holds(*y)
+    s.on_routed("L1", [x[1]], by_name)                          # proves z's copy, and the two queued before it
+    s._acquire(a[0], [a[1]], 4, by_name)
+    assert h.pool.holds(*a) and h.pool.file_serves == 1
+    s.release()
+    assert h.slots == {key: h.files[key] for key in (a, b)}     # the executor's weights are its own again
 
 
+def test_triton_store_waits_for_a_prefetched_copy_before_it_calls_its_place_free(monkeypatch):
+    from nbxtensor.memory.expert_slots import ExpertSlotStore
+    from neurobrix.triton.expert_store import NBXExpertStore
 
-def test_build_host_ram_pool_reads_prism_expert_host_pinned_mb_without_double_counting():
-    from neurobrix.triton.strategies.expert_store import _build_host_ram_pool as triton_pool
-    from neurobrix.core.runtime.expert_residency import PINNED
+    monkeypatch.setattr(ExpertSlotStore, "__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr(ExpertSlotStore, "_acquire", lambda self, layer, routed, n, read: [
+        read(e) for e in routed if self._inflight.pop((layer, e), None) is None])
 
-    slot_bytes = 2 * 1024 * 1024  # 2 MiB per expert
-    allocs = {"lm": {"expert_host_pinned_mb": 10.0, "expert_host_pageable_mb": 4.0}}
-    homes = {"L0": {0: PINNED, 1: PINNED, 2: FILE, 3: FILE}}
-    # 10 MiB / 2 MiB = 5 total pinned slots minus 2 statically pinned = 3 dynamic pinned slots; 4 MiB / 2 = 2 pageable
-    pool = triton_pool(allocs, "lm", slot_bytes, unified=False, host_homes=homes)
-    assert pool.pinned_cap == 3 and pool.pageable_cap == 2 and pool.capacity == 5
-    # Unified/Metal -> 0 capacity (zero double copy)
-    metal = triton_pool(allocs, "lm", slot_bytes, unified=True, host_homes=homes)
-    assert metal.capacity == 0 and metal.unified is True
+    def ahead(self, layer, experts, read, protect=()):
+        for e in experts:
+            read(e)
+            self._inflight[(layer, e)] = "event"
+        return len(experts)
+    monkeypatch.setattr(ExpertSlotStore, "prefetch", ahead)
+    h = _Host({"L0": 4}, 1)
+    s = NBXExpertStore(None, 0, tuple(SimpleNamespace(nbx_dtype="float16") for _ in range(3)), ram_pool=h.pool)
+    s.residency, s.in_place, s._inflight = SimpleNamespace(utility_score=lambda k: 0.0), False, {}
+    s.hosts = {"L0": None}
+    x, y, z = _filed(h)
+    s._copy_ahead("L0", [x[1]], set())
+    s.on_routed("L0", [y[1]], None)                             # no call waited for x: nothing says it is done
+    s._acquire("L0", [y[1]], 4, None)
+    assert h.pool.holds(*x) and h.pool.file_serves == 1
+    s.on_routed("L0", [z[1]], None)                             # y was waited for, and queued behind x
+    s._acquire("L0", [z[1]], 4, None)
+    assert h.pool.holds(*z) and h.pool.file_serves == 1
+
+
+def _pool_builders():
+    from neurobrix.triton.strategies import expert_store as tr
+    yield "triton", tr
+    try:
+        import torch  # noqa: F401
+        from neurobrix.pytorch.strategies import expert_store as pt
+    except ImportError:
+        return
+    yield "pytorch", pt
+
+
+def _tensors(branch, value, dtype):
+    if branch == "pytorch":
+        import torch
+        return tuple(torch.full((2, 3), value, dtype=getattr(torch, dtype)) for _ in range(3))
+    import numpy as np
+    from nbxtensor import Tensor
+    from nbxtensor.dtype import parse_dtype
+    from nbxtensor.io import convert_into
+    from neurobrix.triton.strategies.expert_store import _host_bytes_of
+    dtype = parse_dtype(dtype)
+    out = tuple(Tensor.empty_host((2, 3), dtype) for _ in range(3))
+    src = np.full((2, 3), value, np.float32).reshape(-1).view(np.uint8)
+    for t in out:
+        convert_into(src, parse_dtype("float32"), dtype, _host_bytes_of(t))
+    return out
+
+
+def _values(branch, t):
+    if branch == "pytorch":
+        return t.float().reshape(-1).tolist()
+    import numpy as np
+    from nbxtensor.dtype import parse_dtype
+    from nbxtensor.io import convert_into
+    from neurobrix.triton.strategies.expert_store import _host_bytes_of
+    out = np.empty(6, np.float32)
+    convert_into(_host_bytes_of(t), t.nbx_dtype, parse_dtype("float32"), out.view(np.uint8))
+    return out.tolist()
+
+
+def _built(branch, mod, pinned_bytes, unified=False, file_hosts=True):
+    """`_build_host_ram_pool` on the homes Prism's own `expert_host_homes` gives 2 layers of 4 experts, 36 bytes each;
+    every expert is stored in BF16 and held in FP16."""
+    keys = {f"L{i}": tuple([f"L{i}.{e}.{r}" for e in range(4)] for r in "gud") for i in range(2)}
+    homes = expert_host_homes({k: 4 for k in keys}, 36, pinned_bytes)
+    value = {(k, e): float(1 + 4 * i + e) for i, k in enumerate(keys) for e in range(4)}
+    views = {key: _tensors(branch, v, "bfloat16") for key, v in value.items()}
+    held = {tid: t for (k, e), v in value.items() if homes[k][e] == PINNED
+            for tid, t in zip([ids[e] for ids in keys[k]], _tensors(branch, v, "float16"))}
+    freed = []
+    ex = SimpleNamespace(release_mapped_expert_pages=freed.append)
+    if file_hosts:
+        ex._expert_file_hosts = views
+    if branch == "pytorch":
+        import torch
+        compute = torch.float16
+    else:
+        from nbxtensor.dtype import parse_dtype
+        compute = parse_dtype("float16")
+    pool = mod._build_host_ram_pool(lambda _ex, blocks: {t: held[t] for t in blocks[0]["weight_tensor_ids"]},
+                                    ex, keys, homes, compute, unified, getattr(ex, "_expert_file_hosts", None))
+    return pool, homes, value, held, freed
+
+
+def test_the_pool_is_exactly_the_places_prism_pinned():
+    for branch, mod in _pool_builders():
+        pool, homes, value, held, freed = _built(branch, mod, 3 * 36 + 35)
+        pinned = [key for key in value if homes[key[0]][key[1]] == PINNED]
+        assert pool.capacity == len(pool) == len(pinned) == 3, branch
+        assert all(pool.holds(*key) for key in pinned)
+        filed = next(key for key in value if homes[key[0]][key[1]] == FILE)
+        got = pool.get(*filed, score_fn=lambda k: 0.0)
+        assert any(got[0] is t for t in held.values()), branch  # one of the pinned places itself, not a new tensor
+        assert [_values(branch, t) for t in got] == [[value[filed]] * 6] * 3    # BF16 in the file, FP16 in place
+        assert len(freed) == 3
+        pool.restore()
+        for k, e in pinned:
+            assert _values(branch, held[f"{k}.{e}.g"]) == [value[(k, e)]] * 6
+
+
+def test_the_pool_is_inactive_without_file_experts_without_pinned_ones_and_on_unified_memory():
+    for branch, mod in _pool_builders():
+        assert _built(branch, mod, None)[0].capacity == 0               # Prism pinned them all
+        assert _built(branch, mod, 8 * 36)[0].capacity == 0
+        assert _built(branch, mod, 0)[0].capacity == 0                  # K == 0
+        assert _built(branch, mod, 3 * 36, unified=True)[0].capacity == 0
+
+
+def test_a_mixed_plan_without_the_executors_file_views_is_an_error():
+    for _branch, mod in _pool_builders():
+        with pytest.raises(RuntimeError, match="_expert_file_hosts"):
+            _built(_branch, mod, 3 * 36, file_hosts=False)
 
 
 def test_build_lookahead_gate_propagates_missing_fact_instead_of_returning_none(monkeypatch):
-    from types import SimpleNamespace
     from neurobrix.triton.strategies.expert_store import _build_lookahead_gate as triton_gate
     from neurobrix.triton.prism import autodetect as t_auto, loader as t_loader, time_estimate as t_te
 
@@ -274,9 +554,50 @@ def test_build_lookahead_gate_propagates_missing_fact_instead_of_returning_none(
         triton_gate(0)
 
 
+def test_the_gate_reads_the_measured_cold_load_when_the_profile_states_no_storage_rate(monkeypatch):
+    for branch, mod in _pool_builders():
+        base = f"neurobrix.{branch}.prism"
+        auto, loader, te = (importlib.import_module(f"{base}.{m}") for m in ("autodetect", "loader", "time_estimate"))
+        engine = "triton" if branch == "triton" else "compiled"
+        rates = {d: {"host": {"cold": c, "warm": 9.0}, "device": {"cold": 9.0, "warm": 9.0}}
+                 for d, c in (("BF16", 0.4), ("F32", 0.3))}
+        profile = SimpleNamespace(
+            devices=[SimpleNamespace(measured={"h2d_gbps": 12.0, "matmul_tflops": {}, "weight_load_gbps": {engine: rates}},
+                                     memory_bandwidth_gbps=900.0)],
+            host_measured={"host_memory_gbps": 20.0}, host_memory_bandwidth_gbps=20.0)
+        monkeypatch.setattr(auto, "ACTIVE_HARDWARE_ID", "auto-profile")
+        monkeypatch.setattr(loader, "load_profile", lambda hw: profile)
+        cold = te.loader_bps(te.device_facts(profile.devices[0].measured, "cuda:0", declared_memory_gbps=900.0),
+                              engine, "bfloat16", "host", "cold", "cuda:0") / 1e9
+        assert mod._build_lookahead_gate(0).storage_read_gbps is None               # no expert in the files: not asked
+        assert mod._build_lookahead_gate(0, ["bfloat16"]).storage_read_gbps == pytest.approx(cold)
+        assert mod._build_lookahead_gate(0, ["bfloat16", "float32"]).storage_read_gbps == pytest.approx(cold * 0.75)
+        with pytest.raises(te.MissingFact, match="weight_load_gbps"):
+            mod._build_lookahead_gate(0, ["float16"])
+        profile.host_measured["storage_read_gbps"] = 2.0
+        assert mod._build_lookahead_gate(0, ["float16"]).storage_read_gbps == pytest.approx(2.0)
+
+
+def test_file_expert_dtypes_reads_the_experts_left_in_the_files_only():
+    from neurobrix.core.runtime.expert_residency import file_expert_dtypes
+    layers = {"A": (["g0", "g1"], [], []), "B": (["g0"], [], [])}
+    homes = {"A": {0: PINNED, 1: FILE}, "B": {0: FILE}}
+    views = ["f32"] * 3 + ["bf16", "bf16", "f16"] + ["bf16"] * 3
+    assert file_expert_dtypes(layers, homes, views, str) == ["bf16", "f16"]
+
+
+def test_a_triton_layer_without_targets_relays_the_previous_steps_experts(monkeypatch):
+    from neurobrix.triton import moe as t_moe
+    calls = []
+    store = SimpleNamespace(in_place=False, device_decode=False, lookahead_index={}, lookahead_driven=False,
+                            residency=SimpleNamespace(last_routed={"L": [3]}),
+                            prefetch_next=lambda layer, routed: (calls.append((layer, routed)), 7)[1])
+    assert t_moe._run_triton_lookahead(({"ops": {}}, {}, []), store, "L", None, None) == 7
+    assert calls == [("L", [3])] and store.lookahead_driven
+
+
 def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_topk(monkeypatch):
     import numpy as np
-    from types import SimpleNamespace
     import nbxtensor as nt
     import nbxtensor.nn.functional as nbf
     from neurobrix.triton import moe as t_moe
@@ -297,15 +618,24 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
         def __add__(self, other):
             return _FakeTensor(self.arr + other.arr, self.device.kind, self.device.index)
 
+        def __mul__(self, factor):
+            return _FakeTensor(self.arr * factor, self.device.kind, self.device.index)
+
         def reshape(self, shape):
             return _FakeTensor(self.arr.reshape(shape), self.device.kind, self.device.index)
 
         def to_device(self, idx):
             return _FakeTensor(self.arr, "cuda", idx)
 
-        def to_dtype(self, dt):
-            return self
+        def to(self, *, dtype):
+            cast = _FakeTensor(self.arr, self.device.kind, self.device.index)
+            cast.nbx_dtype = dtype
+            casts.append(dtype)
+            return cast
 
+    casts = []
+    # the double may only offer what the library's own Tensor offers: a method it lacks would hide a crash
+    assert not [n for n in vars(_FakeTensor) if n not in ("__dict__", "__weakref__") and not hasattr(nt.Tensor, n)]
     monkeypatch.setattr(t_moe, "Tensor", _FakeTensor)
     monkeypatch.setattr(nbf, "rms_norm", lambda x, ns, weight=None, eps=1e-6: _FakeTensor(x.arr * weight.arr))
     monkeypatch.setattr(nbf, "linear", lambda x, w: _FakeTensor(x.arr @ w.arr.T))
@@ -322,7 +652,9 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
 
     # Router weights select experts 2 and 3 via bias boost
     router_w = _FakeTensor(np.zeros((4, 4), dtype=np.float32))
+    router_w.nbx_dtype = "float16"                       # the block's output is float32: the prediction converts it
     bias_w = _FakeTensor(np.array([0.1, 0.2, 5.0, 4.0], dtype=np.float32))
+    bias_w.nbx_dtype = "float16"
     norm_w = _FakeTensor(np.ones((4,), dtype=np.float32))
     hs = _FakeTensor(np.ones((1, 4), dtype=np.float32))
     out = _FakeTensor(np.ones((1, 4), dtype=np.float32))
@@ -360,43 +692,108 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
     assert prefetched == [(l0, [0, 1], [(l1, [2, 3]), (l2, [2, 3])])]
     assert all(sh == (1, 2) for sh in hv_shapes), f"expected only top_k indices on CPU, got {hv_shapes}"
     assert len(topk_calls) == 2
+    assert casts == ["float16", "float32", "float16", "float32"]
 
 
-def test_pytorch_lookahead_and_fetch_host_dynamic_ram_pool():
+def test_pytorch_store_reads_every_host_expert_through_the_pool():
     torch = pytest.importorskip("torch")
-    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore, _predict_torch_lookahead
-    from neurobrix.core.runtime.expert_residency import index_lookahead_routers
-    from neurobrix.pytorch.neurotax import weight_residency_tier
+    pytest.importorskip("neurobrix.pytorch.strategies.expert_store")
+    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
+    from neurobrix.pytorch.strategies import expert_store as mod
 
-    # 1. _predict_torch_lookahead + run_sequence_lookahead (using Fake GPU device check bypass via CPU tensor check)
-    dag = _mock_moe_dag(n_blocks=2, hidden=4, n_experts=4, top_k=2, with_bias=True, stacked=False)
-    l0 = "param::block.0.ffn.expert.0.up.weight"
-    l1 = "param::block.1.ffn.expert.0.up.weight"
-    tgt = index_lookahead_routers(dag, weight_residency_tier)[l0][0]
-    assert tgt.target_layer == l1
+    pool, homes, value, held, _freed = _built("pytorch", mod, 2 * 36)
+    a, b = [key for key in value if homes[key[0]][key[1]] == PINNED]
+    x, y, z = [key for key in value if homes[key[0]][key[1]] == FILE][:3]
+    store = TorchExpertStore(ExpertResidency(4), torch.device("cpu"), held_like(held, a), host_compute_max_tokens=0,
+                             ram_pool=pool)
+    store.host_homes = homes
 
-    # 2. TorchExpertStore._fetch_host promotes SSD FILE expert into HostRamPool and serves reuse from RAM
-    like = tuple(torch.zeros((2, 2), dtype=torch.float16) for _ in range(3))
-    r = ExpertResidency(4)
-    pool = HostRamPool(pinned_cap=2, pageable_cap=0, unified=False)
-    store = TorchExpertStore(r, torch.device("cpu"), like, host_compute_max_tokens=0, ram_pool=pool)
-    store.host_homes = {"L1": {0: FILE, 1: FILE}}
-    # Simulate discrete stream present (non-unified)
-    store._stream = object()
-    ssd_calls = []
+    def by_name(e):
+        raise AssertionError("a routed expert was read by weight name")
+    got = store.host_expert(*x, by_name)
+    done = []
+    store.host_read(*x, lambda: bool(done))
+    assert _values("pytorch", got[0]) == [value[x]] * 6
+    store.host_expert(*y, by_name, protect={k for k in (a, b) if pool.holds(*k)})   # x is being copied, the other routed
+    assert pool.file_serves == 1 and pool.holds(*x)
+    evicted = next(k for k in (a, b) if not pool.holds(*k))
+    with pytest.raises(RuntimeError, match=f"expert {evicted[1]} of '{evicted[0]}' was read directly.*now holds expert {x[1]}"):
+        store.checked(*evicted, held_like(held, evicted))
+    with pytest.raises(RuntimeError, match="was read directly"):
+        store._copy(*evicted, held_like(held, a), held_like(held, evicted))
+    done.append(1)
+    store.host_read(*y, lambda: True)
+    store.release()
+    assert [_values("pytorch", held_like(held, k)[0]) for k in (a, b)] == [[value[k]] * 6 for k in (a, b)]
 
-    def fake_ssd(e):
-        ssd_calls.append(e)
-        return tuple(torch.full((2, 2), float(e + 1), dtype=torch.float16) for _ in range(3))
+    inactive = TorchExpertStore(ExpertResidency(4), torch.device("cpu"), held_like(held, a), host_compute_max_tokens=0,
+                                ram_pool=HostRamPool())
+    assert inactive.host_expert("L0", 1, lambda e: ("named", e)) == ("named", 1)
 
-    t1 = store._fetch_host("L1", 0, fake_ssd)
-    assert ssd_calls == [0] and pool.ssd_reads == 1 and pool.tier_of("L1", 0) == "pinned"
-    t2 = store._fetch_host("L1", 0, fake_ssd)
-    assert ssd_calls == [0] and pool.ram_hits == 1
-    assert torch.equal(t1[0], t2[0])
 
-    # Unified memory (_stream=None): zero double copy, pool untouched
-    store._stream = None
-    _ = store._fetch_host("L1", 1, fake_ssd)
-    assert ssd_calls == [0, 1] and pool.tier_of("L1", 1) is None
-    assert callable(_predict_torch_lookahead)
+def held_like(held, key):
+    return tuple(held[f"{key[0]}.{key[1]}.{r}"] for r in "gud")
+
+
+def test_should_lookahead_prices_the_files_as_soon_as_one_expert_is_in_them():
+    from neurobrix.triton.expert_store import NBXExpertStore
+    kinds = [NBXExpertStore]
+    try:
+        from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
+        kinds.append(TorchExpertStore)
+    except ImportError:
+        pass
+    for kind in kinds:
+        for pinned, from_ssd in ((3, True), (8, False)):
+            seen = []
+            gate = SimpleNamespace(should_prefetch=lambda la, from_ssd: (seen.append(from_ssd), True)[1])
+            s = object.__new__(kind)
+            s.in_place, s._stream, s.hosts = False, object(), {"L1": None}
+            s.host_homes = expert_host_homes({"L0": 4, "L1": 4}, 1, pinned)
+            s.residency = SimpleNamespace(gate=gate, n_slots=4, prefetch_skipped={})
+            assert s.should_lookahead("L1", {("L0", 0)}) and seen == [from_ssd], (kind, pinned)
+
+
+def _card_tensor(torch):
+    """CPU tensors that say they are on a card: `_predict_torch_lookahead` refuses a router left on the host."""
+    class OnCard(torch.Tensor):
+        device = property(lambda self: torch.device("cuda", 0))
+    return lambda values: torch.tensor(values).as_subclass(OnCard)
+
+
+def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("neurobrix.pytorch.core.runtime.graph.expert_store")
+    from neurobrix.pytorch.core.runtime.graph.expert_store import _predict_torch_lookahead
+    on_card = _card_tensor(torch)
+
+    def predict(router, out, hidden=None, residual=None, norm=None, bias=None, top_k=1, card=True, scale=1.0):
+        arena, slots = [], {}
+        for name, v in (("router", router), ("res", residual), ("norm", norm), ("bias", bias)):
+            if v is not None:
+                slots[name] = len(arena)
+                arena.append(on_card(v) if card or name != "router" else torch.tensor(v))
+        tgt = SimpleNamespace(router_tid="router", residual_tid="res", norm_tid="norm" if norm is not None else None,
+                              bias_tid="bias" if bias is not None else None, top_k=top_k, target_layer="L1",
+                              residual_scale=scale)
+        return _predict_torch_lookahead(slots, arena, tgt, None if hidden is None else on_card(hidden),
+                                        on_card(out))
+
+    eye = [[1.0, 0.0], [0.0, 1.0], [0.6, 0.6]]                          # [E=3, H=2]
+    turned = [list(c) for c in zip(*eye)]                               # [H=2, E=3]
+    for router in (eye, turned):
+        assert predict(router, [[3.0, 0.0]]) == [0]
+        assert predict(router, [[0.0, 3.0]]) == [1]
+        assert predict(router, [[3.0, 0.0], [0.0, 3.0]]) == [0, 1]      # every token's experts, once each
+        assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]]) == [1]          # block output = residual + output
+        assert predict(router, [[3.0, 0.0]], hidden=[[0.0, 9.0]]) == [1]
+        assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]], hidden=[[99.0, 0.0]]) == [1]
+        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]]) == [0]        # the graph's own leading axis
+        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]], scale=0.1) == [1]
+        assert predict(router, [[3.0, 1.0]], norm=[0.1, 5.0]) == [1]                # the norm's weight
+        assert predict(router, [[3.0, 0.0]], bias=[0.0, 0.0, 9.0]) == [2]
+        # RMSNorm scales a large output down to the bias's scale: without it, expert 0 wins by 300 to 60
+        assert predict(router, [[300.0, 0.0]], norm=[1.0, 1.0], bias=[0.0, 60.0, 0.0]) == [1]
+        assert predict(router, [[3.0, 0.0]], top_k=9) == [0, 1, 2]
+        assert predict(router, [[3.0, 0.0]], card=False) == []          # a router on the host is never evaluated
+    assert predict([[1.0, 0.0, 0.0]] * 5, [[3.0, 0.0]]) == []           # neither layout fits the hidden width

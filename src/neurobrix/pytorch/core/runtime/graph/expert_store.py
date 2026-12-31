@@ -27,7 +27,7 @@ from typing import Optional, Callable, Dict, List, Tuple
 
 import torch
 
-from neurobrix.core.runtime.expert_residency import ExpertResidency, FILE, HostRamPool, is_ssd_backed
+from neurobrix.core.runtime.expert_residency import ExpertResidency, HostRamPool, experts_in_files, is_ssd_backed
 import logging
 
 Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
@@ -76,8 +76,9 @@ class TorchExpertStore:
         self.host_homes: Dict = {}    # {layer: {expert: "pinned" | "file"}}, set by its strategy: plan text and log only
 
     def release_views(self, triple: Triple) -> None:
-        """Give mapped host pages of `triple` back when this store tracks file-held views."""
-        if self._release is not None:
+        """Give mapped host pages of `triple` back when this store tracks file-held views (`HostRamPool` returns its
+        own once the copy reading them is over)."""
+        if self._release is not None and not self.recycles_host:
             for t in triple:
                 self._release(t)
 
@@ -123,41 +124,52 @@ class TorchExpertStore:
         protect_now = {(layer, int(e)) for e in slots}
         if missed and self._stream is None:
             for e in missed:
-                self._copy(layer, e, self.slots[slots[e]], self._fetch_host(layer, e, host, protect_now))
+                self._copy(layer, e, self.slots[slots[e]], self.host_expert(layer, e, host, protect_now))
+                self.host_read(layer, e, lambda: True)
         elif missed:
             self._stream.wait_stream(torch.cuda.current_stream(self.device))
             with torch.cuda.stream(self._stream):
                 for e in missed:
-                    self._copy(layer, e, self.slots[slots[e]], self._fetch_host(layer, e, host, protect_now))
+                    self._copy(layer, e, self.slots[slots[e]], self.host_expert(layer, e, host, protect_now))
                     ev = torch.cuda.Event()
                     ev.record(self._stream)
+                    self.host_read(layer, e, ev.query)
                     events[e] = ev
         return {e: self.slots[s] for e, s in slots.items()}, events
 
-    def _fetch_host(self, layer, e: int, host: Callable[[int], Triple], protect=()) -> Triple:
-        """Read expert `e` of `layer`, promoting SSD-backed (`FILE`) experts through the dynamic HostRamPool on
-        discrete devices (zero double copy on unified memory where `self._stream is None` or `ram_pool.unified`)."""
-        if (self._stream is None or self.ram_pool is None or self.ram_pool.capacity <= 0
-                or self.host_homes.get(layer, {}).get(int(e)) != FILE):
+    @property
+    def recycles_host(self) -> bool:
+        """True when the pinned host experts are recycled places (`HostRamPool`): a weight name no longer says which
+        expert its bytes are, so every host read goes through `host_expert`."""
+        return self.ram_pool is not None and self.ram_pool.capacity > 0
+
+    def host_expert(self, layer, e: int, host: Callable[[int], Triple], protect=()) -> Triple:
+        """The host weights of expert `e` of `layer`: from the recycled pinned places and the files behind them when
+        the plan mixes the two, else `host(e)`. The reader calls `host_read` once its read is under way."""
+        if not self.recycles_host:
             return host(e)
-        cached = self.ram_pool.get(layer, e)
-        if cached is not None:
-            return cached
-        raw = host(e)
-        self.ram_pool.ssd_reads += 1
-        use_pin = self.ram_pool.pinned_cap > 0 and self.device.type == "cuda"
-        copied = tuple(
-            torch.empty(t.shape, dtype=t.dtype, pin_memory=use_pin).copy_(t)
-            for t in raw
-        )
-        self.ram_pool.put(
-            layer, e, copied, prefer_pinned=self.ram_pool.pinned_cap > 0,
-            score_fn=self.residency.utility_score, protect=protect,
-        )
-        if self._release is not None:
-            for t in raw:
-                self._release(t)
-        return copied
+        return self.ram_pool.get(layer, e, score_fn=self.residency.utility_score, protect=protect)
+
+    def host_read(self, layer, e: int, done: Callable[[], bool]) -> None:
+        """The read of `(layer, e)`'s host weights is over once `done()`: until then its place is not reused."""
+        if self.recycles_host:
+            self.ram_pool.guard(layer, e, done)
+
+    def run_off_card(self, layer, e: int, host: Callable[[int], Triple], *args) -> None:
+        """Compute expert `e` of `layer` on the host (`run_host_expert`) from its host weights (`host_expert`)."""
+        self.run_host_expert(self.host_expert(layer, e, host), *args)
+        self.host_read(layer, e, lambda: True)
+
+    def release_host(self, layer, e: int, host: Callable[[int], Triple]) -> None:
+        """Give the file pages of a copied expert back; recycled places return their own (`HostRamPool.reap`)."""
+        if not self.recycles_host:
+            self.release_views(host(e))
+
+    def checked(self, layer, e: int, triple: Triple) -> Triple:
+        """`triple`, read by weight name; refused by name when its place now holds another expert."""
+        if self.recycles_host:
+            self.ram_pool.check(layer, e, triple)
+        return triple
 
     # ── step 3: L+1 / L+2 lookahead prefetch behind the calibrated profitability gate ──────────────
     def should_lookahead(self, target_layer, protect) -> bool:
@@ -168,9 +180,7 @@ class TorchExpertStore:
             return False
         gate = getattr(self.residency, "gate", None)
         if gate is not None:
-            homes = self.host_homes.get(target_layer) or {}
-            from_ssd = any(h == FILE for h in homes.values()) and (self.ram_pool is None or self.ram_pool.capacity <= 0)
-            if not gate.should_prefetch(target_layer, from_ssd=from_ssd):
+            if not gate.should_prefetch(target_layer, from_ssd=experts_in_files(self.host_homes)):
                 self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
                 return False
         return True
@@ -252,9 +262,10 @@ class TorchExpertStore:
         self._stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(self._stream):
             for e, s in slots.items():
-                self._copy(layer, e, self.slots[s], self._fetch_host(layer, e, host, protect))
+                self._copy(layer, e, self.slots[s], self.host_expert(layer, e, host, protect))
                 ev = torch.cuda.Event()
                 ev.record(self._stream)
+                self.host_read(layer, e, ev.query)
                 self._inflight[(layer, e)] = ev
         return len(slots)
 
@@ -262,6 +273,7 @@ class TorchExpertStore:
         return f"[expert store] {self.residency.summary()} bytes_in={self.bytes_in / 1e9:.2f} GB host_computed={self.cpu_experts}"
 
     def _copy(self, layer, e: int, dst: Triple, src: Triple) -> None:
+        self.checked(layer, e, src)
         for i, (d, s) in enumerate(zip(dst, src)):
             as_stored = s.dtype == torch.bfloat16 and self._shape[i][1] == torch.float16
             held = torch.float16 if as_stored else s.dtype
@@ -297,8 +309,10 @@ class TorchExpertStore:
             torch.cuda.current_stream(self.device).wait_stream(self._stream)
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
-        if self.ram_pool is not None:
-            self.ram_pool.clear()
+        if self.recycles_host:
+            if self._stream is not None:
+                self._stream.synchronize()
+            self.ram_pool.restore()     # the executor's weights name their own experts again
         self.slots = []
         self._inflight.clear()
         self.residency.clear()
@@ -366,8 +380,9 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) 
         return []
     res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
     res_t = arena[res_slot] if res_slot is not None else None
-    if isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.shape == output.shape:
-        x = res_t + output
+    if (isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.numel() == output.numel()
+            and res_t.shape[-1] == output.shape[-1]):       # the graph reshapes the layer's output before its sum
+        x = res_t.reshape(output.shape) + output * target.residual_scale
     elif isinstance(hidden_states, torch.Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
         x = hidden_states + output
     else:

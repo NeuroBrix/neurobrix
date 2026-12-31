@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
 #: The fused op the runtime's MoE recogniser emits (`moe_fusion.detect_and_fuse_moe`).
 FUSED_OP = "custom::moe_fused"
@@ -517,113 +517,178 @@ class LookaheadGate:
         }
 
 
-class HostRamPool:
-    """Bounded dynamic host RAM tier between SSD (`FILE`) and VRAM slots (pinned cap + optional pageable cap).
+class _HostSlot:
+    """One of the host places Prism granted: its weights, the expert it was loaded with and the one it holds now."""
+    __slots__ = ("payload", "geometry", "home", "owner", "guards")
 
-    Pure Python, zero tensor library: stores opaque host expert payloads (torch triples or nbxtensor triples).
-    On unified memory (Apple Metal `unified=True`), capacity is 0: no host copy is ever stored (zero double copy).
-    Eviction uses the same unified multi-scale utility + predicted-demand score as `ExpertResidency`.
+    def __init__(self, key: Tuple[Hashable, int], payload: Any, geometry: Hashable):
+        self.payload, self.geometry = payload, geometry
+        self.home = self.owner = key
+        self.guards: List[Callable[[], bool]] = []
+
+
+class HostRamPool:
+    """The K page-locked host experts Prism granted (`expert_host_pinned_mb`), recycled in place.
+
+    `slots` maps `(layer, expert)` to the host weights that expert was loaded into; `file_hosts` maps every routed
+    expert of the component, those included, to its views in the container's files. An expert that no slot holds is
+    read from its views into the unprotected slot of its own geometry class with the lowest utility: the pool never
+    allocates a byte. With no slot to take, the expert is served from its views. With no `slots` the pool is inactive.
+
+    The tensor work is the branch's, passed as callables (this module holds no tensor library):
+    `geometry(payload)` is the class of a slot, `held_geometry(views)` the class the views are held in once converted,
+    `fill(payload, views)` converts in place, `serve(views)` gives the weights of an expert that takes no slot,
+    `release_pages(views)` returns the views' file pages, `address(payload)` names the bytes of a payload.
     """
 
-    def __init__(self, pinned_cap: int = 0, pageable_cap: int = 0, *, unified: bool = False):
-        self.unified = bool(unified)
-        self.pinned_cap = 0 if self.unified else max(0, int(pinned_cap))
-        self.pageable_cap = 0 if self.unified else max(0, int(pageable_cap))
-        self._pinned: "OrderedDict[Tuple[Hashable, int], Any]" = OrderedDict()
-        self._pageable: "OrderedDict[Tuple[Hashable, int], Any]" = OrderedDict()
-        self.ram_hits: int = 0
-        self.ssd_reads: int = 0
-        self.evictions: int = 0
+    def __init__(self, slots: Optional[Dict[Tuple[Hashable, int], Any]] = None, *,
+                 file_hosts: Optional[Dict[Tuple[Hashable, int], Any]] = None,
+                 geometry: Optional[Callable[[Any], Hashable]] = None,
+                 held_geometry: Optional[Callable[[Any], Hashable]] = None,
+                 fill: Optional[Callable[[Any, Any], None]] = None,
+                 serve: Optional[Callable[[Any], Any]] = None,
+                 release_pages: Optional[Callable[[Any], None]] = None,
+                 address: Optional[Callable[[Any], Iterable[Hashable]]] = None):
+        self.file_hosts = dict(file_hosts or {})
+        self._geometry, self._held_geometry, self._fill = geometry, held_geometry, fill
+        self._serve, self._release_pages, self._address = serve, release_pages, address
+        self._slots: List[_HostSlot] = []
+        self._classes: Dict[Hashable, List[int]] = {}
+        self._owner: Dict[Tuple[Hashable, int], int] = {}
+        self._by_address: Dict[Hashable, int] = {}
+        self._from_file: List[Tuple[Any, Any, Callable[[], bool]]] = []   # (views, weights) a copy may still read
+        self._served: Dict[Tuple[Hashable, int], Tuple[Any, Any]] = {}    # handed out, no copy recorded yet
+        self.ram_hits = self.ssd_reads = self.evictions = self.file_serves = 0
+        if not slots:
+            return
+        missing = [n for n, c in (("geometry", geometry), ("held_geometry", held_geometry), ("fill", fill),
+                                  ("serve", serve), ("release_pages", release_pages), ("address", address))
+                   if c is None]
+        if missing:
+            raise ValueError(f"ZERO FALLBACK: HostRamPool recycles host slots and needs {', '.join(missing)}")
+        for key, payload in slots.items():
+            if key not in self.file_hosts:
+                raise ValueError(f"ZERO FALLBACK: expert {key[1]} of {key[0]!r} is a host slot with no view in the "
+                                 f"container's files - its weights could not come back once the slot is reused")
+            index = len(self._slots)
+            slot = _HostSlot(key, payload, geometry(payload))
+            self._slots.append(slot)
+            self._classes.setdefault(slot.geometry, []).append(index)
+            self._owner[key] = index
+            for part in address(payload):
+                self._by_address[part] = index
 
     @property
     def capacity(self) -> int:
-        return self.pinned_cap + self.pageable_cap
+        return len(self._slots)
 
     def __len__(self) -> int:
-        return len(self._pinned) + len(self._pageable)
+        return len(self._owner)
 
-    def tier_of(self, layer: Hashable, expert: int) -> Optional[str]:
+    def holds(self, layer: Hashable, expert: int) -> bool:
+        """True when a host slot holds this expert now."""
+        return (layer, int(expert)) in self._owner
+
+    def reap(self) -> None:
+        """Drop the guards of the copies the host knows finished, and return the file pages those copies read."""
+        for slot in self._slots:
+            if slot.guards:
+                slot.guards = [done for done in slot.guards if not done()]
+        pending = []
+        for views, payload, done in self._from_file:
+            if done():
+                self._release_pages(views)
+            else:
+                pending.append((views, payload, done))
+        self._from_file = pending
+
+    def get(self, layer: Hashable, expert: int, *, score_fn: Callable[[Tuple[Hashable, int]], float],
+            protect: Iterable[Tuple[Hashable, int]] = ()) -> Any:
+        """The host weights of `(layer, expert)`: its slot, or its files (into a slot when one can be taken)."""
         key = (layer, int(expert))
-        if key in self._pinned:
-            return "pinned"
-        if key in self._pageable:
-            return "pageable"
-        return None
-
-    def get(self, layer: Hashable, expert: int) -> Optional[Any]:
-        if self.unified or self.capacity <= 0:
-            return None
-        key = (layer, int(expert))
-        if key in self._pinned:
-            self._pinned.move_to_end(key)
+        index = self._owner.get(key)
+        if index is not None:
             self.ram_hits += 1
-            return self._pinned[key]
-        if key in self._pageable:
-            self._pageable.move_to_end(key)
-            self.ram_hits += 1
-            return self._pageable[key]
-        return None
-
-    def _pick_victim(self, pool: "OrderedDict[Tuple[Hashable, int], Any]",
-                     score_fn, protect: set) -> Optional[Tuple[Hashable, int]]:
-        best_key = None
-        best_rank = None
-        for idx, k in enumerate(pool):
-            if k in protect:
-                continue
-            rank = (float(score_fn(k)) if score_fn is not None else 0.0, idx)
-            if best_rank is None or rank < best_rank:
-                best_rank = rank
-                best_key = k
-        return best_key
-
-    def _put_pageable(self, key: Tuple[Hashable, int], payload: Any, score_fn, protect_set: set) -> bool:
-        if self.pageable_cap <= 0:
-            return False
-        if len(self._pageable) >= self.pageable_cap:
-            pv = self._pick_victim(self._pageable, score_fn, protect_set)
-            if pv is not None:
-                self._pageable.pop(pv)
-                self.evictions += 1
-        if len(self._pageable) >= self.pageable_cap:
-            return False
-        self._pageable[key] = payload
-        return True
-
-    def _demote_entry(self, score_fn, protect_set: set) -> None:
-        victim = self._pick_victim(self._pinned, score_fn, protect_set)
-        if victim is None:
-            return
-        v_payload = self._pinned.pop(victim)
-        if not self._put_pageable(victim, v_payload, score_fn, protect_set):
+            return self._slots[index].payload
+        views = self.file_hosts.get(key)
+        if views is None:
+            raise RuntimeError(f"ZERO FALLBACK: expert {expert} of {layer!r} is in no host slot and has no view in the "
+                               f"container's files")
+        self.reap()
+        self.ssd_reads += 1
+        index = self._pick(self._held_geometry(views), score_fn, set(protect))
+        if index is None:
+            self.file_serves += 1
+            payload = self._serve(views)
+            self._served[key] = (views, payload)
+            return payload
+        slot = self._slots[index]
+        if slot.owner is not None:
+            del self._owner[slot.owner]
             self.evictions += 1
+        slot.owner = None           # a conversion that fails leaves a free slot, never a half-written expert
+        self._fill(slot.payload, views)
+        self._release_pages(views)
+        slot.owner = key
+        self._owner[key] = index
+        return slot.payload
 
-    def put(self, layer: Hashable, expert: int, payload: Any, *, prefer_pinned: bool = True,
-            score_fn=None, protect: Iterable[Tuple[Hashable, int]] = ()) -> Optional[str]:
-        """Insert a freshly SSD-read expert payload into the dynamic RAM pool. Returns 'pinned', 'pageable', or None."""
-        if self.unified or self.capacity <= 0:
-            return None
+    def _pick(self, geometry: Hashable, score_fn, protect) -> Optional[int]:
+        free = [i for i in self._classes.get(geometry, ()) if not self._slots[i].guards]
+        for i in free:
+            if self._slots[i].owner is None:
+                return i
+        free = [i for i in free if self._slots[i].owner not in protect]
+        return min(free, key=lambda i: (score_fn(self._slots[i].owner), i)) if free else None
+
+    def guard(self, layer: Hashable, expert: int, done: Callable[[], bool]) -> None:
+        """A copy reads this expert's host weights until `done()`: its slot is not reused, its file pages stay."""
         key = (layer, int(expert))
-        if key in self._pinned:
-            self._pinned[key] = payload
-            self._pinned.move_to_end(key)
-            return "pinned"
-        if key in self._pageable:
-            self._pageable[key] = payload
-            self._pageable.move_to_end(key)
-            return "pageable"
-        protect_set = set(protect) | {key}
-        if prefer_pinned and self.pinned_cap > 0:
-            if len(self._pinned) >= self.pinned_cap:
-                self._demote_entry(score_fn, protect_set)
-            if len(self._pinned) < self.pinned_cap:
-                self._pinned[key] = payload
-                return "pinned"
-        return "pageable" if self._put_pageable(key, payload, score_fn, protect_set) else None
+        served = self._served.pop(key, None)
+        if served is not None:
+            if done():
+                self._release_pages(served[0])
+            else:
+                self._from_file.append((*served, done))
+            return
+        index = self._owner.get(key)
+        if index is not None and not done():
+            self._slots[index].guards.append(done)
 
-    def clear(self) -> None:
-        self._pinned.clear()
-        self._pageable.clear()
+    def check(self, layer: Hashable, expert: int, payload: Any) -> None:
+        """Refuse host weights read from a slot that holds another expert (a read that did not go through `get`)."""
+        if not self._slots:
+            return
+        for part in self._address(payload):
+            index = self._by_address.get(part)
+            if index is not None and self._slots[index].owner != (layer, int(expert)):
+                owner = self._slots[index].owner
+                held = f"expert {owner[1]} of {owner[0]!r}" if owner else "no expert"
+                raise RuntimeError(f"ZERO FALLBACK: expert {expert} of {layer!r} was read directly from a host slot "
+                                   f"that now holds {held} - routed experts are read through HostRamPool.get")
+
+    def restore(self) -> None:
+        """Give every slot back to the expert it was loaded with, so the executor's weights are true again. The caller
+        has waited for the copies in flight."""
+        self.reap()
+        if self._from_file or any(slot.guards for slot in self._slots):
+            raise RuntimeError("HostRamPool.restore: a copy still reads a host slot - synchronize the copy stream first")
+        for views, _payload in self._served.values():
+            self._release_pages(views)
+        self._served.clear()
+        for slot in self._slots:
+            if slot.owner == slot.home:
+                continue
+            if slot.owner is not None:
+                del self._owner[slot.owner]
+                slot.owner = None
+        for index, slot in enumerate(self._slots):
+            if slot.owner is None:          # every moved owner is gone from the table before one is written back
+                views = self.file_hosts[slot.home]
+                self._fill(slot.payload, views)
+                self._release_pages(views)
+                slot.owner = slot.home
+                self._owner[slot.home] = index
 
 
 @dataclass(frozen=True)
@@ -638,6 +703,7 @@ class LookaheadTarget:
     top_k: int
     choice_routing: Optional[Dict[str, Any]]
     residual_tid: Optional[str]
+    residual_scale: float = 1.0     # the block's output is `residual + residual_scale * layer output`
 
 
 def _stack_prefix_of(canonical_key: str, block_idx: Optional[int]) -> str:
@@ -678,47 +744,85 @@ def _index_block_roles(tensors: Dict[str, Any], weight_tier_fn):
     return routers_by_block, norms_by_block, tier_cache
 
 
-def _residual_siblings(ops: Dict[str, Any]) -> Dict[str, str]:
-    """Map an op output tensor ID to its non-parameter sibling in an immediate `aten::add` residual op."""
-    out: Dict[str, str] = {}
+#: Ops that leave a fused layer's output its values, on its way to the block's residual sum.
+_RESHAPES = frozenset({"aten::view", "aten::reshape", "aten::_unsafe_view", "aten::unsqueeze", "aten::squeeze",
+                       "aten::_to_copy", "aten::contiguous"})
+_ADDS = frozenset({"aten::add", "aten::add.Tensor", "aten::add_"})
+#: The sum and the next norm in one op, (residual, branch, weight), as each engine's fusion names it.
+_RESIDUAL_NORMS = frozenset({"custom::residual_rms_norm", "custom::residual_rms_norm_fused"})
+
+
+def _consumers_of(ops: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    out: Dict[str, List[Dict[str, Any]]] = {}
     for op in ops.values():
-        if str(op.get("op_type") or "") not in ("aten::add", "aten::add.Tensor"):
-            continue
-        inps = [x for x in (op.get("inputs") or []) if isinstance(x, str)]
-        if len(inps) >= 2 and not inps[0].startswith("param::") and not inps[1].startswith("param::"):
-            out.setdefault(inps[0], inps[1])
-            out.setdefault(inps[1], inps[0])
+        for tid in dict.fromkeys(t for t in op.get("input_tensor_ids") or () if isinstance(t, str)):
+            out.setdefault(tid, []).append(op)
     return out
 
 
+def _scalar_factor(op: Dict[str, Any]) -> Optional[float]:
+    """The number an `aten::mul` multiplies its one tensor by; None when both factors are tensors."""
+    values = [a.get("value") for a in (op.get("attributes") or {}).get("args") or () if isinstance(a, dict)
+              and a.get("type") == "scalar"]
+    return float(values[0]) if len(values) == 1 and isinstance(values[0], (int, float)) else None
+
+
+def _residual_of(tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Tuple[Optional[str], float]:
+    """`(residual, scale)` of the sum a fused layer's output ends in, `residual + scale * output`, followed through its
+    reshapes, its scalar multiplier and the sums before it (a shared expert's); (None, 1.0) when it reaches none."""
+    residual, scale, found = None, 1.0, 1.0
+    while len(consumers.get(tid) or ()) == 1:       # the block's sum has two readers: the next norm and the next sum
+        op = consumers[tid][0]
+        kind, inputs = op.get("op_type"), [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+        others = [t for t in inputs if t != tid and not t.startswith("param::")]
+        if kind == "aten::mul" and not others and _scalar_factor(op) is not None:
+            scale *= _scalar_factor(op)
+        elif kind in _ADDS or kind in _RESIDUAL_NORMS:
+            if len(others) != 1:
+                break
+            residual, found = others[0], scale
+            if kind in _RESIDUAL_NORMS:
+                break
+        elif kind not in _RESHAPES:
+            break
+        outputs = op.get("output_tensor_ids") or ()
+        if not outputs:
+            break
+        tid = outputs[0]
+    return residual, found
+
+
 def _collect_moe_blocks(ops: Dict[str, Any], tensors: Dict[str, Any], tier_cache: Dict[str, Any],
-                        weight_tier_fn, residual_of_out: Dict[str, str]):
+                        weight_tier_fn):
     moe_by_block: Dict[Tuple[str, int], Tuple[str, int, Optional[Dict[str, Any]], Optional[int]]] = {}
-    entries: List[Tuple[str, Tuple[str, int], Optional[str]]] = []
+    entries: List[Tuple[str, Tuple[str, int], Tuple[Optional[str], float]]] = []
+    consumers = _consumers_of(ops)
     for op in ops.values():
         if op.get("op_type") != FUSED_OP:
             continue
         attrs = op.get("attributes") or {}
         gates = attrs.get("expert_gate_weight_ids") or []
-        layer_key = gates[0] if gates else (attrs.get("stacked_experts") or {}).get("input_linear_tid")
+        slab = (attrs.get("stacked_experts") or {}).get("input_linear_tid")
+        layer_key = gates[0] if gates else slab         # the key the store files the layer under
+        weight = slab or layer_key                      # a stacked layer's keys name slices, not weights
         top_k = int(attrs.get("top_k", 0) or 0)
         if not layer_key or top_k < 1:
             continue
-        info = tier_cache[layer_key] if layer_key in tier_cache else None
-        if layer_key not in tier_cache:
+        info = tier_cache[weight] if weight in tier_cache else None
+        if weight not in tier_cache:
             try:
-                info = weight_tier_fn(weight_name(layer_key))
+                info = weight_tier_fn(weight_name(weight))
             except ValueError:
                 info = None
         if info is None or info.block_idx is None:
             continue
-        bkey = (_stack_prefix_of(weight_name(layer_key), info.block_idx), info.block_idx)
-        outs = op.get("outputs") or []
-        res_tid = residual_of_out.get(outs[0]) if outs else None
+        bkey = (_stack_prefix_of(weight_name(weight), info.block_idx), info.block_idx)
+        outs = op.get("output_tensor_ids") or ()
+        residual = _residual_of(outs[0], consumers) if outs else (None, 1.0)
         hs_shape = (tensors.get(attrs.get("hidden_states_tid") or "") or {}).get("shape")
         hidden_dim = int(hs_shape[-1]) if hs_shape and isinstance(hs_shape[-1], (int, float)) else None
         moe_by_block[bkey] = (layer_key, top_k, attrs.get("choice_routing"), hidden_dim)
-        entries.append((layer_key, bkey, res_tid))
+        entries.append((layer_key, bkey, residual))
     return moe_by_block, entries
 
 
@@ -745,9 +849,9 @@ def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, Li
         return {}
     tensors, ops = dag.get("tensors") or {}, dag.get("ops") or {}
     routers_by_block, norms_by_block, tier_cache = _index_block_roles(tensors, weight_tier_fn)
-    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn, _residual_siblings(ops))
+    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn)
     result: Dict[str, List[LookaheadTarget]] = {}
-    for src_layer, (prefix, bidx), res_tid in entries:
+    for src_layer, (prefix, bidx), (res_tid, res_scale) in entries:
         targets: List[LookaheadTarget] = []
         for offset in (1, 2):
             tbkey = (prefix, bidx + offset)
@@ -759,20 +863,30 @@ def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, Li
                 continue
             targets.append(LookaheadTarget(
                 src_layer, tgt_layer, offset, router_tid, bias_tid, norm_tid, top_k,
-                dict(choice) if isinstance(choice, dict) else None, res_tid,
+                dict(choice) if isinstance(choice, dict) else None, res_tid, res_scale,
             ))
         if targets:
             result[src_layer] = targets
     return result
 
 
+def is_ssd_backed(host_homes: Optional[Dict[Any, Dict[int, str]]], ram_pool: Optional[HostRamPool],
+                  layer: Any, experts: Iterable[int]) -> bool:
+    """True if any expert in `experts` would be read from the files now: the pool's owners when it is active, else the
+    places Prism gave."""
+    if ram_pool is not None and ram_pool.capacity:
+        return any(not ram_pool.holds(layer, e) for e in experts)
+    homes = (host_homes or {}).get(layer) or {}
+    return any(homes.get(int(e)) == FILE for e in experts)
 
-def is_ssd_backed(host_homes: Mapping[Hashable, Mapping[int, str]], ram_pool: Optional[HostRamPool],
-                  layer: Hashable, experts: Iterable[int]) -> bool:
-    """True when any expert in `experts` at `layer` lives on SSD (`FILE`) and is not currently cached in `ram_pool`."""
-    homes = host_homes.get(layer) or {}
-    for e in experts:
-        if homes.get(int(e)) == FILE:
-            if ram_pool is None or ram_pool.tier_of(layer, int(e)) is None:
-                return True
-    return False
+
+def experts_in_files(host_homes: Optional[Dict[Any, Dict[int, str]]]) -> bool:
+    """True when at least one routed expert of the component is left in the container's files."""
+    return any(h == FILE for homes in (host_homes or {}).values() for h in homes.values())
+
+
+def file_expert_dtypes(layers: Dict[Any, Any], host_homes: Dict[Any, Dict[int, str]], views: List[Any],
+                       name_of: Callable[[Any], str]) -> List[str]:
+    """The dtypes the experts left in the files are stored in. `views`: gate, up and down of every expert, in order."""
+    homes = [host_homes[key][e] for key, (gates, _up, _down) in layers.items() for e in range(len(gates))]
+    return sorted({name_of(t) for i, home in enumerate(homes) if home == FILE for t in views[3 * i:3 * i + 3]})
