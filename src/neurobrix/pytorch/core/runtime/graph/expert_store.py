@@ -151,7 +151,7 @@ class TorchExpertStore:
             for t in raw
         )
         self.ram_pool.put(
-            layer, e, copied, prefer_pinned=use_pin,
+            layer, e, copied, prefer_pinned=self.ram_pool.pinned_cap > 0,
             score_fn=self.residency.utility_score, protect=protect,
         )
         if self._release is not None:

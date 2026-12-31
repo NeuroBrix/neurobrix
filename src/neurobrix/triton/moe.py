@@ -243,6 +243,8 @@ def execute_moe_fused(
     `choice_routing` / `choice_bias` a choice-score routing cluster (sigmoid/softmax + bias + group mask + scale)."""
     if activation not in ("silu", "gelu", "gelu_tanh"):
         raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
+    if lookahead_ctx is not None and expert_store is not None and expert_layer is not None:
+        _prepare_triton_lookahead(lookahead_ctx, expert_store, expert_layer)
     if choice_routing is not None:
         gs_dev = _gpu_dev_index(gate_scores)
         if choice_bias is not None and gs_dev is not None and _gpu_dev_index(choice_bias) != gs_dev:
@@ -331,8 +333,22 @@ def run_moe_held_on_card(
 
 
 
+def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
+    """Index L+1/L+2 targets once via NeuroTax `weight_residency_tier` and arm `lookahead_driven` BEFORE `fused_moe`
+    so `on_enqueued` never fires the legacy t-1 prefetch on the first call."""
+    if store.in_place or getattr(store, "device_decode", False):
+        return
+    dag, _, _ = lookahead_ctx
+    if store.lookahead_index is None:
+        from neurobrix.core.runtime.expert_residency import index_lookahead_routers
+        from neurobrix.triton.neurotax import weight_residency_tier
+        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+    if store.lookahead_index.get(layer_key):
+        store.lookahead_driven = True
+
+
 def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output) -> list:
-    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm) on GPU via public nbxtensor API (zero Torch)."""
+    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm, bias, and topk) on GPU via public nbxtensor API."""
     from nbxtensor.nn import functional as _F
 
     r_slot = tid_to_slot.get(target.router_tid)
@@ -360,31 +376,31 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         norm_w = arena[n_slot] if n_slot is not None else None
         if isinstance(norm_w, Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
             x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=1e-6)
-    logits_np = np.asarray(host_values(_F.linear(x, router_w)), dtype=np.float32)
-    if logits_np.ndim > 2:
-        logits_np = logits_np.reshape(-1, logits_np.shape[-1])
+    logits = _F.linear(x, router_w)
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
-        if isinstance(bias_w, Tensor) and bias_w.ndim == 1 and bias_w.shape[0] == logits_np.shape[-1]:
-            logits_np = logits_np + np.asarray(host_values(bias_w), dtype=np.float32)
-    k = min(int(target.top_k), int(logits_np.shape[-1]))
-    return sorted({int(e) for e in np.argsort(-logits_np, axis=-1, kind="stable")[:, :k].reshape(-1).tolist()}) if k > 0 else []
+        if isinstance(bias_w, Tensor) and bias_w.ndim == 1 and bias_w.shape[0] == logits.shape[-1]:
+            b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
+            if b_dev.nbx_dtype != logits.nbx_dtype:
+                b_dev = b_dev.to_dtype(logits.nbx_dtype)
+            logits = logits + b_dev
+    k = min(int(target.top_k), int(logits.shape[-1]))
+    if k <= 0:
+        return []
+    _, top_idx = nt.topk(logits, k, dim=-1)
+    return sorted({int(e) for e in np.asarray(host_values(top_idx)).reshape(-1).tolist()})
 
 
 def _run_triton_lookahead(lookahead_ctx, store, layer_key, hidden_states, output) -> int:
-    """Index L+1/L+2 targets once via NeuroTax `weight_residency_tier` and issue gated Triton lookahead prefetch."""
+    """Issue gated Triton lookahead prefetch for L+1/L+2 targets already indexed by `_prepare_triton_lookahead`."""
     if store.in_place or getattr(store, "device_decode", False):
         return 0
-    dag, tid_to_slot, arena = lookahead_ctx
-    if store.lookahead_index is None:
-        from neurobrix.core.runtime.expert_residency import index_lookahead_routers
-        from neurobrix.triton.neurotax import weight_residency_tier
-        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
-    targets = store.lookahead_index.get(layer_key) or ()
+    _prepare_triton_lookahead(lookahead_ctx, store, layer_key)
+    _, tid_to_slot, arena = lookahead_ctx
+    targets = (store.lookahead_index or {}).get(layer_key) or ()
     if not targets:
         return 0
-    store.lookahead_driven = True
     routed = store.residency.last_routed.get(layer_key) or []
     protect = {(layer_key, int(e)) for e in routed}
     preds = []

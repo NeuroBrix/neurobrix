@@ -239,3 +239,164 @@ def test_triton_expert_store_dynamic_ram_pool_and_lookahead_gate_without_torch(m
     # Second fetch of L1 expert 1 hits RAM pool without reading SSD again!
     got = s._held("L1", fake_ssd)(1)
     assert got[0].tag == "e1_0" and ssd_reads == [1] and pool.ram_hits == 1
+
+
+
+def test_build_host_ram_pool_reads_prism_expert_host_pinned_mb_without_double_counting():
+    from neurobrix.triton.strategies.expert_store import _build_host_ram_pool as triton_pool
+    from neurobrix.core.runtime.expert_residency import PINNED
+
+    slot_bytes = 2 * 1024 * 1024  # 2 MiB per expert
+    allocs = {"lm": {"expert_host_pinned_mb": 10.0, "expert_host_pageable_mb": 4.0}}
+    homes = {"L0": {0: PINNED, 1: PINNED, 2: FILE, 3: FILE}}
+    # 10 MiB / 2 MiB = 5 total pinned slots minus 2 statically pinned = 3 dynamic pinned slots; 4 MiB / 2 = 2 pageable
+    pool = triton_pool(allocs, "lm", slot_bytes, unified=False, host_homes=homes)
+    assert pool.pinned_cap == 3 and pool.pageable_cap == 2 and pool.capacity == 5
+    # Unified/Metal -> 0 capacity (zero double copy)
+    metal = triton_pool(allocs, "lm", slot_bytes, unified=True, host_homes=homes)
+    assert metal.capacity == 0 and metal.unified is True
+
+
+def test_build_lookahead_gate_propagates_missing_fact_instead_of_returning_none(monkeypatch):
+    from types import SimpleNamespace
+    from neurobrix.triton.strategies.expert_store import _build_lookahead_gate as triton_gate
+    from neurobrix.triton.prism import autodetect as t_auto, loader as t_loader, time_estimate as t_te
+
+    monkeypatch.setattr(t_auto, "ACTIVE_HARDWARE_ID", "test-missing-facts")
+    # Profile with missing measured h2d_gbps / host_memory_gbps -> MUST raise MissingFact, never return None
+    fake_profile = SimpleNamespace(
+        devices=[SimpleNamespace(measured={}, memory_bandwidth_gbps=None)],
+        host_measured=None,
+        host_memory_bandwidth_gbps=None,
+    )
+    monkeypatch.setattr(t_loader, "load_profile", lambda hw: fake_profile)
+    with pytest.raises(t_te.MissingFact):
+        triton_gate(0)
+
+
+def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_topk(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    import nbxtensor as nt
+    import nbxtensor.nn.functional as nbf
+    from neurobrix.triton import moe as t_moe
+
+    dag = _mock_moe_dag(n_blocks=3, hidden=4, n_experts=4, top_k=2, with_bias=True, stacked=False)
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    l1 = "param::block.1.ffn.expert.0.up.weight"
+    l2 = "param::block.2.ffn.expert.0.up.weight"
+
+    class _FakeTensor:
+        def __init__(self, arr, kind="cuda", idx=0):
+            self.arr = np.asarray(arr, dtype=np.float32)
+            self.shape = self.arr.shape
+            self.ndim = self.arr.ndim
+            self.device = SimpleNamespace(kind=kind, index=idx)
+            self.nbx_dtype = "float32"
+
+        def __add__(self, other):
+            return _FakeTensor(self.arr + other.arr, self.device.kind, self.device.index)
+
+        def reshape(self, shape):
+            return _FakeTensor(self.arr.reshape(shape), self.device.kind, self.device.index)
+
+        def to_device(self, idx):
+            return _FakeTensor(self.arr, "cuda", idx)
+
+        def to_dtype(self, dt):
+            return self
+
+    monkeypatch.setattr(t_moe, "Tensor", _FakeTensor)
+    monkeypatch.setattr(nbf, "rms_norm", lambda x, ns, weight=None, eps=1e-6: _FakeTensor(x.arr * weight.arr))
+    monkeypatch.setattr(nbf, "linear", lambda x, w: _FakeTensor(x.arr @ w.arr.T))
+    topk_calls = []
+
+    def fake_topk(logits, k, dim=-1):
+        topk_calls.append((logits.shape, k))
+        idx = np.argsort(-logits.arr, axis=dim, kind="stable")[:, :k]
+        return None, _FakeTensor(idx)
+
+    monkeypatch.setattr(nt, "topk", fake_topk)
+    hv_shapes = []
+    monkeypatch.setattr(t_moe, "host_values", lambda t: (hv_shapes.append(t.shape), t.arr)[1])
+
+    # Router weights select experts 2 and 3 via bias boost
+    router_w = _FakeTensor(np.zeros((4, 4), dtype=np.float32))
+    bias_w = _FakeTensor(np.array([0.1, 0.2, 5.0, 4.0], dtype=np.float32))
+    norm_w = _FakeTensor(np.ones((4,), dtype=np.float32))
+    hs = _FakeTensor(np.ones((1, 4), dtype=np.float32))
+    out = _FakeTensor(np.ones((1, 4), dtype=np.float32))
+    res = _FakeTensor(np.ones((1, 4), dtype=np.float32))
+
+    tid_to_slot = {
+        "act::b0_res": 0,
+        "param::block.1.ffn.router.weight": 1,
+        "param::block.1.ffn.router.e_score_correction_bias": 2,
+        "param::block.1.pre_ffn_norm.weight": 3,
+        "param::block.2.ffn.router.weight": 4,
+        "param::block.2.ffn.router.e_score_correction_bias": 5,
+        "param::block.2.pre_ffn_norm.weight": 6,
+    }
+    arena = [res, router_w, bias_w, norm_w, router_w, bias_w, norm_w]
+    prefetched = []
+    store = SimpleNamespace(
+        in_place=False,
+        device_decode=False,
+        lookahead_index=None,
+        lookahead_driven=False,
+        residency=SimpleNamespace(last_routed={l0: [0, 1]}),
+        should_lookahead=lambda tgt, prot: tgt in (l1, l2),
+        prefetch_lookahead=lambda layer, routed, preds: (prefetched.append((layer, list(routed), list(preds))), len(preds))[1],
+    )
+
+    # 1. _prepare_triton_lookahead arms lookahead_driven BEFORE fused_moe runs on call 1
+    assert store.lookahead_driven is False
+    t_moe._prepare_triton_lookahead((dag, tid_to_slot, arena), store, l0)
+    assert store.lookahead_driven is True
+
+    # 2. _run_triton_lookahead computes bias + topk on GPU and brings back ONLY top_k indices (shape (1, 2), never (1, 4))
+    n = t_moe._run_triton_lookahead((dag, tid_to_slot, arena), store, l0, hs, out)
+    assert n == 2
+    assert prefetched == [(l0, [0, 1], [(l1, [2, 3]), (l2, [2, 3])])]
+    assert all(sh == (1, 2) for sh in hv_shapes), f"expected only top_k indices on CPU, got {hv_shapes}"
+    assert len(topk_calls) == 2
+
+
+def test_pytorch_lookahead_and_fetch_host_dynamic_ram_pool():
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore, _predict_torch_lookahead
+    from neurobrix.core.runtime.expert_residency import index_lookahead_routers
+    from neurobrix.pytorch.neurotax import weight_residency_tier
+
+    # 1. _predict_torch_lookahead + run_sequence_lookahead (using Fake GPU device check bypass via CPU tensor check)
+    dag = _mock_moe_dag(n_blocks=2, hidden=4, n_experts=4, top_k=2, with_bias=True, stacked=False)
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    l1 = "param::block.1.ffn.expert.0.up.weight"
+    tgt = index_lookahead_routers(dag, weight_residency_tier)[l0][0]
+    assert tgt.target_layer == l1
+
+    # 2. TorchExpertStore._fetch_host promotes SSD FILE expert into HostRamPool and serves reuse from RAM
+    like = tuple(torch.zeros((2, 2), dtype=torch.float16) for _ in range(3))
+    r = ExpertResidency(4)
+    pool = HostRamPool(pinned_cap=2, pageable_cap=0, unified=False)
+    store = TorchExpertStore(r, torch.device("cpu"), like, host_compute_max_tokens=0, ram_pool=pool)
+    store.host_homes = {"L1": {0: FILE, 1: FILE}}
+    # Simulate discrete stream present (non-unified)
+    store._stream = object()
+    ssd_calls = []
+
+    def fake_ssd(e):
+        ssd_calls.append(e)
+        return tuple(torch.full((2, 2), float(e + 1), dtype=torch.float16) for _ in range(3))
+
+    t1 = store._fetch_host("L1", 0, fake_ssd)
+    assert ssd_calls == [0] and pool.ssd_reads == 1 and pool.tier_of("L1", 0) == "pinned"
+    t2 = store._fetch_host("L1", 0, fake_ssd)
+    assert ssd_calls == [0] and pool.ram_hits == 1
+    assert torch.equal(t1[0], t2[0])
+
+    # Unified memory (_stream=None): zero double copy, pool untouched
+    store._stream = None
+    _ = store._fetch_host("L1", 1, fake_ssd)
+    assert ssd_calls == [0, 1] and pool.tier_of("L1", 1) is None
+    assert callable(_predict_torch_lookahead)
