@@ -237,7 +237,7 @@ def _cut_layer_norm(op: OpCut) -> None:
     _outside(op, len(op.listed("normalized_shape", 1)))
     op.take(op.tensor("input", 0), op.axis)
     op.whole(op.maybe("weight", 2), op.maybe("bias", 3))
-    for tid in op.made[1:]:                      # its statistics, recorded at the traced extent where no op reads them
+    for tid in op.made[1:]:                      # its statistics, recorded at the build's extent where no op reads them
         if op.shape(tid)[op.axis] == op.extent:
             op.take(tid, op.axis)
         else:
@@ -377,6 +377,13 @@ def _cut_scatter(op: OpCut) -> None:
     op.take(index, op.axis)
     if src is not None:
         op.take(src, op.axis)
+
+
+def _cut_slice_scatter(op: OpCut) -> None:
+    if op.dim("dim", 2, len(op.out), 0) == op.axis:
+        raise NoCut("the cut axis is the one it writes a part of")
+    op.take(op.tensor("self", 0), op.axis)
+    op.take(op.tensor("src", 1), op.axis)
 
 
 def _cut_convolution(op: OpCut) -> None:
@@ -521,6 +528,7 @@ RULES: Dict[str, Callable[[OpCut], None]] = {
     "custom::residual_rms_norm_fused": _cut_residual_rms_norm,
     **{kind: _cut_batch_norm for kind in BATCH_NORMS}, **{kind: _cut_attention for kind in ATTENTION},
     "aten::pixel_shuffle": _cut_pixel_shuffle, "aten::scatter": _cut_scatter,
+    "aten::slice_scatter": _cut_slice_scatter,
     **{kind: _cut_convolution for kind in CONVOLUTIONS}, **{kind: _cut_pad for kind in PADS},
     **{kind: _cut_upsample for kind in UPSAMPLES}, **{kind: _cut_group_norm for kind in GROUP_NORMS},
     **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in (*REDUCTIONS, VECTOR_NORM)},

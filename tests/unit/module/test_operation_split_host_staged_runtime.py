@@ -1050,6 +1050,12 @@ def _ref_scatter(x, dim, index, src):
     return out
 
 
+def _ref_slice_scatter(x, src, dim=0, start=None, end=None, step=1):
+    out = x.copy()
+    _ref_slice(out, dim, start, end, step)[...] = src
+    return out
+
+
 def _ref_slice(x, dim=0, start=None, end=None, step=1):
     return x[(slice(None),) * (dim % x.ndim) + (slice(start, end, step),)]
 
@@ -1205,7 +1211,7 @@ REFERENCE = {
     "aten::native_batch_norm": lambda x, w, b, rm, rv, *a: (_ref_batch_norm(x, w, b, rm, rv, *a),
                                                           np.zeros(0, np.float32), np.zeros(0, np.float32)),
     "aten::scaled_dot_product_attention": _ref_attention, "aten::_scaled_dot_product_efficient_attention": _ref_efficient,
-    "aten::pixel_shuffle": _ref_shuffle, "aten::scatter": _ref_scatter,
+    "aten::pixel_shuffle": _ref_shuffle, "aten::scatter": _ref_scatter, "aten::slice_scatter": _ref_slice_scatter,
     "aten::view": lambda x, size: x.reshape(size), "aten::reshape": lambda x, shape: x.reshape(shape),
     "aten::_unsafe_view": lambda x, size: x.reshape(size), "aten::flatten": _ref_flatten,
     "aten::unsqueeze": np.expand_dims, "aten::squeeze": _ref_squeeze, "aten::permute": np.transpose,
@@ -1681,8 +1687,8 @@ def test_the_three_outputs_of_a_layer_norm_are_made(place, monkeypatch):
     assert len(spec.host_output_tids) == 3 and spec.num_slices > 2
 
 
-def _statistics_at_the_trace(outputs=(), dtype="float16"):
-    """A layer norm whose mean and inverse deviation a container records at the traced length, 5 rows for the 11 asked."""
+def _statistics_at_the_build(outputs=(), dtype="float16"):
+    """A layer norm whose mean and inverse deviation a container records at its build length, 5 rows for the 11 asked."""
     net = _Net(dict(x=R(2, 11, 8)), dict(w=R(8), b=R(8)), [_op("aten::native_layer_norm", "x", [8], "w", "b", 1e-5)],
                dtype, outputs=outputs)
     for n in (1, 2):
@@ -1692,14 +1698,14 @@ def _statistics_at_the_trace(outputs=(), dtype="float16"):
 
 
 def test_the_statistics_no_op_reads_do_not_refuse_a_layer_norm(place, monkeypatch):
-    spec = _staged_as_whole(_statistics_at_the_trace(dtype=place[2]), place, monkeypatch, cut=(1, 1))
+    spec = _staged_as_whole(_statistics_at_the_build(dtype=place[2]), place, monkeypatch, cut=(1, 1))
     assert spec.split_axis == 1 and spec.num_slices > 2
     assert not [t for t in spec.cuts if t.endswith(("out_1", "out_2"))]
 
 
 def test_the_statistics_an_op_reads_refuse_it_at_another_length(branch, monkeypatch):
     assert "no slice makes a part of it" in _refused(
-        branch, _statistics_at_the_trace(("aten.native_layer_norm::0::out_1",)), (1, 1), monkeypatch)
+        branch, _statistics_at_the_build(("aten.native_layer_norm::0::out_1",)), (1, 1), monkeypatch)
 
 
 def _attention(q, k, v, *rest, params=None, efficient=False, k_last=False, v_last=False, cut=(2, 1), corner=True,
@@ -1801,7 +1807,12 @@ MOVED = {
     "scatter_a_number": (dict(x=W(2, 11, 8), i=INTEGERS.integers(0, 8, (2, 11, 1))), {},
                          [_op("aten::scatter", "x", -1, "i", 1.0)], (1, 1), 1),
     "scatter_a_tensor": (dict(x=W(11, 8), i=INTEGERS.permuted(np.tile(np.arange(8), (11, 1)), axis=1)[:, :3], s=W(11, 3)),
-                         {}, [_op("aten::scatter", "x", 1, "i", "s")], (0, 1), 1)}
+                         {}, [_op("aten::scatter", "x", 1, "i", "s")], (0, 1), 1),
+    "slice_scatter_pairs": (dict(x=W(1, 11, 3, 8), even=W(1, 11, 3, 4), odd=W(1, 11, 3, 4)), {}, [
+        _op("aten::slice_scatter", "x", "even", 3, 0, FAR, 2), _op("aten::slice_scatter", "last", "odd", 3, 1, FAR, 2)],
+        (1, 1), 2),
+    "slice_scatter_from_the_end": (dict(x=W(8, 11), s=W(3, 11)), {}, [_op("aten::slice_scatter", "x", "s", -2, -5, -2)],
+                                   (1, 1), 1)}
 
 
 @pytest.mark.parametrize("name", MOVED)
@@ -1888,6 +1899,8 @@ REFUSED = {
     "pixel_shuffle_channels": (dict(x=W(1, 8, 4, 4)), {}, _op("aten::pixel_shuffle", "x", 2), (1, 1), {}, "channels"),
     "scatter_its_axis": (dict(x=W(4, 8), i=np.zeros((4, 1), np.int64)), {}, _op("aten::scatter", "x", -1, "i", 1.0), (1, 1), {},
                          "scatters along"),
+    "slice_scatter_its_axis": (dict(x=W(8, 4), s=W(6, 4)), {}, _op("aten::slice_scatter", "x", "s", 0, 0, -2, 1), (0, 1), {},
+                               "writes a part of"),
     "slice_of_the_cut": (dict(x=W(8, 4)), {}, _op("aten::slice", "x", 0, 0, -2, 1), (0, 1), {}, "a part of the cut axis"),
     "slice_step_on_the_cut": (dict(x=W(8, 4)), {}, _op("aten::slice", "x", 0, 0, FAR, 2), (0, 1), {}, "a part of the cut axis"),
     "real_pair": (dict(x=W(1, 4, 6, 2)), {}, _op("aten::view", "x", [1, 24, 2]), (1, 1), {}, "mixes the cut axis"),
