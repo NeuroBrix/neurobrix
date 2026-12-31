@@ -115,32 +115,34 @@ def vendor_profile_for_device(vendor: str, architecture: Optional[str], compute_
     return found[0] if found is not None else str(architecture)
 
 
+@lru_cache(maxsize=128)
+def _resolve_vendor_file(config_root: str, side: str, vendor: str, wanted: str, by_model: str):
+    family = None
+    for path in sorted((Path(config_root) / "vendors" / vendor).glob("*.yml")):
+        try:
+            cfg = _parsed_vendor_file(str(path), side)   # parsed once per process and side, never edited
+        except Exception:  # noqa: BLE001 - an unreadable vendor file is not this device's
+            continue
+        declared = str(cfg.get("compute_capability", "")).strip().lower()
+        if (declared and (declared == wanted or declared == by_model)) or path.stem.replace("_", "-") == by_model:
+            return path.stem, path
+        prefixes = [str(m).strip().lower() for m in (cfg.get("compute_capability_matches") or [])]
+        major = declared.split(".")[0] == wanted.split(".")[0] and "." in declared and "." in wanted
+        if family is None and (any(w.startswith(m) for m in prefixes for w in (wanted, by_model) if w)
+                               or (declared and major and declared <= wanted)):    # 8.6 is 8.0's, not 8.9's
+            family = (path.stem, path)
+    return family
+
+
 def _vendor_file_for_device(vendor: str, compute_capability: Optional[str], model: Optional[str]):
     """(stem, path) of the vendor file describing one device by its capability or model arch string - the exact match
     first (the capability its file declares, else the file the arch string names: `apple_m4_pro.yml` for
-    `apple-m4-pro`), else the family's - or None. Matched on the parse alone: naming a device's file resolves no key
-    (the prism loaders name the files of a profile's devices before any branch's facts are in force). The PyTorch side
-    reads the engine's half alone, which declares no capability (`_parsed_vendor_file`): its device is matched by the
-    name of its file, else by its architecture (`vendor_config_for_device`)."""
+    `apple-m4-pro`), else the family's - or None. Cached by `(CONFIG_ROOT, side, vendor, capability, model)`."""
     wanted = str(compute_capability or "").strip().lower()
     by_model = device_arch_string(model)
-    family = None
-    if wanted or by_model:
-        side = _side()
-        for path in sorted((CONFIG_ROOT / "vendors" / vendor).glob("*.yml")):
-            try:
-                cfg = _parsed_vendor_file(str(path), side)   # parsed once per process and side, never edited
-            except Exception:  # noqa: BLE001 - an unreadable vendor file is not this device's
-                continue
-            declared = str(cfg.get("compute_capability", "")).strip().lower()
-            if (declared and (declared == wanted or declared == by_model)) or path.stem.replace("_", "-") == by_model:
-                return path.stem, path
-            prefixes = [str(m).strip().lower() for m in (cfg.get("compute_capability_matches") or [])]
-            major = declared.split(".")[0] == wanted.split(".")[0] and "." in declared and "." in wanted
-            if family is None and (any(w.startswith(m) for m in prefixes for w in (wanted, by_model) if w)
-                                   or (declared and major and declared <= wanted)):    # 8.6 is 8.0's, not 8.9's
-                family = (path.stem, path)
-    return family
+    if not (wanted or by_model):
+        return None
+    return _resolve_vendor_file(str(CONFIG_ROOT), _side(), str(vendor), wanted, by_model)
 
 
 def declared_memory_fact(key: str, vendor: str, architecture: Optional[str], compute_capability: Optional[str],
