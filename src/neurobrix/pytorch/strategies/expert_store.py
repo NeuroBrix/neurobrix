@@ -240,6 +240,7 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
     import torch
     from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
     from neurobrix.pytorch.core.runtime.graph.invariant_tensors import address
+    from neurobrix.pytorch.prism.cpu_config import compute_on_this_thread_alone
 
     def held(stored):
         return held_torch_dtype(stored, compute)
@@ -262,7 +263,9 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
         fill=fill, serve=serve,
         release_pages=lambda trip: [executor.release_mapped_expert_pages(t) for t in trip],
         address=lambda trip: [address(t) for t in trip],
-        read_ahead=lambda trip: [executor.read_ahead_expert_pages(t) for t in trip])
+        read_ahead=lambda trip: [executor.read_ahead_expert_pages(t) for t in trip],
+        # The engine thread computes the experts that are not on the card on these same cores (`run_host_expert`).
+        reader_setup=compute_on_this_thread_alone)
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):
