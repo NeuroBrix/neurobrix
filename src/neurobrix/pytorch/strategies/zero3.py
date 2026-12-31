@@ -885,7 +885,7 @@ class Zero3Strategy(ExecutionStrategy):
                 spill.add(tid)
         return spill
 
-    def _resolve_ssd_pinned_cap_mb(self, alloc: Dict[str, Any]) -> float:
+    def _resolve_ssd_lock_cap_mb(self, alloc: Dict[str, Any]) -> float:
         """Resolve pinned host RAM cap (MB) for the SSD readahead ring."""
         cap = float(alloc.get("ssd_pinned_cap_mb", 0.0) or 0.0)
         if cap > 0.0:
@@ -937,7 +937,7 @@ class Zero3Strategy(ExecutionStrategy):
             cpu_originals.pop(tid, None)
         ring = SSDReadaheadRing(
             max_slots=max(2, ssd_ring_slots or 2),
-            pinned_cap_mb=self._resolve_ssd_pinned_cap_mb(alloc),
+            pinned_cap_mb=self._resolve_ssd_lock_cap_mb(alloc),
             device=self.exec_device,
             no_cache=True,
         )

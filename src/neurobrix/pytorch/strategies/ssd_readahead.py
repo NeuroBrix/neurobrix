@@ -305,7 +305,7 @@ def _bytes_to_host_tensor(raw: bytearray, span: ShardSpan) -> torch.Tensor:
     return t
 
 
-def _tensor_nbytes(tensor: Any) -> int:
+def _slot_item_size(tensor: Any) -> int:
     """Return host byte size of a PyTorch tensor."""
     return int(tensor.numel()) * int(tensor.element_size())
 
@@ -374,15 +374,6 @@ class SSDReadaheadRing:
         return self._max_slots
 
     @property
-    def pinned_cap_bytes(self) -> int:
-        return self._pinned_cap_bytes
-
-    @property
-    def pinned_bytes_in_use(self) -> int:
-        with self._lock:
-            return self._pinned_bytes_in_use
-
-    @property
     def cached_keys(self) -> Tuple[Hashable, ...]:
         with self._lock:
             return tuple(self._slots.keys())
@@ -402,7 +393,7 @@ class SSDReadaheadRing:
             raw = _read_span_bytes(sp.shard_path, sp.offset, sp.nbytes, no_cache=self._no_cache)
             t = _bytes_to_host_tensor(raw, sp)
             tensors[sp.key] = t
-            total_bytes += _tensor_nbytes(t)
+            total_bytes += _slot_item_size(t)
         pin_holder = None
         pinned_bytes = 0
         with self._lock:
