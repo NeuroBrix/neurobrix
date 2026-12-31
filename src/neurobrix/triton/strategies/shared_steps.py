@@ -165,7 +165,7 @@ class _PhaseCascadeMixin:
     def _apply_ring_host_load(self, ring: Any, executor: Any, component_name: str, tensors: Dict[str, Any], device: Optional[str]) -> bool:
         """Upload `tensors` from `ring` into `executor` via `host_held`, syncing pinned DMA before releasing the slot."""
         nbx_path = self.resolve_artifact_path(component_name)
-        held_map = {k: (memoryview(t.numpy()).cast("B"), tuple(t.shape), t.dtype) for k, t in tensors.items()}
+        held_map = {k: (memoryview(t.numpy()).cast("B"), tuple(t.shape), t.nbx_dtype) for k, t in tensors.items()}
         is_pinned = any(bool(getattr(t, "is_pinned", False)) for t in tensors.values())
         transient = type("_RingHeldPiece", (), {"host": held_map, "pinned": is_pinned})()
         try:

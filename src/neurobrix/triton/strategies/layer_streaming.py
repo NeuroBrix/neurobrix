@@ -1045,7 +1045,7 @@ class LayerStreamingStrategy(TritonStrategy):
         if not (tensors and q_mode == "none" and needed and needed.issubset(tensors.keys())):
             ring.release(slot_key)
             return False
-        held_map = {k: (memoryview(t.numpy()).cast("B"), tuple(t.shape), t.dtype) for k, t in tensors.items()}
+        held_map = {k: (memoryview(t.numpy()).cast("B"), tuple(t.shape), t.nbx_dtype) for k, t in tensors.items()}
         is_pinned = any(bool(getattr(t, "is_pinned", False)) for t in tensors.values())
         transient = type("_RingHeldPiece", (), {"host": held_map, "pinned": is_pinned})()
         try:
