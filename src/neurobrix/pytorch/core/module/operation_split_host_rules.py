@@ -56,6 +56,8 @@ SCALES = {1: ("scales",), 2: ("scales_h", "scales_w"), 3: ("scales_d", "scales_h
 GROUP_NORMS = {"aten::native_group_norm": (1, 2, 6), "aten::group_norm": (2, 3, 1)}
 SOFTMAXES = ("aten::softmax", "aten::_softmax", "aten::_safe_softmax")
 REDUCTIONS = ("aten::sum", "aten::mean", "aten::amax", "aten::amin")
+#: a reduction cut only along an axis it leaves: its `ord` comes before its axes
+VECTOR_NORM = "aten::linalg_vector_norm"
 _SPLITS = {"aten::split": "split_size", "aten::split_with_sizes": "split_sizes", "aten::chunk": "chunks"}
 
 
@@ -464,7 +466,7 @@ def _cut_softmax(op: OpCut) -> None:
 
 def reduced_axes(op: Mapping[str, Any], rank: int) -> List[int]:
     """The axes a reduction goes over: those its call names, all where it names none."""
-    said = optional_argument(op.get("attributes") or {}, "dim", 1)
+    said = optional_argument(op.get("attributes") or {}, "dim", 2 if op["op_type"] == VECTOR_NORM else 1)
     said = [said] if isinstance(said, int) else said
     if not all(isinstance(d, int) for d in said or ()):
         raise NoCut(f"its dim is {said!r}")
@@ -474,8 +476,9 @@ def reduced_axes(op: Mapping[str, Any], rank: int) -> List[int]:
 def _cut_reduction(op: OpCut) -> None:
     x = op.read[0]
     rank = len(op.shape(x))
-    gone = reduced_axes({"attributes": op.attributes}, rank)
-    left = list(range(rank)) if op.value("keepdim", 2) else [a for a in range(rank) if a not in gone]
+    gone = reduced_axes({"op_type": op.kind, "attributes": op.attributes}, rank)
+    kept = op.value("keepdim", 3 if op.kind == VECTOR_NORM else 2)
+    left = list(range(rank)) if kept else [a for a in range(rank) if a not in gone]
     op.take(x, left[op.axis])
 
 
@@ -517,7 +520,7 @@ RULES: Dict[str, Callable[[OpCut], None]] = {
     "aten::pixel_shuffle": _cut_pixel_shuffle, "aten::scatter": _cut_scatter,
     **{kind: _cut_convolution for kind in CONVOLUTIONS}, **{kind: _cut_pad for kind in PADS},
     **{kind: _cut_upsample for kind in UPSAMPLES}, **{kind: _cut_group_norm for kind in GROUP_NORMS},
-    **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in REDUCTIONS},
+    **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in (*REDUCTIONS, VECTOR_NORM)},
     "aten::cat": _cut_joined, "aten::stack": _cut_joined, **{kind: _cut_split for kind in _SPLITS}}
 
 

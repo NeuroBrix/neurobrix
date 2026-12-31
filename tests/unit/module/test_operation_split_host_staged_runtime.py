@@ -1184,6 +1184,8 @@ REFERENCE = {
     "aten::_safe_softmax": _ref_safe_softmax,
     "aten::sum": _ref_reduced(np.sum), "aten::mean": _ref_reduced(np.mean),
     "aten::amax": _ref_reduced(np.max), "aten::amin": _ref_reduced(np.min),
+    "aten::linalg_vector_norm": lambda x, ord=2.0, dim=None, keepdim=False, **_: _ref_reduced(
+        lambda v, **kw: np.sum(np.abs(v) ** ord, **kw) ** (1 / ord))(x, dim, keepdim),
     "aten::cat": _ref_cat, "aten::stack": lambda tensors, dim=0: np.stack(tensors, dim),
     "aten::split": _ref_split, "aten::split_with_sizes": _ref_split,
     "aten::chunk": lambda x, chunks, dim=0: _ref_split(x, -(-x.shape[dim] // chunks), dim),
@@ -1886,7 +1888,9 @@ REFUSED = {
     "split_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split", "x", 3, 0), (0, 1), {}, "it splits"),
     "split_with_sizes_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split_with_sizes", "x", [6, 2], -2), (0, 1), {},
                                        "it splits"),
-    "chunk_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::chunk", "x", 2, 0), (0, 1), {}, "it splits")}
+    "chunk_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::chunk", "x", 2, 0), (0, 1), {}, "it splits"),
+    "vector_norm_its_axis": (dict(x=R(4, 8)), {}, _op("aten::linalg_vector_norm", "x", 2.0, [1], True), (1, 1), {}, "another extent"),
+    "vector_norm_of_all": (dict(x=R(4, 8)), {}, _op("aten::linalg_vector_norm", "x", 2.0, None, True), (0, 1), {}, "another extent")}
 
 
 @pytest.mark.parametrize("name", REFUSED)
@@ -2538,6 +2542,11 @@ TWO_PASS = {
     **{f"{said}_beside_{'kept' if keep else 'dropped'}": (
         dict(x=R(11, 7, 3)), {}, [_op(f"aten::{said}", "x", [1], keep)], 0, "one_pass")
        for said in ("sum", "mean", "amax", "amin") for keep in (True, False)},
+    **{f"vector_norm_{ord:g}_beside_{'kept' if keep else 'dropped'}": (
+        dict(x=R(11, 7, 3)), {}, [_op("aten::linalg_vector_norm", "x", ord, [1], keep, kw=dict(dtype=None))], 2 if keep else 1,
+        "one_pass") for ord in (1.0, 2.0) for keep in (True, False)},
+    "vector_norm_of_an_axis_before": (
+        dict(x=R(7, 11, 3)), {}, [_op("aten::linalg_vector_norm", "x", 2.0, [0], False)], 0, "one_pass"),
     "sum_of_an_axis_before": (dict(x=R(7, 11, 3)), {}, [_op("aten::sum", "x", [0], False)], 0, "one_pass")}
 
 
