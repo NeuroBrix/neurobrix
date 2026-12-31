@@ -612,16 +612,6 @@ class HostRamPool:
         self.ram_hits = self.evictions = self.file_serves = 0
         self.async_ssd_reads = self.sync_ssd_reads = self.waited_on_prefetch = self.waited_on_slot = 0
 
-    @property
-    def ssd_reads(self) -> int:
-        """Every expert read from the files, by either thread."""
-        return self.async_ssd_reads + self.sync_ssd_reads
-
-    @property
-    def engine_thread_ssd_reads(self) -> int:
-        """The reads the engine thread waited for because nothing had predicted them in time."""
-        return self.sync_ssd_reads
-
     def __len__(self) -> int:
         return len(self._owner)
 
