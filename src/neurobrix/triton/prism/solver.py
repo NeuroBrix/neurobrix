@@ -592,6 +592,10 @@ class ExecutionPlan:
     # The streamed components whose values between pieces wait on the host (`Partition.swapped`):
     # the strategy parks every value the next piece does not read (`LayerStreamingStrategy._run_pieces`).
     layer_stream_swapped: List[str] = field(default_factory=list)
+    #: {component: [HostStagedSpec.to_dict(), ...]}: its chains of ops read from the host in slices (rung 3), and
+    #: {component: whether what its pieces park on the host is page-locked}.
+    layer_stream_host_staged: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    layer_stream_swapped_pinned: Dict[str, bool] = field(default_factory=dict)
     #: {component: the request's symbol values its pieces were priced at} (`Partition.sizes`)
     layer_stream_sizes: Dict[str, Dict[str, int]] = field(default_factory=dict)
     #: {component: (the budget its cut was made under, the memory of the card it was made for), in MB}
@@ -2814,7 +2818,7 @@ class PrismSolver:
         # Every rung starts unsliced: `solve` re-enters here down the unified ladder, and a slicing
         # the previous rung kept must not reach this rung's first pass before its cheaper cuts.
         self._token_split = False
-        self._swap_values = False
+        self._swap_values = self._host_staged_ops = False
         self._later_rung_refusals = {}
         candidates = self._evaluate_all_strategies(
             strategies, sorted_components, component_memory, devices, shard_sizes, profile, container
@@ -2844,6 +2848,8 @@ class PrismSolver:
         if (_r1 := _try_rung1(self, candidates, strategies, profile, container, neural_components, input_config, component_dtypes, shard_sizes)) is not None: candidates, component_memory, input_config, devices = _r1; sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
         _r2 = None if forced else self._try_zero3_with_operation_split(candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies)
         if _r2 is not None: candidates = _r2
+        # Rung 3, after every cut above: the op no cut holds reads its inputs from the host in slices. Never where the host is the card.
+        if not forced and not any(d.has_unified_memory for d in profile.devices) and (_r3 := self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory, devices, shard_sizes, profile, container, beyond_walls=True, host_outputs=True, host_staged=True)) is not None: candidates = _r3
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -3105,6 +3111,11 @@ class PrismSolver:
                     f"{plan.selection_reason} - {', '.join(sorted(plan.layer_stream_chunks))} run "
                     f"{sum(len(v) for v in plan.layer_stream_chunks.values())} stretch(es) in slices of "
                     f"a token axis: no plan held the request on the accelerator otherwise")
+            if plan.layer_stream_host_staged:
+                plan.selection_reason = (
+                    f"{plan.selection_reason} - {', '.join(sorted(plan.layer_stream_host_staged))} run "
+                    f"{sum(len(v) for v in plan.layer_stream_host_staged.values())} chain(s) of ops in slices read from "
+                    f"the host: no cut on the card held them")
             plan.device_window_mb = int(self._layer_stream_window_bytes) / (1024 * 1024)
             if getattr(self, "_layer_stream_cut_against_floor", False):
                 plan.selection_reason = (
@@ -3142,7 +3153,7 @@ class PrismSolver:
         # what that rung priced; a temporal stream left by an earlier rung would run its chunk graphs whole instead
         # (mochi-1-preview native at an 8 GB rung, 2026-10-27: the plan sliced the VAE along H/W at 7.4 GB and the run
         # took the stream's 1-frame chunks whole, OOM at aten.convolution::33).
-        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {}) | set(plan.component_tiling or {})
+        _sliced = set(getattr(plan, "layer_stream_chunks", None) or {}) | set(plan.component_tiling or {}) | set(plan.layer_stream_host_staged)
         plan.component_stream = self._of_components("_component_stream", [c for c in plan.components if c not in _sliced])
         plan.component_tails = self._of_components("_component_tails", plan.components)
         plan.stream_declined = {cn: str(v) for cn, v in (getattr(self, "_stream_declined", {}) or {}).items()
@@ -3214,9 +3225,9 @@ class PrismSolver:
         # operation split is dropped here, at the plan - the runtime refuses an op-level
         # interceptor inside a sliced stretch (`ChunkedPiece.register_op_uid_interceptors`): it
         # was proven on the whole graph's liveness, a slice is not the call it was written for.
-        if plan.layer_stream_chunks and plan.operation_split:
+        if (plan.layer_stream_chunks or plan.layer_stream_host_staged) and plan.operation_split:
             _orders = getattr(self, "_layer_stream_orders", None) or {}
-            for _cn, _stretches in plan.layer_stream_chunks.items():
+            for _cn, _stretches in [*plan.layer_stream_chunks.items(), *plan.layer_stream_host_staged.items()]:
                 _op_plan = plan.operation_split.get(_cn)
                 if _op_plan is None:
                     continue
@@ -6262,14 +6273,10 @@ class PrismSolver:
         return vendor_cut.ends_of(clip, ActivationProfiler(clip).build_symbol_map(self._input_config),
                                   _itemsize.itemsize(self._run_dtype(comp_name)))
 
-    def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
-        """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
-        None (the reason recorded): one tile's run - whole, or in the component's temporal stream when it carries
-        one - at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
-        it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_bytes`) beside them.
-        `room_bytes` None: no fit asked (the vendor has no other path)."""
+    def _tile_and_ends(self, comp_name: str):
+        """(the vendor's tiling declaration, one tile's extents, the request cut to one tile, the joined output's shape,
+        the bytes of the clip's input and output, those of the decoded tiles kept until the vendor blends them)."""
         from neurobrix.triton.prism import temporal_stream as _ts
-        from neurobrix.triton.prism.conv3d_chunks import of_a_tile
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
         table = self._clip_graph(comp_name)["symbolic_context"]["symbols"]
@@ -6289,8 +6296,17 @@ class PrismSolver:
             kept = int(out_bytes * ov)
         else:
             kept = 0
+        return decl, tile, tic, joined, out_bytes + in_bytes, kept
+
+    def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
+        """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
+        None (the reason recorded): one tile's run - whole, or in the component's temporal stream when it carries
+        one - at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
+        it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_bytes`) beside them.
+        `room_bytes` None: no fit asked (the vendor has no other path)."""
+        from neurobrix.triton.prism.conv3d_chunks import of_a_tile
+        decl, tile, tic, joined, ends, kept = self._tile_and_ends(comp_name)
         stream_spec, chunked = None, ()
-        ends = out_bytes + in_bytes
         saved_ic = self._input_config
         try:
             self._input_config = tic
@@ -6319,6 +6335,59 @@ class PrismSolver:
         if chunked:
             spec["conv3d_chunks"] = sorted(chunked)
         return spec
+
+    def _tile_in_pieces(self, container, comp_name: str, budget_bytes: int):
+        """The vendor's tile of `comp_name` as the host-staged rung runs it when it is over the rung whole: the same
+        smallest tile, its graph cut in pieces. {"spec": the plan's tiling, "sizing": one tile's symbols, dtype width and
+        run widths, "reserve": the clip's ends and the kept tiles, resident beside the pieces}; None (the reason
+        recorded) where the vendor does not tile this request or something resident is over the rung itself."""
+        if not getattr(self, "_host_staged_ops", False) or self._vendor_tiling_of_request(comp_name) is None:
+            return None
+        from types import SimpleNamespace
+        from neurobrix.triton.prism.profiler import ActivationProfiler
+        decl, tile, tic, joined, ends, kept = self._tile_and_ends(comp_name)
+        if (self._stream_declaration(container, comp_name) or {}).get("vendor_chunks"):
+            return self._tiling_decline(comp_name, "its vendor's tile runs in chunks of time, which pieces cannot cut")
+        beside = max(ends + kept, self._tail_bytes(container, comp_name, joined, ends))
+        if beside >= budget_bytes:
+            return self._tiling_decline(comp_name, f"what stays beside its vendor's tile needs {beside / 2**20:,.0f} MB "
+                                                   f"of the {budget_bytes / 2**20:,.0f} MB the rung leaves")
+        clip, dtype = self._clip_graph(comp_name), self._run_dtype(comp_name)
+        prof = ActivationProfiler(clip)
+        widths = self._activation_widths(SimpleNamespace(name=comp_name, graph=clip), container, prof, tic, dtype,
+                                         getattr(self, "_profile", None))
+        return {"spec": {"vendor": decl["method"], "source": decl["source"], "tiled_activation_bytes": ends + kept,
+                         "tile_extent": tile},
+                "sizing": (prof.build_symbol_map(tic), _itemsize.itemsize(dtype), widths), "reserve": ends + kept}
+
+    def _with_tiles_in_pieces(self, container, tiled, held_whole, sorted_comps, budget_bytes: int):
+        """`tiled` and the vendor tilings whose tile runs in pieces at the host-staged rung (`_tile_in_pieces`): those
+        components stream, and the plan keeps their vendor's tile."""
+        found = {name: self._tile_in_pieces(container, name, budget_bytes) for name, _ in sorted_comps
+                 if name not in tiled and name not in held_whole}
+        self._layer_stream_tiles = {name: t for name, t in found.items() if t is not None}
+        return {**tiled, **{name: t["spec"] for name, t in self._layer_stream_tiles.items()}}
+
+    def _sizing_in_pieces(self, comp_name: str, budget_bytes: int):
+        """(the sizing `comp_name` is cut at, the bytes one piece may hold, the convolution bands its ops are priced at):
+        one tile's when its vendor's tile runs in pieces, the request's otherwise."""
+        tile = (self.__dict__.get("_layer_stream_tiles") or {}).get(comp_name)
+        if tile is not None:
+            return tile["sizing"], int(budget_bytes - tile["reserve"]), {}
+        return (self.__dict__.get("_request_sizing", {}).get(comp_name), budget_bytes,
+                dict((self.__dict__.get("_conv_band_bytes") or {}).get(comp_name) or {}))
+
+    def _streamed_window_bytes(self, partitions) -> int:
+        """The most one streamed component holds: its largest piece, and beside the pieces of a vendor's tile the
+        clip's ends and the kept tiles, which the plan's tiling then states whole."""
+        tiles, most = self.__dict__.get("_layer_stream_tiles") or {}, 0
+        for name, part in partitions.items():
+            held = int(part.peak_resident_bytes)
+            if name in tiles:
+                held += tiles[name]["reserve"]
+                tiles[name]["spec"]["tiled_activation_bytes"] = held
+            most = max(most, held)
+        return most
 
     def _run_dtype(self, comp_name: str) -> str:
         """The dtype `comp_name` RUNS at under this solve (`_resolve_component_dtypes`, the map the executor
@@ -7297,7 +7366,7 @@ class PrismSolver:
         "_layer_stream_partitions", "_layer_stream_cut_graphs", "_layer_stream_graphs", "_layer_stream_moe",
         "_layer_stream_tilings", "_layer_stream_window_bytes", "_layer_stream_kv_reserve_bytes", "_layer_stream_disk_tensors",
         "_layer_stream_constant_bytes", "_lifecycle_transient", "_request_sizing",
-        "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost",
+        "_unified_rung_cap_mb", "_layer_stream_orders", "_layer_stream_cost", "_layer_stream_tiles",
     )
 
     def _split_guidance_batch(self, candidates, container, neural_components, input_config,
@@ -7429,12 +7498,15 @@ class PrismSolver:
         return None
 
     def _park_values_between_pieces(self, candidates, strategies, sorted_components, component_memory, devices,
-                                    shard_sizes, profile, container, beyond_walls: bool = False, host_outputs: bool = False):
+                                    shard_sizes, profile, container, beyond_walls: bool = False, host_outputs: bool = False,
+                                    host_staged: bool = False):
         """The rung after the token-axis slices: the values between a streamed component's pieces wait on the
         host (`LayerPartitioner._greedy_swapped`), each piece holding only its weights, the inputs it reads and
         what it produces. Tried only when no plan holds the request on the accelerator otherwise - a parked
         value crosses the host link twice - and kept only where a streamed component IS parked and the plan then
-        holds; a declined attempt puts the rung state back, so a plan that places today does not change."""
+        holds; a declined attempt puts the rung state back, so a plan that places today does not change.
+        `host_staged`: the last of them, a chain of ops over the budget runs in slices read from the host
+        (`LayerPartitioner`, `allow_host_staged_ops`), and a vendor's tile over the rung runs in pieces."""
         if any(self._holds_on_accelerator(c) for c in candidates):
             return None
         import copy
@@ -7442,7 +7514,7 @@ class PrismSolver:
         absent = [k for k in self._RUNG_STATE if k not in self.__dict__]
         self._swap_values = True
         self._token_split = True              # with the stretches in slices too: the rung before this one declined alone
-        self._regions_beyond_walls, self._outputs_on_host = beyond_walls, host_outputs
+        self._regions_beyond_walls, self._outputs_on_host, self._host_staged_ops = beyond_walls, host_outputs, host_staged
         parked = self._evaluate_all_strategies(
             strategies, sorted_components, component_memory, self._prepare_devices(profile), shard_sizes,
             profile, container)
@@ -7454,13 +7526,13 @@ class PrismSolver:
                 "component's pieces wait on the host")
             return parked
         rung = ("values parked on the host, stretches enclosing their neighbours and reading from the host"
-                if beyond_walls else "values parked on the host") + (", outputs assembled on the host" if host_outputs else "")
+                if beyond_walls else "values parked on the host") + (", outputs assembled on the host" if host_outputs else "") + (", ops read from the host in slices" if host_staged else "")
         self.__dict__.setdefault("_later_rung_refusals", {})[rung] = str(
             self.__dict__.get("_layer_streaming_declined") or "no streamed component was parked")
         self.__dict__.update(saved)
         for k in absent:
             self.__dict__.pop(k, None)
-        self._swap_values = self._token_split = self._regions_beyond_walls = self._outputs_on_host = False
+        self._swap_values = self._token_split = self._regions_beyond_walls = self._outputs_on_host = self._host_staged_ops = False
         return None
 
     def _guidance_loop(self, input_config, container, neural_components):
@@ -8454,7 +8526,7 @@ class PrismSolver:
             if name not in tiled:
                 self._record_rung_tiling_decline("layer_streaming", target.device_string,
                                                  budget_bytes / 2 ** 20, name)
-        self._layer_stream_tilings = tiled
+        self._layer_stream_tilings = self._with_tiles_in_pieces(container, tiled, held_whole, sorted_comps, budget_bytes)
         # What each component holds while it runs under this rung - its tiled figure where tiling
         # keeps it resident - read by the plan's peak across phases (`_peak_loaded_bytes`).
         self._layer_stream_cost = dict(cost)
@@ -8632,13 +8704,12 @@ class PrismSolver:
                 _piece_sizes = ({k: (v if is_block_key(k) else 0)
                                  for k, v in sizes_by_comp[comp_name].items()}
                                 if comp_name in _read else sizes_by_comp.get(comp_name))
-                _sizing = self.__dict__.get("_request_sizing", {}).get(comp_name)
+                _sizing, _room, _extra = self._sizing_in_pieces(comp_name, segment_budget)
                 if _sizing is None:
                     return _no(
                         f"'{comp_name}' has no activation profile at this request (_compute_memory could "
                         f"not profile it) - a partition cut at the build's shapes would plan a run that "
                         f"is not this one")
-                _extra = dict((getattr(self, "_conv_band_bytes", None) or {}).get(comp_name) or {})
                 # what each attention writes while it runs (`_attention_scratch`, the engine's own route), on the
                 # piece's op peak as the activation profile prices it
                 _scr = self._attention_scratch(profile, self._run_dtype(comp_name))
@@ -8655,6 +8726,7 @@ class PrismSolver:
                                                               if str(getattr(self, "_mode", "compiled")).startswith("triton") else 1.0),
                                            token_split=bool(getattr(self, "_token_split", False)), swap_values=bool(getattr(self, "_swap_values", False)),
                                            beyond_walls=bool(getattr(self, "_regions_beyond_walls", False)), host_outputs=bool(getattr(self, "_outputs_on_host", False)),
+                                           allow_host_staged_ops=bool(getattr(self, "_host_staged_ops", False)) and not (self._stream_declaration(container, comp_name) or {}).get("vendor_chunks"),
                                            seen=stretches_of(getattr(self, "_oom_observed", None), comp_name, comp_name in (getattr(self, "_cfg_split", None) or ()), target.spec.memory_mb))
                 # One piece's weights are one arena: bounded by the device's largest allocation, in
                 # the partitioner's stored bytes (the arena holds them at the device's cost multiplier).
@@ -8663,9 +8735,9 @@ class PrismSolver:
                 _mult = target.get_cost_multiplier(self._get_component_dtype(container, comp_name))
                 _arena_cap = None if _cap_mb is None else int(_cap_mb * _mb / _mult)
                 _parked_cap = None if _parked_mb is None else _parked_mb * _mb / _mult
-                part = _cutter.parked_partition(segment_budget, max_arena_bytes=_arena_cap,
+                part = _cutter.parked_partition(_room, max_arena_bytes=_arena_cap,
                                                 parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack)
-                if part.fits and len(part.segments) < 2 and comp_name not in promoted:
+                if part.fits and len(part.segments) < 2 and not part.host_staged and comp_name not in promoted:
                     # ONE piece. A component is streamed because the whole rungs cannot hold it
                     # (`_whole_component_mb` over the usable rung - the arena's activation figure);
                     # the partitioner prices the same activations by the dataflow, without the
@@ -8683,7 +8755,7 @@ class PrismSolver:
                                                        max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap,
                                                        pool_fit_slack=_fit_slack)
                     if not (_halves.fits and len(_halves.segments) >= 2):
-                        return _no(f"'{comp_name}' fits in ONE segment of {segment_budget / _mb:.0f} MB and "
+                        return _no(f"'{comp_name}' fits in ONE segment of {_room / _mb:.0f} MB and "
                                    f"cannot be cut in two (" + (_halves.refusal or "one piece") + ")",
                                    comp=comp_name)
                     part = _halves
@@ -8691,17 +8763,17 @@ class PrismSolver:
                     # Crowded unless its own activations or one op's weights fill the whole usable
                     # rung - then nothing streamed beside it can make room.
                     return _no(
-                        f"'{comp_name}' cannot be cut into segments of {segment_budget / _mb:.0f} MB: "
+                        f"'{comp_name}' cannot be cut into segments of {_room / _mb:.0f} MB: "
                         + part.refusal, crowded=part.peak_live_bytes < budget_bytes - constant_bytes,
                         comp=comp_name)
                 if comp_name in _reentered:
                     # Re-entered every token or step: the pieces the rung holds beside the window stay loaded and
                     # only the rest is reloaded per run (S5, 2026-10-27) - a cut that holds none is the plain one.
                     _held = cut_beside_the_cache(lambda room: _cutter.hybrid(room, max_arena_bytes=_arena_cap, parked_cap_bytes=_parked_cap, pool_fit_slack=_fit_slack),
-                                                 segment_budget, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) + kv_stage - kv_in_window)
+                                                 _room, self._kv_min_bytes(container, UNNAMED_ANSWER_TOKENS) + kv_stage - kv_in_window)
                     if _held is not None:
                         part = _held
-                part.budget_bytes, part.card_mb = _cutter.capped(segment_budget), float(target.spec.memory_mb)
+                part.budget_bytes, part.card_mb = _cutter.capped(_room), float(target.spec.memory_mb)
                 partitions[comp_name] = part
                 fingerprints[comp_name] = graph_fingerprint(graph)
                 orders[comp_name] = list(graph.get("execution_order") or [])
@@ -8777,7 +8849,7 @@ class PrismSolver:
         # the estimate inside a whole LM's total beside them): the KV check sizes the cache itself.
         self._layer_stream_kv_reserve_bytes = int(kv_in_window)
         self._layer_stream_window_bytes = int(resident_beside + constant_bytes + flow_read_bytes + kv_bytes
-                                              + max(p_.peak_resident_bytes for p_ in partitions.values()))
+                                              + self._streamed_window_bytes(partitions))
         return allocations, devices
 
     def _reentered_components(self, container) -> set:
@@ -9423,7 +9495,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "layer_stream_limits", "disk_stream_tensors"):
+    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_host_staged", "layer_stream_swapped_pinned", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "layer_stream_limits", "disk_stream_tensors"):
         if getattr(plan, _key, None):
             rec[_key] = copy.deepcopy(getattr(plan, _key))
     if plan.host_footprint:
@@ -9504,6 +9576,10 @@ def explain_plan(plan: "ExecutionPlan") -> str:
             lines.append(f"sliced          {_cn} {_c['first_op']}..{_c['last_op']}: {_c['count']} slices of "
                          f"{_c['slice']} along {_c['symbol']}, {_c['passes']} pass(es), "
                          f"{_c['peak_bytes'] / 2**20:.0f} MB live at worst")
+    for _cn, _specs in sorted((getattr(plan, "layer_stream_host_staged", None) or {}).items()):
+        for _c in _specs:
+            lines.append(f"from the host   {_cn} {_c['first_op']}..{_c['last_op']}: {_c['num_slices']} slices along axis "
+                         f"{_c['split_axis']}, {_c['peak_device_bytes'] / 2**20:.0f} MB live at worst")
     _ews = getattr(plan, "expert_working_set", None)
     if _ews:
         for _c in _ews["components"]:
