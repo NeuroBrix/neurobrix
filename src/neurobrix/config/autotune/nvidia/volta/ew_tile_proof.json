@@ -14,6 +14,11 @@
       "driver": "cuda 535.309.01 api 12020",
       "guard_code": "733e4c421547cd20",
       "seen": true
+     },
+     "bc7db5f290ce22b5": {
+      "driver": "cuda 535.309.01 api 12020",
+      "guard_code": "73946c7a8c010219",
+      "seen": true
      }
     }
    },
@@ -99529,7 +99534,7 @@
      ],
      "recipe": "flat(n_elements)",
      "refused": null,
-     "seconds": 4.26,
+     "seconds": 7.05,
      "synthetic_bytes": 133504
     },
     "[\"sqrt.forward\", [[\"*fp16\", \"'D'\"], [\"*fp16\", \"'D'\"], [\"constexpr\", \"1\"], [\"tile\", \"tile\"]], [[\"debug\", \"False\"]]]": {

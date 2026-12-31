@@ -46,19 +46,19 @@ where the rule lives, so a change there is a change to price here:
         Sana native rows priced ~12 GB measured 2.6-2.8 GB of host peak;
     triton: one shard at a time by nbxtensor's direct reader (triton/weight_loader.py, `load_into_arenas`), no file
         mapped, at the load's bound B (`core.workspace.direct_read_bound`: `io.direct_read_chunk_bytes`, never above
-        the largest tensor read). A chunk converted on the host holds a workspace beside its source and output: X per
-        stored byte, itemsize(float32) / itemsize(stored) for a pair with bfloat16 on one side (the library widens
-        through float32), once more for a narrowing to bfloat16 (its stepped rounding), 0 for numpy's cast. Onto a
-        card with memory of its own (nbxtensor io/direct.py `_staged`; bf16 held as fp16 converted on the card) a
-        ring of `io.pinned_uploads_in_flight` page-locked slots of B, the read buffer of B beside them and the
-        workspace: (`io.pinned_uploads_in_flight` + 1 + X) x B. Onto a card that draws on the host's memory
-        (`_into_host_memory`, every pair converted on the host) no ring: (1 + X) x B. A key the loader places WHOLE
-        (`_place_whole`: every key of a streamed piece Prism holds on the host, read with `keep`, and every
-        convolution weight read channels-innermost, `krsc`) is read in a run of at most B, or alone when larger, and
-        its held form or channels-innermost copy is made beside that run: for W the largest such key of a component
-        and w its widest held / stored ratio, max(B, W) + w x W, and max(B, W) + (w + max(w, X)) x W when the
-        component converts a pair on the host (2 x W above the bound for a key held as stored). The load is priced
-        at the largest of these (`triton_load_transient_bytes`);
+        the largest tensor read). A chunk converted on the host holds the workspace priced by the library's public
+        door `nbxtensor.io.convert_workspace_bytes(stored, held, nbytes)` beside its source and output. Onto a card
+        with memory of its own (nbxtensor io/direct.py `_staged`; bf16 held as fp16 converted on the card) a ring of
+        `io.pinned_uploads_in_flight` page-locked slots of B, the read buffer of B beside them and the conversion
+        workspace on B: (`io.pinned_uploads_in_flight` + 1) x B + ws(B). Onto a card that draws on the host's memory
+        (`_into_host_memory`, every pair converted on the host) no ring: B for kept weights, or the read buffer
+        R = `nbxtensor.io.convert_read_bound(B, chunk_bytes, converted)` and its workspace R + ws(R) for converted
+        weights. A key the loader places WHOLE (`_place_whole`: every key of a streamed piece Prism holds on the host,
+        read with `keep`, and every convolution weight read channels-innermost, `krsc`) is read in a run of at most B,
+        or alone when larger, and its held form or channels-innermost copy is made beside that run: for W the largest
+        such key of a component and H = int(w x W) its widest held size, max(B, W) + H, and
+        max(B, W) + H + max(H, ws(W)) when the component converts a pair on the host (2 x W above the bound for a key
+        held as stored). The load is priced at the largest of these (`triton_load_transient_bytes`);
   resident - what the planning process already holds when Prism prices: the interpreter, the CLI and
     the parsed container (NBXContainer.load keeps every component's graph and profile, 1.5-4.8x their
     JSON bytes, measured 2026-09-27 - not a constant, so it is read, not priced), passed in measured;
@@ -91,9 +91,10 @@ from __future__ import annotations
 from typing import Collection, Dict, Mapping, Optional, Sequence
 
 import nbxtensor.dtype.itemsize as _itemsize
+from nbxtensor.io import convert_read_bound, convert_workspace_bytes
 
 from neurobrix.branch_door import engine_of as engine_of
-from neurobrix.core.workspace import direct_read_bound, pinned_uploads_in_flight
+from neurobrix.core.workspace import direct_read_bound, direct_read_chunk_bytes, pinned_uploads_in_flight
 
 #: Bytes per element the compiled host path computes in.
 HOST_COMPUTE_BYTES = 4
@@ -130,16 +131,16 @@ def _on_host_conversion(pair, unified: bool) -> bool:
     return pair[0] != pair[1] and (unified or pair not in _CONVERTED_ON_CARD)
 
 
-def _workspace(pair) -> float:
-    """Host bytes per stored byte a conversion of `pair` holds beside its source and its output (nbxtensor
-    io/safetensors.py `_converter`): with bfloat16 on one side the elements pass through float32 (itemsize(float32) /
-    itemsize(stored); `bf16_bits_to_f16`, `bf16_bits_to_f32`, the widening before `f32_to_bf16_bits`), and a narrowing
-    to bfloat16 rounds in steps whose temporaries are priced as the chunk once more; numpy's cast between the others
-    writes into its output: none."""
+def _workspace(pair, nbytes: int) -> int:
+    """Host bytes `nbxtensor.io.convert_workspace_bytes` holds beside source and output to convert `nbytes` stored
+    bytes of `pair` (`(stored, held)`). `nbytes` is rounded up to whole elements of `stored` when a component holds
+    mixed dtypes."""
     stored, held = pair
-    if "bfloat16" not in pair:
-        return 0.0
-    return _itemsize.itemsize("float32") / _itemsize.itemsize(stored) + (1.0 if held == "bfloat16" else 0.0)
+    if nbytes < 1 or stored == held:
+        return 0
+    width = _itemsize.itemsize(stored)
+    aligned = -(-nbytes // width) * width
+    return convert_workspace_bytes(stored, held, aligned)
 
 
 def triton_load_transient_bytes(key_sizes: Mapping[str, Mapping[str, int]], unified: bool,
@@ -148,33 +149,54 @@ def triton_load_transient_bytes(key_sizes: Mapping[str, Mapping[str, int]], unif
     """What the Triton loader holds in host memory while it loads (the module's `triton` transient rule), from
     {component: {weight: stored bytes}}. The bound B of a load is `core.workspace.direct_read_bound` of the largest
     tensor, the one the loader reads at; `conversions` {component: {(stored, held)}} (`triton_conversions`) the dtype
-    pairs it converts; X the most workspace per stored byte of a pair converted on the host (`_workspace`).
+    pairs it converts; workspace is read from `nbxtensor.io.convert_workspace_bytes`.
       ring: onto a card with memory of its own (`unified` False) the staging ring of
         `core.workspace.pinned_uploads_in_flight()` slots of B, one read buffer of B beside it and the workspace of a
-        chunk converted on the host: (slots + 1 + X) x B. Onto a card that draws on the host's memory (`unified` True)
-        the read buffer and its workspace: (1 + X) x B.
+        chunk converted on the host: (slots + 1) x B + ws(B). Onto a card that draws on the host's memory (`unified`
+        True) the read buffer alone (B for kept weights, or `nbxtensor.io.convert_read_bound(B, chunk_bytes, converted)`
+        for a component converting weights on the host) and its workspace: max(B, R + ws(R)).
       whole: a key the loader places whole (`whole`: {component: keys}, `triton_whole_placed_keys`; nbxtensor
         io/safetensors.py `_place_whole`) is read in a run of at most B, or alone when larger, and its held form or
-        channels-innermost copy is made beside the run: for W the largest such key of a component, w its widest
-        held / stored itemsize ratio and X its workspace, max(B, W) + w x W, and max(B, W) + (w + max(w, X)) x W
-        when the component converts a pair on the host (2 x W above the bound for a key held as stored).
+        channels-innermost copy is made beside the run: for W the largest such key of a component, H = int(w x W) its
+        widest held size and ws(W) its conversion workspace, max(B, W) + H, and max(B, W) + H + max(H, ws(W)) when the
+        component converts a pair on the host (2 x W above the bound for a key held as stored).
     The price is the largest of the ring and each component's whole. Nothing to read holds nothing."""
     largest = max((n for ks in key_sizes.values() for n in ks.values()), default=0)
     if largest < 1:
         return 0
-    bound = direct_read_bound(largest)
+    chunk_bytes = direct_read_chunk_bytes()
+    bound = direct_read_bound(largest, chunk_bytes)
     pairs = {c: set(ps) for c, ps in (conversions or {}).items()}
-    x_ring = max((_workspace(p) for ps in pairs.values() for p in ps if _on_host_conversion(p, unified)), default=0.0)
-    price = int(((1 if unified else pinned_uploads_in_flight() + 1) + x_ring) * bound)
+    if unified:
+        price = bound
+        for name, ps in pairs.items():
+            conv_pairs = [p for p in ps if _on_host_conversion(p, True)]
+            if not conv_pairs:
+                continue
+            converted = sum((key_sizes.get(name) or {}).values())
+            if converted < 1:
+                continue
+            read_buf = convert_read_bound(bound, chunk_bytes, converted)
+            ws = max(_workspace(p, read_buf) for p in conv_pairs)
+            price = max(price, read_buf + ws)
+    else:
+        conv_pairs = [p for ps in pairs.values() for p in ps if _on_host_conversion(p, False)]
+        ws_ring = max((_workspace(p, bound) for p in conv_pairs), default=0)
+        price = (pinned_uploads_in_flight() + 1) * bound + ws_ring
     for name, keys in (whole or {}).items():
         placed = max((n for k, n in (key_sizes.get(name) or {}).items() if k in keys), default=0)
         if not placed:
             continue
         ps = pairs.get(name) or set()
         widen = max((_itemsize.itemsize(h) / _itemsize.itemsize(s) for s, h in ps), default=1.0)
+        held_bytes = int(widen * placed)
         converted = [p for p in ps if _on_host_conversion(p, False)]
-        beside = widen + max([widen] + [_workspace(p) for p in converted]) if converted else widen
-        price = max(price, max(bound, placed) + int(beside * placed))
+        if converted:
+            ws_whole = max(_workspace(p, placed) for p in converted)
+            beside_bytes = held_bytes + max(held_bytes, ws_whole)
+        else:
+            beside_bytes = held_bytes
+        price = max(price, max(bound, placed) + beside_bytes)
     return price
 
 

@@ -387,3 +387,92 @@ def test_a_load_is_staged_when_any_card_it_places_on_has_memory_of_its_own():
     assert H.triton_loads_unified(plan("mps:0", {"s1": "cuda:0", "s2": "cpu"}), [mac, card]) is False
     assert H.triton_loads_unified(plan("mps:0", {"s2": "cpu"}), [mac, card]) is True
     assert H.triton_loads_unified(plan("cpu"), [mac]) is False
+
+
+def test_unified_converted_load_uses_convert_read_bound_and_public_workspace(monkeypatch, tmp_path):
+    """On a unified card, `_into_host_memory` raises the converted read buffer from `bound` via
+    `nbxtensor.io.convert_read_bound(bound, chunk_bytes, converted)` and prices workspace via
+    `nbxtensor.io.convert_workspace_bytes(stored, held, read_buf)` (no duplicated library constants).
+    Multiple small tensors totaling 16 MiB with a 1 MiB largest tensor and 64 MiB chunk size read into a 16 MiB
+    buffer, not a 1 MiB buffer; mutating `convert_read_bound` back to `bound` underprices both the exact formula and
+    the real reader peak (red)."""
+    import tracemalloc
+    from nbxtensor.dtype import DType
+    from nbxtensor.io import convert_read_bound, convert_workspace_bytes, direct as D
+
+    _system_file(monkeypatch, tmp_path, 2, 64 * MB)
+    # 16 tensors of 1 MiB each (bfloat16 -> float16): bound = 1 MiB, total converted = 16 MiB
+    n_elems = 512 << 10                                            # 1 MiB per bf16 tensor
+    hdr, off, blobs = {}, 0, []
+    for i in range(16):
+        k = f"w{i}"
+        hdr[k] = {"dtype": "BF16", "shape": [n_elems], "data_offsets": [off, off + n_elems * 2]}
+        off += n_elems * 2
+        blobs.append(np.zeros(n_elems * 2, np.uint8).tobytes())
+    h = json.dumps(hdr).encode()
+    h += b" " * (-len(h) % 8)
+    path = tmp_path / "u_conv.safetensors"
+    path.write_bytes(struct.pack("<Q", len(h)) + h + b"".join(blobs))
+    sizes = {k: n_elems * 2 for k in hdr}
+
+    bound = workspace.direct_read_bound(n_elems * 2)
+    assert bound == 1 * MB
+    read_buf = convert_read_bound(bound, workspace.direct_read_chunk_bytes(), sum(sizes.values()))
+    assert read_buf == 16 * MB
+    expected = read_buf + convert_workspace_bytes("bfloat16", "float16", read_buf)
+    price = H.triton_load_transient_bytes({"lm": sizes}, unified=True, conversions={"lm": {("bfloat16", "float16")}})
+    assert price == expected
+
+    # Prove against the real unified reader (`_into_host_memory`): peak stays within the priced envelope and exceeds bound
+    layout = D.ShardLayout(str(path))
+    held = {k: DType.float16 for k in layout.entries}
+    device = {k: np.zeros(n_elems * 2, np.uint8) for k in layout.entries}
+    fd = os.open(path, os.O_RDONLY)
+
+    def load():
+        D._to_card(D._Load(fd, layout, held, bound, _ReadIntoReader(), workspace.direct_read_chunk_bytes()),
+                   sorted(layout.entries), _CountingCard(True), workspace.pinned_uploads_in_flight(),
+                   lambda k: device[k].ctypes.data)
+
+    try:
+        load()
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        load()
+        peak = tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+        os.close(fd)
+    assert read_buf <= peak <= price + _INTERPRETER_SLACK, (read_buf, peak, price)
+
+
+def test_staged_and_whole_placed_loads_price_workspace_through_convert_workspace_bytes(monkeypatch, tmp_path):
+    """A discrete card (`_staged`) keeps `bound = direct_read_bound(largest)` for its ring `(slots + 1) x bound` and
+    adds `convert_workspace_bytes(stored, held, bound)` for pairs converted on the host (0 for bf16 -> fp16, which
+    narrows on the card). A key placed whole (`_place_whole`) adds `convert_workspace_bytes(stored, held, placed)`
+    beside its held copy."""
+    from nbxtensor.io import convert_workspace_bytes
+
+    _system_file(monkeypatch, tmp_path, 2, 64 * MB)
+    sizes = {"lm": {f"w{i}": 2 * MB for i in range(8)}}            # largest = 2 MiB, total = 16 MiB
+    bound = workspace.direct_read_bound(2 * MB)
+    assert bound == 2 * MB
+
+    # Discrete card: bf16 -> fp16 converts on the card, so ring alone (no convert_read_bound inflation)
+    p_card = H.triton_load_transient_bytes(sizes, unified=False, conversions={"lm": {("bfloat16", "float16")}})
+    assert p_card == 3 * bound
+
+    # Discrete card: f32 -> bf16 converts on the host, priced at (slots + 1) * bound + convert_workspace_bytes(..., bound)
+    p_host = H.triton_load_transient_bytes(sizes, unified=False, conversions={"lm": {("float32", "bfloat16")}})
+    assert p_host == 3 * bound + convert_workspace_bytes("float32", "bfloat16", bound)
+
+    # Whole-placed key past bound with host conversion (f16 -> bf16): max(bound, W) + W + max(W, ws(W))
+    whole_sizes = {"lm": {"big": 8 * MB, "small": 1 * MB}}
+    _system_file(monkeypatch, tmp_path, 2, 2 * MB)
+    b2 = workspace.direct_read_bound(8 * MB)
+    assert b2 == 2 * MB
+    ws_whole = convert_workspace_bytes("float16", "bfloat16", 8 * MB)
+    p_whole = H.triton_load_transient_bytes(whole_sizes, unified=False, whole={"lm": {"big"}},
+                                            conversions={"lm": {("float16", "bfloat16")}})
+    assert p_whole == 8 * MB + 8 * MB + max(8 * MB, ws_whole)
