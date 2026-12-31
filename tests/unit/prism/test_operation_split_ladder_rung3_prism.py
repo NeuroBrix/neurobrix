@@ -368,6 +368,10 @@ def test_a_chain_the_card_refused_comes_back_finer_and_leaves_room_for_what_its_
     assert same["num_slices"] == 2
     small, = cut(15, [_ran_out(first, 20, smaller_card=True)]).host_staged
     assert small["num_slices"] == missed["num_slices"]
+    # a chain that ran over some of these ops speaks for them, whatever op it started or stopped at
+    for end in ("first_op", "last_op"):
+        inside = {**_ran_out(first, 12), end: first["op_uids"][1 if end == "first_op" else 0]}
+        assert cut(15, [inside]).host_staged == [covered]
     # another request, or ops this graph does not run, says nothing here
     for other in (_ran_out(first, 20, sizes={"s0": 3}), {**_ran_out(first, 20), "first_op": "gone::0"}):
         assert cut(15, [other]).host_staged == [first]
