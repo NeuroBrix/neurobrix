@@ -71,7 +71,7 @@
     4
    ],
    "src/neurobrix/core/runtime/graph/moe_fusion.py::_fuse_softmax_after_topk_layer": [
-    169,
+    151,
     6
    ],
    "src/neurobrix/core/runtime/graph/moe_fusion.py::_fuse_softmax_first_dense_layer": [
