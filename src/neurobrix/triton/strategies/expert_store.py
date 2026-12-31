@@ -199,7 +199,7 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
     store.residency.last_routed.clear()
     store.bytes_in = 0
     if recycled:
-        pool.ram_hits = pool.ssd_reads = pool.evictions = pool.file_serves = 0
+        pool.reset_counts()
     return n_file
 
 
@@ -296,7 +296,8 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
         held_geometry=lambda trip: tuple((tuple(t.shape), held(t.nbx_dtype)) for t in trip),
         fill=fill, serve=serve,
         release_pages=lambda trip: [executor.release_mapped_expert_pages(t) for t in trip],
-        address=lambda trip: [id(t) for t in trip])     # `_weights` and the arena hold the very tensors of the slots
+        address=lambda trip: [id(t) for t in trip],     # `_weights` and the arena hold the very tensors of the slots
+        read_ahead=lambda trip: [executor.read_ahead_expert_pages(t) for t in trip])
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):

@@ -25,7 +25,10 @@ is preserved.
 """
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
@@ -521,13 +524,16 @@ class LookaheadGate:
 
 
 class _HostSlot:
-    """One of the host places Prism granted: its weights, the expert it was loaded with and the one it holds now."""
-    __slots__ = ("payload", "geometry", "home", "owner", "guards")
+    """One of the host places Prism granted: its weights, the expert it was loaded with and the one it holds now.
+    `filling` is the expert the reader thread is writing into it; `promised` keeps it for a copy to the card."""
+    __slots__ = ("payload", "geometry", "home", "owner", "guards", "filling", "promised")
 
     def __init__(self, key: Tuple[Hashable, int], payload: Any, geometry: Hashable):
         self.payload, self.geometry = payload, geometry
         self.home = self.owner = key
         self.guards: List[Callable[[], bool]] = []
+        self.filling: Optional[Tuple[Hashable, int]] = None
+        self.promised = False
 
 
 class HostRamPool:
@@ -538,10 +544,20 @@ class HostRamPool:
     read from its views into the unprotected slot of its own geometry class with the lowest utility: the pool never
     allocates a byte. With no slot to take, the expert is served from its views. With no `slots` the pool is inactive.
 
+    `prefetch_to_ram` does the same read ahead of the call, on the pool's one reader thread (started by the first of
+    them, ended by `close` and `restore`): the slot is chosen by the calling thread and nothing else moves it until the
+    read is over, then it stays promised to the copy to the card that follows (`guard`), or until `let_go`. The lock
+    covers the tables the reader thread writes when it publishes an expert; every other method is the engine thread's.
+    `async_ssd_reads` counts the reads of the reader thread, `sync_ssd_reads` those the engine thread did itself.
+    Every `get` is one of three: a `ram_hits`, a `sync_ssd_reads`, or a `waited_on_prefetch` when the engine thread had
+    to wait for the read ahead of that very expert to end. `waited_on_slot` counts the waits of a `sync_ssd_reads` for a
+    slot another expert was being read into.
+
     The tensor work is the branch's, passed as callables (this module holds no tensor library):
     `geometry(payload)` is the class of a slot, `held_geometry(views)` the class the views are held in once converted,
     `fill(payload, views)` converts in place, `serve(views)` gives the weights of an expert that takes no slot,
-    `release_pages(views)` returns the views' file pages, `address(payload)` names the bytes of a payload.
+    `release_pages(views)` returns the views' file pages, `address(payload)` names the bytes of a payload,
+    `read_ahead(views)`, when given, tells the kernel the reader thread is about to read them.
     """
 
     def __init__(self, slots: Optional[Dict[Tuple[Hashable, int], Any]] = None, *,
@@ -551,19 +567,25 @@ class HostRamPool:
                  fill: Optional[Callable[[Any, Any], None]] = None,
                  serve: Optional[Callable[[Any], Any]] = None,
                  release_pages: Optional[Callable[[Any], None]] = None,
-                 address: Optional[Callable[[Any], Iterable[Hashable]]] = None):
+                 address: Optional[Callable[[Any], Iterable[Hashable]]] = None,
+                 read_ahead: Optional[Callable[[Any], None]] = None):
         self.file_hosts = dict(file_hosts or {})
         self._geometry, self._held_geometry, self._fill = geometry, held_geometry, fill
         self._serve, self._release_pages, self._address = serve, release_pages, address
+        self._read_ahead = read_ahead
         self._slots: List[_HostSlot] = []
         self._classes: Dict[Hashable, List[int]] = {}
         self._owner: Dict[Tuple[Hashable, int], int] = {}
         self._by_address: Dict[Hashable, int] = {}
         self._from_file: List[Tuple[Any, Any, Callable[[], bool]]] = []   # (views, weights) a copy may still read
         self._served: Dict[Tuple[Hashable, int], Tuple[Any, Any]] = {}    # handed out, no copy recorded yet
-        self.ram_hits = self.ssd_reads = self.evictions = self.file_serves = 0
+        self._fills: Dict[Tuple[Hashable, int], Tuple[Future, int]] = {}  # read under way, or failed and not yet told
+        self._reader: Optional[ThreadPoolExecutor] = None
+        self._lock: Any = nullcontext()
+        self.reset_counts()
         if not slots:
             return
+        self._lock = threading.Lock()
         missing = [n for n, c in (("geometry", geometry), ("held_geometry", held_geometry), ("fill", fill),
                                   ("serve", serve), ("release_pages", release_pages), ("address", address))
                    if c is None]
@@ -584,6 +606,21 @@ class HostRamPool:
     @property
     def capacity(self) -> int:
         return len(self._slots)
+
+    def reset_counts(self) -> None:
+        """Start the counters over (no read ahead is under way)."""
+        self.ram_hits = self.evictions = self.file_serves = 0
+        self.async_ssd_reads = self.sync_ssd_reads = self.waited_on_prefetch = self.waited_on_slot = 0
+
+    @property
+    def ssd_reads(self) -> int:
+        """Every expert read from the files, by either thread."""
+        return self.async_ssd_reads + self.sync_ssd_reads
+
+    @property
+    def engine_thread_ssd_reads(self) -> int:
+        """The reads the engine thread waited for because nothing had predicted them in time."""
+        return self.sync_ssd_reads
 
     def __len__(self) -> int:
         return len(self._owner)
@@ -609,40 +646,139 @@ class HostRamPool:
             protect: Iterable[Tuple[Hashable, int]] = ()) -> Any:
         """The host weights of `(layer, expert)`: its slot, or its files (into a slot when one can be taken)."""
         key = (layer, int(expert))
+        fill = self._fills.get(key)
+        waited = fill is not None and self._wait_for(key, fill[0])
         index = self._owner.get(key)
         if index is not None:
-            self.ram_hits += 1
+            self.ram_hits += not waited
+            self._slots[index].promised = False
             return self._slots[index].payload
-        views = self.file_hosts.get(key)
-        if views is None:
-            raise RuntimeError(f"ZERO FALLBACK: expert {expert} of {layer!r} is in no host slot and has no view in the "
-                               f"container's files")
+        views = self._views_of(key)
         self.reap()
-        self.ssd_reads += 1
-        index = self._pick(self._held_geometry(views), score_fn, set(protect))
+        self.sync_ssd_reads += 1
+        index = self._pick_for_a_call(self._held_geometry(views), score_fn, set(protect))
         if index is None:
             self.file_serves += 1
             payload = self._serve(views)
             self._served[key] = (views, payload)
             return payload
         slot = self._slots[index]
-        if slot.owner is not None:
-            del self._owner[slot.owner]
-            self.evictions += 1
-        slot.owner = None           # a conversion that fails leaves a free slot, never a half-written expert
+        self._vacate(slot)          # a conversion that fails leaves a free slot, never a half-written expert
         self._fill(slot.payload, views)
         self._release_pages(views)
-        slot.owner = key
-        self._owner[key] = index
+        with self._lock:
+            slot.owner = key
+            self._owner[key] = index
         return slot.payload
 
-    def _pick(self, geometry: Hashable, score_fn, protect) -> Optional[int]:
-        free = [i for i in self._classes.get(geometry, ()) if not self._slots[i].guards]
-        for i in free:
-            if self._slots[i].owner is None:
-                return i
-        free = [i for i in free if self._slots[i].owner not in protect]
-        return min(free, key=lambda i: (score_fn(self._slots[i].owner), i)) if free else None
+    def prefetch_to_ram(self, layer: Hashable, expert: int, *, score_fn: Callable[[Tuple[Hashable, int]], float],
+                        protect: Iterable[Tuple[Hashable, int]] = ()) -> bool:
+        """Have the reader thread bring `(layer, expert)` from its files into a slot, without waiting: True when a slot
+        holds it or is being filled with it, False when no slot can be taken (nothing is read then)."""
+        if not self._slots:
+            return False
+        key = (layer, int(expert))
+        if key in self._fills or key in self._owner:        # in this order: a read that ends leaves the first for the second
+            return True
+        views = self._views_of(key)
+        self.reap()
+        index = self._pick(self._held_geometry(views), score_fn, set(protect))
+        if index is None:
+            return False
+        slot = self._slots[index]
+        self._vacate(slot)
+        slot.filling, slot.promised = key, True
+        if self._reader is None:
+            self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nbx-expert-ssd")
+        future: Future = Future()
+        self._fills[key] = (future, index)      # before the reader can publish it
+        self._reader.submit(self._read_into, key, index, views, future)
+        return True
+
+    def filling(self, layer: Hashable, expert: int) -> bool:
+        """True while the reader thread has this expert to bring in (or failed to, until `get` or `restore` says so)."""
+        return (layer, int(expert)) in self._fills
+
+    def let_go(self, layer: Hashable, expert: int) -> None:
+        """No copy to the card will follow the read ahead of this expert: its slot can be taken again."""
+        key = (layer, int(expert))
+        with self._lock:
+            index = self._fills[key][1] if key in self._fills else self._owner.get(key)
+            if index is not None and key in (self._slots[index].filling, self._slots[index].owner):
+                self._slots[index].promised = False
+
+    def _read_into(self, key: Tuple[Hashable, int], index: int, views: Any, future: Future) -> None:
+        """The reader thread's work: the views' bytes converted into the slot, then the expert published."""
+        slot = self._slots[index]
+        try:
+            if self._read_ahead is not None:
+                self._read_ahead(views)
+            self._fill(slot.payload, views)
+            self._release_pages(views)
+        except BaseException as error:
+            with self._lock:
+                slot.filling, slot.promised = None, False
+            future.set_exception(error)
+            return
+        with self._lock:
+            slot.owner, slot.filling = key, None
+            self._owner[key] = index
+            self.async_ssd_reads += 1
+            del self._fills[key]
+        future.set_result(None)
+
+    def _wait_for(self, key: Tuple[Hashable, int], future: Future) -> bool:
+        """The read of `key` is over on return, True when it had to be waited for; a read that failed raises its own
+        error here, once."""
+        waited = not future.done()
+        self.waited_on_prefetch += waited
+        error = future.exception()
+        if error is not None:
+            self._fills.pop(key, None)
+            raise error
+        return waited
+
+    def _views_of(self, key: Tuple[Hashable, int]) -> Any:
+        views = self.file_hosts.get(key)
+        if views is None:
+            raise RuntimeError(f"ZERO FALLBACK: expert {key[1]} of {key[0]!r} is in no host slot and has no view in the "
+                               f"container's files")
+        return views
+
+    def _vacate(self, slot: _HostSlot) -> None:
+        with self._lock:
+            if slot.owner is not None:
+                del self._owner[slot.owner]
+                self.evictions += 1
+            slot.owner, slot.promised = None, False
+
+    def _pick(self, geometry: Hashable, score_fn, protect, promised: bool = False) -> Optional[int]:
+        with self._lock:
+            free = [i for i in self._classes.get(geometry, ())
+                    if not self._slots[i].guards and self._slots[i].filling is None
+                    and self._slots[i].promised <= promised]
+            for i in free:
+                if self._slots[i].owner is None:
+                    return i
+            free = [i for i in free if self._slots[i].owner not in protect]
+            return min(free, key=lambda i: (score_fn(self._slots[i].owner), i)) if free else None
+
+    def _pick_for_a_call(self, geometry: Hashable, score_fn, protect) -> Optional[int]:
+        """The slot of an expert a call reads now. A call goes before a prediction: with no other slot it takes one
+        promised to a copy ahead, then one whose read ahead ends, before the expert is served outside the slots."""
+        while True:
+            index = self._pick(geometry, score_fn, protect)
+            if index is None:
+                index = self._pick(geometry, score_fn, protect, promised=True)
+            if index is not None:
+                return index
+            with self._lock:
+                ends = [f for key, (f, i) in self._fills.items() if key not in protect
+                        and self._slots[i].filling == key and self._slots[i].geometry == geometry]
+            if not ends:
+                return None
+            self.waited_on_slot += 1
+            wait(ends[:1])
 
     def guard(self, layer: Hashable, expert: int, done: Callable[[], bool]) -> None:
         """A copy reads this expert's host weights until `done()`: its slot is not reused, its file pages stay."""
@@ -670,9 +806,29 @@ class HostRamPool:
                 raise RuntimeError(f"ZERO FALLBACK: expert {expert} of {layer!r} was read directly from a host slot "
                                    f"that now holds {held} - routed experts are read through HostRamPool.get")
 
+    def wait_inflight(self) -> None:
+        """Wait until the reader thread writes into no slot any more; nothing is raised (see `close`)."""
+        with self._lock:
+            under_way = [future for future, _index in self._fills.values()]
+        wait(under_way)
+
+    def close(self) -> None:
+        """End the reader thread once its reads are over; the next `prefetch_to_ram` starts another. The error of a
+        read that failed is kept for `get` or `restore`."""
+        if self._reader is not None:
+            self.wait_inflight()
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            reader.shutdown(wait=True)
+        for slot in self._slots:
+            slot.promised = False
+
     def restore(self) -> None:
         """Give every slot back to the expert it was loaded with, so the executor's weights are true again. The caller
-        has waited for the copies in flight."""
+        has waited for the copies in flight; the reads ahead are waited for here."""
+        self.close()
+        errors = [future.exception() for future, _index in self._fills.values()]     # failed, and no call was told
+        self._fills.clear()
         self.reap()
         if self._from_file or any(slot.guards for slot in self._slots):
             raise RuntimeError("HostRamPool.restore: a copy still reads a host slot - synchronize the copy stream first")
@@ -692,6 +848,77 @@ class HostRamPool:
                 self._release_pages(views)
                 slot.owner = slot.home
                 self._owner[slot.home] = index
+        if errors:       # told once the slots are true again
+            raise errors[0]
+
+
+class HostToCardChain:
+    """What both engines' expert stores do with an expert predicted ahead of its call when the pinned host experts are
+    recycled (`HostRamPool`): one a host slot holds is copied to the card at once, one still in the files is read by the
+    pool's reader thread and copied to the card by the first `drain_ahead` that finds it in RAM. The engine thread waits
+    for neither. The branch gives `residency`, `ram_pool` and `_copy_now(layer, experts, protect)`, its copy ahead."""
+    ram_pool: Optional[HostRamPool] = None
+    _pending_h2d: Tuple[Tuple[Hashable, int], ...] = ()     # predicted, not on the card yet, in the order predicted
+
+    @property
+    def recycles_host(self) -> bool:
+        """True when the pinned host experts are recycled places (`HostRamPool`): a weight name no longer says which
+        expert its bytes are, so every host read goes through the pool."""
+        return self.ram_pool is not None and self.ram_pool.capacity > 0
+
+    def _copy_now(self, layer: Hashable, experts: List[int], protect) -> int:
+        raise NotImplementedError
+
+    def send_ahead(self, layer: Hashable, experts: Iterable[int], protect) -> int:
+        """Bring the predicted `experts` of `layer` towards the card; the number of copies to it started now."""
+        experts = [int(e) for e in experts]
+        if not self.recycles_host:
+            return self._copy_now(layer, experts, protect)
+        in_ram = [e for e in experts if self.ram_pool.holds(layer, e)]
+        copied = self._copy_now(layer, in_ram, protect) if in_ram else 0
+        for e in experts:
+            if e not in in_ram:
+                self._read_ahead_of(layer, e, protect)
+                if (layer, e) not in self._pending_h2d:
+                    self._pending_h2d += ((layer, e),)
+        return copied
+
+    def _read_ahead_of(self, layer: Hashable, expert: int, protect) -> None:
+        """Without a slot to take now, the expert stays pending and the next `drain_ahead` asks again."""
+        self.ram_pool.prefetch_to_ram(layer, expert, score_fn=self.residency.utility_score, protect=protect)
+
+    def drain_ahead(self, protect, reached: Optional[Hashable] = None) -> int:
+        """Start the copy to the card of every pending expert whose read is over, never evicting `protect`; the experts
+        of the layer `reached` are the call's own from now on. The number of copies started."""
+        if not self._pending_h2d:
+            return 0
+        pool, protect = self.ram_pool, set(protect)
+        waiting: List[Tuple[Hashable, int]] = []
+        ready: Dict[Hashable, List[int]] = {}
+        for key in self._pending_h2d:
+            if key[0] == reached or self.residency.slot_of(*key) is not None:
+                pool.let_go(*key)
+            elif not pool.filling(*key) and pool.holds(*key):   # in this order: a read that ends goes from one to the other
+                ready.setdefault(key[0], []).append(key[1])
+            else:
+                waiting.append(key)
+        self._pending_h2d = tuple(waiting)
+        copied = 0
+        for layer, experts in ready.items():
+            if len(experts) + len(protect) <= self.residency.n_slots:
+                copied += self._copy_now(layer, experts, protect)
+                protect |= {(layer, e) for e in experts}
+            for e in experts:
+                pool.let_go(layer, e)
+        for layer, e in waiting:
+            self._read_ahead_of(layer, e, protect)
+        return copied
+
+    def forget_ahead(self) -> None:
+        """Drop the pending experts and end the pool's reader thread, its reads over."""
+        self._pending_h2d = ()
+        if self.recycles_host:
+            self.ram_pool.close()
 
 
 @dataclass(frozen=True)

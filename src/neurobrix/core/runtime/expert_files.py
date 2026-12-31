@@ -302,6 +302,24 @@ def is_served_from_files(stored, compute, dtype_reader: DtypeReader) -> bool:
         and held_dtype(stored, compute, dtype_reader) == dtype_reader.parse("F16"))
 
 
+def read_ahead(span: ExpertFileSpan) -> None:
+    """Ask the kernel to bring the stored bytes of `span` into its page cache; nothing to ask where the platform has no
+    `posix_fadvise` (the read itself brings them). Called by the thread that reads them next: the request may wait."""
+    if not hasattr(os, "posix_fadvise"):
+        return
+    fd = os.open(span.shard, os.O_RDONLY)
+    try:
+        os.posix_fadvise(fd, span.offset, span.nbytes, os.POSIX_FADV_WILLNEED)
+    finally:
+        os.close(fd)
+
+
+def read_ahead_of(span_of: Dict[int, ExpertFileSpan]) -> Callable[[object], None]:
+    """The call that asks for the bytes of one file view, given the span of each view by `id`; a view with no span is a
+    KeyError. The executor keeps it beside the views themselves (`_expert_file_hosts`), so the ids stay theirs."""
+    return lambda view: read_ahead(span_of[id(view)])
+
+
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],
                build: Callable[[mmap.mmap, ExpertFileSpan, str], object],
                shard_maps_cls,

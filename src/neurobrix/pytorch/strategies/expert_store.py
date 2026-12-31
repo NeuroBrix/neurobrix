@@ -157,7 +157,7 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
     store.residency.last_routed.clear()
     store.bytes_in = 0
     if recycled:
-        pool.ram_hits = pool.ssd_reads = pool.evictions = pool.file_serves = 0
+        pool.reset_counts()
     return n_file
 
 
@@ -244,8 +244,10 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
 
     def fill(slot, views):
         from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
-        for dst, src in zip(slot, views):
-            safe_dtype_convert(src, dst.dtype, out=dst)
+        import torch
+        with torch.inference_mode():    # a mode of each thread, and the only one that may write the loader's weights
+            for dst, src in zip(slot, views):
+                safe_dtype_convert(src, dst.dtype, out=dst)
 
     def serve(views):
         """The views themselves where the store copies them as stored (bf16 converts in its fp16 slot), else a copy in
@@ -260,7 +262,8 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
         held_geometry=lambda trip: tuple((tuple(t.shape), held(t.dtype)) for t in trip),
         fill=fill, serve=serve,
         release_pages=lambda trip: [executor.release_mapped_expert_pages(t) for t in trip],
-        address=lambda trip: [address(t) for t in trip])
+        address=lambda trip: [address(t) for t in trip],
+        read_ahead=lambda trip: [executor.read_ahead_expert_pages(t) for t in trip])
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):

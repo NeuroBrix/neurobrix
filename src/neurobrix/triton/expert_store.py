@@ -11,6 +11,9 @@ own policy over it:
     stream; the compute stream waits for a call's copies before its kernels, so once the host has read the
     next call's routing back (`on_routed`), every copy up to the last awaited one is finished. A copy no
     call has waited for yet keeps its host place; `settle` waits for them all;
+  * the way of a predicted expert still in the files (`HostToCardChain`): the pool's reader thread brings it into
+    its host place, and the first of `on_routed`, `prefetch_lookahead` and `prefetch_next` to find it there copies
+    it to the card;
   * L+1 / L+2 lookahead prefetch (`prefetch_lookahead`, `on_enqueued`) active by default behind
     the calibrated profitability gate (`LookaheadGate`, no `NBX_EXPERT_PREFETCH` opt-in guard);
   * the recording of the component's routing reuse curve and observed lookahead hit/waste rates
@@ -22,11 +25,10 @@ import logging
 
 from nbxtensor.memory import ExpertSlotStore
 
-from neurobrix.core.runtime.expert_residency import experts_in_files, is_ssd_backed
+from neurobrix.core.runtime.expert_residency import HostToCardChain, experts_in_files, is_ssd_backed
 
 
-class NBXExpertStore(ExpertSlotStore):
-    ram_pool = None
+class NBXExpertStore(HostToCardChain, ExpertSlotStore):
     lookahead_record = None
     lookahead_driven = False
     lookahead_index = None
@@ -56,12 +58,6 @@ class NBXExpertStore(ExpertSlotStore):
             return gates
         self._file_gates[layer] = gates[0]
         return [self.slots[0][0], *gates[1:]]
-
-    @property
-    def recycles_host(self) -> bool:
-        """True when the pinned host experts are recycled places (`HostRamPool`): a weight name no longer says which
-        expert its bytes are, so every host read goes through the pool."""
-        return self.ram_pool is not None and self.ram_pool.capacity > 0
 
     def _held(self, layer, host, protect=()):
         """The host reader the library's copies call: each expert in the slots' dtypes, from the recycled pinned places
@@ -95,7 +91,7 @@ class NBXExpertStore(ExpertSlotStore):
         self._awaited_seq = max([self._awaited_seq, *waited])     # both stay empty when no host place is recycled
         return out
 
-    def _copy_ahead(self, layer, experts, protect) -> int:
+    def _copy_now(self, layer, experts, protect) -> int:
         """`prefetch` of `experts` through `_held`, noting each copy's number until the call that waits for it."""
         host = self._held(layer, self.hosts[layer], protect)
         if not self.recycles_host:
@@ -108,11 +104,13 @@ class NBXExpertStore(ExpertSlotStore):
         return self.prefetch(layer, experts, noted, protect)
 
     def settle(self) -> None:
-        """Wait on the host for every copy the store's stream holds: no host place is read any more."""
+        """Wait on the host for every copy the store's stream holds and every read ahead: no host place is read or
+        written any more."""
         if self._stream:
             from nbxtensor.memory import Stream
             Stream(handle=self._stream).synchronize()
         self._done_seq = self._awaited_seq = self._copy_seq
+        self.forget_ahead()
 
     def decodes_on_card(self, layer) -> bool:
         return self.trace is None and super().decodes_on_card(layer)    # a recorded routing is read on the host
@@ -120,6 +118,7 @@ class NBXExpertStore(ExpertSlotStore):
     def on_routed(self, layer, routed, host) -> None:
         self.hosts[layer] = host    # the next layer's prefetch reads it (step 3)
         self._done_seq = self._awaited_seq      # the routing came back from behind those copies
+        self.drain_ahead({(layer, int(e)) for e in routed}, reached=layer)
 
     def should_lookahead(self, target_layer, protect) -> bool:
         """True when evaluating the lookahead router for `target_layer` can issue a profitable async copy."""
@@ -143,7 +142,7 @@ class NBXExpertStore(ExpertSlotStore):
         if self.in_place:
             return 0
         protect = {(layer, int(e)) for e in routed}
-        total = 0
+        total = self.drain_ahead(protect)
         gate = getattr(self.residency, "gate", None)
         for target_layer, predicted in predictions:
             if target_layer not in self.hosts or not predicted:
@@ -156,7 +155,7 @@ class NBXExpertStore(ExpertSlotStore):
             experts = self.residency.plan_lookahead(target_layer, predicted, protect)
             if not experts:
                 continue
-            n = self._copy_ahead(target_layer, experts, protect)
+            n = self.send_ahead(target_layer, experts, protect)
             total += n
             protect |= {(target_layer, int(e)) for e in experts}
         return total
@@ -172,21 +171,22 @@ class NBXExpertStore(ExpertSlotStore):
         when calibrated; 0 on `in_place=True` unified memory). Never evicts `routed`."""
         if self.in_place:
             return 0
+        protect = {(layer, int(e)) for e in routed}
+        drained = self.drain_ahead(protect)
         nxt = self.residency.next_layer(layer)
         if nxt is None or nxt not in self.hosts:
-            return 0
-        protect = {(layer, int(e)) for e in routed}
+            return drained
         gate = getattr(self.residency, "gate", None)
         pred = self.residency.predicted(nxt)
         if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
-            return 0
+            return drained
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
-            return 0
+            return drained
         if gate is not None and pred:
             gate.record_prediction(nxt, pred)
-        return self._copy_ahead(nxt, experts, protect)
+        return drained + self.send_ahead(nxt, experts, protect)
 
     def release(self) -> None:
         try:
