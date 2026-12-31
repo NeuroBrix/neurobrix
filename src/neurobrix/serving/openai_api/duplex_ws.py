@@ -102,11 +102,6 @@ _HALF_DUPLEX_TRIGGER_KEYS = (
     "enable_speculative_snapshot", "restore_speculative_snapshot",
 )
 
-_HALF_DUPLEX_PREFILL_KEYS = (
-    "max_slice_nums", "stack_frames", "omni_mode", "use_tts_template",
-    "enable_thinking", "enable_speculative_snapshot", "restore_speculative_snapshot",
-)
-
 _HALF_DUPLEX_GEN_KEYS = (
     "length_penalty", "audio_chunk_tokens", "repetition_penalty", "window",
     "window_high_tokens", "window_low_tokens", "window_enabled", "do_sample",
@@ -368,18 +363,26 @@ def _spool_b64_audio(b64_str: str, spool_dir: Path, stem: str) -> Any:
 def _extract_result_fields(res: Any, runner: Any, engine: Any) -> Tuple[str, bool, bool, bytes, Optional[int]]:
     if isinstance(res, Mapping):
         text = str(res.get("text") or "")
+        token_ids = res.get("token_ids")
         is_listen = bool(res.get("is_listen", False))
         end_of_turn = bool(res.get("end_of_turn", False))
-        audio = res.get("audio")
+        audio = res.get("audio_waveform")
+        if audio is None:
+            audio = res.get("audio")
         if audio is None:
             audio = res.get("audio_pcm16")
     else:
         text = str(getattr(res, "text", "") or "")
+        token_ids = getattr(res, "token_ids", None)
         is_listen = bool(getattr(res, "is_listen", False))
         end_of_turn = bool(getattr(res, "end_of_turn", False))
-        audio = getattr(res, "audio", None)
+        audio = getattr(res, "audio_waveform", None)
+        if audio is None:
+            audio = getattr(res, "audio", None)
         if audio is None:
             audio = getattr(res, "audio_pcm16", None)
+    if not text and token_ids and runner is not None and callable(getattr(runner, "decode_ids", None)):
+        text = str(runner.decode_ids(token_ids) or "")
     pcm16 = audio_to_pcm16_bytes(audio)
     sr = resolve_duplex_sample_rate(runner, engine, res)
     return text, is_listen, end_of_turn, pcm16, sr
@@ -435,12 +438,16 @@ def _build_prepare_kwargs(msg: Mapping[str, Any], spool_dir: Path) -> Tuple[Dict
         kwargs["ref_audio_path"] = msg["ref_audio_path"]
     elif msg.get("ref_audio_b64") is not None:
         val = _spool_b64_audio(str(msg["ref_audio_b64"]), spool_dir, "ref_audio")
-        kwargs["ref_audio_path" if isinstance(val, str) else "ref_audio"] = val
+        kwargs["ref_audio_path" if isinstance(val, str) else "ref_audio_pcm"] = val
+        if not isinstance(val, str) and msg.get("ref_audio_sr") is not None:
+            kwargs["ref_audio_sr"] = int(msg["ref_audio_sr"])
     if msg.get("vocoder_ref_audio_path") is not None:
         kwargs["vocoder_ref_audio_path"] = msg["vocoder_ref_audio_path"]
     elif msg.get("vocoder_ref_audio_b64") is not None:
         val = _spool_b64_audio(str(msg["vocoder_ref_audio_b64"]), spool_dir, "vocoder_ref_audio")
-        kwargs["vocoder_ref_audio_path" if isinstance(val, str) else "vocoder_ref_audio"] = val
+        kwargs["vocoder_ref_audio_path" if isinstance(val, str) else "vocoder_ref_audio_pcm"] = val
+        if not isinstance(val, str) and msg.get("vocoder_ref_audio_sr") is not None:
+            kwargs["vocoder_ref_audio_sr"] = int(msg["vocoder_ref_audio_sr"])
     if msg.get("seed") is not None:
         kwargs["seed"] = int(msg["seed"])
     if overrides:
@@ -510,7 +517,7 @@ def _handle_ws_binary(state: _WsSessionState, payload: bytes) -> None:
         })
         return
     audio_arr, _ = decode_audio_payload(payload)
-    res = _call_worker(state.door, lambda: state.runner.push_unit(audio=audio_arr), "duplex.push_unit")
+    res = _call_worker(state.door, lambda: state.runner.push_unit(audio_waveform=audio_arr), "duplex.push_unit")
     _send_unit_result(state, res, state.binary_audio_default)
 
 
@@ -544,16 +551,27 @@ def _handle_ws_unit_push(state: _WsSessionState, msg: Mapping[str, Any]) -> None
     push_kwargs: Dict[str, Any] = {}
     if msg.get("audio_b64"):
         audio_arr, _ = decode_audio_payload(decode_base64_bytes(str(msg["audio_b64"])))
-        push_kwargs["audio"] = audio_arr
+        push_kwargs["audio_waveform"] = audio_arr
     if msg.get("frames_b64"):
-        push_kwargs["frames"] = decode_frames_b64(msg["frames_b64"])
+        push_kwargs["frame_list"] = decode_frames_b64(msg["frames_b64"])
     if msg.get("text_list") is not None:
         push_kwargs["text_list"] = list(msg["text_list"])
     elif msg.get("text") is not None:
         push_kwargs["text_list"] = [str(msg["text"])]
+    direct_keys = ("max_slice_nums", "stack_frames", "generate_audio")
+    overrides: Dict[str, Any] = {}
+    raw_ov = msg.get("overrides")
+    if isinstance(raw_ov, Mapping):
+        overrides.update(raw_ov)
     for k, v in msg.items():
-        if k not in _PUSH_RESERVED_KEYS and v is not None:
+        if k in _PUSH_RESERVED_KEYS or k == "overrides" or v is None:
+            continue
+        if k in direct_keys:
             push_kwargs[k] = v
+        else:
+            overrides[k] = v
+    if overrides:
+        push_kwargs["overrides"] = overrides
     res = _call_worker(state.door, lambda: state.runner.push_unit(**push_kwargs), "duplex.push_unit")
     _send_unit_result(state, res, bool(msg.get("binary_audio", state.binary_audio_default)))
 
@@ -709,14 +727,35 @@ def _prefill_half_duplex(door, runner, body: Dict[str, Any], session_id: str, sp
     raw_messages = body.get("messages")
     if not (isinstance(raw_messages, list) and raw_messages):
         return
-    prefill_messages = []
+    text_list: List[str] = []
+    frame_list: List[Any] = []
+    audio_chunks: List[np.ndarray] = []
     for i, m in enumerate(raw_messages):
         if not isinstance(m, dict) or m.get("role") not in ("system", "developer", "user", "assistant", "tool"):
             raise errors.ApiError(400, f"messages[{i}] needs a valid role", param="messages")
-        role = "system" if m["role"] == "developer" else m["role"]
-        prefill_messages.append({"role": role, "content": parts_of(m.get("content"), spool, str(i))})
-    prefill_kwargs: Dict[str, Any] = {"session_id": session_id, "messages": prefill_messages}
-    for k in _HALF_DUPLEX_PREFILL_KEYS:
+        for part in parts_of(m.get("content"), spool, str(i)):
+            ptype = part.get("type") if isinstance(part, Mapping) else None
+            if ptype == "text" and part.get("text"):
+                text_list.append(str(part["text"]))
+            elif ptype == "image" and part.get("path"):
+                from PIL import Image
+                with Image.open(str(part["path"])) as im:
+                    frame_list.append(im.convert("RGB"))
+            elif ptype == "audio" and part.get("path"):
+                arr, _ = decode_audio_payload(Path(str(part["path"])).read_bytes())
+                if arr.size > 0:
+                    audio_chunks.append(arr)
+    prefill_kwargs: Dict[str, Any] = {
+        "session_id": session_id,
+        "is_last_chunk": bool(body.get("is_last_chunk", True)),
+    }
+    if text_list:
+        prefill_kwargs["text_list"] = text_list
+    if frame_list:
+        prefill_kwargs["frame_list"] = frame_list
+    if audio_chunks:
+        prefill_kwargs["audio_waveform"] = np.concatenate(audio_chunks) if len(audio_chunks) > 1 else audio_chunks[0]
+    for k in ("max_slice_nums", "stack_frames", "omni_mode", "use_tts_template", "enable_thinking"):
         if body.get(k) is not None:
             prefill_kwargs[k] = body[k]
     _call_worker(door, lambda: runner.half_duplex_prefill(**prefill_kwargs), "half_duplex.prefill")
@@ -739,12 +778,22 @@ def _prefill_only_reply(handler, stream: bool, meta: Dict[str, Any]) -> Optional
 
 def _build_half_duplex_gen_kwargs(body: Dict[str, Any], session_id: str, want_audio: bool, number_fn) -> Dict[str, Any]:
     gen_kwargs: Dict[str, Any] = {"session_id": session_id, "generate_audio": want_audio}
+    overrides: Dict[str, Any] = {}
     max_tokens = number_fn(body, "max_completion_tokens", int, 1) or number_fn(body, "max_tokens", int, 1)
     if max_tokens is not None:
-        gen_kwargs["max_tokens"] = max_tokens
+        overrides["max_tokens"] = max_tokens
+    if body.get("teacher_forcing") is not None:
+        gen_kwargs["teacher_forcing_text"] = str(body["teacher_forcing"])
+    if body.get("enable_speculative_snapshot") is not None:
+        gen_kwargs["enable_speculative_snapshot"] = bool(body["enable_speculative_snapshot"])
+    if body.get("restore_speculative_snapshot") is not None:
+        gen_kwargs["restore_speculative_snapshot"] = bool(body["restore_speculative_snapshot"])
+    skip = {"teacher_forcing", "enable_speculative_snapshot", "restore_speculative_snapshot", "reset_token2wav_cache", "max_slice_nums", "stack_frames"}
     for k in _HALF_DUPLEX_GEN_KEYS:
-        if body.get(k) is not None:
-            gen_kwargs[k] = body[k]
+        if k not in skip and body.get(k) is not None:
+            overrides[k] = body[k]
+    if overrides:
+        gen_kwargs["overrides"] = overrides
     return gen_kwargs
 
 

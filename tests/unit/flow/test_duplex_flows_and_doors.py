@@ -1998,7 +1998,7 @@ def test_mutant_m3_session_break_yields_listen_eot_silence_and_resume_recovers(t
     assert r_after.is_listen is False
     assert r_after.end_of_turn is True
     assert 12 in r_after.token_ids
-    assert "again" in runner._decode_ids(r_after.token_ids)
+    assert "again" in runner.decode_ids(r_after.token_ids)
     assert r_after.audio_waveform is not None
     assert float(np.max(np.abs(r_after.audio_waveform))) > 0.0
 
@@ -2161,3 +2161,373 @@ def test_ffmpeg_mp4_mux_omits_shortest_and_enforces_timeout(tmp_path: Path, monk
     monkeypatch.setattr(duplex_media.subprocess, "run", _timeout_run)
     with pytest.raises(RuntimeError, match="timed out"):
         duplex_media._run_ffmpeg_mux(cmd_burn, tmp_path)
+
+
+# =============================================================================
+# Real DuplexRunner (PyTorch + Triton) door & warm-serve integration tests (#4095 QA 3896)
+# =============================================================================
+
+def _make_real_runner_for_doors(tmp_path: Path, backend: str, *, defaults: Optional[Dict[str, Any]] = None):
+    """Build a real PyTorch or Triton `DuplexRunner` wired with lightweight component spies."""
+    from neurobrix.core.module.tokenizer.contract import TokenizerFacts
+    cache_path = _write_synthetic_cache(tmp_path)
+    topo = _synthetic_topology()
+    pkg = SimpleNamespace(cache_path=cache_path, topology=topo, defaults=defaults or {})
+    tok = _SimpleTokenizer()
+    tok.facts = TokenizerFacts(
+        where="synthetic", config={}, tokenizer_class="Synthetic",
+        bos_token="<s>", eos_token="</s>", pad_token="<pad>", unk_token="<unk>",
+        bos_token_id=1, eos_token_id=2, pad_token_id=0, unk_token_id=0,
+        add_bos_token=False, add_eos_token=False, model_max_length=None,
+        padding_side="right", truncation_side="right", legacy=False,
+        do_lower_case=False, added_tokens_decoder={}, chat_template=None,
+    )
+
+    if backend == "pytorch":
+        import torch
+        from neurobrix.pytorch.core.flow.duplex import DuplexRunner as RunnerCls
+        ctx = SimpleNamespace(
+            primary_device="cpu",
+            pkg=pkg,
+            modules={"tokenizer": tok},
+            variable_resolver=SimpleNamespace(resolved={}),
+            executors={},
+            persistent_mode=False,
+            compute_dtype=lambda _name: torch.float32,
+        )
+        vlm_flow = SimpleNamespace(
+            ctx=ctx,
+            _decoder=lambda: ("llm", None, None),
+            duplex_decoder_spec=lambda: ("llm", None, None, torch.float32),
+            _ensure_weights_loaded=lambda _c: None,
+            _execute_component=lambda _c, _m, _a: None,
+            _get_component_output=lambda _c: None,
+        )
+        runner = RunnerCls(vlm_flow)
+        runner.device = torch.device("cpu")
+        runner.dtype = torch.float32
+        runner._vocoder.device = torch.device("cpu")
+        runner._vocoder.dtype = torch.float32
+        zeros_fn = lambda shape: torch.zeros(shape, dtype=torch.float32)
+    else:
+        import nbxtensor
+        from nbxtensor import DType
+        from neurobrix.triton.flow.duplex import DuplexRunner as RunnerCls
+        ctx = SimpleNamespace(
+            primary_device="cpu",
+            pkg=pkg,
+            modules={"tokenizer": tok},
+            variable_resolver=SimpleNamespace(resolved={}),
+            executors={},
+            persistent_mode=False,
+            compute_dtype=lambda _name: DType.float32,
+        )
+        vlm_flow = SimpleNamespace(
+            ctx=ctx,
+            _decoder=lambda: ("llm", None, None),
+            duplex_decoder_spec=lambda: ("llm", None, None, DType.float32),
+            _ensure_weights_loaded=lambda _c: None,
+            _execute_component=lambda _c, _m, _a: None,
+            _get_component_output=lambda _c: None,
+        )
+        runner = RunnerCls(vlm_flow)
+        runner.dev = "cpu"
+        runner._vocoder.dev = "cpu"
+        runner._to_dev = lambda x: x
+        zeros_fn = lambda shape: nbxtensor.zeros(shape, dtype=DType.float32, device="cpu")
+
+    class _DoorSpyKV(_SpyKVWrapper):
+        def __init__(self):
+            super().__init__()
+            self._branches = {}
+            self._next_b = 0
+
+        def new_branch(self):
+            b = self._next_b
+            self._next_b += 1
+            self._branches[b] = 0
+            return b
+
+        def use_branch(self, b):
+            self.seq_len = self._branches.get(b, 0)
+
+        def branch_state(self):
+            return self.seq_len
+
+        def clone_branch(self, state=None):
+            return self.seq_len if state is None else state
+
+        def drop_branch(self, _b):
+            pass
+
+        def truncate(self, n):
+            self.seq_len = int(n)
+
+        def reset_for_new_sequence(self):
+            self.reset()
+
+    llm_kv = _DoorSpyKV()
+    tts_kv = _DoorSpyKV()
+    runner._llm_kv = llm_kv
+    runner._tts_kv = tts_kv
+    scripted: List[int] = []
+
+    def _embed(ids: Sequence[int]):
+        return zeros_fn((1, len(ids), 16))
+
+    def _llm_fwd(embeds, *, return_logits: bool = False):
+        seq_len = int(embeds.shape[1])
+        llm_kv.seq_len += seq_len
+        hidden = zeros_fn((1, seq_len, 16))
+        if not return_logits:
+            return hidden, None
+        logits = np.full((256,), -10.0, dtype=np.float32)
+        nxt = scripted.pop(0) if scripted else runner.contract.tokens.listen
+        logits[nxt] = 10.0
+        return hidden, logits
+
+    def _encode_frames(frame_list, **_kw):
+        return [zeros_fn((1, 4, 16)) for _ in frame_list], [1 for _ in frame_list]
+
+    def _encode_audio(_plan, k_cache, v_cache):
+        return zeros_fn((1, 2, 16)), k_cache, v_cache
+
+    def _build_tts_cond(voice_items):
+        return zeros_fn((1, max(1, len(voice_items) + 1), 16))
+
+    def _run_tts(cond, *, start_pos: int = 0, **_kw):
+        tts_kv.seq_len += int(cond.shape[1]) + 3
+        return [101, 102, 103, 104]
+
+    def _setup_vocoder(_t2w, **_kw):
+        return True
+
+    def _run_vocoder(_t2w, audio_tokens, **_kw):
+        if not audio_tokens:
+            return np.zeros(0, dtype=np.float32)
+        return np.linspace(-0.25, 0.25, 240, dtype=np.float32)
+
+    runner._embed_llm_tokens = _embed
+    runner._llm_forward_embeds = _llm_fwd
+    runner._encode_frame_list = _encode_frames
+    runner._encode_audio_plan = _encode_audio
+    runner._build_tts_condition = _build_tts_cond
+    runner._run_tts_chunk = _run_tts
+    runner._vocoder.setup_cache = _setup_vocoder
+    runner._vocoder.run_tokens = _run_vocoder
+    return runner, scripted
+
+
+@pytest.mark.parametrize("backend", ["triton", "pytorch"])
+def test_ws_and_half_duplex_doors_on_real_duplex_runner(tmp_path: Path, backend: str):
+    """QA 3896 Blocker 1: exercise real HttpDoor /v1/duplex/ws and half-duplex /v1/chat/completions on REAL DuplexRunner."""
+    if backend == "pytorch":
+        pytest.importorskip("torch")
+    import io
+    from PIL import Image
+    from neurobrix.serving.openai_api import duplex_ws
+    from neurobrix.serving.openai_api.door import HttpDoor
+
+    runner, scripted = _make_real_runner_for_doors(tmp_path / backend, backend)
+    daemon = _FakeDoorDaemon(_FakeDoorEngine(runner, duplex_supported=True), model_name=f"real-{backend}")
+    door = HttpDoor(daemon, host="127.0.0.1", port=0, api_key="secret-key")
+    door.open()
+    try:
+        # --- 1. Full-duplex WebSocket on REAL DuplexRunner ---
+        sock, status, _hdrs, _ = _ws_raw_handshake(door.port, api_key="secret-key")
+        assert status == 101
+        try:
+            raw_pcm16 = np.zeros(1600, dtype=np.int16).tobytes()
+            raw_pcm16_b64 = base64.b64encode(raw_pcm16).decode("ascii")
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare",
+                "system_prompt": "hi",
+                "ref_audio_b64": raw_pcm16_b64,
+                "ref_audio_sr": 16000,
+                "vocoder_ref_audio_b64": raw_pcm16_b64,
+                "vocoder_ref_audio_sr": 16000,
+                "generate_audio": True,
+                "seed": 7,
+            }).encode("utf-8"))
+            ready = _ws_recv_json(sock)
+            assert ready["type"] == "session.ready"
+            assert ready["sample_rate"] == 24000
+
+            buf = io.BytesIO()
+            Image.new("RGB", (8, 8), color=(10, 20, 30)).save(buf, format="PNG")
+            frame_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            scripted[:] = [runner.contract.tokens.speak, 42, 43, runner.contract.tokens.unit_end]
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "unit.push",
+                "audio_b64": raw_pcm16_b64,
+                "frames_b64": [frame_b64],
+                "text": "hello",
+                "temperature": 0.5,
+                "top_p": 0.8,
+                "generate_audio": True,
+            }).encode("utf-8"))
+            res = _ws_recv_json(sock)
+            assert res["type"] == "unit.result"
+            assert res["is_listen"] is False
+            assert res["text"] == "t42t43"
+            assert res["audio_pcm16_b64"] != ""
+            assert len(base64.b64decode(res["audio_pcm16_b64"])) == 240 * 2
+
+            # Binary WebSocket audio frame -> push_unit(audio_waveform=...)
+            scripted[:] = [runner.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, raw_pcm16)
+            res_bin = _ws_recv_json(sock)
+            assert res_bin["type"] == "unit.result"
+            assert res_bin["is_listen"] is True
+
+            # session.break -> listen + end_of_turn, then resume, close
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.break"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["action"] == "break"
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "unit.push", "audio_b64": raw_pcm16_b64}).encode("utf-8"))
+            res_brk = _ws_recv_json(sock)
+            assert res_brk["is_listen"] is True and res_brk["end_of_turn"] is True
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.resume"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["action"] == "resume"
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.close"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.closed"
+        finally:
+            sock.close()
+
+        # --- 2. Half-duplex /v1/chat/completions on REAL DuplexRunner ---
+        st1, _ct1, b1 = _http_post_raw(
+            door.port, "/v1/chat/completions",
+            {
+                "model": f"real-{backend}", "session_id": f"hd-{backend}",
+                "is_last_chunk": False, "omni_mode": True,
+                "messages": [{"role": "user", "content": "chunk one"}],
+            },
+            api_key="secret-key",
+        )
+        assert st1 == 200
+        assert json.loads(b1.decode("utf-8")).get("prefilled") is True
+
+        scripted[:] = [10, 11, runner.contract.tokens.turn_eos]
+        st2, ct2, b2 = _http_post_raw(
+            door.port, "/v1/chat/completions",
+            {
+                "model": f"real-{backend}", "session_id": f"hd-{backend}",
+                "is_last_chunk": True, "stream": True, "generate_audio": True,
+                "max_tokens": 8, "temperature": 0.6, "top_p": 0.85,
+                "length_penalty": 1.1, "audio_chunk_tokens": 2,
+                "enable_speculative_snapshot": True,
+                "messages": [{"role": "user", "content": "chunk two"}],
+            },
+            api_key="secret-key",
+        )
+        assert st2 == 200
+        assert "text/event-stream" in ct2
+        sse_events = [
+            json.loads(line[6:])
+            for line in b2.decode("utf-8").splitlines()
+            if line.startswith("data: ") and line.strip() != "data: [DONE]"
+        ]
+        combined_text = "".join(
+            ev["choices"][0]["delta"].get("content", "")
+            for ev in sse_events if ev.get("choices")
+        )
+        assert "hello" in combined_text and "world" in combined_text
+        assert any("audio" in ev["choices"][0]["delta"] for ev in sse_events if ev.get("choices"))
+    finally:
+        door.close()
+
+
+def test_warm_serve_path_for_duplex_run(tmp_path: Path, monkeypatch, capsys):
+    """QA 3896 Blocker 2: warm serve InferenceEngine accepts duplex_input/duplex_output, skips prepare_video_inputs, and returns duplex_result without outputs."""
+    from neurobrix.serving.engine import InferenceEngine, _ReadKeys
+
+    in_wav = tmp_path / "in.wav"
+    out_wav = tmp_path / "out.wav"
+    sidecar = tmp_path / "out.duplex.json"
+    duplex_media._write_pcm16_wav(in_wav, np.zeros(8000, dtype=np.float32), 16000)
+
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._pkg = SimpleNamespace(
+        topology=_synthetic_topology(),
+        manifest={"model_name": "synthetic-omni", "family": "multimodal"},
+        defaults={},
+    )
+    cache_path = _write_synthetic_cache(tmp_path / "cache")
+    pp = cache_path / "modules" / "processor" / "preprocessor_config.json"
+    cfg = json.loads(pp.read_text(encoding="utf-8"))
+    cfg["video"] = {"frame_sampling": "fps"}
+    pp.write_text(json.dumps(cfg), encoding="utf-8")
+    eng._container = SimpleNamespace(cache_path=cache_path, _cache_path=cache_path)
+    eng._family = "multimodal"
+
+    called_video = []
+    import neurobrix.core.module.vision.input_processor as ip_mod
+    monkeypatch.setattr(ip_mod, "prepare_video_inputs", lambda *a, **k: called_video.append(a) or {})
+
+    args = SimpleNamespace(duplex=True, input_video=str(in_wav), audio=None, output=str(out_wav))
+    warm_kw: Dict[str, Any] = {"input_video": str(in_wav), "mode": "audio"}
+    assert duplex_media.prepare_warm_duplex_kwargs(args, warm_kw) is True
+    warm_kw.pop("output_path", None)
+
+    rk = _ReadKeys(warm_kw)
+    inputs, _ = eng._request_inputs("", rk, dict(warm_kw))
+    assert inputs["global.duplex"] is True
+    assert inputs["global.duplex_input"] == str(in_wav.resolve())
+    assert inputs["global.duplex_output"] == str(out_wav.resolve())
+    assert called_video == [], "prepare_video_inputs must not run on duplex=True"
+
+    fake_dr = {
+        "output_path": str(out_wav),
+        "sidecar_path": str(sidecar),
+        "units": [{"index": 0, "is_listen": False, "text": "hello"}],
+    }
+    assert duplex_media.finish_duplex_run({"global.duplex_result": fake_dr}) == 0
+    out_cold = capsys.readouterr().out
+    assert f"SAVED: {out_wav}" in out_cold and f"SAVED: {sidecar}" in out_cold
+
+    assert duplex_media.finish_duplex_run({"duplex_result": fake_dr}) == 0
+    out_warm = capsys.readouterr().out
+    assert f"SAVED: {out_wav}" in out_warm and f"SAVED: {sidecar}" in out_warm
+
+
+def test_wav_sidecar_preserves_t_start_t_end_and_first_unit_ms(tmp_path: Path):
+    """QA 3896 Blocker 3: WAV sidecar preserves t_start/t_end and first_unit_ms/unit_ms."""
+    audio = np.zeros(2400, dtype=np.float32)
+    units_t = [
+        {"index": 0, "t_start": 0.0, "t_end": 1.035, "is_listen": True, "end_of_turn": False, "text": ""},
+        {"index": 1, "t_start": 1.035, "t_end": 2.035, "is_listen": False, "end_of_turn": True, "text": "hi"},
+    ]
+    _, j1 = duplex_media.write_duplex_wav_output(
+        tmp_path / "a.wav", audio=audio, sample_rate=24000, units=units_t,
+    )
+    d1 = json.loads(j1.read_text(encoding="utf-8"))
+    assert d1["units"][0]["start_s"] == pytest.approx(0.0)
+    assert d1["units"][0]["end_s"] == pytest.approx(1.035)
+    assert d1["units"][1]["start_s"] == pytest.approx(1.035)
+    assert d1["units"][1]["end_s"] == pytest.approx(2.035)
+
+    units_bare = [
+        {"index": 0, "is_listen": True, "end_of_turn": False, "text": ""},
+        {"index": 1, "is_listen": False, "end_of_turn": True, "text": "ok"},
+    ]
+    _, j2 = duplex_media.write_duplex_wav_output(
+        tmp_path / "b.wav", audio=audio, sample_rate=24000, units=units_bare,
+        first_unit_ms=1035, unit_ms=1000,
+    )
+    d2 = json.loads(j2.read_text(encoding="utf-8"))
+    assert d2["units"][0]["start_s"] == pytest.approx(0.0)
+    assert d2["units"][0]["end_s"] == pytest.approx(1.035)
+    assert d2["units"][1]["start_s"] == pytest.approx(1.035)
+    assert d2["units"][1]["end_s"] == pytest.approx(2.035)
+
+
+@pytest.mark.parametrize("backend", ["triton", "pytorch"])
+def test_duplex_runner_forwards_pkg_defaults_generation_to_half_duplex_manager(tmp_path: Path, backend: str):
+    """QA 3896 Blocker 4: DuplexRunner forwards pkg.defaults.generation to HalfDuplexSessionManager."""
+    if backend == "pytorch":
+        pytest.importorskip("torch")
+    defaults = {"generation": {"temperature": 0.42, "top_k": 17, "top_p": 0.77}}
+    runner, _ = _make_real_runner_for_doors(tmp_path / backend, backend, defaults=defaults)
+    sess = runner._hd_manager.get_or_create("s1")
+    assert sess.options.temperature == pytest.approx(0.42)
+    assert sess.options.top_k == 17
+    assert sess.options.top_p == pytest.approx(0.77)

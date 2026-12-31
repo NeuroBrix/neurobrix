@@ -493,7 +493,7 @@ class InferenceEngine:
                         "tile_overlap": "global.tile_overlap", "pre_pad": "global.pre_pad",
                         "patches_size": "global.patches_size", "padding": "global.padding",
                         "pad_size": "global.pad_size", "batch_image_index": "global.batch_image_index",
-                        "mask_path": "global.mask_path", "input_video": "global.input_video", "duplex": "global.duplex", "duplex_window": "global.duplex_window"}
+                        "mask_path": "global.mask_path", "input_video": "global.input_video", "duplex": "global.duplex", "duplex_window": "global.duplex_window", "duplex_input": "global.duplex_input", "duplex_output": "global.duplex_output"}
     #: What a request to a model that answers about what it sees or hears states beside: its turns, and the functions it may call.
     _CONVERSATION_INPUTS = {"messages": "global.messages", "tools": "global.tools"}
 
@@ -626,7 +626,7 @@ class InferenceEngine:
 
     def _apply_request_extras(self, inputs: dict, kwargs, cache_path, detail) -> None:
         """Apply VLM video inputs, `--no-resolution-binning`, and `--set` overrides onto executor inputs."""
-        if kwargs.get("input_video") and (self._pkg.topology.get("flow") or {}).get("vlm"):
+        if kwargs.get("input_video") and not kwargs.get("duplex") and (self._pkg.topology.get("flow") or {}).get("vlm"):
             from neurobrix.core.module.vision.input_processor import prepare_video_inputs
             inputs.update(prepare_video_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"), kwargs["input_video"], cache_path, detail))
@@ -765,7 +765,14 @@ class InferenceEngine:
         # Build result - DATA-DRIVEN by family output_format
         extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
-        if isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
+        if isinstance(outputs, dict) and "global.duplex_result" in outputs:
+            dr = outputs["global.duplex_result"]
+            result["duplex_result"] = dr
+            if isinstance(dr, dict):
+                result["output_path"] = dr.get("output_path")
+                result["duplex_json"] = dr.get("sidecar_path")
+                result["duplex_units"] = dr.get("units", [])
+        elif isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
             result["outputs"] = outputs
         else:
             result.update(extract_result(outputs, self._family or "",

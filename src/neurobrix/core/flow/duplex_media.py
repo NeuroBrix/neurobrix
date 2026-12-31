@@ -92,13 +92,16 @@ def prepare_warm_duplex_kwargs(args, kwargs: dict) -> bool:
 
 def finish_duplex_run(outputs: dict, logger=None) -> int:
     """Print a clean summary of a completed `--duplex` run (.wav/.mp4 + .duplex.json)."""
-    out_path = outputs.get("global.duplex_output") or outputs.get("duplex_output") or outputs.get("output_path")
-    json_path = outputs.get("global.duplex_json") or outputs.get("duplex_json")
+    res = outputs.get("global.duplex_result") or outputs.get("duplex_result") or {}
+    if not isinstance(res, Mapping):
+        res = {}
+    out_path = res.get("output_path") or outputs.get("global.duplex_output") or outputs.get("duplex_output") or outputs.get("output_path")
+    json_path = res.get("sidecar_path") or outputs.get("global.duplex_json") or outputs.get("duplex_json")
     if out_path:
         print(f"SAVED: {out_path}")
     if json_path:
         print(f"SAVED: {json_path}")
-    units = outputs.get("global.duplex_units") or outputs.get("duplex_units") or []
+    units = res.get("units") or outputs.get("global.duplex_units") or outputs.get("duplex_units") or []
     if units and logger is not None:
         spoken_n = sum(1 for u in units if not u.get("is_listen", False) and str(u.get("text") or "").strip())
         logger.info(f"[Duplex] {len(units)} unit(s) processed ({spoken_n} spoken)")
@@ -284,6 +287,8 @@ def _normalize_unit_record(
     idx = int(unit.get("index", fallback_index))
     if "start_s" in unit and unit["start_s"] is not None:
         start_s = float(unit["start_s"])
+    elif "t_start" in unit and unit["t_start"] is not None:
+        start_s = float(unit["t_start"])
     elif first_unit_ms is not None and unit_ms is not None:
         start_s = 0.0 if idx == 0 else (first_unit_ms + (idx - 1) * unit_ms) / 1000.0
     else:
@@ -291,6 +296,8 @@ def _normalize_unit_record(
 
     if "end_s" in unit and unit["end_s"] is not None:
         end_s = float(unit["end_s"])
+    elif "t_end" in unit and unit["t_end"] is not None:
+        end_s = float(unit["t_end"])
     elif first_unit_ms is not None and unit_ms is not None:
         dur_ms = first_unit_ms if idx == 0 else unit_ms
         end_s = start_s + dur_ms / 1000.0
@@ -368,12 +375,14 @@ def write_duplex_wav_output(
     audio: np.ndarray,
     sample_rate: int,
     units: list[dict[str, Any]],
+    unit_ms: int | None = None,
+    first_unit_ms: int | None = None,
 ) -> tuple[Path, Path]:
     """Write a mono PCM16 WAV file and its timestamped `<stem>.duplex.json` sidecar."""
     out = Path(output_path).expanduser().resolve()
     sr = _require_positive_int(sample_rate, "sample_rate")
     wav_path = _write_pcm16_wav(out, audio, sr)
-    json_path = _write_duplex_json(out, sample_rate=sr, units=units)
+    json_path = _write_duplex_json(out, sample_rate=sr, units=units, first_unit_ms=first_unit_ms, unit_ms=unit_ms)
     return wav_path, json_path
 
 

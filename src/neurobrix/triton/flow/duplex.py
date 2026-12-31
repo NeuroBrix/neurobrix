@@ -182,6 +182,7 @@ class DuplexRunner:
             n_fft=self.n_fft,
             hop_length=self.hop_length,
             n_mels=self.n_mels,
+            generation=(getattr(self.ctx.pkg, "defaults", None) or {}).get("generation"),
         )
         self._hd_kv_branches: Dict[str, Any] = {}
         self._hd_apm_caches: Dict[str, Tuple[Optional[Tensor], Optional[Tensor]]] = {}
@@ -210,7 +211,7 @@ class DuplexRunner:
             ids = tok.encode(text)
         return [int(x) for x in ids]
 
-    def _decode_ids(self, ids: Sequence[int]) -> str:
+    def decode_ids(self, ids: Sequence[int]) -> str:
         if not ids or self.tokenizer is None or not hasattr(self.tokenizer, "decode"):
             return ""
         try:
@@ -872,6 +873,7 @@ class DuplexRunner:
         else:
             media_path, json_path = duplex_media.write_duplex_wav_output(
                 output_path, audio=full_audio, sample_rate=self.output_sample_rate, units=unit_records,
+                unit_ms=opts.unit_ms, first_unit_ms=opts.first_unit_ms,
             )
         return {
             "input_path": str(input_path), "output_path": str(media_path),
@@ -910,7 +912,7 @@ class DuplexRunner:
                 "index": int(chunk.index), "t_start": round(t_cursor, 4),
                 "t_end": round(t_cursor + float(chunk.duration_s), 4),
                 "is_listen": bool(res.is_listen), "end_of_turn": bool(res.end_of_turn),
-                "token_ids": list(res.token_ids), "text": self._decode_ids(res.token_ids),
+                "token_ids": list(res.token_ids), "text": self.decode_ids(res.token_ids),
                 "audio_samples": int(res.audio_waveform.size) if res.audio_waveform is not None else 0,
             })
             t_cursor += float(chunk.duration_s)
@@ -1125,7 +1127,7 @@ class DuplexRunner:
                 finish_reason = "length"
             wav, tts_pos = self._synthesize_hd_chunk(sess, voice_items, tts_pos, chunk_idx, is_last)
             yield {
-                "text": self._decode_ids(chunk_ids), "audio": wav,
+                "text": self.decode_ids(chunk_ids), "audio": wav,
                 "sample_rate": self.output_sample_rate, "finish_reason": finish_reason, "chunk_index": chunk_idx,
             }
             if finished:
