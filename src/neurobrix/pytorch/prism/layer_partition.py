@@ -286,6 +286,9 @@ class LayerPartitioner:
     #: what this branch's engine copies of a value that does not lie row-major (`operand_layout.LayoutRules`), the
     #: one rule of both walks (`_walk_liveness`, `_value_intervals`)
     _layout_rules = TorchRules()
+    #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here; none
+    #: while `_refuted_prices` prices them
+    _refuted: Sequence[Tuple[int, int, int]] = ()
 
     def __init__(self, graph: Dict[str, Any],
                  weight_sizes: Optional[Dict[str, int]] = None,
@@ -379,8 +382,7 @@ class LayerPartitioner:
         self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
         self._refused_rows: List[Tuple[int, int, str, int]] = []
         self._budget_cap: Optional[int] = None
-        #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
-        self._refuted: List[Tuple[int, int, int]] = self._refuted_prices(seen)
+        self._refuted = self._refuted_prices(seen)
 
     def _set_intercepted(self, graph, op_types: Optional[Iterable[str]], op_uids: Optional[Iterable[str]],
                          cached_keys: bool) -> None:

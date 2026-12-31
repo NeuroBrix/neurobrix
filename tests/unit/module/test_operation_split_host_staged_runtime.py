@@ -420,7 +420,8 @@ def test_a_stretch_that_fails_is_named_and_releases_its_weights(place, monkeypat
     with pytest.raises(RuntimeError, match="provoked"):
         base.run(_inputs(place))
     failed = strategy.failed_pieces[COMPONENT]
-    assert set(failed) == {"first_op", "last_op", "weight_bytes"}
+    assert set(failed) == {"first_op", "last_op", "order", "weight_bytes"}
+    assert failed["order"] == base._dag["execution_order"]               # what tells a re-plan the ops two cuts share
     assert (failed["first_op"], failed["last_op"]) == (spec.first_op, spec.last_op) == (CHAIN[0], CHAIN[-1])
     if place[1] != "cpu":
         assert failed["weight_bytes"] >= 8 * WIDTH[place[2]]

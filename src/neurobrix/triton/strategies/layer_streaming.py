@@ -100,12 +100,13 @@ def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[st
     return result
 
 
-def _stretch_ran(seg_exec: Any, dag: Dict[str, Any]) -> Dict[str, Any]:
-    """The stretch a piece runs, as `stretch_bounds` names it; one staged from the host has no token axis to name."""
-    spec = getattr(seg_exec, "_spec", None)
-    if spec is not None:
-        return {"first_op": spec.first_op, "last_op": spec.last_op}
-    return stretch_bounds(getattr(seg_exec, "_chunk", None), dag)
+def _stretch_ran(base: Any, seg_exec: Any, dag: Dict[str, Any]) -> Dict[str, Any]:
+    """The stretch a piece runs, as `stretch_bounds` names it; one staged from the host has no token axis to name.
+    `order`: the ops of the component `base` runs, in the order they run, where its graph names one (`not_finer`)."""
+    spec, order = getattr(seg_exec, "_spec", None), (getattr(base, "_dag", None) or {}).get("execution_order")
+    ran = ({"first_op": spec.first_op, "last_op": spec.last_op} if spec is not None
+           else stretch_bounds(getattr(seg_exec, "_chunk", None), dag))
+    return {**ran, "order": order} if order else ran
 
 
 def _reset_segment_peak(seg_exec) -> None:
@@ -774,7 +775,7 @@ class LayerStreamingStrategy(TritonStrategy):
         """Record what failed while the piece still holds its weights."""
         on_card = [p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False)]
         self.failed_pieces[component_name] = {
-            **_stretch_ran(seg_exec, dag), "weight_bytes": _weights_bytes(base) + sum(
+            **_stretch_ran(base, seg_exec, dag), "weight_bytes": _weights_bytes(base) + sum(
             _weights_bytes(p) for p in on_card)}
 
     def _parking(self, component_name: str) -> Dict[str, bool]:
