@@ -38,9 +38,6 @@ class _T:
     def numpy(self):
         return np.asarray(self.rows, dtype=np.int64)
     dense, copies = True, 0
-    device = SimpleNamespace(kind="cpu")
-    def host_view(self):
-        return self.numpy()
     def select(self, dim, i):
         return _T([self.rows[i]])
     def is_contiguous(self):

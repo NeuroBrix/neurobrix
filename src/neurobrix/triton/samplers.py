@@ -21,8 +21,9 @@ from nbxtensor.backend.device_facts import launch_facts
 def reads_in_place(t: Tensor) -> bool:
     """Whether the host reads `t` at its own address, with no copy (`Tensor.host_view`): a contiguous tensor on the
     host, or on a backend whose device addresses the host reads (the launch fact `host_reads_device_address`, true on
-    Metal's shared storage). A strided tensor, or a card of discrete memory, is read by a copy (`numpy()`)."""
-    if not t.is_contiguous():
+    Metal's shared storage). A strided tensor, a card of discrete memory, or an object that is not an nbxtensor
+    `Tensor`, is read by a copy (`numpy()`)."""
+    if not isinstance(t, nt.Tensor) or not t.is_contiguous():
         return False
     return t.device.kind == "cpu" or bool(launch_facts()["host_reads_device_address"]["value"])
 
@@ -37,7 +38,7 @@ def read_host_array(t: Tensor) -> np.ndarray:
 def read_scalar_int(t: Tensor) -> int:
     """The one element of `t` (a drawn token id) as a Python int: read in place where `reads_in_place(t)`, else by
     `item()`. A bfloat16 element, which numpy cannot name, is read by `item()`."""
-    if t.numel() == 1 and t.nbx_dtype != DType.bfloat16 and reads_in_place(t):
+    if reads_in_place(t) and t.numel() == 1 and t.nbx_dtype != DType.bfloat16:
         return int(t.host_view().reshape(-1)[0])
     return int(t.item())
 

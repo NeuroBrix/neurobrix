@@ -1,8 +1,6 @@
 """The Triton generator's step: the repetition penalty's context is built (and uploaded) only when a penalty reads it, as the
 distinct ids of prompt and generated tokens, and a pure greedy step reads the logits at the width they have. Card-less: a
 host stand-in for the logits; the argmax tie-break check runs on an accelerator where there is one."""
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 
@@ -12,9 +10,8 @@ from neurobrix.triton import generator as G
 
 
 class _Logits:
-    """[1, vocab] host logits: records the casts."""
+    """[1, vocab] logits: records the casts."""
     ndim = 2
-    device = SimpleNamespace(kind="cpu")
 
     def __init__(self, dtype=DType.float16, vocab=16):
         self.nbx_dtype, self.shape, self.casts = dtype, (1, vocab), []
@@ -28,30 +25,16 @@ class _Logits:
     def contiguous(self):
         return self
 
-    def is_contiguous(self):
-        return True
-
     def numpy(self):
         return np.arange(self.shape[1], dtype=np.float32).reshape(1, -1)
 
-    host_view = numpy
-
 
 class _Token:
-    """The drawn id as a host tensor of one element."""
-    device, nbx_dtype = SimpleNamespace(kind="cpu"), DType.int64
-
     def __init__(self, i):
         self.i = i
 
-    def numel(self):
-        return 1
-
-    def is_contiguous(self):
-        return True
-
-    def host_view(self):
-        return np.array([self.i], dtype=np.int64)
+    def item(self):
+        return self.i
 
 
 def _gen(monkeypatch, penalty=1.0, temperature=0.0, prompt=(5, 6, 5), eos=(), constraint=None, topk=None):

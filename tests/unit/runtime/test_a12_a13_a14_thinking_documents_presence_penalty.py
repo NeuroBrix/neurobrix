@@ -602,8 +602,7 @@ def test_a14_triton_generator_sample_next_id_grammar_speculative_and_batched(mon
 
     def _rec_sampler(row, input_ids=None, generated_ids=None):
         seen.append((input_ids, generated_ids))
-        from nbxtensor import Tensor as _HostTensor
-        return _HostTensor.from_numpy(np.array([1], dtype=np.int64), device="cpu")   # the drawn id, a real host tensor
+        return _FakeT(np.array([1], dtype=np.int64))
 
     _rec_sampler.suppress_tokens = ()
     assert tr_samp_mod.sample_next_id(_rec_sampler, _FakeT([[2.0, 1.5, 0.5]]), [0]) == 1
@@ -619,8 +618,7 @@ def test_a14_triton_generator_sample_next_id_grammar_speculative_and_batched(mon
 
     def _fake_tg_sampler(row, input_ids=None, generated_ids=None):
         captured.append((row.nbx_dtype, input_ids, list(generated_ids) if generated_ids else None))
-        from nbxtensor import Tensor as _HostTensor
-        return _HostTensor.from_numpy(np.array([2 if generated_ids and 0 in generated_ids else 0], dtype=np.int64), device="cpu")
+        return _FakeT(np.array([2 if generated_ids and 0 in generated_ids else 0], dtype=np.int64))
 
     tg._sampler = _fake_tg_sampler
 
@@ -636,7 +634,7 @@ def test_a14_triton_generator_sample_next_id_grammar_speculative_and_batched(mon
 
     t0, _ = tg.step(_HalfRow([[2.0, 1.0, 1.5, 0.0]]), 0)
     t1, _ = tg.step(_HalfRow([[2.0, 1.0, 1.5, 0.0]]), 1)
-    assert tr_samp_mod.read_scalar_int(t0) == 0 and tr_samp_mod.read_scalar_int(t1) == 2
+    assert int(t0.item()) == 0 and int(t1.item()) == 2
     # fp16 was widened to fp32 (pure_greedy bypassed!) and step 0 had generated_ids=None (prompt token 0 ignored)
     assert captured[0] == (tr_samp_mod.DType.float32, None, None)
     assert captured[1] == (tr_samp_mod.DType.float32, None, [0])
