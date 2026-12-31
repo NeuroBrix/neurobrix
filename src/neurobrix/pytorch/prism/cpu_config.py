@@ -103,6 +103,19 @@ def strategy_involves_cpu(strategy: str, device_count: int) -> bool:
     return strategy in _CPU_COMPUTE_STRATEGIES
 
 
+def compute_on_this_thread_alone() -> None:
+    """The calling thread computes by itself from now on; every other thread, and those to come, keep the width
+    `apply_thread_config` set. For a thread that works beside the engine's: torch gives each thread a team of the full
+    width, and two teams on the same cores slow both."""
+    import threading
+    import torch
+    width = torch.get_num_threads()     # asked first: a thread's first question to torch sets its team to the width
+    torch.set_num_threads(1)            # this thread's team, and the width of the threads to come: given back below
+    giver = threading.Thread(target=torch.set_num_threads, args=(width,), name="nbx-torch-width")
+    giver.start()
+    giver.join()
+
+
 def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compiled") -> None:
     """
     Set the host's thread configuration from the CPU profile - the ONE source (the owner's rule 1, 2026-10-26): every

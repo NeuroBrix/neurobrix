@@ -557,7 +557,8 @@ class HostRamPool:
     `geometry(payload)` is the class of a slot, `held_geometry(views)` the class the views are held in once converted,
     `fill(payload, views)` converts in place, `serve(views)` gives the weights of an expert that takes no slot,
     `release_pages(views)` returns the views' file pages, `address(payload)` names the bytes of a payload,
-    `read_ahead(views)`, when given, tells the kernel the reader thread is about to read them.
+    `read_ahead(views)`, when given, tells the kernel the reader thread is about to read them,
+    `reader_setup()`, when given, runs once on each reader thread, before its first read.
     """
 
     def __init__(self, slots: Optional[Dict[Tuple[Hashable, int], Any]] = None, *,
@@ -568,11 +569,13 @@ class HostRamPool:
                  serve: Optional[Callable[[Any], Any]] = None,
                  release_pages: Optional[Callable[[Any], None]] = None,
                  address: Optional[Callable[[Any], Iterable[Hashable]]] = None,
-                 read_ahead: Optional[Callable[[Any], None]] = None):
+                 read_ahead: Optional[Callable[[Any], None]] = None,
+                 reader_setup: Optional[Callable[[], None]] = None):
         self.file_hosts = dict(file_hosts or {})
         self._geometry, self._held_geometry, self._fill = geometry, held_geometry, fill
         self._serve, self._release_pages, self._address = serve, release_pages, address
-        self._read_ahead = read_ahead
+        self._read_ahead, self._reader_setup = read_ahead, reader_setup
+        self._reader_is_set = False
         self._slots: List[_HostSlot] = []
         self._classes: Dict[Hashable, List[int]] = {}
         self._owner: Dict[Tuple[Hashable, int], int] = {}
@@ -688,6 +691,7 @@ class HostRamPool:
         slot.filling, slot.promised = key, True
         if self._reader is None:
             self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nbx-expert-ssd")
+            self._reader_is_set = self._reader_setup is None
         future: Future = Future()
         self._fills[key] = (future, index)      # before the reader can publish it
         self._reader.submit(self._read_into, key, index, views, future)
@@ -728,6 +732,9 @@ class HostRamPool:
             future.set_result(None)
             return
         try:
+            if not self._reader_is_set:
+                self._reader_setup()
+                self._reader_is_set = True
             if self._read_ahead is not None:
                 self._read_ahead(views)
             self._fill(slot.payload, views)

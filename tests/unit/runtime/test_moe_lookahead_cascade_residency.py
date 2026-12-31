@@ -1387,6 +1387,60 @@ def test_the_reader_thread_writes_places_loaded_in_inference_mode():
         pool.restore()
 
 
+def test_the_reader_thread_converts_alone_and_the_engine_keeps_its_threads():
+    """The engine thread computes the experts off the card on the host's cores: a reader converting with a team of the
+    same width slowed the whole answer (granite, 96 MB of pinned experts: 32 s against 21 s)."""
+    if not _has_torch_branch():
+        pytest.skip("the PyTorch branch is not installed")
+    import threading
+    import torch
+    mod = dict(_pool_builders())["pytorch"]
+    before, seen, later = torch.get_num_threads(), [], []
+    torch.set_num_threads(3)
+    try:
+        pool, homes, value, _held, _freed = _built("pytorch", mod, 72)
+        fill = pool._fill
+
+        def noted(slot, views):
+            fill(slot, views)
+            seen.append((threading.current_thread().name.split("_")[0], torch.get_num_threads()))
+        pool._fill = noted
+        filed = [(k, e) for k in homes for e in homes[k] if homes[k][e] != PINNED]
+        for turn in range(2):               # `restore` ends the reader: the next one is set up as well
+            for key in filed[:2]:
+                assert pool.prefetch_to_ram(*key, score_fn=lambda _k: 0.0)
+                got = pool.get(*key, score_fn=lambda _k: 0.0)
+                assert all(_values("pytorch", t) == [value[key]] * 6 for t in got)
+            assert torch.get_num_threads() == 3
+            other = threading.Thread(target=lambda: later.append(torch.get_num_threads()))
+            other.start()
+            other.join()
+            assert [n for name, n in seen if name == "nbx-expert-ssd"] == [1, 1] * (turn + 1)
+            pool.restore()
+        assert later == [3, 3]
+    finally:
+        torch.set_num_threads(before)
+
+
+def test_a_reader_setup_that_fails_is_told_by_the_get_and_tried_again():
+    h, calls = _Host({"L0": 4, "L1": 4}, 3), []
+
+    def setup():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("no thread")
+    h.pool._reader_setup = setup
+    a, b = _filed(h)[:2]
+    assert h.pool.prefetch_to_ram(*a, score_fn=lambda _k: 0.0)
+    with pytest.raises(RuntimeError, match="no thread"):
+        h.get(*a)
+    for key in (a, b):
+        assert h.pool.prefetch_to_ram(*key, score_fn=lambda _k: 0.0)
+        assert h.get(*key) == h.files[key]
+    assert len(calls) == 2
+    h.pool.restore()
+
+
 def _engine_share(start, over):
     """The share of the time from `start()` to `over()` in which this thread kept running Python: every pause of more
     than a millisecond (another thread kept the interpreter) is taken off."""
