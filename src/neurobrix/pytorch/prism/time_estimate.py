@@ -226,14 +226,17 @@ def in_time_order(group: list, estimates: Mapping[str, Any]) -> list:
 
 
 def cpu_first_when_faster(ranked: list, estimates: Mapping[str, Any]) -> list:
-    """`ranked` with the plans the processor computes ahead when the first plan of the accelerator is timed and the
-    fastest of theirs is timed below it; unchanged otherwise, so a time that is not measured keeps the accelerator. Asked
-    only where the accelerator holds the request by cutting ops from host memory."""
+    """`ranked` with the plans the processor computes ahead of the first plan of the accelerator that is timed above the
+    fastest of theirs, wherever that plan stands: one ranked before it may still be turned down. Unchanged when none is,
+    so a time that is not measured keeps the accelerator. Asked only where the accelerator holds the request by cutting
+    ops from host memory."""
     hosted = [c for c in ranked if c[1] in CPU_STRATEGIES]
     others = [c for c in ranked if c[1] not in CPU_STRATEGIES]
     theirs = [s for s in (estimates.get(c[1]) for c in hosted) if isinstance(s, float)]
-    ours = estimates.get(others[0][1]) if others else None
-    return hosted + others if theirs and isinstance(ours, float) and min(theirs) < ours else ranked
+    slower = (i for i, c in enumerate(others)
+              if theirs and isinstance(estimates.get(c[1]), float) and min(theirs) < estimates[c[1]])
+    at = next(slower, None)
+    return ranked if at is None else others[:at] + hosted + others[at:]
 
 
 def host_staged_seconds(name: str, part: Any, device: DeviceFacts, host: Optional[HostFacts], work_seconds: Any) -> float:

@@ -582,6 +582,14 @@ def test_the_processor_goes_first_only_when_it_is_timed_faster(branch):
                  {"layer_streaming": "no rate", "cpu_streaming": 4.0}, {"layer_streaming": 5.0, "cpu_streaming": "no rate"}, {}):
         assert first(ranked, kept) == ranked, kept
     assert first(ranked[1:], {"cpu_streaming": 1.0}) == ranked[1:]
+    # a faster plan ahead of the slices may still be turned down: the processor waits behind it, never behind the slices
+    lazy = (0.5, "lazy_sequential", {}, [])
+    times = {"lazy_sequential": 3.0, "layer_streaming": 5.0, "cpu_streaming": 4.0}
+    order = first([lazy, *ranked], times)
+    assert order == [lazy, *turned]
+    assert first([lazy, *ranked], {**times, "lazy_sequential": "no rate"}) == [lazy, *turned]
+    reached = _of(branch, "owed_facts").each_rank_priced(order, lambda group: {}, times)
+    assert list(reached) == order
 
 
 def test_a_plan_names_the_pages_of_the_components_that_park_and_of_no_other(branch):
