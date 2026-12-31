@@ -88,6 +88,7 @@ class StrategyContext:
     layer_swapped_pinned: Dict[str, bool] = field(default_factory=dict)
     # component -> indices of its pieces held loaded between the component's runs (Prism `layer_stream_resident`).
     layer_resident: Dict[str, Any] = field(default_factory=dict)
+    layer_prefetch: Dict[str, int] = field(default_factory=dict)
     # component -> its streamed pieces held in HOST memory between its runs (Prism `layer_stream_host_held`: "pieces",
     # "pinned" ...), read from the container once (`layer_streaming._host_tier`); and the plan's host RAM, whose
     # pinned-memory cap bounds the page-locked ones (`cpu_config.pinned_cap_mb`).
