@@ -1834,15 +1834,19 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
             {"type": "scalar", "value": False},
         ], "kwargs": {}, "dim": -1, "half_to_float": False},
     }
+    # A softmax keeps its input's extents: its output declares the logits' symbols, so a graph cut between the two ops
+    # hands the scores of any length over, not only the traced one.
+    fused_uid = f"moe_fused::{topk_uid}"
+    logits = tensors.get(logits_tid, {})
     tensors[sm_out] = {
         "tensor_id": sm_out, "shape": list(lsh), "dtype": ldt,
-        "device": tensors.get(logits_tid, {}).get("device", "cuda"),
+        "device": logits.get("device", "cuda"),
         "producer_op_uid": sm_uid, "output_index": 0,
-        "consumer_op_uids": [],
+        "consumer_op_uids": [fused_uid],
+        **{key: logits[key] for key in ("symbolic_shape", "dynamic_dims") if key in logits},
     }
 
     # --- the fused op, stacked spec ---
-    fused_uid = f"moe_fused::{topk_uid}"
     fused_op = _stacked_fused_op(
         tensors, fused_uid, top_k=k, num_experts=num_experts, F=F, H=H,
         hidden_tid=hidden_tid, gate_scores_tid=sm_out, in_tid=in_tid,

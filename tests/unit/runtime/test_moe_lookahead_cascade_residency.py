@@ -1460,3 +1460,74 @@ def test_the_kernel_is_asked_for_exactly_the_bytes_of_the_span(tmp_path, monkeyp
     maps = Maps()
     expert_files.read_ahead_of({id(views[0]): spans[0]}, maps)(views[0])     # macOS and Windows have none
     assert len(opened) == 2 and len(asked) == 8
+
+
+def _softmax_after_topk_dag(tokens, n_experts=4, top_k=2, hidden=8, ffn=6):
+    """One routed layer whose softmax follows its top-k over stacked experts, traced at `tokens`, its token axis a symbol."""
+    tok, routed = {"symbol": "s0", "trace_value": tokens}, tokens * top_k
+    tensors, ops, order = {}, {}, []
+
+    def tensor(tid, shape, dims=None, **extra):
+        tensors[tid] = {"tensor_id": tid, "shape": list(shape), "dtype": "float32", "device": "cpu", **extra}
+        if dims is not None:
+            tensors[tid].update(symbolic_shape={"dims": dims}, dynamic_dims=[0])
+
+    def op(uid, kind, ins, outs, *scalars, **attrs):
+        for tid, shape in outs.items():
+            tensor(tid, shape)
+        ops[uid] = {"op_uid": uid, "op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": list(outs),
+                    "output_shapes": [list(s) for s in outs.values()],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]
+                                   + [{"type": "scalar", "value": v} for v in scalars], "kwargs": {}, **attrs}}
+        order.append(uid)
+
+    w_in, w_out = "param::block.0.ffn.expert.ffn_gate_up", "param::block.0.ffn.expert.down"
+    tensor("input::hidden", [tokens, hidden], [tok, hidden], is_input=True, input_name="hidden")
+    tensor("input::router", [tokens, n_experts], [tok, n_experts], is_input=True, input_name="router")
+    tensor(w_in, [n_experts, 2 * ffn, hidden], is_parameter=True, weight_name=w_in[7:])
+    tensor(w_out, [n_experts, hidden, ffn], is_parameter=True, weight_name=w_out[7:])
+    op("relu", "aten::relu", ["input::router"], {"logits": [tokens, n_experts]})
+    tensors["logits"].update(symbolic_shape={"dims": [tok, n_experts]}, dynamic_dims=[0])
+    op("topk", "aten::topk", ["logits"], {"scores": [tokens, top_k], "chosen": [tokens, top_k]}, top_k, -1, True, True)
+    op("softmax", "aten::_softmax", ["scores"], {"gates": [tokens, top_k]}, -1, False)
+    op("flat", "aten::view", ["chosen"], {"rows": [routed]}, routed)
+    op("gather", "aten::index", ["input::hidden", "rows"], {"taken": [routed, hidden]})
+    op("in.select", "aten::select", [w_in], {"wi": [2 * ffn, hidden]}, 0, 0)
+    op("in.t", "aten::t", ["wi"], {"wi_t": [hidden, 2 * ffn]})
+    op("in.mm", "aten::mm", ["taken", "wi_t"], {"projected": [routed, 2 * ffn]})
+    op("halves", "aten::split", ["projected"], {"gate": [routed, ffn], "up": [routed, ffn]}, ffn, -1)
+    op("act", "aten::silu", ["gate"], {"gate_a": [routed, ffn]})
+    op("glu", "aten::mul", ["gate_a", "up"], {"inner": [routed, ffn]})
+    op("out.select", "aten::select", [w_out], {"wo": [hidden, ffn]}, 0, 0)
+    op("out.t", "aten::t", ["wo"], {"wo_t": [ffn, hidden]})
+    op("out.mm", "aten::mm", ["inner", "wo_t"], {"expert_out": [routed, hidden]})
+    op("weigh", "aten::mul", ["expert_out", "gates"], {"weighted": [routed, hidden]})
+    op("zeros", "aten::zeros", [], {"seed": [tokens, hidden]})
+    op("join", "aten::index_add", ["seed", "rows", "weighted"], {"moe_out": [tokens, hidden]})
+    return {"component_name": "m", "format": "tensor_dag", "torch_dtype": "float32", "tensors": tensors, "ops": ops,
+            "execution_order": order, "input_tensor_ids": ["input::hidden", "input::router"], "output_tensor_ids": ["moe_out"]}
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("tokens", [5, 1, 11])
+def test_a_graph_cut_between_the_softmax_and_the_fused_experts_runs_a_length_it_was_not_traced_at(branch, tokens):
+    from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
+    from neurobrix.core.runtime.input_extents import refuse_other_extents
+    from tests.unit.runtime.test_moe_grouped_mm_581_and_gelu import _MOE_TOKENS
+    if importlib.util.find_spec(f"neurobrix.{branch}") is None:
+        pytest.skip(f"the {branch} branch is not installed here")
+    partition = pytest.importorskip(f"neurobrix.{branch}.prism.layer_partition")
+    dag = _softmax_after_topk_dag(tokens=5)
+    detect_and_fuse_moe(dag, family="llm", norm_topk_prob=True, declared=True, tokens=_MOE_TOKENS)
+    order, tensors = dag["execution_order"], dag["tensors"]
+    assert order == ["relu", "moe_softmax::topk", "moe_fused::topk"], order
+    scores = "moe_softmax::topk::out_0"
+    assert tensors[scores]["consumer_op_uids"] == ["moe_fused::topk"]
+    assert tensors[scores]["dynamic_dims"] == [0]
+    pieces = [partition.build_segment_graph(dag, partition.Segment(index=i, first_op=a, last_op=b, op_count=0))
+              for i, (a, b) in enumerate([(order[0], order[1]), (order[2], order[2])])]
+    assert f"input::{scores}" in pieces[1]["input_tensor_ids"]
+    handed = {"hidden": SimpleNamespace(shape=(tokens, 8)), scores: SimpleNamespace(shape=(tokens, 4))}
+    refuse_other_extents(pieces[1], handed)
+    with pytest.raises(RuntimeError, match="axis 1"):           # the expert axis stays the number the graph declares
+        refuse_other_extents(pieces[1], {**handed, scores: SimpleNamespace(shape=(tokens, 3))})
