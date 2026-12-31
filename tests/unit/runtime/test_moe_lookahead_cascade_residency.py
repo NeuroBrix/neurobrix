@@ -141,10 +141,10 @@ def test_lookahead_rates_recorded_first_do_not_stop_the_curve(tmp_path, monkeypa
     from neurobrix.core.runtime import routing_reuse as RR
     monkeypatch.setattr("neurobrix.core.dtype.calibration.store_dir", lambda m, b=None: tmp_path / (b or "triton") / m)
     RR.record_lookahead("m1", "lm", "triton", {"lookahead_hit_rate": 0.5}, "first")
-    trace = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
-    trace.note("L1", [1, 3])
-    trace.note("L1", [1, 2])
-    assert trace.write("second") is not None
+    record = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
+    record.note("L1", [1, 3])
+    record.note("L1", [1, 2])
+    assert record.write("second") is not None
     full = RR.load("m1", "lm", "triton")
     assert full["curve"] and full["lookahead"]["lookahead_hit_rate"] == 0.5
     again = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
