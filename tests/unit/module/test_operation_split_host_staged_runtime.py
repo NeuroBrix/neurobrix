@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import importlib
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -259,11 +260,12 @@ def _plan(dag, mode, *, pinned=True, rows=5, first=CHAIN[0], last=CHAIN[-1]):
 
     def plan(budget):
         return host.plan_host_staged_stretch(dag, order.index(first), order.index(last), shapes, widths,
-                                             lambda uid: 32 if uid == CHAIN[0] else 0, budget, pinned=pinned)
+                                             lambda uid: 32 if uid == CHAIN[0] else 0, budget)
     whole = plan(1 << 30)
     assert isinstance(whole, host.HostStagedSpec), whole
     fixed = 32 + 64 * widths["input::carrier"]
-    return plan(fixed + (whole.peak_device_bytes - fixed + 32) * rows // SHAPE[1])
+    spec = plan(fixed + (whole.peak_device_bytes - fixed + 32) * rows // SHAPE[1])
+    return replace(spec, pinned=pinned)
 
 
 def _chunk(dag, mode):
@@ -771,7 +773,7 @@ def test_a_broadcast_operand_is_read_whole_where_it_does_not_carry_the_cut(branc
     price = host.price_host_staged_split(spec)
     assert price["transit_bytes"] == 0 and price["h2d_bytes"] == 2 * (int(np.prod(one)) + int(np.prod(two)))
     assert price["d2h_bytes"] == 2 * int(np.prod(one)) and price["device_bytes"] == spec.peak_device_bytes
-    _, pageable = _planned(branch, graph, need // 3, pinned=False)
+    pageable = replace(spec, pinned=False)
     assert host.price_host_staged_split(pageable)["transit_bytes"] == pageable.max_slice_bytes > 0
 
 

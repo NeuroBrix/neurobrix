@@ -2607,20 +2607,7 @@ class PrismSolver:
                 plan.selection_reason = (f"{plan.selection_reason} - {_rn}: {len(_held)} of {len(_p.segments)} pieces "
                                          f"({_kept / 2 ** 20:,.0f} MB) held between runs, "
                                          f"{(_p.total_weight_bytes - _kept) / 2 ** 20:,.0f} MB streamed per run")
-            if plan.layer_stream_swapped:
-                plan.selection_reason = (
-                    f"{plan.selection_reason} - {', '.join(plan.layer_stream_swapped)}: the values between "
-                    f"pieces wait on the host, each piece holding only what it reads and makes")
-            if plan.layer_stream_chunks:
-                plan.selection_reason = (
-                    f"{plan.selection_reason} - {', '.join(sorted(plan.layer_stream_chunks))} run "
-                    f"{sum(len(v) for v in plan.layer_stream_chunks.values())} stretch(es) in slices of "
-                    f"a token axis: no plan held the request on the accelerator otherwise")
-            if plan.layer_stream_host_staged:
-                plan.selection_reason = (
-                    f"{plan.selection_reason} - {', '.join(sorted(plan.layer_stream_host_staged))} run "
-                    f"{sum(len(v) for v in plan.layer_stream_host_staged.values())} chain(s) of ops in slices read from "
-                    f"the host: no cut on the card held them")
+            plan.selection_reason += _how_its_pieces_stream(plan)
             plan.device_window_mb = int(self._layer_stream_window_bytes) / (1024 * 1024)
             # The components this rung kept resident by tiling them: their tiling is the plan's.
             for _cn, _spec in (getattr(self, "_layer_stream_tilings", None) or {}).items():
@@ -8754,6 +8741,32 @@ _OPERATION_SPLIT_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", 
                    ("3-D convolutions in chunks of frames", "conv3d_chunks"))
 
 
+def _how_its_pieces_stream(plan: "ExecutionPlan") -> str:
+    """What the plan's why adds for the pieces it streams: where the values between them wait, what runs in slices."""
+    said, chunks, staged = "", plan.layer_stream_chunks, plan.layer_stream_host_staged
+    if plan.layer_stream_swapped:
+        said += (f" - {', '.join(plan.layer_stream_swapped)}: the values between pieces wait on the host, each piece "
+                 f"holding only what it reads and makes")
+    if chunks:
+        said += (f" - {', '.join(sorted(chunks))} run {sum(map(len, chunks.values()))} stretch(es) in slices of a "
+                 f"token axis: no plan held the request on the accelerator otherwise")
+    if staged:
+        said += (f" - {', '.join(sorted(staged))} run {sum(map(len, staged.values()))} chain(s) of ops in slices read "
+                 f"from the host: no cut on the card held them")
+    return said
+
+
+def _said_of_the_slices(plan: "ExecutionPlan") -> List[str]:
+    """One line per stretch run in slices and per chain of ops read from the host in slices."""
+    lines = [f"sliced          {name} {c['first_op']}..{c['last_op']}: {c['count']} slices of {c['slice']} along "
+             f"{c['symbol']}, {c['passes']} pass(es), {c['peak_bytes'] / 2**20:.0f} MB live at worst"
+             for name, cuts in sorted((getattr(plan, "layer_stream_chunks", None) or {}).items()) for c in cuts]
+    return lines + [
+        f"from the host   {name} {c['first_op']}..{c['last_op']}: {c['num_slices']} slices along axis "
+        f"{c['split_axis']}, {c['peak_device_bytes'] / 2**20:.0f} MB live at worst"
+        for name, cuts in sorted((getattr(plan, "layer_stream_host_staged", None) or {}).items()) for c in cuts]
+
+
 def explain_plan(plan: "ExecutionPlan") -> str:
     """The placement plan as a user reads it: what was chosen, why, what it beat,
     what was refused, and where every component lands with its memory.
@@ -8810,15 +8823,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
     for _cn, _bs in sorted((getattr(plan, "batch_split_components", None) or {}).items()):
         lines.append(f"passes          {_cn}: its {_bs['fed']} independent items run {_bs['per_pass']} per pass, as its "
                      f"vendor's reference does (the container's declaration); priced at {_bs['per_pass']}")
-    for _cn, _chunks in sorted((getattr(plan, "layer_stream_chunks", None) or {}).items()):
-        for _c in _chunks:
-            lines.append(f"sliced          {_cn} {_c['first_op']}..{_c['last_op']}: {_c['count']} slices of "
-                         f"{_c['slice']} along {_c['symbol']}, {_c['passes']} pass(es), "
-                         f"{_c['peak_bytes'] / 2**20:.0f} MB live at worst")
-    for _cn, _specs in sorted((getattr(plan, "layer_stream_host_staged", None) or {}).items()):
-        for _c in _specs:
-            lines.append(f"from the host   {_cn} {_c['first_op']}..{_c['last_op']}: {_c['num_slices']} slices along axis "
-                         f"{_c['split_axis']}, {_c['peak_device_bytes'] / 2**20:.0f} MB live at worst")
+    lines += _said_of_the_slices(plan)
     _ews = getattr(plan, "expert_working_set", None)
     if _ews:
         for _c in _ews["components"]:

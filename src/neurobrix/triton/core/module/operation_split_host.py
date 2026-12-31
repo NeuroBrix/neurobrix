@@ -322,7 +322,7 @@ class _Cutting:
         reason: Optional[NoCut] = None
         for axis, unit in ([only] if only else self._candidates(op)):
             try:
-                self.commit(uid, self._checked(op, axis, unit))
+                self.commit(uid, self._checked(uid, op, axis, unit))
                 return
             except NoCut as no:
                 reason = no if reason is None or isinstance(no, _Beyond) else reason
@@ -340,7 +340,7 @@ class _Cutting:
         found = [(axis, unit) for axis, n in enumerate(out) for unit in sorted(units) if n == self.total * unit]
         return sorted(found, key=lambda c: len(out) - c[0] not in places)
 
-    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+    def _checked(self, uid: str, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
         op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
         if op.window:
             raise _Beyond(f"a slice of it reads a window of {op.read[0]} wider than its share")
@@ -595,11 +595,11 @@ class _WindowCutting(_Cutting):
         rank = len(self.chain.shape(op["output_tensor_ids"][0]))
         return sorted(_axes_of(op, self.chain.shape), key=lambda c: rank - c[0] not in known)
 
-    def _checked(self, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
+    def _checked(self, uid: str, spec: Mapping[str, Any], axis: int, unit: int) -> OpCut:
         op = asked_by(spec, self.chain.shape, axis, unit, self.chain.number)
         if op.causal_keys:
             raise NoCut("it is causal along the cut axis, whose windows are no rows of its triangle")
-        step = {"op": spec["op_uid"], **(op.window or {"kind": "units"}),
+        step = {"op": uid, **(op.window or {"kind": "units"}),
                 "reads": {t: op.asked[t][1] for t in op.read if op.asked[t]},
                 "made": {t: op.asked[t][1] for t in op.made if op.asked.get(t)}}
         if self.made and not any(t in self.cuts for t in step["reads"]):
@@ -786,8 +786,7 @@ def _longest_slice(peak: Callable[[int], int], room: int, total: int) -> int:
     return low
 
 
-def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int, peak: int, weights: int, axis: int,
-             pinned: bool) -> HostStagedSpec:
+def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int, peak: int, weights: int, axis: int) -> HostStagedSpec:
     """The plan of a chain in `count` slices of `length` entries, whose card bytes are priced."""
     chain, uids = cutting.chain, cutting.uids
     kinds = {chain.ops[u]["op_type"] for u in uids}
@@ -798,7 +797,7 @@ def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int,
     given = sum(map(chain.whole_bytes, leaving))
     return HostStagedSpec(
         first_op=uids[0], last_op=uids[-1], op_uids=list(uids), op_class="two_pass" if first_pass else one_way,
-        split_axis=axis, num_slices=count, slice_len=length, total_extent=cutting.entries(), pinned=pinned,
+        split_axis=axis, num_slices=count, slice_len=length, total_extent=cutting.entries(),
         weight_bytes=weights, peak_device_bytes=peak, in_host_bytes=sum(map(chain.whole_bytes, cutting.sliced)),
         out_host_bytes=given, max_slice_bytes=largest,
         dense_slices=count == 1 or all(t not in chain.views and math.prod(chain.shape(t)[:cutting.cuts[t][0]]) <= 1
@@ -810,7 +809,7 @@ def _spec_of(cutting: _Cutting, leaving: Sequence[str], count: int, length: int,
 
 
 def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes_of: Callable[[str], int],
-                   budget: int, pinned: bool) -> Union[HostStagedSpec, HostStagedRefusal]:
+                   budget: int) -> Union[HostStagedSpec, HostStagedRefusal]:
     """A reduction over `axis` of its input, which its output does not have: its statistic is taken from every slice of
     the input, and the output is whole on the card."""
     uid = chain.order[head]
@@ -830,12 +829,11 @@ def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes
         return chain.refuse(uid, entry + beside + weights, budget, "one entry of the cut axis is over the budget")
     count = -(-cutting.total // length)
     length = -(-cutting.total // count)
-    return _spec_of(cutting, cutting.host_outputs(head + 1), count, length, entry * length + beside, weights, axis,
-                    pinned)
+    return _spec_of(cutting, cutting.host_outputs(head + 1), count, length, entry * length + beside, weights, axis)
 
 
 def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int, int], banding: bool,
-                 weight_bytes_of: Callable[[str], int], budget: int, pinned: bool,
+                 weight_bytes_of: Callable[[str], int], budget: int,
                  windows: bool = False) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain from `order[first]` cut along `cut`, (axis, unit) of what `order[head]` makes, its first op
     that reads more than weights; or why that op is not cut. `windows`: its ops may read a halo, and every value is
@@ -850,7 +848,7 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
         except _Beyond as no:
             if banding:
                 return best or chain.refuse(uid, chain.bytes_of_op(uid), budget, str(no))
-            wide = _chain_along(chain, first, head, last, cut, banding, weight_bytes_of, budget, pinned, windows=True)
+            wide = _chain_along(chain, first, head, last, cut, banding, weight_bytes_of, budget, windows=True)
             longer = isinstance(wide, HostStagedSpec) and best is not None and len(wide.op_uids) > len(best.op_uids)
             return wide if best is None or longer else best
         except NoCut as no:
@@ -868,13 +866,13 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
             for how, stored in ((" beside its stored ", cutting.kept), (", read in bands: ", cutting.banded)):
                 why += how + ", ".join(sorted(map(chain.named, stored))) if stored else ""
             return best or chain.refuse(uid, peak(1) + weights, budget, why)
-        best = _spec_of(cutting, leaving, count, length, peak(length), weights, cut[0], pinned)
+        best = _spec_of(cutting, leaving, count, length, peak(length), weights, cut[0])
     return best or chain.refuse(chain.order[head], chain.bytes_of_op(chain.order[head]), budget, "it only moves values")
 
 
 def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx: int,
                              shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int],
-                             weight_bytes_of: Callable[[str], int], budget_bytes: int, *, pinned: bool = True,
+                             weight_bytes_of: Callable[[str], int], budget_bytes: int, *,
                              protected: Sequence[str] = ()) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain of `dag` from `execution_order[first_idx]`, no further than `max_end_idx`, that runs in slices
     from the host within `budget_bytes`; the refusal of its first op where there is none.
@@ -895,7 +893,7 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
         return chain.refuse(uid, chain.bytes_of_op(uid), budget, why)
     refused: List[HostStagedRefusal] = []
     for banding in (False, True):
-        found = [_chain_along(chain, first_idx, head, max_end_idx, cut, banding, weight_bytes_of, budget, pinned)
+        found = [_chain_along(chain, first_idx, head, max_end_idx, cut, banding, weight_bytes_of, budget)
                  for cut in _axes_of(chain.ops[uid], chain.shape)]
         specs = [s for s in found if isinstance(s, HostStagedSpec)]
         if specs:
@@ -903,7 +901,7 @@ def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx
         refused += found
     if chain.ops[uid]["op_type"] in REDUCTIONS:
         for axis in _axes_reduced_whole(chain.ops[uid], chain.shape):
-            whole = _reduced_whole(chain, first_idx, head, axis, weight_bytes_of, budget, pinned)
+            whole = _reduced_whole(chain, first_idx, head, axis, weight_bytes_of, budget)
             if isinstance(whole, HostStagedSpec):
                 return whole
             refused.append(whole)

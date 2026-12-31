@@ -347,7 +347,7 @@ def settle_candidate_host_budget(
         disk_stream_tensors=getattr(plan, "disk_stream_tensors", None),
     )
     if not ledger.fits:
-        parked = sum(mb for key, mb in ledger.extra_mb.items() if key.startswith("swapped_parked:"))
+        parked = sum(mb for key, mb in (getattr(ledger, "extra_mb", None) or {}).items() if key.startswith("swapped_parked:"))
         return _decline(f"settled host RAM {ledger.total_mb:.0f} MB exceeds host budget {ledger.budget_mb:.0f} MB"
                         + (f", {parked:.0f} MB of it values parked between pieces" if parked else ""))
     return plan, cand_mem, None

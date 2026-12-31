@@ -296,7 +296,6 @@ class LayerPartitioner:
         self._regions_used: Optional[Tuple[List["_Region"], int]] = None
         self.tensors: Dict[str, Any] = graph.get("tensors") or {}
         self._weight_views: Optional[Dict[str, Tuple[str, List[str]]]] = None
-        self._extents_memo: Optional[Tuple[Dict[str, Sequence[int]], Dict[str, int]]] = None
         # Activations are sized AT THE REQUEST when the caller gives the request's symbol map: the
         # profiler's resolver (symbolic_shape at the request's symbols) and its compute-dtype rule,
         # the same numbers Prism's placement estimate uses. Without it a tensor's `shape` is the
@@ -335,12 +334,11 @@ class LayerPartitioner:
         raised = (getattr(self._widths, "raised", None) if self._resolver is not None else None) or {}
         for uid in {*casts, *raised}:
             self._op_extra[uid] = self._op_extra.get(uid, 0) + self._widths.held_beside(uid, count)
-        #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
-        self._refuted: List[Tuple[int, int, int]] = []
         self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
         self._refused_rows: List[Tuple[int, int, str, int]] = []
         self._budget_cap: Optional[int] = None
-        self._refuted = self._refuted_prices(seen)
+        #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here
+        self._refuted: List[Tuple[int, int, int]] = self._refuted_prices(seen)
 
     def _keep_refused(self, one: Dict[str, Any], first: int, last: int) -> None:
         """What a stretch that ran out at these sizes forbids the next cut, whatever its price: the budget it was cut
@@ -813,26 +811,9 @@ class LayerPartitioner:
         staged: List[Dict[str, Any]] = []
         s = 0
         while s < n:
-            region = starts.get(s)
-            if region is not None:
-                # a stretch run in slices is ONE piece, priced parked (`_region_peak`: the buffers it reads, its outputs,
-                # its accumulators and its worst pass)
-                rw = sum(self._bytes_for(m) for m in region.weight_names)
-                if rw + region.peak_bytes > budget_bytes:
-                    return _refused_swapped(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
-                                            f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
-                                            f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget")
-                segments.append(Segment(index=len(segments), first_op=region.first_op, last_op=region.last_op,
-                                        op_count=region.last - region.first + 1, weight_names=set(region.weight_names),
-                                        weight_bytes=rw, live_bytes_at_exit=0))
-                total += rw
-                peak_resident = max(peak_resident, rw + region.peak_bytes)
-                peak_live = max(peak_live, region.peak_bytes)
-                s = region.last + 1
-                continue
-            chain: Optional[Partition] = None
+            chain = self._region_parked(starts[s], budget_bytes) if s in starts else None
             e = s - 1
-            for i, piece in enumerate(self._parked_walk(s), s):
+            for i, piece in enumerate(self._parked_walk(s) if chain is None else (), s):
                 if i in starts and i > s:
                     break                      # a stretch starts: the plain piece ends before it
                 op_w, op_in, held = piece[1:4]
@@ -841,8 +822,6 @@ class LayerPartitioner:
                 if need > budget_bytes or arena_over:
                     if i == s and host_staged:
                         chain = self._staged_from_host(s, budget_bytes, max_arena_bytes)
-                        if chain.refusal is not None:
-                            return chain
                         break
                     if i == s:
                         return _refused_swapped(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
@@ -853,14 +832,15 @@ class LayerPartitioner:
                                                    f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else ""))
                     break
                 e, (names, wbytes, in_bytes, run_peak, act_bytes) = i, piece
+            if chain is not None and chain.refusal is not None:
+                return chain
             if chain is not None:
-                own = replace(chain.segments[0], index=len(segments))
-                segments.append(own)
+                segments.append(replace(chain.segments[0], index=len(segments)))
                 staged += chain.host_staged
-                total += own.weight_bytes
+                total += chain.total_weight_bytes
                 peak_resident = max(peak_resident, chain.peak_resident_bytes)
                 peak_live = max(peak_live, chain.peak_live_bytes)
-                s += own.op_count
+                s += segments[-1].op_count
                 continue
             segments.append(Segment(index=len(segments), first_op=self.order[s], last_op=self.order[e],
                                     op_count=e - s + 1, weight_names=names, weight_bytes=wbytes,
@@ -873,6 +853,21 @@ class LayerPartitioner:
         return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
                          peak_live_bytes=peak_live, swapped=True, sizes=self._sizes, host_staged=staged,
                          peak_host_parked_bytes=traffic[0], swapped_moved_bytes=traffic[1:])
+
+    def _region_parked(self, region: "_Region", budget_bytes: int) -> Partition:
+        """A stretch run in slices, one segment priced parked (`_region_peak`: the buffers it reads, its outputs, its
+        accumulators and its worst pass); refused by its ops when it is over the budget."""
+        rw = sum(self._bytes_for(m) for m in region.weight_names)
+        if rw + region.peak_bytes > budget_bytes:
+            return _refused_swapped(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
+                                    f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
+                                    f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget")
+        return Partition(
+            segments=[Segment(index=0, first_op=region.first_op, last_op=region.last_op,
+                              op_count=region.last - region.first + 1, weight_names=set(region.weight_names),
+                              weight_bytes=rw, live_bytes_at_exit=0)],
+            total_weight_bytes=rw, peak_resident_bytes=rw + region.peak_bytes, peak_live_bytes=region.peak_bytes,
+            swapped=True)
 
     def _staged_from_host(self, s: int, budget_bytes: int, max_arena_bytes: Optional[int] = None) -> Partition:
         """The chain of ops from op `s` that runs in slices read from the host and written back there, one segment: the
@@ -909,13 +904,13 @@ class LayerPartitioner:
     def _extents_and_widths(self) -> Tuple[Dict[str, Sequence[int]], Dict[str, int]]:
         """Every tensor's extents and bytes per element at the request priced; a stored one at what its weight holds on
         the device."""
-        if self._extents_memo is None:
+        if getattr(self, "_extents_memo", None) is None:
             shapes = {tid: tuple(int(n) for n in self._shape(tid)) for tid in self.tensors}
             widths: Dict[str, int] = {}
             for tid, t in self.tensors.items():
                 count = max(1, _numel(shapes[tid]))
                 held = self._bytes_for(t.get("weight_name") or tid) if t.get("is_parameter") else 0
-                widths[tid] = int(self._widths.get(tid) or (held or self._resolver._compute_size(shapes[tid], t)) // count)
+                widths[tid] = int(self._widths.get(tid) or (held or self._activation_bytes(tid, t)) // count)
             self._extents_memo = shapes, widths
         return self._extents_memo
 
