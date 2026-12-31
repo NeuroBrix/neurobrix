@@ -141,7 +141,7 @@ def _rungs_asked(branch, monkeypatch):
 def test_a_strategy_the_user_forces_is_not_answered_by_this_rung(branch, monkeypatch):
     asked = _rungs_asked(branch, monkeypatch)
     _solved(branch, monkeypatch)
-    assert asked.pop() is True and True not in asked           # the last one asked
+    assert asked[-1] is True and True not in asked[:-1]        # the last one asked
     asked.clear()
     pin = rung2._pin_env
     monkeypatch.setattr(rung2, "_pin_env", lambda *a, **kw: (pin(*a, **kw), monkeypatch.setenv("NBX_FORCE_STRATEGY", "layer_streaming")))
@@ -346,6 +346,58 @@ def test_a_chain_carries_its_weights_and_its_own_peak(branch):
     assert part.fits and part.peak_resident_bytes == chain["peak_device_bytes"] + 4 == 12 * KB + 4
 
 
+def test_the_values_the_component_returns_are_counted_together_after_a_chain(branch):
+    def returning(*outputs, kb=15):
+        return _cut(branch, {**_chain_with_a_weight(), "output_tensor_ids": list(outputs)}, kb, {"w.k": 4})
+    assert returning("d").peak_resident_bytes == 12 * KB + 4 and returning("d").host_staged
+    both = returning("c", "d")                                 # 8 KB each, whole on the card at the end
+    assert not both.fits and "the values the component returns hold 0.0 MB together" in both.refusal
+    held = returning("c", "d", kb=16)
+    assert held.fits and held.host_staged and held.peak_resident_bytes == held.peak_live_bytes == 16 * KB
+    graph = {**_chain_with_a_weight(), "output_tensor_ids": ["b", "c"]}
+    graph["tensors"]["d"] = _row(1)                            # nothing after the chain holds as much as the two
+    end = _cut(branch, graph, 16, {"w.k": 4})
+    chain, = end.host_staged
+    assert chain["peak_device_bytes"] + 4 < end.peak_resident_bytes == end.peak_live_bytes == 16 * KB
+
+
+def test_a_chain_is_cut_with_the_casts_of_its_operands(branch):
+    plain = _cut(branch, _chain_with_a_weight(), 15, {"w.k": 4})
+    held = _cut(branch, _chain_with_a_weight(), 15, {"w.k": 4}, op_extra={"neg::1": 8 * KB})
+    (chain,), (finer,) = plain.host_staged, held.host_staged
+    assert chain["op_uids"] == finer["op_uids"] and finer["num_slices"] > chain["num_slices"]
+    row = chain["peak_device_bytes"] // chain["slice_len"]
+    assert finer["peak_device_bytes"] == finer["slice_len"] * (row + 4) <= 15 * KB
+
+
+def test_a_chain_holds_the_cast_of_an_operand_it_reads_whole(branch):
+    """The cast of the weight does not shrink with the slice; what is not the cast of an operand does."""
+    def cut(casts):
+        part = _of(branch, "layer_partition").LayerPartitioner(
+            _chain_with_a_weight(), {"w.k": 4}, {}, 4, swap_values=True, allow_host_staged_ops=True, op_extra={"mul::0": 4 * KB})
+        part._casts = casts
+        return part.partition(15 * KB).host_staged[0]
+    whole, rest = cut({"mul::0": {"w": 4 * KB}}), cut({})
+    assert whole["peak_device_bytes"] == whole["slice_len"] * 12 + 4 * KB <= 15 * KB
+    assert rest["peak_device_bytes"] == rest["slice_len"] * (12 + 2) <= 15 * KB
+
+
+def test_a_view_a_chain_hands_out_has_its_own_buffer_on_the_host(branch):
+    graph = _chain_with_a_weight()
+    graph["ops"]["neg::1"].update(op_type="aten::view")        # c is b, seen again
+    graph["ops"]["neg::1"]["attributes"]["args"].append({"type": "list", "value": [2048]})
+    part = _of(branch, "layer_partition").LayerPartitioner(
+        graph, {"w.k": 4}, {}, 4, swap_values=True, allow_host_staged_ops=True)
+    pieces = [SimpleNamespace(first_op="neg::0", op_count=3), SimpleNamespace(first_op="neg::2", op_count=1)]
+
+    def parked(*written):
+        return part._host_traffic(pieces, [dict(first_op="neg::0", sliced_input_tids=[], host_output_tids=list(written),
+                                                out_host_bytes=0)])[0]
+    graph["ops"]["neg::2"]["input_tensor_ids"] = ["x"]
+    graph["output_tensor_ids"] = ["b", "c"]
+    assert parked("b") == 8 * KB and parked("b", "c") == 16 * KB
+
+
 def _ran_out(chain, held_kb, **more):
     """The measure of `chain`, refused by the card while it held `held_kb` KB beside its weights."""
     return {"first_op": chain["first_op"], "last_op": chain["last_op"], "priced_bytes": chain["peak_device_bytes"],
@@ -458,7 +510,8 @@ def _tiled_plan(branch, vram_mb, host_gbps, tmp_path, monkeypatch):
     solver.container_of_the_test = container
     solver._host_budget_mb = lambda profile: float(profile.cpu.ram_mb)
     profile = rung2._discrete_profile(load_profile, vram_mb=vram_mb, host_ram_mb=131072)
-    profile.host_measured = {"host_memory_gbps": host_gbps, "host_matmul_gflops": 100.0, "host_slab_gbps": 2.0}
+    profile.host_measured = {"host_memory_gbps": host_gbps, "host_matmul_gflops": 100.0, "host_slab_gbps": 2.0,
+                             "weight_reload_gbps": {_MODE[branch]: {"F16": 1.0, "F32": 1.0, "BF16": 1.0}}}
     request = InputConfig(batch_size=1, height=64, width=64, num_frames=16, vae_scale=1, temporal_compression=1)
     return solver, solver.solve_smart(container, profile, request, mode=_MODE[branch])
 
@@ -475,6 +528,16 @@ def test_a_vendor_tile_over_the_rung_is_kept_and_runs_in_pieces(branch, vram_mb,
     part, beside = solver._layer_stream_partitions["vae"], solver._layer_stream_tiles["vae"]["reserve"]
     assert beside > 0 and tiling["tiled_activation_bytes"] == part.peak_resident_bytes + beside <= vram_mb * MIB
     assert solver._sizing_in_pieces("vae", vram_mb * MIB)[1] == vram_mb * MIB - beside
+
+
+def test_a_vendor_tile_in_pieces_states_the_ops_after_its_last_tile(branch, tmp_path, monkeypatch):
+    """They hold more than its pieces and the kept tiles: the plan's tiling is theirs."""
+    most = (2900 if branch == "triton" else 5000) * MIB        # Triton tries half the card first
+    monkeypatch.setattr(rung2._branch_mods(branch)[0], "_tail_bytes", lambda self, *a: most)
+    solver, plan = _tiled_plan(branch, 6144, 1.0, tmp_path, monkeypatch)
+    tile, part = solver._layer_stream_tiles["vae"], solver._layer_stream_partitions["vae"]
+    assert part.peak_resident_bytes + tile["reserve"] < most == tile["beside"]
+    assert plan.component_tiling["vae"]["tiled_activation_bytes"] == most
 
 
 def test_a_vendor_tile_is_not_cut_in_pieces_where_pieces_cannot_serve_it(branch, tmp_path, monkeypatch):
@@ -519,6 +582,10 @@ def test_every_tile_of_the_request_pays_its_slices(branch, tmp_path, monkeypatch
     seconds("spy", TE, "host_staged_seconds", lambda *a: slices.append(real(*a)) or slices[-1])
     assert whole - free == pytest.approx(slices[-1] * tiles) and slices[-1] > 0
     assert one < whole and solver._tiles_in_pieces("another") == 1
+    # and loads the weights of its pieces again: the tiles after the first, at the measured rate of a reload
+    moved = sum(s.weight_bytes for s in solver._layer_stream_partitions["vae"].segments)
+    alone = seconds("alone", TE, "reload_bps", lambda *a: math.inf)[0]
+    assert whole - alone == pytest.approx((tiles - 1) * moved / 1e9) and moved > 0
 
 
 def test_the_processor_is_weighed_against_the_slices_it_would_replace(branch, tmp_path, monkeypatch):

@@ -390,7 +390,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
                  links: Optional[Mapping[tuple, float]] = None, engine: Optional[str] = None,
                  stored: Optional[Mapping[str, str]] = None, held: Optional[Mapping[str, float]] = None,
                  resident: Optional[Mapping[str, float]] = None,
-                 flow: Optional[Mapping[str, Any]] = None) -> float:
+                 flow: Optional[Mapping[str, Any]] = None, tiles: Optional[Mapping[str, int]] = None) -> float:
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
     runs per request}; `dtype`: {component: the dtype it computes in}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
     absent); `prompt`: {component: the work of its one prompt pass} for a generating component whose `works` entry is
@@ -399,7 +399,8 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
     the fraction of its weights a streaming strategy keeps loaded between uses} (`LayerPartitioner.hybrid`) - loaded
     once, only the rest reloaded at every later use; `resident`: {component: the MB of a host-held component's weights
     its card keeps between uses} (the plan's zero3 grant, `PrismSolver._zero3_resident_budgets`) where the allocation
-    does not carry it."""
+    does not carry it; `tiles`: {component: how many times one use of it plays its pieces} for a streaming strategy (its
+    vendor's tiles, each of which loads them again), 1 when absent."""
     total = 0.0
     for comp, alloc in allocations.items():
         if comp not in works:
@@ -447,8 +448,9 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
             # the pieces held between uses (`held`, S5 2026-10-27) load once: only the rest is reloaded
             moved = w.weight_bytes * (1.0 - float((held or {}).get(comp, 0.0)))
             total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev)
-            if passes > 1 and moved > 0:
-                total += (passes - 1) * moved / reload_bps(host, engine, st)
+            rounds = passes * int((tiles or {}).get(comp, 1))
+            if rounds > 1 and moved > 0:
+                total += (rounds - 1) * moved / reload_bps(host, engine, st)
         else:
             total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev) + \
                 (loads - 1) * w.weight_bytes / loader_bps(f, engine, st, "device", "warm", dev)

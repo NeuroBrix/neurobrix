@@ -5735,7 +5735,8 @@ class PrismSolver:
     def _tile_in_pieces(self, container, comp_name: str, budget_bytes: int):
         """The vendor's tile of `comp_name` as the host-staged rung runs it when it is over the rung whole: the same
         smallest tile, its graph cut in pieces. {"spec": the plan's tiling, "sizing": one tile's symbols, dtype width and
-        run widths, "reserve": the clip's ends and the kept tiles, resident beside the pieces}; None (the reason
+        run widths, "reserve": the clip's ends and the kept tiles, resident beside the pieces, "beside": the most held apart from
+        the pieces, the vendor's ops after the last tile among it}; None (the reason
         recorded) where the vendor does not tile this request or something resident is over the rung itself."""
         if not getattr(self, "_host_staged_ops", False) or self._vendor_tiling_of_request(comp_name) is None:
             return None
@@ -5754,7 +5755,7 @@ class PrismSolver:
                                          getattr(self, "_profile", None))
         return {"spec": {"vendor": decl["method"], "source": decl["source"], "tiled_activation_bytes": ends + kept,
                          "tile_extent": tile},
-                "sizing": (prof.build_symbol_map(tic), _dtypes().itemsize(dtype), widths), "reserve": ends + kept}
+                "sizing": (prof.build_symbol_map(tic), _dtypes().itemsize(dtype), widths), "reserve": ends + kept, "beside": beside}
 
     def _with_tiles_in_pieces(self, container, tiled, held_whole, sorted_comps, budget_bytes: int):
         """`tiled` and the vendor tilings whose tile runs in pieces at the host-staged rung (`_tile_in_pieces`): those
@@ -5775,12 +5776,13 @@ class PrismSolver:
 
     def _streamed_window_bytes(self, partitions) -> int:
         """The most one streamed component holds: its largest piece, and beside the pieces of a vendor's tile the
-        clip's ends and the kept tiles, which the plan's tiling then states whole."""
+        clip's ends and the kept tiles, or the vendor's ops after the last tile where they hold more; the plan's tiling
+        then states it whole."""
         tiles, most = self.__dict__.get("_layer_stream_tiles") or {}, 0
         for name, part in partitions.items():
             held = int(part.peak_resident_bytes)
             if name in tiles:
-                held += tiles[name]["reserve"]
+                held = max(held + tiles[name]["reserve"], tiles[name]["beside"])
                 tiles[name]["spec"]["tiled_activation_bytes"] = held
             most = max(most, held)
         return most
@@ -7021,6 +7023,7 @@ class PrismSolver:
                 _n += int(_comp in _ph and not _held)
                 _held = _comp in _ph
             loads_per_run[_comp] = max(_n, 1)
+        tiles = {_comp: self._tiles_in_pieces(_comp) for _comp in works}
         for _s, name, allocs, _d in ranked:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
@@ -7028,7 +7031,7 @@ class PrismSolver:
                                                   resident=resident, phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container), held=held if name == "layer_streaming" else None,
-                                                  flow=flow))
+                                                  flow=flow, tiles=tiles if name == "layer_streaming" else None))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host)
             except (TE.MissingFact, RuntimeError) as exc:

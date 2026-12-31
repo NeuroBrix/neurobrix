@@ -226,8 +226,10 @@ class _Chain:
     """A graph as the planner reads it: its order, what is stored, what is owed, who reads a value last."""
 
     def __init__(self, dag: Mapping[str, Any], shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int],
-                 protected: Sequence[str]):
+                 protected: Sequence[str], beside: Optional[Mapping[str, int]] = None,
+                 casts: Optional[Mapping[str, Mapping[str, int]]] = None):
         self.dag, self.shapes, self.widths = dag, shapes, widths
+        self.beside, self.casts = beside or {}, casts or {}
         self.tensors, self.ops = dag["tensors"], dag["ops"]
         self.order: List[str] = list(dag["execution_order"])
         self.views = _layer_partition.weight_views(dag)
@@ -304,6 +306,7 @@ class _Cutting:
         self.kept: Set[str] = set()              # the stored tensors a slice loads whole
         self.causal_bytes = 0                    # of the causal rows fed to a slice, per entry of the cut
         self.row_bytes: Dict[str, int] = {}      # an op's own, beside its tensors, per entry
+        self.two_pass: Set[str] = set()          # the ops whose `row_bytes` are their casts too
         self.statistics: Optional[str] = None    # the input read whole, a slice at a time, before the chain runs
         self.statistic_bytes = 0                 # what that first pass keeps beside the values of the chain
 
@@ -399,6 +402,7 @@ class _Cutting:
                                    * int(_known(self.chain.widths, op.made[0], "element width")))
         elif op.two_pass:                        # its slice in fp32, beside two values computed from it
             self.row_bytes[uid] = 3 * 4 * math.prod(op.out) // self.total
+            self.two_pass.add(uid)
             self.statistics = op.read[0]
             if op.kind in SOFTMAXES:            # two values kept, two of a slice, and what puts them together
                 self.statistic_bytes = 6 * 4 * (math.prod(op.out) // op.extent)
@@ -431,6 +435,19 @@ class _Cutting:
             total += max(0, int(weight_bytes_of(uid)) - banded)
         return total
 
+    def copies(self, uid: str) -> Tuple[int, Dict[str, int], int]:
+        """What an op holds beside its values (`beside`): (the casts of its operands a slice reads whole, {operand read in
+        slices: its cast, whole}, the rest, whole)."""
+        left, whole, cut = self.chain.beside.get(uid, 0), 0, {}
+        for t, size in self.chain.casts.get(uid, {}).items():
+            size = min(size, left)
+            left -= size
+            if self.cuts.get(t):
+                cut[t] = size
+            else:
+                whole += size
+        return whole, cut, left
+
     def peak(self, leaving: Sequence[str], first: int) -> Callable[[int], int]:
         """slice length -> bytes the card holds at the fullest op of a slice, the weights apart: every input to the end
         of the slice, an intermediate until its last reader, an output to the end."""
@@ -444,11 +461,13 @@ class _Cutting:
             new = {t for t in op["output_tensor_ids"] if t in entry and t in self.made}
             live |= new
             per_row += sum(entry[t] for t in new)
-            steps.append(per_row + self.row_bytes.get(uid, 0))
+            whole, cut, rest = self.copies(uid)
+            own, copied = self.row_bytes.get(uid, 0), -(-(sum(cut.values()) + rest) // total)
+            steps.append((whole, per_row + (max(own, copied) if uid in self.two_pass else own + copied)))
             done = {t for t in live if t not in leaving and chain.last_read.get(t, i) <= i}
             per_row -= sum(entry[t] for t in done)
             live -= done
-        return lambda length: fixed + max(steps) * length
+        return lambda length: fixed + max(whole + row * length for whole, row in steps)
 
     def entries(self) -> int:
         """The entries of the cut: a slice's length is counted in them."""
@@ -679,8 +698,13 @@ class _WindowCutting(_Cutting):
                 else:
                     beside += sum(entry[t] * (b - a) for t in step["reads"]
                                   for a, b in [part.reads[uid, t]] if (a, b) != part.held[t])
+                whole, cut, rest = self.copies(uid)
+                copied = -(-rest * rows // extents[made])
+                for t, size in cut.items():
+                    a, b = part.reads[uid, t]
+                    copied += -(-size * (b - a) // extents[t])
                 now += new
-                most = max(most, now + beside)
+                most = max(most, now + whole + (max(beside, copied) if uid in self.two_pass else beside + copied))
                 done = {t for t in live if t not in leaving and chain.last_read.get(t, -1) <= index[uid]}
                 now -= sum(span[t] for t in done)
                 live -= done
@@ -826,6 +850,9 @@ def _reduced_whole(chain: _Chain, first: int, head: int, axis: int, weight_bytes
         return chain.refuse(uid, chain.bytes_of_op(uid), budget, why)
     entry, weights = chain.whole_bytes(x) // cutting.total, cutting.weights(weight_bytes_of)
     beside = 3 * 8 * math.prod(chain.shape(out))     # the running value, a slice's, and the two put together
+    _, cut, rest = cutting.copies(uid)               # it reads one tensor, its input
+    narrowed = entry * chain.widths[out] // chain.widths[x] if chain.widths[out] < chain.widths[x] else 0
+    entry += max(narrowed, -(-(sum(cut.values()) + rest) // cutting.total))     # a slice in the dtype it is reduced in
     length = _longest_slice(lambda n: entry * n + beside, budget - weights, cutting.total)
     if not length:
         return chain.refuse(uid, entry + beside + weights, budget, "one entry of the cut axis is over the budget")
@@ -875,14 +902,18 @@ def _chain_along(chain: _Chain, first: int, head: int, last: int, cut: Tuple[int
 def plan_host_staged_stretch(dag: Mapping[str, Any], first_idx: int, max_end_idx: int,
                              shapes: Mapping[str, Sequence[int]], widths: Mapping[str, int],
                              weight_bytes_of: Callable[[str], int], budget_bytes: int, *,
-                             protected: Sequence[str] = ()) -> Union[HostStagedSpec, HostStagedRefusal]:
+                             protected: Sequence[str] = (), beside: Optional[Mapping[str, int]] = None,
+                             casts: Optional[Mapping[str, Mapping[str, int]]] = None
+                             ) -> Union[HostStagedSpec, HostStagedRefusal]:
     """The longest chain of `dag` from `execution_order[first_idx]`, no further than `max_end_idx`, that runs in slices
     from the host within `budget_bytes`; the refusal of its first op where there is none.
 
+    `beside`: {op: bytes it holds beside its values when it runs whole}, the copies of its operands among them, which
+    `casts` states apart: {op: {tensor: bytes of its cast}}. A slice holds its share of what it reads in slices.
     `shapes`, `widths`: each tensor's extents and bytes per element at the request priced. Every axis of the first
     output is tried; the longest chain wins, then the outermost axis. Where none fits with the stored tensors whole on
     the card, a stored matrix may be read from the host in bands of the cut axis."""
-    chain = _Chain(dag, shapes, widths, protected)
+    chain = _Chain(dag, shapes, widths, protected, beside, casts)
     if not 0 <= first_idx <= max_end_idx < len(chain.order):
         raise ValueError(f"host-staged split: ops {first_idx}..{max_end_idx} of {len(chain.order)}")
     budget = int(budget_bytes)
@@ -1313,6 +1344,8 @@ def _reduction_statistics(slices: Iterable[Any], kind: str, dims: Sequence[int],
     for x in slices:
         if kind in ("aten::sum", "aten::mean"):
             narrow = (asked or x.nbx_dtype) in (DType.float16, DType.bfloat16)
+            if narrow and asked:                 # its entries are those of the dtype asked, as the op casts them
+                x = x.to(asked)
             part = nbxtensor.sum(x, list(dims), keepdim=keepdim, dtype=DType.float32 if narrow else asked)
             put = nbxtensor.add
         elif kind == "aten::amax":

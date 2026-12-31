@@ -2367,6 +2367,23 @@ def test_the_part_an_op_reads_of_a_wider_value_is_priced(branch, monkeypatch):
     assert spec.peak_device_bytes == 16 * (2 * wide + rows + 2 * rows) <= 600
 
 
+@pytest.mark.parametrize("which, row, whole", [("x", 32, 0), ("w", 0, 144), ("rest", 32, 0)])
+def test_a_window_is_priced_with_the_copies_of_what_its_op_reads(branch, which, row, whole, monkeypatch):
+    """The casts of a convolution: of its rows, as many as the slice reads; of its kernel, whole; the rest follows the
+    rows it makes."""
+    net = _Net(dict(x=R(1, 2, 32, 4)), dict(w=R(2, 2, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    uid = net.chain[0]
+    x, w = net.ops[uid]["input_tensor_ids"][:2]
+    more = whole or 32 * row
+    casts = {"x": {x: more}, "w": {w: more}, "rest": {}}[which]
+    spec = net.planner(net.dag(), branch, beside={uid: more}, casts={uid: casts})(600 + net.params["w"].size * 2)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "windows" and spec.num_slices > 2, spec
+    rows = spec.slice_len + 2                                  # read, and made before the edges are dropped; 16 bytes each
+    assert spec.peak_device_bytes == (16 + 16 + row) * rows + whole <= 600
+
+
 @pytest.mark.parametrize("n, made", [(100, 73), (64, 27), (40, 59), (171, 168), (161, 79)])
 def test_no_slice_of_a_plan_is_over_its_budget(branch, n, made, monkeypatch):
     """The windows of a resampling are not all as wide: the plan holds the widest, wherever it falls."""
@@ -2552,6 +2569,58 @@ def test_a_reduction_over_the_cut_axis_is_priced_and_runs_its_op_once(branch, mo
     assert spec.peak_device_bytes == 5 * 2 * spec.slice_len + 3 * 8 * 5 <= 200      # its rows; three sums
     parts = host.HostStagedSplitter(dag, spec, lambda *a: None)._parts_of({spec.sliced_input_tids[0]: np.zeros((12, 5))})[1]
     assert len(parts) == 1
+
+
+@pytest.mark.parametrize("cast, held", [({}, 0), ({"x": 4}, 4), ({"x": 1}, 2)])
+def test_a_reduction_is_priced_with_the_wider_of_its_two_copies(branch, cast, held, monkeypatch):
+    """Its slice in the narrower dtype it is asked (2 bytes an entry of fp32), or the op's own cast of it."""
+    net = _Net(dict(x=R(12, 5)), {}, [_op("aten::sum", "x", [0], False)], "float32")
+    host = _side(branch).module("core.module.operation_split_host")
+    monkeypatch.setattr(host, "_axes_of", lambda *a: [])
+    dag, uid = net.dag(), net.chain[0]
+    dag["tensors"][dag["ops"][uid]["output_tensor_ids"][0]]["dtype"] = "float16"
+    casts = {uid: {net.ops[uid]["input_tensor_ids"][0]: 60 * n for n in cast.values()}}
+    spec = net.planner(dag, branch, casts=casts, beside={u: sum(c.values()) for u, c in casts.items()})(300)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "two_pass", spec
+    assert spec.peak_device_bytes == 5 * (4 + max(held, 2)) * spec.slice_len + 3 * 8 * 5
+
+
+@pytest.mark.parametrize("asked", ["float16", "bfloat16"])
+def test_a_reduction_adds_entries_of_the_dtype_it_is_asked(branch, asked, monkeypatch):
+    host = _side(branch).module("core.module.operation_split_host")
+    if branch != "triton":
+        import torch
+    x = np.full((4, 6), 1 + 2.0 ** -12, np.float32)            # 1 in either dtype, once cast
+    if branch == "triton":
+        monkeypatch.setattr(host.nbxtensor, "sum", lambda t, dims, keepdim, dtype: _nbx(
+            _numpy(t).astype(np.float32).sum(tuple(dims), keepdims=keepdim), dtype.name))
+        monkeypatch.setattr(host.nbxtensor, "add", lambda a, b: _nbx(_numpy(a) + _numpy(b), a.nbx_dtype.name))
+        if asked == "bfloat16":                                # numpy has none: the cast asked is what is read
+            seen, was = [], Tensor.to
+            monkeypatch.setattr(Tensor, "to", lambda t, d: seen.append(d) or was(t, DType.float16))
+        dtype, value = getattr(DType, asked), lambda a: _nbx(a, "float32")
+    else:
+        dtype, value = getattr(torch, asked), torch.from_numpy
+    found = host._reduction_statistics(iter([value(x[:3]), value(x[3:])]), "aten::sum", [0], False, 4, dtype)
+    np.testing.assert_array_equal(_numpy(found), np.full(6, 4.0, np.float32))
+    if branch == "triton" and asked == "bfloat16":
+        assert seen == [DType.bfloat16] * 2
+
+
+@pytest.mark.parametrize("which", ["sliced", "whole", "rest"])
+def test_an_op_of_a_chain_is_priced_with_the_copies_of_its_operands(branch, which):
+    """`x + w`, x in slices and w a line read whole: the cast of x and what has no operand follow the slice."""
+    op_type, shapes = "aten::add", {"x": [12, 5], "w": [1, 5], "out": [12, 5]}
+    graph = _one_op(op_type, [_t("x"), _t("w")], shapes)
+    uid = graph[0]["execution_order"][0]
+    host, plain = _planned(branch, graph, 170)
+    said = {"sliced": {"x": 240}, "whole": {"w": 20}, "rest": {}}[which]
+    more = {"sliced": 240, "whole": 20, "rest": 120}[which]
+    host, spec = _planned(branch, graph, 170, beside={uid: more}, casts={uid: said})
+    assert isinstance(spec, host.HostStagedSpec), spec.message()
+    fixed = plain.peak_device_bytes - 5 * 2 * 2 * plain.slice_len
+    row, whole = {"sliced": (20, 0), "whole": (0, 20), "rest": (10, 0)}[which]
+    assert spec.peak_device_bytes == fixed + whole + (5 * 2 * 2 + row) * spec.slice_len <= 170
 
 
 def test_a_reduction_of_a_whole_stored_tensor_is_refused_by_its_name(branch, monkeypatch):

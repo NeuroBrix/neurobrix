@@ -377,10 +377,13 @@ class LayerPartitioner:
         # them at its slice. Sana_1600M_4Kpx native, M4 Pro, 2026-11-06: conv::62's fp32 input cast asked 4.00 GiB the
         # sliced stretch had not priced (12.9 GB priced, ~19 GiB held), and the run died there.
         casts = (getattr(self._widths, "casts", None) if self._resolver is not None else None) or {}
+        self._casts: Dict[str, Dict[str, int]] = {}
         for uid, pairs in casts.items():
-            self._op_extra[uid] = self._op_extra.get(uid, 0) + sum(
-                math.prod(int(d) for d in self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map)) * int(w)
-                for t, w in pairs)
+            sizes = self._casts.setdefault(uid, {})
+            for t, w in pairs:
+                shape = self._resolver._resolve_shape(self.tensors.get(t) or {}, symbol_map)
+                sizes[t] = sizes.get(t, 0) + math.prod(int(d) for d in shape) * int(w)
+            self._op_extra[uid] = self._op_extra.get(uid, 0) + sum(sizes.values())
         self._sizes = {str(k): int(v) for k, v in (self._symbol_map or {}).items()}
         self._refused_rows: List[Tuple[int, int, str, int]] = []
         self._budget_cap: Optional[int] = None
@@ -1019,6 +1022,11 @@ class LayerPartitioner:
             peak_resident = max(peak_resident, wbytes + in_bytes + run_peak)
             peak_live = max(peak_live, in_bytes + run_peak)
             s = e + 1
+        owed = self._owed_from_host(staged)
+        if owed > budget_bytes:
+            return _refused_swapped(f"the values the component returns hold {owed / _MB:.1f} MB together, over the "
+                                    f"{budget_bytes / _MB:.1f} MB budget")
+        peak_resident, peak_live = max(peak_resident, owed), max(peak_live, owed)
         traffic = self._host_traffic(segments, staged) if self._host_staged_ok else (0, 0, 0)
         return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
                          peak_live_bytes=peak_live, swapped=True, sizes=self._sizes, host_staged=staged,
@@ -1056,7 +1064,8 @@ class LayerPartitioner:
             spec = plan_host_staged_stretch(
                 self._dag, s, ours - 1, shapes, widths,
                 lambda uid: sum(self._bytes_for(m) for m in self._op_weight_names(uid)), room,
-                protected=sorted(self.protected))
+                protected=sorted(self.protected), beside={u: self._held_beside(u) for u in self.order[s:ours]},
+                casts=self._casts)
             if isinstance(spec, HostStagedRefusal):
                 return _refused_swapped(spec.message())
             over = self._over_a_refused_chain(s, self.order.index(spec.last_op, s), spec.peak_device_bytes)
@@ -1098,6 +1107,17 @@ class LayerPartitioner:
             self._extents_memo = shapes, widths
         return self._extents_memo
 
+    def _owed_from_host(self, staged: Sequence[Dict[str, Any]]) -> int:
+        """The bytes the device holds once the component returned, where a chain wrote one of the values it returns on the
+        host: it comes back whole (`layer_streaming._declared_outputs`), beside the others. 0 where none did."""
+        returned = set(self._dag.get("output_tensor_ids") or ())
+        back = returned & {t for spec in staged for t in spec["host_output_tids"]}
+        if not back:
+            return 0
+        _, _, size, root = self._value_intervals()
+        return (sum(self._activation_bytes(t, self.tensors[t]) for t in back)
+                + sum(size.get(t, 0) for t in {root.get(t, t) for t in returned - back}))
+
     def _host_traffic(self, segments: Sequence[Segment], staged: Sequence[Dict[str, Any]]) -> Tuple[int, int, int]:
         """(the most the host holds at once of the values parked between pieces, the bytes that go to the device between
         pieces, those that come back), as the strategy places them (`layer_streaming._place_values`): a piece brings what
@@ -1107,6 +1127,12 @@ class LayerPartitioner:
         prod, last, size, root = self._value_intervals()
         outputs = {root.get(t, t) for t in self._dag.get("output_tensor_ids") or []}
         chains = {spec["first_op"]: spec for spec in staged}
+        # each value a chain writes is a buffer of its own on the host, a view beside its source too
+        apart: Dict[str, int] = {}
+        for spec in staged:
+            for t in spec["host_output_tids"]:
+                apart[root.get(t, t)] = apart.get(root.get(t, t), 0) + self._activation_bytes(t, self.tensors[t])
+        apart = {t: max(0, n - size[t]) for t, n in apart.items()}
         peak = up = down = first = 0
         on_card: Set[str] = set()
         for seg in segments:
@@ -1116,7 +1142,8 @@ class LayerPartitioner:
             whole = waiting & {root.get(t, t) for uid in self.order[first:after] for t in
                                (*((self.ops.get(uid) or {}).get("input_tensor_ids") or ()), *self._lengths.get(uid, ()))} - sliced
             parked = (on_card & waiting) - whole - (outputs - sliced)
-            peak = max(peak, sum(size[t] for t in waiting - whole) + (spec["out_host_bytes"] if spec else 0))
+            peak = max(peak, sum(size[t] for t in waiting - whole) + sum(apart.get(t, 0) for t in waiting)
+                       + (spec["out_host_bytes"] if spec else 0))
             up, down = up + sum(size[t] for t in whole - on_card), down + sum(size[t] for t in parked)
             on_card = whole | ((on_card & waiting) - parked) | (set() if spec else {t for t, at in prod.items() if first <= at < after})
             first = after
