@@ -1198,8 +1198,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         fn = getattr(seg_exec, "_placement_torch_dtype", None)
         target_dt = fn() if callable(fn) else getattr(seg_exec, "dtype", None)
         if isinstance(target_dt, str):
-            from neurobrix.pytorch.torch_dtypes import from_name
-            target_dt = getattr(torch, from_name(target_dt))
+            from neurobrix.pytorch.torch_dtypes import canonical_name
+            target_dt = getattr(torch, canonical_name(target_dt))
         if not isinstance(target_dt, torch.dtype):
             return tensors
         return {
