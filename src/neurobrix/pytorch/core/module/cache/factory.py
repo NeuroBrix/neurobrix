@@ -122,6 +122,8 @@ class StateCacheFactory:
                 page_tokens=page_tokens,
                 async_release=async_release,
                 kv_quant=kv_quant,
+                layer_k_dims=tuple(getattr(kv_plan, "layer_k_dims", ()) or ()),
+                layer_v_dims=tuple(getattr(kv_plan, "layer_v_dims", ()) or ()),
             )
             return config
 

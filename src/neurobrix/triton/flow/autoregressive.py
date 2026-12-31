@@ -777,12 +777,19 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         if not any(p is None for p in kv_cache.k_pools):
             return True
         import nbxtensor as _nbx
-        layer_k_dims: Optional[List[int]] = None
-        layer_v_dims: Optional[List[int]] = None
+        ctx = getattr(self, "ctx", None)
+        kv_plan = getattr(getattr(ctx, "plan", None), "kv_cache_plan", None)
+        plan_lk = tuple(int(d) for d in (getattr(kv_plan, "layer_k_dims", None) or ()))
+        plan_lv = tuple(int(d) for d in (getattr(kv_plan, "layer_v_dims", None) or ()))
+        n_layers = getattr(kv_cache, "num_layers", None)
+        layer_k_dims: Optional[List[int]] = list(plan_lk) if (n_layers is not None and len(plan_lk) == n_layers) else None
+        layer_v_dims: Optional[List[int]] = list(plan_lv) if (n_layers is not None and len(plan_lv) == n_layers) else None
         if primary is not None and len(primary.k_pools) == kv_cache.num_layers and all(kp is not None for kp in primary.k_pools):
             layer_devs = [kp.device for kp in primary.k_pools]
-            layer_k_dims = [int(kp.shape[-1]) for kp in primary.k_pools]
-            layer_v_dims = [int(vp.shape[-1]) for vp in primary.v_pools]
+            if layer_k_dims is None:
+                layer_k_dims = [int(kp.shape[-1]) for kp in primary.k_pools]
+            if layer_v_dims is None:
+                layer_v_dims = [int(vp.shape[-1]) for vp in primary.v_pools]
         else:
             is_split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_component(self.ctx.pkg.topology))
             exec_dev = getattr(executor, "device", None)
@@ -790,13 +797,6 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
                 _log.info("[KVPrivate] prefix reuse off: no layer map on a split cache")
                 return False
             layer_devs = [exec_dev] * kv_cache.num_layers
-            dag = getattr(executor, "dag", None) or getattr(executor, "_dag", None) or getattr(executor, "graph", None)
-            if isinstance(dag, dict):
-                from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
-                attn_plan = decoder_self_attention_plan(dag)
-                if attn_plan and len(attn_plan.get("layer_k_dims") or ()) == kv_cache.num_layers:
-                    layer_k_dims = [int(d) or kv_cache.k_head_dim for d in attn_plan["layer_k_dims"]]
-                    layer_v_dims = [int(d) or kv_cache.v_head_dim for d in attn_plan["layer_v_dims"]]
         for li, dev in enumerate(layer_devs):
             kd = layer_k_dims[li] if layer_k_dims is not None else kv_cache.k_head_dim
             vd = layer_v_dims[li] if layer_v_dims is not None else kv_cache.v_head_dim

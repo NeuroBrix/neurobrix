@@ -145,8 +145,12 @@ class PagedKVCache:
                      v_head_dim: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         """The layer's pools on its device, extended to the pool's page count (pages added by `grow`)."""
         n = self.pool.num_pages
-        kd = int(k_head_dim) if k_head_dim is not None else self.config.k_head_dim
-        vd = int(v_head_dim) if v_head_dim is not None else self.config.v_head_dim
+        lk = getattr(self.config, "layer_k_dims", ()) or ()
+        lv = getattr(self.config, "layer_v_dims", ()) or ()
+        default_kd = int(lk[layer_idx]) if layer_idx < len(lk) else self.config.k_head_dim
+        default_vd = int(lv[layer_idx]) if layer_idx < len(lv) else self.config.v_head_dim
+        kd = int(k_head_dim) if k_head_dim is not None else default_kd
+        vd = int(v_head_dim) if v_head_dim is not None else default_vd
         if kd > self.config.k_head_dim or vd > self.config.v_head_dim:
             raise RuntimeError(
                 f"ZERO FALLBACK: layer {layer_idx} head dims ({kd}, {vd}) exceed planned KV cache "
@@ -624,10 +628,13 @@ class PagedKVCache:
         return {i: p.device for i, p in self.k_pools.items()}
 
     def held_bytes(self) -> int:
-        """Bytes the granted pages hold across layers."""
+        """Bytes the granted pages hold across layers, each layer at its own widths."""
         if self.pool is None or not self.k_pools:
             return 0
         granted = self.pool.num_pages - self.pool.free_pages
-        per_page = (self._pool_page_bytes(self.k_pools[0], self.k_scales.get(0), self.k_zps.get(0))
-                    + self._pool_page_bytes(self.v_pools[0], self.v_scales.get(0), self.v_zps.get(0)))
-        return granted * per_page * len(self.k_pools)
+        per_page = sum(
+            self._pool_page_bytes(kp, self.k_scales.get(i), self.k_zps.get(i))
+            + self._pool_page_bytes(self.v_pools[i], self.v_scales.get(i), self.v_zps.get(i))
+            for i, kp in self.k_pools.items()
+        )
+        return granted * per_page

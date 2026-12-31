@@ -431,6 +431,9 @@ class KVCachePlan:
     stage_reserve: Dict[str, int] = field(default_factory=dict)
     # The format the cache's rows are stored in (`--kv-quant`), the one `per_token_bytes` is counted at.
     kv_quant: str = "none"
+    # Per-layer declared K/V head widths (from `price.kv_layer_dims`); empty when constructed without per-layer info.
+    layer_k_dims: Tuple[int, ...] = ()
+    layer_v_dims: Tuple[int, ...] = ()
 
     @property
     def head_dim(self) -> int:
@@ -1323,8 +1326,8 @@ class PrismSolver:
         return int(self._dealt_usable_mb(dev) * 1024 * 1024)
 
     def _fgp_per_card_weights_bytes(self, container, comp_name: str, mem, shard_map: Dict[str, str]) -> Tuple[Dict[str, int], Dict[str, int]]:
-        """Per-card compute-dtype weight bytes and KV cache layers for a block-sharded (`fgp:`) component."""
-        return fgp_per_card_weights_bytes(lambda c, n: QP.blocks_at_held_width(self._parse_blocks(c, n), getattr(mem, "weight_quant", None)), container, comp_name, mem, shard_map)
+        """Per-card compute-dtype weight bytes and width-weighted KV cache layers for a block-sharded (`fgp:`) component."""
+        return fgp_per_card_weights_bytes(lambda c, n: QP.blocks_at_held_width(self._parse_blocks(c, n), getattr(mem, "weight_quant", None)), container, comp_name, mem, shard_map, lm_name=getattr(self, "_lm_component_name", None), kv_declared_fn=self._kv_declared)
 
     def _per_card_kv_accounting(self, strat_name: str, strat_allocs: Dict, component_memory: Dict, cards, profile, kv_already_counted: int = 0, container=None) -> Optional[Tuple[Dict[str, int], Dict[str, float]]]:
         """Per-card (held_bytes, kv_layer_share) when a decoder's blocks are spread over several cards (`fgp:`)."""
@@ -4935,7 +4938,7 @@ class PrismSolver:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
         beyond the window. None when the flow decodes nothing; refused by name below the minimum. ZERO FALLBACK."""
-        from neurobrix.core.state.price import kv_cache_size, prompt_margin_of
+        from neurobrix.core.state.price import kv_cache_size, kv_layer_dims, prompt_margin_of
         declared = self._kv_declared(container)
         if declared is None:
             return None
@@ -4958,16 +4961,14 @@ class PrismSolver:
                 session_reach = int(kv_cache_size(*common, True, max_context=cap, **room)["max_cache_len"])
             except RuntimeError:            # StateUndeclared included: it is a RuntimeError
                 session_reach = None
+        layer_k_dims, layer_v_dims = kv_layer_dims(entry)
         plan = KVCachePlan(
-            max_cache_len=size["max_cache_len"],
-            num_layers=int(entry["layers"]),
-            num_kv_heads=int(entry["kv_heads"]),
-            k_head_dim=int(entry["k_dim"]),
-            v_head_dim=int(entry["v_dim"]),
-            dtype=kv_dtype,
+            max_cache_len=size["max_cache_len"], num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]),
+            k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype,
             memory_bytes=kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, remaining_vram_bytes, chosen_kv_quant(self)),
             per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
             session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
+            layer_k_dims=layer_k_dims, layer_v_dims=layer_v_dims,
         )
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)
         return plan
