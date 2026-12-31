@@ -36,7 +36,7 @@ from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.io.weight_loader import load_component_weights
 from neurobrix.pytorch.core.module.operation_split_host_rules import (
     ATTENTION, BANDED, BATCH_NORMS, EFFICIENT_ATTENTION, ELEMENTWISE, GROUP_NORMS, PADS,
-    PURE_VIEWS, REDUCTIONS, RULES, SCALES, SIZES, SOFTMAXES, UPSAMPLES, NoCut, OpCut, asked_by, keys_axis,
+    PURE_VIEWS, REDUCTIONS, RESHAPES, RULES, SCALES, SIZES, SOFTMAXES, UPSAMPLES, NoCut, OpCut, asked_by, keys_axis,
     reduced_axes, sizes_follow)
 from neurobrix.pytorch.core.runtime.graph_executor_torch import placement_torch_dtype
 from neurobrix.pytorch.prism import layer_partition as _layer_partition
@@ -334,6 +334,8 @@ class _Cutting:
         if op["op_type"] == "aten::pixel_shuffle":
             factor = optional_argument(op.get("attributes") or {}, "upscale_factor", 1)
             units |= {u * factor for u in units if isinstance(factor, int)}
+        elif op["op_type"] in RESHAPES:
+            units |= {n // self.total for n in out if n % self.total == 0}
         places = {len(self.chain.shape(t)) - cut[0] for t, cut in known}
         found = [(axis, unit) for axis, n in enumerate(out) for unit in sorted(units) if n == self.total * unit]
         return sorted(found, key=lambda c: len(out) - c[0] not in places)

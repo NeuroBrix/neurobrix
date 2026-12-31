@@ -1219,7 +1219,8 @@ REFERENCE = {
     "aten::select": lambda x, dim, index: np.take(x, index, dim),
     "aten::expand": lambda x, size, *_: np.broadcast_to(x, [n if s == -1 else s for s, n in zip(
         size, [1] * (len(size) - x.ndim) + list(x.shape))]),
-    "aten::alias": lambda x: x, "aten::detach": lambda x: x,
+    "aten::empty_like": lambda x, *_: np.full_like(x, np.nan), "aten::zeros_like": lambda x, *_: np.zeros_like(x),
+    "aten::ones_like": lambda x, *_: np.ones_like(x), "aten::alias": lambda x: x, "aten::detach": lambda x: x,
     "aten::view_as_complex": lambda x: x[..., 0] + 1j * x[..., 1],
     "aten::view_as_real": lambda x: np.stack([x.real, x.imag], -1)}
 VIEWS = {"aten::view", "aten::reshape", "aten::_unsafe_view", "aten::flatten", "aten::unsqueeze", "aten::squeeze",
@@ -1812,7 +1813,18 @@ MOVED = {
         _op("aten::slice_scatter", "x", "even", 3, 0, FAR, 2), _op("aten::slice_scatter", "last", "odd", 3, 1, FAR, 2)],
         (1, 1), 2),
     "slice_scatter_from_the_end": (dict(x=W(8, 11), s=W(3, 11)), {}, [_op("aten::slice_scatter", "x", "s", -2, -5, -2)],
-                                   (1, 1), 1)}
+                                   (1, 1), 1),
+    "pairs_put_in_an_empty_value": (dict(x=W(11, 3, 8), even=W(11, 3, 4), odd=W(11, 3, 4)), {}, [
+        _op("aten::empty_like", "x"), _op("aten::slice_scatter", "last", "even", 2, 0, FAR, 2),
+        _op("aten::slice_scatter", "last", "odd", 2, 1, FAR, 2)], (0, 1), 3),
+    "added_to_zeros_and_ones": (dict(x=W(11, 8)), {}, [_op("aten::zeros_like", "x", out="nought"), _op("aten::ones_like", "x"),
+                                _op("aten::add", "last", "nought", kw=dict(alpha=1)), _op("aten::mul", "last", "x")], (0, 1), 4),
+    "rows_folded_into_the_batch": (dict(x=W(7, 5, 8)), dict(w=W(8, 6), b=W(6)), [
+        _op("aten::silu", "x"), _op("aten::view", "last", [35, 8]), _op("aten::addmm", "b", "last", "w"),
+        _op("aten::view", "last", [7, 5, 6]), _op("aten::neg", "last")], (0, 1), 5),
+    "rows_folded_beside_an_axis_before": (dict(x=W(2, 11, 3, 4)), {}, [
+        _op("aten::silu", "x"), _op("aten::reshape", "last", [2, 33, 4]), _op("aten::neg", "last"),
+        _op("aten::flatten", "last", 1, 2), _op("aten::neg", "last")], (1, 1), 5)}
 
 
 @pytest.mark.parametrize("name", MOVED)
@@ -1825,9 +1837,9 @@ def test_a_value_moved_beside_the_cut_axis_stays_in_the_chain(place, name, monke
 @pytest.mark.parametrize("name, inputs, params, ops, refused", [
     ("view", dict(x=W(1, 16, 16)), {}, [_op("aten::silu", "x"), _op("aten::view", "last", [4, 16, 4])], (1, 2)),
     ("view_linear", dict(x=W(2, 8, 4)), dict(w=W(5, 4)), [_op("aten::silu", "x"), _op("aten::view", "last", [16, 4]),
-                                                          _op("aten::linear", "last", "w", None)], (0, 1)),
+                                                          _op("aten::linear", "last", "w", None)], (1,)),
     ("flatten_linear", dict(x=W(2, 8, 4)), dict(w=W(5, 4)), [_op("aten::silu", "x"), _op("aten::flatten", "last", 0, 1),
-                                                             _op("aten::linear", "last", "w", None)], (0, 1)),
+                                                             _op("aten::linear", "last", "w", None)], (1,)),
     ("transpose_linear", dict(x=W(2, 16, 8)), dict(w=W(5, 8)), [_op("aten::silu", "x"), _op("aten::transpose", "last", 0, 1),
                                                                 _op("aten::linear", "last", "w", None)], ()),
     ("unsqueeze_linear", dict(x=W(16, 8)), dict(w=W(5, 8)), [_op("aten::silu", "x"), _op("aten::unsqueeze", "last", 0),
@@ -2205,6 +2217,9 @@ WINDOWS = {
     "conv_silu_conv": (G2, dict(w=R(4, 4, 3, 3), v=R(6, 4, 3, 3), b=R(6)),
                        [*_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::silu", "last", out="mid"),
                         *_conv(None, "mid", "v", [2, 2], [1, 1], [1, 1], b="b")], 2),
+    "conv_then_rows_taken_apart": (dict(x=R(2, 4, 24, 5)), dict(w=R(4, 4, 3, 3)), [
+        *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::view", "last", [2, 4, 6, 4, 5]),
+        _op("aten::neg", "last")], 2),
     "conv_beside_what_it_read": (G2, dict(w=R(4, 4, 3, 3)), [
         *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::add", "last", "x", kw=dict(alpha=1))], 2)}
 

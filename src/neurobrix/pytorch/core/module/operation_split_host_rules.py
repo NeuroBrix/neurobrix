@@ -298,14 +298,15 @@ def keys_axis(attributes: Mapping[str, Any]) -> int:
 
 
 def _cut_reshape(op: OpCut) -> None:
-    """The input's axis of the same extent with as many entries before it: no other axis is mixed with the cut's."""
+    """The input's axis with as many entries before it that is a whole number of the cut's: an axis after the cut's may
+    be folded into it (a batch and its rows, seen as rows), never one before it."""
     source = op.read[0]
     if op.kind in SIZES and len(op.listed(*SIZES[op.kind])) != len(op.out):
         raise NoCut("its sizes are not its output's axes")
-    shape, before = op.shape(source), math.prod(op.out[:op.axis])
+    shape, before, entries = op.shape(source), math.prod(op.out[:op.axis]), op.extent // op.unit
     for axis, extent in enumerate(shape):
-        if extent == op.extent and math.prod(shape[:axis]) == before:
-            return op.take(source, axis)
+        if extent > 1 and extent % entries == 0 and math.prod(shape[:axis]) == before:
+            return op.take(source, axis, extent // entries)
     raise NoCut("it mixes the cut axis with another")
 
 
@@ -511,9 +512,16 @@ def _cut_split(op: OpCut) -> None:
         op.take(tid, op.axis)
 
 
+def _cut_shaped_like(op: OpCut) -> None:
+    """What it makes has the shape of its input and none of its values."""
+    op.take(op.tensor("self", 0), op.axis)
+
+
+#: the reshapes: they may fold the axes after the cut's into it, or take them apart
+RESHAPES = tuple(f"aten::{n}" for n in ("view", "reshape", "_unsafe_view", "flatten"))
 #: the views: they move no value, and a chain of nothing else is not worth a slice
 PURE_VIEWS: Dict[str, Callable[[OpCut], None]] = {
-    **{f"aten::{n}": _cut_reshape for n in ("view", "reshape", "_unsafe_view", "flatten")},
+    **{kind: _cut_reshape for kind in RESHAPES},
     **{f"aten::{n}": _cut_moved_axes for n in ("unsqueeze", "squeeze", "permute", "transpose", "t", "select", "alias",
                                                "detach", "view_as_complex", "view_as_real")},
     "aten::slice": _cut_slice, "aten::expand": _cut_expand}
@@ -529,6 +537,7 @@ RULES: Dict[str, Callable[[OpCut], None]] = {
     **{kind: _cut_batch_norm for kind in BATCH_NORMS}, **{kind: _cut_attention for kind in ATTENTION},
     "aten::pixel_shuffle": _cut_pixel_shuffle, "aten::scatter": _cut_scatter,
     "aten::slice_scatter": _cut_slice_scatter,
+    **{f"aten::{n}_like": _cut_shaped_like for n in ("empty", "zeros", "ones")},
     **{kind: _cut_convolution for kind in CONVOLUTIONS}, **{kind: _cut_pad for kind in PADS},
     **{kind: _cut_upsample for kind in UPSAMPLES}, **{kind: _cut_group_norm for kind in GROUP_NORMS},
     **{kind: _cut_softmax for kind in SOFTMAXES}, **{kind: _cut_reduction for kind in (*REDUCTIONS, VECTOR_NORM)},
