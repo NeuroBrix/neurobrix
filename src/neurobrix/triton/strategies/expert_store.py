@@ -323,8 +323,8 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     from neurobrix.triton.expert_store import NBXExpertStore
     like = tuple(Tensor.empty_host(shape, d) for shape, d in geometry)      # the slots' geometry, read by nobody else
     _in_place = holds_expert_files(z3.context.allocations, component_name) and binds_in_place(views, compute)
-    ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, _in_place)
-    store = NBXExpertStore(residency, dev_idx, like, in_place=_in_place, ram_pool=ram_pool)
+    store = NBXExpertStore(residency, dev_idx, like, in_place=_in_place)
+    store.ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, _in_place)
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
     _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, getattr(seq, '_expert_cards', None) or ())
     seq._expert_store = executor._expert_store = store

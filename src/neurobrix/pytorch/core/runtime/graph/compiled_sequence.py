@@ -1427,7 +1427,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the string the triton and triton-sequential dispatchers pass too.
         _layer_key = gate_weight_ids[0]
-        _seq, _tid_slots = self, self._tid_to_slot
+        _seq, _tid_slots = self, self._tensor_id_to_slot
 
         def moe_fused_dispatch(arena):
             """

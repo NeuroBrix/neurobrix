@@ -34,6 +34,9 @@ Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 
 class TorchExpertStore:
+    ram_pool = None
+    lookahead_record = None
+    lookahead_index = None
     def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None, *,
                  host_compute_max_tokens: int, ram_pool: Optional[HostRamPool] = None,
                  lookahead_record: Optional[Tuple[str, str]] = None):
@@ -163,7 +166,7 @@ class TorchExpertStore:
             return False
         if len(protect) >= self.residency.n_slots:
             return False
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         if gate is not None:
             homes = self.host_homes.get(target_layer) or {}
             from_ssd = any(h == FILE for h in homes.values()) and (self.ram_pool is None or self.ram_pool.capacity <= 0)
@@ -182,7 +185,7 @@ class TorchExpertStore:
             return 0
         protect = {(layer, int(e)) for e in routed}
         total = 0
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         for target_layer, predicted in predictions:
             if target_layer not in self.hosts or not predicted:
                 continue
@@ -230,7 +233,7 @@ class TorchExpertStore:
         if nxt is None or nxt not in self.hosts:
             return 0
         protect = {(layer, int(e)) for e in routed}
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         pred = self.residency.predicted(nxt)
         if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
@@ -282,7 +285,7 @@ class TorchExpertStore:
             self.bytes_in += s.numel() * s.element_size()
 
     def release(self) -> None:
-        la_stats = self.residency.gate.stats() if self.residency.gate is not None else None
+        la_stats = getattr(self.residency, "gate", None).stats() if getattr(self.residency, "gate", None) is not None else None
         src_note = f"recorded by the compiled expert store's decode ({self.residency.summary()})"
         if self.trace is not None:
             self.trace.write(src_note, lookahead=la_stats) if la_stats is not None else self.trace.write(src_note)

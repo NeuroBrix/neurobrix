@@ -23,6 +23,10 @@ from neurobrix.core.runtime.expert_residency import FILE, is_ssd_backed
 
 
 class NBXExpertStore(ExpertSlotStore):
+    ram_pool = None
+    lookahead_record = None
+    lookahead_driven = False
+    lookahead_index = None
     def __init__(self, residency, device_idx: int, like, in_place: bool = False,
                  ram_pool=None, lookahead_record=None):
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
@@ -91,7 +95,7 @@ class NBXExpertStore(ExpertSlotStore):
             return False
         if len(protect) >= self.residency.n_slots:
             return False
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         if gate is not None:
             homes = self.host_homes.get(target_layer) or {}
             from_ssd = any(h == FILE for h in homes.values()) and (self.ram_pool is None or self.ram_pool.capacity <= 0)
@@ -110,7 +114,7 @@ class NBXExpertStore(ExpertSlotStore):
             return 0
         protect = {(layer, int(e)) for e in routed}
         total = 0
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         for target_layer, predicted in predictions:
             if target_layer not in self.hosts or not predicted:
                 continue
@@ -138,7 +142,7 @@ class NBXExpertStore(ExpertSlotStore):
         if nxt is None or nxt not in self.hosts:
             return 0
         protect = {(layer, int(e)) for e in routed}
-        gate = self.residency.gate
+        gate = getattr(self.residency, "gate", None)
         pred = self.residency.predicted(nxt)
         if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
@@ -151,7 +155,7 @@ class NBXExpertStore(ExpertSlotStore):
         return self.prefetch(nxt, experts, self._held(nxt, self.hosts[nxt]), protect)
 
     def release(self) -> None:
-        la_stats = self.residency.gate.stats() if self.residency.gate is not None else None
+        la_stats = getattr(self.residency, "gate", None).stats() if getattr(self.residency, "gate", None) is not None else None
         src_note = f"recorded by the triton expert store's decode ({self.residency.summary()})"
         if self.trace is not None:
             self.trace.write(src_note, lookahead=la_stats) if la_stats is not None else self.trace.write(src_note)
