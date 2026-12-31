@@ -1518,7 +1518,7 @@ def test_the_kernel_is_asked_for_exactly_the_bytes_of_the_span(tmp_path, monkeyp
 
 
 def _softmax_after_topk_dag(tokens, n_experts=4, top_k=2, hidden=8, ffn=6):
-    """One routed layer whose softmax follows its top-k over stacked experts, traced at `tokens`, its token axis a symbol."""
+    """One routed layer whose softmax follows its top-k over stacked experts, built at `tokens`, its token axis a symbol."""
     tok, routed = {"symbol": "s0", "trace_value": tokens}, tokens * top_k
     tensors, ops, order = {}, {}, []
 
@@ -1565,7 +1565,7 @@ def _softmax_after_topk_dag(tokens, n_experts=4, top_k=2, hidden=8, ffn=6):
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 @pytest.mark.parametrize("tokens", [5, 1, 11])
-def test_a_graph_cut_between_the_softmax_and_the_fused_experts_runs_a_length_it_was_not_traced_at(branch, tokens):
+def test_a_graph_cut_between_the_softmax_and_the_fused_experts_runs_a_length_it_was_not_built_at(branch, tokens):
     from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
     from neurobrix.core.runtime.input_extents import refuse_other_extents
     from tests.unit.runtime.test_moe_grouped_mm_581_and_gelu import _MOE_TOKENS
