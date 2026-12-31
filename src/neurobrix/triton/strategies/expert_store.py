@@ -324,7 +324,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     store = NBXExpertStore(residency, dev_idx, like, in_place=_in_place)
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
     _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, getattr(seq, '_expert_cards', None) or ())
-    store.ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, _in_place, store.host_homes)
+    store.ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, _in_place, getattr(store, "host_homes", None))
     seq._expert_store = executor._expert_store = store
     _attach_routing_record(component_name, executor, store, layers, top_k)
     # A decode token's residency on the card (`NBXExpertStore.enable_device_decode`): half-precision experts copied

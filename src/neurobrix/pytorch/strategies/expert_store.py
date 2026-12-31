@@ -286,7 +286,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel, host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
     _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, rel, getattr(seq, '_expert_cards', None) or ())
-    store.ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, unified, store.host_homes)
+    store.ram_pool = _build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, unified, getattr(store, "host_homes", None))
     seq._expert_store = executor._expert_store = store
     _attach_routing_record(component_name, executor, store, layers, top_k)
     # A decode token's residency on the card: the Triton engine's alone (`card_residency_applies`).
