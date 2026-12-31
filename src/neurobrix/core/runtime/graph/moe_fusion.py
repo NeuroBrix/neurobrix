@@ -1669,6 +1669,34 @@ def _fuse_one_stacked_layer(dag, ops, execution_order, tensors,
         topk_uid, declared_norm=declared_norm, tok=tok)
 
 
+def _insert_softmax(ops, tensors, sm_uid, sm_out, logits_tid, lsh, consumer_uid, device):
+    """Add the softmax of the logits over their last axis, and its output tensor, read by `consumer_uid`. A softmax
+    keeps its input's extents: the output declares the logits' symbols, so a graph cut between the two ops hands the
+    scores of any length over, not only the traced one."""
+    logits = tensors.get(logits_tid, {})
+    ldt = logits.get("dtype", "bfloat16")
+    ops[sm_uid] = {
+        "op_uid": sm_uid, "op_type": "aten::_softmax",
+        "input_tensor_ids": [logits_tid],
+        "output_tensor_ids": [sm_out],
+        "input_shapes": [list(lsh)], "output_shapes": [list(lsh)],
+        "input_dtypes": [ldt], "output_dtypes": [ldt],
+        "device": device,
+        "attributes": {"args": [
+            {"type": "tensor", "tensor_id": logits_tid},
+            {"type": "scalar", "value": -1},
+            {"type": "scalar", "value": False},
+        ], "kwargs": {}, "dim": -1, "half_to_float": False},
+    }
+    tensors[sm_out] = {
+        "tensor_id": sm_out, "shape": list(lsh), "dtype": ldt,
+        "device": logits.get("device", "cuda"),
+        "producer_op_uid": sm_uid, "output_index": 0,
+        "consumer_op_uids": [consumer_uid],
+        **{key: logits[key] for key in ("symbolic_shape", "dynamic_dims") if key in logits},
+    }
+
+
 def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
                                    consumer_map, producer_map, topk_uid):
     """Match and fuse one softmax-after-topk, sorted-dispatch stacked block
@@ -1820,31 +1848,9 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
     # --- the inserted softmax (granite's exact math, see header) ---
     sm_uid = f"moe_softmax::{topk_uid}"
     sm_out = f"{sm_uid}::out_0"
-    ldt = tensors.get(logits_tid, {}).get("dtype", "bfloat16")
-    ops[sm_uid] = {
-        "op_uid": sm_uid, "op_type": "aten::_softmax",
-        "input_tensor_ids": [logits_tid],
-        "output_tensor_ids": [sm_out],
-        "input_shapes": [list(lsh)], "output_shapes": [list(lsh)],
-        "input_dtypes": [ldt], "output_dtypes": [ldt],
-        "device": ops[topk_uid].get("device", "cuda"),
-        "attributes": {"args": [
-            {"type": "tensor", "tensor_id": logits_tid},
-            {"type": "scalar", "value": -1},
-            {"type": "scalar", "value": False},
-        ], "kwargs": {}, "dim": -1, "half_to_float": False},
-    }
-    # A softmax keeps its input's extents: its output declares the logits' symbols, so a graph cut between the two ops
-    # hands the scores of any length over, not only the traced one.
     fused_uid = f"moe_fused::{topk_uid}"
-    logits = tensors.get(logits_tid, {})
-    tensors[sm_out] = {
-        "tensor_id": sm_out, "shape": list(lsh), "dtype": ldt,
-        "device": logits.get("device", "cuda"),
-        "producer_op_uid": sm_uid, "output_index": 0,
-        "consumer_op_uids": [fused_uid],
-        **{key: logits[key] for key in ("symbolic_shape", "dynamic_dims") if key in logits},
-    }
+    _insert_softmax(ops, tensors, sm_uid, sm_out, logits_tid, lsh, consumer_uid=fused_uid,
+                    device=ops[topk_uid].get("device", "cuda"))
 
     # --- the fused op, stacked spec ---
     fused_op = _stacked_fused_op(
