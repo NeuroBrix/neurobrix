@@ -813,7 +813,7 @@ def test_triton_transfer_stream_chains_default_stream_before_mark(monkeypatch):
     import nbxtensor.memory as nbx_mem
     from neurobrix.triton.strategies.layer_streaming import _TransferStream
 
-    trace: List[str] = []
+    call_log: List[str] = []
 
     class _MockStream:
         def __init__(self, dev_idx, handle=None):
@@ -822,20 +822,20 @@ def test_triton_transfer_stream_chains_default_stream_before_mark(monkeypatch):
 
         def after(self, other):
             h = getattr(other, "handle", other)
-            trace.append(f"s{self.handle}.after({h})")
+            call_log.append(f"s{self.handle}.after({h})")
 
         def mark(self):
-            trace.append(f"s{self.handle}.mark")
+            call_log.append(f"s{self.handle}.mark")
             return "ev_ready"
 
         def close(self):
-            trace.append(f"s{self.handle}.close")
+            call_log.append(f"s{self.handle}.close")
 
     monkeypatch.setattr(nbx_mem, "Stream", _MockStream)
     ts = _TransferStream(0, _MockStream(0, handle=7))
-    ev = ts.load(lambda: trace.append("fn"), after="ev_prev")
+    ev = ts.load(lambda: call_log.append("fn"), after="ev_prev")
     assert ev == "ev_ready"
-    assert trace == ["s7.after(ev_prev)", "fn", "s7.after(0)", "s7.mark"], f"unexpected order: {trace}"
+    assert call_log == ["s7.after(ev_prev)", "fn", "s7.after(0)", "s7.mark"], f"unexpected order: {call_log}"
 
 
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
