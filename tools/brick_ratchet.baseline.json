@@ -406,10 +406,6 @@
     77,
     3
    ],
-   "src/neurobrix/pytorch/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    90,
-    2
-   ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
     41,
     5
@@ -722,10 +718,6 @@
     78,
     3
    ],
-   "src/neurobrix/triton/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    84,
-    2
-   ],
    "src/neurobrix/triton/weight_loader.py::load_component_weights": [
     78,
     4
@@ -779,6 +771,7 @@
    "src/neurobrix/triton/core/module/__init__.py": "src/neurobrix/pytorch/core/module/__init__.py",
    "src/neurobrix/triton/core/module/audio/__init__.py": "src/neurobrix/pytorch/core/module/audio/__init__.py",
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
+   "src/neurobrix/triton/core/module/operation_split_host.py": "src/neurobrix/pytorch/core/module/operation_split_host.py",
    "src/neurobrix/triton/core/module/operation_splitter.py": "src/neurobrix/pytorch/core/module/operation_splitter.py",
    "src/neurobrix/triton/core/module/temporal_stream_runner.py": "src/neurobrix/pytorch/core/module/temporal_stream_runner.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",
@@ -852,6 +845,7 @@
    "src/neurobrix/triton/prism/work.py": "src/neurobrix/pytorch/prism/work.py",
    "src/neurobrix/triton/prism/zero3_window.py": "src/neurobrix/pytorch/prism/zero3_window.py",
    "src/neurobrix/triton/strategies/__init__.py": "src/neurobrix/pytorch/strategies/__init__.py",
+   "src/neurobrix/triton/strategies/async_prefetch.py": "src/neurobrix/pytorch/strategies/async_prefetch.py",
    "src/neurobrix/triton/strategies/base.py": "src/neurobrix/pytorch/strategies/base.py",
    "src/neurobrix/triton/strategies/block_scatter.py": "src/neurobrix/pytorch/strategies/block_scatter.py",
    "src/neurobrix/triton/strategies/chunked_piece.py": "src/neurobrix/pytorch/strategies/chunked_piece.py",
@@ -864,6 +858,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py": "src/neurobrix/pytorch/strategies/pipeline_parallel.py",
    "src/neurobrix/triton/strategies/shared_steps.py": "src/neurobrix/pytorch/strategies/shared_steps.py",
    "src/neurobrix/triton/strategies/single_gpu.py": "src/neurobrix/pytorch/strategies/single_gpu.py",
+   "src/neurobrix/triton/strategies/ssd_readahead.py": "src/neurobrix/pytorch/strategies/ssd_readahead.py",
    "src/neurobrix/triton/strategies/tiled_norm.py": "src/neurobrix/pytorch/strategies/tiled_norm.py",
    "src/neurobrix/triton/strategies/value_parking.py": "src/neurobrix/pytorch/strategies/value_parking.py",
    "src/neurobrix/triton/strategies/weight_sharding.py": "src/neurobrix/pytorch/strategies/weight_sharding.py",
