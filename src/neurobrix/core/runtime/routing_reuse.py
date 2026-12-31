@@ -123,7 +123,7 @@ def record(model: str, component: str, branch: str, traces: Dict[str, List[List[
            source: str, sequence: Optional[Dict[str, List[List[int]]]] = None,
            lookahead: Optional[Mapping[str, object]] = None) -> Optional[Path]:
     """Write the curve of `traces` (the decode calls) for `model`/`component` in `branch`'s part of the store (the
-    branch whose expert store saw them) unless one is recorded already, with,
+    branch whose expert store saw them) unless a curve is recorded already, with,
     when `sequence` is given (every call of the run in order, a prompt's routed set included), each layer's routing
     `frequency` per expert and the `sequence` itself - what an expert cache's policy is chosen on (the maintainer
     2026-11-03 12:25: one record, no new mechanism); returns the path written. Under the census shadow nothing is
@@ -132,7 +132,8 @@ def record(model: str, component: str, branch: str, traces: Dict[str, List[List[
     if census.active():
         return None
     p = path(model, component, branch)
-    if p.is_file():
+    kept = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    if kept.get("curve"):       # a file that holds lookahead rates alone still waits for its curve
         return None
     tokens = max((len(c) for c in traces.values()), default=0)
     data = {"curve": {str(k): v for k, v in curve(traces, top_k, n_experts).items()}, "tokens": tokens,
@@ -140,8 +141,8 @@ def record(model: str, component: str, branch: str, traces: Dict[str, List[List[
     if sequence:
         data["frequency"] = frequency(sequence, n_experts)
         data["sequence"] = {str(k): v for k, v in sequence.items()}
-    if lookahead:
-        data["lookahead"] = dict(lookahead)
+    if lookahead or kept.get("lookahead"):
+        data["lookahead"] = dict(lookahead or kept["lookahead"])
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")

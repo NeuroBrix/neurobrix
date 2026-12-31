@@ -189,6 +189,12 @@ class NBXExpertStore(ExpertSlotStore):
         return self._copy_ahead(nxt, experts, protect)
 
     def release(self) -> None:
+        try:
+            self._write_routing()
+        finally:                    # a record that cannot be written leaves no recycled weight behind
+            self._free()
+
+    def _write_routing(self) -> None:
         la_stats = getattr(self.residency, "gate", None).stats() if getattr(self.residency, "gate", None) is not None else None
         src_note = f"recorded by the triton expert store's decode ({self.residency.summary()})"
         if self.trace is not None:
@@ -197,6 +203,8 @@ class NBXExpertStore(ExpertSlotStore):
         elif la_stats and self.lookahead_record is not None:
             from neurobrix.core.runtime.routing_reuse import record_lookahead
             record_lookahead(self.lookahead_record[0], self.lookahead_record[1], "triton", la_stats, src_note)
+
+    def _free(self) -> None:
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
         if self.recycles_host:

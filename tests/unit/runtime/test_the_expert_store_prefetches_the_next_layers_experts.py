@@ -110,6 +110,11 @@ def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monk
         gate.record_prediction("L1", [0, 1]); gate.record_actual("L1", [6, 7])
         store.residency.gate = gate
         before = store.residency.prefetched
+        store.acquire("L0", [2, 3, 4, 5, 6, 7], host["L0"].__getitem__)  # the six slots: L1's prediction has left
+        open_gate = LookaheadGate(h2d_gbps=10.0, host_memory_gbps=40.0, min_samples=2)
+        store.residency.gate = open_gate
+        assert store.residency.plan_prefetch("L0", {("L0", 0), ("L0", 1)}), "nothing to copy ahead: the gate is not judged"
+        store.residency.gate = gate
         assert store.prefetch_next("L0", [0, 1]) == 0 and store.residency.prefetched == before
     finally:
         store.release()

@@ -272,7 +272,7 @@ def execute_moe_fused(
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
     if lookahead_ctx is not None and expert_store is not None and expert_layer is not None:
-        _run_triton_lookahead(lookahead_ctx, expert_store, expert_layer, hidden_states, _res)
+        _run_triton_lookahead(lookahead_ctx, expert_store, expert_layer, _res)
     return _res
 
 
@@ -347,7 +347,7 @@ def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
     store.lookahead_driven = True       # `_run_triton_lookahead` also relays the layers no router looks ahead of
 
 
-def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output) -> list:
+def _predict_triton_lookahead(tid_to_slot, arena, target, output) -> list:
     """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm, bias, and topk) on GPU via public nbxtensor API."""
     from nbxtensor.nn import functional as _F
 
@@ -359,13 +359,10 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         return []
     res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
     res_t = arena[res_slot] if res_slot is not None else None
-    if (isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape[-1] == output.shape[-1]
-            and math.prod(res_t.shape) == math.prod(output.shape)):     # the graph reshapes the layer's output first
-        x = res_t.reshape(tuple(output.shape)) + output * target.residual_scale
-    elif isinstance(hidden_states, Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
-        x = hidden_states + output
-    else:
-        x = output
+    if not (isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape[-1] == output.shape[-1]
+            and math.prod(res_t.shape) == math.prod(output.shape)):
+        return []                                           # the next router's input is not known without it
+    x = res_t.reshape(tuple(output.shape)) + output * target.residual_scale     # reshaped as the graph does for its sum
     if x.ndim > 2:
         x = x.reshape((-1, x.shape[-1]))
     if x.device != router_w.device:
@@ -375,8 +372,9 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
     if target.norm_tid:
         n_slot = tid_to_slot.get(target.norm_tid)
         norm_w = arena[n_slot] if n_slot is not None else None
-        if isinstance(norm_w, Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
-            x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=1e-6)
+        if not (isinstance(norm_w, Tensor) and norm_w.device == x.device and tuple(norm_w.shape) == (x.shape[-1],)):
+            return []
+        x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=target.norm_eps)
     if router_w.ndim != 2:
         return []
     if router_w.shape[1] == x.shape[-1]:
@@ -385,22 +383,24 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         logits = nt.matmul(x, router_w)
     else:
         return []
+    bias_w = None
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
-        if isinstance(bias_w, Tensor) and bias_w.ndim == 1 and bias_w.shape[0] == logits.shape[-1]:
-            b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
-            if b_dev.nbx_dtype != logits.nbx_dtype:
-                b_dev = b_dev.to(dtype=logits.nbx_dtype)
-            logits = logits + b_dev
+        if not (isinstance(bias_w, Tensor) and tuple(bias_w.shape) == (logits.shape[-1],)):
+            return []
     k = min(int(target.top_k), int(logits.shape[-1]))
-    if k <= 0:
-        return []
-    _, top_idx = nt.topk(logits, k, dim=-1)
+    if target.choice_routing:       # the target's own routing: score, bias, groups
+        _, top_idx = choice_route_triton(logits, k, False, target.choice_routing, bias_w)
+    else:
+        if bias_w is not None:
+            b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
+            logits = logits + (b_dev if b_dev.nbx_dtype == logits.nbx_dtype else b_dev.to(dtype=logits.nbx_dtype))
+        _, top_idx = nt.topk(logits, k, dim=-1)
     return sorted({int(e) for e in np.asarray(host_values(top_idx)).reshape(-1).tolist()})
 
 
-def _run_triton_lookahead(lookahead_ctx, store, layer_key, hidden_states, output) -> int:
+def _run_triton_lookahead(lookahead_ctx, store, layer_key, output) -> int:
     """Issue gated Triton lookahead prefetch for L+1/L+2 targets already indexed by `_prepare_triton_lookahead`."""
     if store.in_place or getattr(store, "device_decode", False):
         return 0
@@ -414,7 +414,7 @@ def _run_triton_lookahead(lookahead_ctx, store, layer_key, hidden_states, output
     preds = []
     for tgt in targets:
         if store.should_lookahead(tgt.target_layer, protect):
-            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, hidden_states, output)
+            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, output)
             if pred_ids:
                 preds.append((tgt.target_layer, pred_ids))
     return store.prefetch_lookahead(layer_key, routed, preds) if preds else 0

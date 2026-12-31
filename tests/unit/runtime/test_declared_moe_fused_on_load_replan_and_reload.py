@@ -384,7 +384,9 @@ def test_take_plan_rebuilds_declared_moe_executor_fused_for_expert_store(tmp_pat
         monkeypatch.setattr(_pt_es, "TorchExpertStore", lambda *a, **kw: fake_store)
     else:
         import neurobrix.triton.expert_store as _tr_es
+        from tests.unit.runtime.stated_hardware import state_the_cards_rates
         monkeypatch.setattr(_tr_es, "NBXExpertStore", lambda *a, **kw: fake_store)
+        state_the_cards_rates(monkeypatch.setattr)
     fake_z3 = SimpleNamespace(
         exec_device="cpu",
         context=SimpleNamespace(allocations={DECODER: {"expert_cache_mb": 16.0}}),

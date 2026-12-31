@@ -20,6 +20,7 @@ import numpy as np
 from nbxtensor import DType, Tensor
 
 from neurobrix.core.runtime.expert_residency import stacked_layers
+from tests.unit.runtime.stated_hardware import state_the_cards_rates
 from tests.unit.runtime.test_stacked_expert_store_both_branches import (
     E, F, H, K, LAYOUTS, W_IN, W_OUT, _arrays, _dag, _row_major)
 
@@ -144,6 +145,7 @@ def _store(ex, seq, n_slots):
     for name, (slab, first, shape) in next(iter(stacked_layers(ex._dag).values())).slices(H).items():
         view = ex._weights[name]
         assert view.data_ptr() == before[slab] + 2 * first and tuple(view.shape) == shape and view.is_contiguous()
+    state_the_cards_rates()
     state = es.build_expert_store_state(z, "m", ex, seq, True, seq.get_op_blocks(), 0, 0, None)
     dense = state["blocks"][-1]["weight_tensor_ids"]
     assert not {f"param::{W_IN}", f"param::{W_OUT}"} & set(dense) and not any("::stacked::" in t for t in dense)

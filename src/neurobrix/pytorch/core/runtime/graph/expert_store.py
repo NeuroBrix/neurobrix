@@ -213,7 +213,7 @@ class TorchExpertStore:
         return total
 
 
-    def run_sequence_lookahead(self, dag, tid_to_slot, arena, layer, routed, hidden_states, output) -> int:
+    def run_sequence_lookahead(self, dag, tid_to_slot, arena, layer, routed, output) -> int:
         """Evaluate L+1/L+2 routers (indexed once via NeuroTax `weight_residency_tier`) and issue gated prefetch."""
         if self._stream is None:
             return 0
@@ -229,7 +229,7 @@ class TorchExpertStore:
         for tgt in targets:
             if not self.should_lookahead(tgt.target_layer, protect):
                 continue
-            pred_ids = _predict_torch_lookahead(tid_to_slot, arena, tgt, hidden_states, output)
+            pred_ids = _predict_torch_lookahead(tid_to_slot, arena, tgt, output)
             if pred_ids:
                 preds.append((tgt.target_layer, pred_ids))
         return self.prefetch_lookahead(layer, routed, preds) if preds else 0
@@ -297,6 +297,12 @@ class TorchExpertStore:
             self.bytes_in += s.numel() * s.element_size()
 
     def release(self) -> None:
+        try:
+            self._write_routing()
+        finally:                    # a record that cannot be written leaves no recycled weight behind
+            self._free()
+
+    def _write_routing(self) -> None:
         la_stats = getattr(self.residency, "gate", None).stats() if getattr(self.residency, "gate", None) is not None else None
         src_note = f"recorded by the compiled expert store's decode ({self.residency.summary()})"
         if self.trace is not None:
@@ -305,6 +311,8 @@ class TorchExpertStore:
         elif la_stats and self.lookahead_record is not None:
             from neurobrix.core.runtime.routing_reuse import record_lookahead
             record_lookahead(self.lookahead_record[0], self.lookahead_record[1], "pytorch", la_stats, src_note)
+
+    def _free(self) -> None:
         if self._stream is not None:
             torch.cuda.current_stream(self.device).wait_stream(self._stream)
         if self.residency.hits or self.residency.misses:
@@ -372,7 +380,7 @@ def apply_moe_activation(x, activation: str):
     raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
 
 
-def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) -> List[int]:
+def _predict_torch_lookahead(tid_to_slot, arena, target, output) -> List[int]:
     """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm) on GPU from block L's residual output."""
     r_slot = tid_to_slot.get(target.router_tid)
     router_w = arena[r_slot] if r_slot is not None else None
@@ -380,13 +388,10 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) 
         return []
     res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
     res_t = arena[res_slot] if res_slot is not None else None
-    if (isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.numel() == output.numel()
-            and res_t.shape[-1] == output.shape[-1]):       # the graph reshapes the layer's output before its sum
-        x = res_t.reshape(output.shape) + output * target.residual_scale
-    elif isinstance(hidden_states, torch.Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
-        x = hidden_states + output
-    else:
-        x = output
+    if not (isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.numel() == output.numel()
+            and res_t.shape[-1] == output.shape[-1]):
+        return []                                           # the next router's input is not known without it
+    x = res_t.reshape(output.shape) + output * target.residual_scale    # the graph reshapes the output before its sum
     if x.ndim > 2:
         x = x.reshape(-1, x.shape[-1])
     if x.device != router_w.device or x.dtype != router_w.dtype:
@@ -394,8 +399,9 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) 
     if target.norm_tid:
         n_slot = tid_to_slot.get(target.norm_tid)
         norm_w = arena[n_slot] if n_slot is not None else None
-        if isinstance(norm_w, torch.Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
-            x = x * torch.rsqrt(x.float().pow(2).mean(dim=-1, keepdim=True) + 1e-6).to(x.dtype) * norm_w.to(x.dtype)
+        if not (isinstance(norm_w, torch.Tensor) and norm_w.device == x.device and tuple(norm_w.shape) == (x.shape[-1],)):
+            return []
+        x = x * torch.rsqrt(x.float().pow(2).mean(dim=-1, keepdim=True) + target.norm_eps).to(x.dtype) * norm_w.to(x.dtype)
     if router_w.ndim != 2:
         return []
     if router_w.shape[1] == x.shape[-1]:
@@ -404,10 +410,18 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) 
         logits = torch.matmul(x, router_w)
     else:
         return []
+    bias_w = None
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
-        if isinstance(bias_w, torch.Tensor) and bias_w.device == logits.device and bias_w.ndim == 1 and bias_w.shape[0] == logits.shape[-1]:
-            logits = logits + bias_w.to(logits.dtype)
+        if not (isinstance(bias_w, torch.Tensor) and tuple(bias_w.shape) == (logits.shape[-1],)):
+            return []
     k = min(int(target.top_k), int(logits.shape[-1]))
-    return sorted({int(e) for e in torch.topk(logits, k, dim=-1).indices.reshape(-1).tolist()}) if k > 0 else []
+    if target.choice_routing:       # the target's own routing: score, bias, groups
+        from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import choice_route_torch
+        _, chosen = choice_route_torch(logits, k, False, target.choice_routing, bias_w)
+    else:
+        if bias_w is not None:
+            logits = logits + (bias_w if bias_w.device == logits.device else bias_w.to(logits.device)).to(logits.dtype)
+        chosen = torch.topk(logits, k, dim=-1).indices
+    return sorted({int(e) for e in chosen.reshape(-1).tolist()})

@@ -6,7 +6,9 @@ Pure CPU, zero Torch at import time: runs in both `nbx_t214` and `nbx_notorch` (
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib
+import importlib.util
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +72,8 @@ def _mock_moe_dag(n_blocks: int = 4, hidden: int = 16, n_experts: int = 8, top_k
             }
         def op(kind, inputs, output, **attributes):
             return {"op_type": kind, "input_tensor_ids": inputs, "output_tensor_ids": [output], "attributes": attributes}
+        ops[f"norm_{b}"] = op("custom::rms_norm", [res_tid, f"param::block.{b}.pre_ffn_norm.weight"], hs_tid,
+                              epsilon=1e-5 * (b + 1))
         ops[f"moe_{b}"] = op(FUSED_OP, [hs_tid], out_tid, **attrs)
         ops[f"view_{b}"] = op("aten::view", [out_tid], f"act::b{b}_view")
         ops[f"mul_{b}"] = op("aten::mul", [f"act::b{b}_view"], f"act::b{b}_mul",
@@ -103,10 +107,49 @@ def test_index_lookahead_routers_uses_weight_residency_tier_once_and_links_l1_l2
     assert idx[l0][0].bias_tid == "param::block.1.ffn.router.e_score_correction_bias"
     assert idx[l0][0].norm_tid == "param::block.1.pre_ffn_norm.weight"
     assert idx[l0][0].residual_tid == "act::b0_res" and idx[l0][0].residual_scale == 0.25
+    assert [t.norm_eps for t in idx[l0]] == pytest.approx([2e-5, 3e-5])       # each target's norm op states its own
     assert idx[l0][1].target_layer == l2
     assert [t.offset for t in idx[l2]] == [1]
     assert idx[l2][0].target_layer == l3
     assert l3 not in idx
+
+
+def test_a_router_whose_input_the_graph_does_not_give_is_no_target():
+    from neurobrix.triton.neurotax import weight_residency_tier
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    dag = _mock_moe_dag(n_blocks=2)
+    del dag["ops"]["add_0"]                                     # the output reaches no residual sum
+    assert l0 not in index_lookahead_routers(dag, weight_residency_tier)
+    dag = _mock_moe_dag(n_blocks=2)
+    dag["ops"]["norm_1"]["op_type"] = "aten::layer_norm"        # a norm that is not an RMS norm
+    assert l0 not in index_lookahead_routers(dag, weight_residency_tier)
+    dag = _mock_moe_dag(n_blocks=2)
+    del dag["ops"]["norm_1"]["attributes"]["epsilon"]
+    with pytest.raises(KeyError, match="epsilon"):
+        index_lookahead_routers(dag, weight_residency_tier)
+
+
+def test_the_gate_judges_what_both_routers_asked_for():
+    g = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0)
+    g.record_prediction("L2", [1, 2])                           # L+2 seen from L0, then L+1 seen from L1
+    g.record_prediction("L2", [1, 3])
+    assert g.record_actual("L2", [1, 3]) == (2, 1)
+    assert g.record_actual("L2", [1, 3]) == (0, 0)
+
+
+def test_lookahead_rates_recorded_first_do_not_stop_the_curve(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import routing_reuse as RR
+    monkeypatch.setattr("neurobrix.core.dtype.calibration.store_dir", lambda m, b=None: tmp_path / (b or "triton") / m)
+    RR.record_lookahead("m1", "lm", "triton", {"lookahead_hit_rate": 0.5}, "first")
+    trace = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
+    trace.note("L1", [1, 3])
+    trace.note("L1", [1, 2])
+    assert trace.write("second") is not None
+    full = RR.load("m1", "lm", "triton")
+    assert full["curve"] and full["lookahead"]["lookahead_hit_rate"] == 0.5
+    again = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
+    again.note("L1", [5, 6])
+    assert again.write("third") is None and RR.load("m1", "lm", "triton") == full
 
 
 def test_index_lookahead_routers_supports_stacked_experts_with_expert_idx_none():
@@ -214,8 +257,8 @@ class _Host:
         self.slots = {key: list(self.files[key]) for key in self.files if self.homes[key[0]][key[1]] == PINNED}
         self.fills, self.released = [], []
         self.pool = HostRamPool(
-            self.slots, file_hosts=self.files, geometry=lambda p: self._class(p), held_geometry=lambda v: self._class(v),
-            fill=self._fill, serve=lambda v: list(v), release_pages=lambda v: self.released.append(v[0]),
+            self.slots, file_hosts=self.files, geometry=self._class, held_geometry=self._class,
+            fill=self._fill, serve=list, release_pages=lambda v: self.released.append(v[0]),
             address=lambda p: [id(p)])
         self.score = {}
 
@@ -444,15 +487,17 @@ def test_triton_store_waits_for_a_prefetched_copy_before_it_calls_its_place_free
     assert h.pool.holds(*z) and h.pool.file_serves == 1
 
 
+def _has_torch_branch():
+    """Torch and the branch are both installed; an import that then fails is a failure, not a skip."""
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "neurobrix.pytorch"))
+
+
 def _pool_builders():
     from neurobrix.triton.strategies import expert_store as tr
     yield "triton", tr
-    try:
-        import torch  # noqa: F401
+    if _has_torch_branch():
         from neurobrix.pytorch.strategies import expert_store as pt
-    except ImportError:
-        return
-    yield "pytorch", pt
+        yield "pytorch", pt
 
 
 def _tensors(branch, value, dtype):
@@ -545,13 +590,36 @@ def test_build_lookahead_gate_propagates_missing_fact_instead_of_returning_none(
     monkeypatch.setattr(t_auto, "ACTIVE_HARDWARE_ID", "test-missing-facts")
     # Profile with missing measured h2d_gbps / host_memory_gbps -> MUST raise MissingFact, never return None
     fake_profile = SimpleNamespace(
-        devices=[SimpleNamespace(measured={}, memory_bandwidth_gbps=None)],
+        devices=[SimpleNamespace(index=0, measured={}, memory_bandwidth_gbps=None)],
         host_measured=None,
         host_memory_bandwidth_gbps=None,
     )
     monkeypatch.setattr(t_loader, "load_profile", lambda hw: fake_profile)
     with pytest.raises(t_te.MissingFact):
         triton_gate(0)
+
+
+def test_the_gate_prices_the_card_by_its_declared_index_and_refuses_what_is_not_stated(monkeypatch):
+    for branch, mod in _pool_builders():
+        auto, loader, te = (importlib.import_module(f"neurobrix.{branch}.prism.{m}")
+                            for m in ("autodetect", "loader", "time_estimate"))
+        cards = [SimpleNamespace(index=i, measured={"h2d_gbps": r, "matmul_tflops": {}}, memory_bandwidth_gbps=900.0)
+                 for i, r in ((2, 6.0), (0, 12.0))]
+        profile = SimpleNamespace(devices=cards, host_measured={"host_memory_gbps": 20.0, "storage_read_gbps": 0},
+                                  host_memory_bandwidth_gbps=20.0)
+        monkeypatch.setattr(loader, "load_profile", lambda hw: profile)
+        monkeypatch.setattr(auto, "ACTIVE_HARDWARE_ID", None)
+        with pytest.raises(te.MissingFact, match="no active hardware profile"):
+            mod._build_lookahead_gate(0)
+        monkeypatch.setattr(auto, "ACTIVE_HARDWARE_ID", "p")
+        with pytest.raises(ValueError, match="storage_read_gbps"):           # a stated zero is no measured rate
+            mod._build_lookahead_gate(0)
+        profile.host_measured["storage_read_gbps"] = 2.0
+        assert [mod._build_lookahead_gate(i).h2d_gbps for i in (0, 2)] == pytest.approx([12.0, 6.0])
+        with pytest.raises(te.MissingFact, match="cuda:1.*no device of that index"):
+            mod._build_lookahead_gate(1)
+        monkeypatch.setattr(auto, "ACTIVE_HARDWARE_ID", None)
+        assert mod._gated_residency(3, 0, None, {}, [], True, copies_ahead=False).gate is None      # nothing to price
 
 
 def test_the_gate_reads_the_measured_cold_load_when_the_profile_states_no_storage_rate(monkeypatch):
@@ -562,7 +630,7 @@ def test_the_gate_reads_the_measured_cold_load_when_the_profile_states_no_storag
         rates = {d: {"host": {"cold": c, "warm": 9.0}, "device": {"cold": 9.0, "warm": 9.0}}
                  for d, c in (("BF16", 0.4), ("F32", 0.3))}
         profile = SimpleNamespace(
-            devices=[SimpleNamespace(measured={"h2d_gbps": 12.0, "matmul_tflops": {}, "weight_load_gbps": {engine: rates}},
+            devices=[SimpleNamespace(index=0, measured={"h2d_gbps": 12.0, "matmul_tflops": {}, "weight_load_gbps": {engine: rates}},
                                      memory_bandwidth_gbps=900.0)],
             host_measured={"host_memory_gbps": 20.0}, host_memory_bandwidth_gbps=20.0)
         monkeypatch.setattr(auto, "ACTIVE_HARDWARE_ID", "auto-profile")
@@ -584,6 +652,9 @@ def test_file_expert_dtypes_reads_the_experts_left_in_the_files_only():
     homes = {"A": {0: PINNED, 1: FILE}, "B": {0: FILE}}
     views = ["f32"] * 3 + ["bf16", "bf16", "f16"] + ["bf16"] * 3
     assert file_expert_dtypes(layers, homes, views, str) == ["bf16", "f16"]
+    # the pinned expert's place is recycled: it is read back from its own file, in its stored dtype
+    files = {("A", 0): ["f64"] * 3, ("A", 1): ["bf16", "bf16", "f16"], ("B", 0): ["bf16"] * 3}
+    assert file_expert_dtypes(layers, homes, views, str, files) == ["bf16", "f16", "f64"]
 
 
 def test_a_triton_layer_without_targets_relays_the_previous_steps_experts(monkeypatch):
@@ -592,7 +663,7 @@ def test_a_triton_layer_without_targets_relays_the_previous_steps_experts(monkey
     store = SimpleNamespace(in_place=False, device_decode=False, lookahead_index={}, lookahead_driven=False,
                             residency=SimpleNamespace(last_routed={"L": [3]}),
                             prefetch_next=lambda layer, routed: (calls.append((layer, routed)), 7)[1])
-    assert t_moe._run_triton_lookahead(({"ops": {}}, {}, []), store, "L", None, None) == 7
+    assert t_moe._run_triton_lookahead(({"ops": {}}, {}, []), store, "L", None) == 7
     assert calls == [("L", [3])] and store.lookahead_driven
 
 
@@ -633,11 +704,11 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
             casts.append(dtype)
             return cast
 
-    casts = []
+    casts, epsilons = [], []
     # the double may only offer what the library's own Tensor offers: a method it lacks would hide a crash
     assert not [n for n in vars(_FakeTensor) if n not in ("__dict__", "__weakref__") and not hasattr(nt.Tensor, n)]
     monkeypatch.setattr(t_moe, "Tensor", _FakeTensor)
-    monkeypatch.setattr(nbf, "rms_norm", lambda x, ns, weight=None, eps=1e-6: _FakeTensor(x.arr * weight.arr))
+    monkeypatch.setattr(nbf, "rms_norm", lambda x, ns, weight=None, eps=None: (epsilons.append(eps), _FakeTensor(x.arr * weight.arr))[1])
     monkeypatch.setattr(nbf, "linear", lambda x, w: _FakeTensor(x.arr @ w.arr.T))
     topk_calls = []
 
@@ -656,7 +727,6 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
     bias_w = _FakeTensor(np.array([0.1, 0.2, 5.0, 4.0], dtype=np.float32))
     bias_w.nbx_dtype = "float16"
     norm_w = _FakeTensor(np.ones((4,), dtype=np.float32))
-    hs = _FakeTensor(np.ones((1, 4), dtype=np.float32))
     out = _FakeTensor(np.ones((1, 4), dtype=np.float32))
     res = _FakeTensor(np.ones((1, 4), dtype=np.float32))
 
@@ -687,17 +757,32 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
     assert store.lookahead_driven is True
 
     # 2. _run_triton_lookahead computes bias + topk on GPU and brings back ONLY top_k indices (shape (1, 2), never (1, 4))
-    n = t_moe._run_triton_lookahead((dag, tid_to_slot, arena), store, l0, hs, out)
+    n = t_moe._run_triton_lookahead((dag, tid_to_slot, arena), store, l0, out)
     assert n == 2
     assert prefetched == [(l0, [0, 1], [(l1, [2, 3]), (l2, [2, 3])])]
     assert all(sh == (1, 2) for sh in hv_shapes), f"expected only top_k indices on CPU, got {hv_shapes}"
     assert len(topk_calls) == 2
     assert casts == ["float16", "float32", "float16", "float32"]
+    assert epsilons == pytest.approx([2e-5, 3e-5])
+
+    # 3. without the residual, the norm or the bias the graph declares, the next router's input is unknown: no guess
+    target = store.lookahead_index[l0][0]
+    for tid in (target.residual_tid, target.norm_tid, target.bias_tid):
+        assert t_moe._predict_triton_lookahead({k: v for k, v in tid_to_slot.items() if k != tid}, arena, target, out) == []
+
+    # 4. a choice-score router is evaluated by the routing the layer itself runs
+    asked = []
+    monkeypatch.setattr(t_moe, "choice_route_triton", lambda logits, k, norm, routing, bias: (
+        asked.append((k, routing, bias)), (None, _FakeTensor([[1, 0]])))[1])
+    chosen = dataclasses.replace(target, choice_routing={"score_func": "sigmoid"})
+    assert t_moe._predict_triton_lookahead(tid_to_slot, arena, chosen, out) == [0, 1]
+    assert asked == [(2, {"score_func": "sigmoid"}, bias_w)]
 
 
 def test_pytorch_store_reads_every_host_expert_through_the_pool():
-    torch = pytest.importorskip("torch")
-    pytest.importorskip("neurobrix.pytorch.strategies.expert_store")
+    if not _has_torch_branch():
+        pytest.skip("the PyTorch branch is not installed")
+    import torch
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     from neurobrix.pytorch.strategies import expert_store as mod
 
@@ -723,12 +808,18 @@ def test_pytorch_store_reads_every_host_expert_through_the_pool():
         store._copy(*evicted, held_like(held, a), held_like(held, evicted))
     done.append(1)
     store.host_read(*y, lambda: True)
-    store.release()
+    store.trace = SimpleNamespace(write=_full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        store.release()                                         # the record is lost, the pinned weights are not
     assert [_values("pytorch", held_like(held, k)[0]) for k in (a, b)] == [[value[k]] * 6 for k in (a, b)]
 
     inactive = TorchExpertStore(ExpertResidency(4), torch.device("cpu"), held_like(held, a), host_compute_max_tokens=0,
                                 ram_pool=HostRamPool())
     assert inactive.host_expert("L0", 1, lambda e: ("named", e)) == ("named", 1)
+
+
+def _full_disk(*_a, **_k):
+    raise OSError("No space left on device")
 
 
 def held_like(held, key):
@@ -738,11 +829,9 @@ def held_like(held, key):
 def test_should_lookahead_prices_the_files_as_soon_as_one_expert_is_in_them():
     from neurobrix.triton.expert_store import NBXExpertStore
     kinds = [NBXExpertStore]
-    try:
+    if _has_torch_branch():
         from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
         kinds.append(TorchExpertStore)
-    except ImportError:
-        pass
     for kind in kinds:
         for pinned, from_ssd in ((3, True), (8, False)):
             seen = []
@@ -762,22 +851,25 @@ def _card_tensor(torch):
 
 
 def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
-    torch = pytest.importorskip("torch")
-    pytest.importorskip("neurobrix.pytorch.core.runtime.graph.expert_store")
+    if not _has_torch_branch():
+        pytest.skip("the PyTorch branch is not installed")
+    import torch
     from neurobrix.pytorch.core.runtime.graph.expert_store import _predict_torch_lookahead
     on_card = _card_tensor(torch)
 
-    def predict(router, out, hidden=None, residual=None, norm=None, bias=None, top_k=1, card=True, scale=1.0):
+    def predict(router, out, residual=((0.0, 0.0),), norm=None, bias=None, top_k=1, card=True, scale=1.0, eps=1e-6,
+                choice=None, without=()):
         arena, slots = [], {}
+        if len(out) > 1 and residual == ((0.0, 0.0),):
+            residual = [[0.0, 0.0]] * len(out)
         for name, v in (("router", router), ("res", residual), ("norm", norm), ("bias", bias)):
-            if v is not None:
+            if v is not None and name not in without:
                 slots[name] = len(arena)
                 arena.append(on_card(v) if card or name != "router" else torch.tensor(v))
         tgt = SimpleNamespace(router_tid="router", residual_tid="res", norm_tid="norm" if norm is not None else None,
                               bias_tid="bias" if bias is not None else None, top_k=top_k, target_layer="L1",
-                              residual_scale=scale)
-        return _predict_torch_lookahead(slots, arena, tgt, None if hidden is None else on_card(hidden),
-                                        on_card(out))
+                              residual_scale=scale, norm_eps=eps, choice_routing=choice)
+        return _predict_torch_lookahead(slots, arena, tgt, on_card(out))
 
     eye = [[1.0, 0.0], [0.0, 1.0], [0.6, 0.6]]                          # [E=3, H=2]
     turned = [list(c) for c in zip(*eye)]                               # [H=2, E=3]
@@ -786,8 +878,15 @@ def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
         assert predict(router, [[0.0, 3.0]]) == [1]
         assert predict(router, [[3.0, 0.0], [0.0, 3.0]]) == [0, 1]      # every token's experts, once each
         assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]]) == [1]          # block output = residual + output
-        assert predict(router, [[3.0, 0.0]], hidden=[[0.0, 9.0]]) == [1]
-        assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]], hidden=[[99.0, 0.0]]) == [1]
+        for name in ("res", "norm", "bias"):                        # an input the graph declares is missing: no guess
+            assert predict(router, [[3.0, 0.0]], norm=[1.0, 1.0], bias=[0.0] * 3, without=(name,)) == []
+        # the norm's own epsilon: a large one keeps a small output small beside the bias
+        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0]) == [0]
+        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0], eps=1.0) == [1]
+        # the target's own choice routing: the bias is added to the sigmoid's score, not to the logit
+        sigmoid = {"score_func": "sigmoid", "n_group": 1, "topk_group": 1, "routed_scaling_factor": 1.0}
+        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0]) == [0]
+        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0], choice=sigmoid) == [1]
         assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]]) == [0]        # the graph's own leading axis
         assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]], scale=0.1) == [1]
         assert predict(router, [[3.0, 1.0]], norm=[0.1, 5.0]) == [1]                # the norm's weight

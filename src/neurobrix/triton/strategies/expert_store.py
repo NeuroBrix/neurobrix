@@ -221,14 +221,14 @@ def _build_lookahead_gate(dev_idx: int, file_dtypes: Iterable[str] = ()) -> Opti
     from neurobrix.triton.prism import autodetect as _auto
     from neurobrix.triton.prism import loader as _loader
     from neurobrix.triton.prism import time_estimate as _te
-    hw_id = getattr(_auto, "ACTIVE_HARDWARE_ID", None)
+    hw_id = _auto.ACTIVE_HARDWARE_ID
     if not hw_id:
-        return None
+        raise _te.MissingFact("no active hardware profile: LookaheadGate has no measured bandwidth to price a copy on")
     profile = _loader.load_profile(hw_id)
-    devices = getattr(profile, "devices", None) or []
-    if not devices:
-        return None
-    dev = devices[min(int(dev_idx), len(devices) - 1)]
+    dev = next((d for d in profile.devices if d.index == int(dev_idx)), None)
+    if dev is None:
+        raise _te.MissingFact(f"cuda:{dev_idx}: the profile {hw_id!r} declares no device of that index "
+                              f"(it declares {[d.index for d in profile.devices]})")
     df = _te.device_facts(
         getattr(dev, "measured", None), f"cuda:{dev_idx}",
         declared_memory_gbps=getattr(dev, "memory_bandwidth_gbps", None),
@@ -241,17 +241,21 @@ def _build_lookahead_gate(dev_idx: int, file_dtypes: Iterable[str] = ()) -> Opti
         raise _te.MissingFact(f"cuda:{dev_idx}: missing h2d_gbps for LookaheadGate")
     if not hf.memory_bps:
         raise _te.MissingFact("host: missing host_memory_gbps for LookaheadGate")
-    storage_gbps = (hf.storage_bps / 1e9) if hf.storage_bps else None
+    storage_gbps = None if hf.storage_bps is None else hf.storage_bps / 1e9      # a stated 0 is refused by the gate
     if storage_gbps is None and file_dtypes:
         storage_gbps = min(_te.loader_bps(df, "triton", d, "host", "cold", f"cuda:{dev_idx}") for d in file_dtypes) / 1e9
     return LookaheadGate(df.h2d_bps / 1e9, hf.memory_bps / 1e9, storage_gbps)
 
 
 def _gated_residency(n_slots: int, dev_idx: int, executor: Any, layers: Dict[str, Any], views,
-                     unified: bool) -> ExpertResidency:
-    """The store's residency, its lookahead gate priced on the dtypes the plan's file experts are stored in."""
+                     unified: bool, copies_ahead: bool) -> ExpertResidency:
+    """The store's residency, its lookahead gate priced on the dtypes the plan's file experts are stored in. A store
+    that never copies ahead (`copies_ahead` False) has no copy to price and no gate."""
+    if not copies_ahead:
+        return ExpertResidency(n_slots)
     in_files = [] if unified else file_expert_dtypes(layers, _host_homes_of(executor, layers), views,
-                                                     lambda t: t.nbx_dtype.name)
+                                                     lambda t: t.nbx_dtype.name,
+                                                     getattr(executor, "_expert_file_hosts", None))
     return ExpertResidency(n_slots, gate=_build_lookahead_gate(dev_idx, in_files))
 
 
@@ -318,6 +322,28 @@ def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of)
     return geometry, views
 
 
+def _equip_store(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool, store: Any, holders: list,
+                 layers: Dict[str, Any], snap: Any, compute: Any, unified: bool, n_slots: int, top_k: int, like: Any,
+                 widest: int) -> int:
+    """Give the store its host pool, its hosts, its first experts and its routing record, and publish it on the sequence
+    and the executor; a step that fails releases what the earlier ones took. Returns the experts read from the files."""
+    try:
+        store.ram_pool = _build_host_ram_pool(snap, executor, layers, _host_homes_of(executor, layers), compute,
+                                              unified, getattr(executor, "_expert_file_hosts", None))
+        n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers,
+                                       n_slots, getattr(seq, '_expert_cards', None) or ())
+        seq._expert_store = executor._expert_store = store
+        _attach_routing_record(component_name, executor, store, layers, top_k)
+        # A decode token's residency on the card (`NBXExpertStore.enable_device_decode`): half-precision experts copied
+        # into slots (not bound in place), once the routing's reuse curve is recorded (the trace reads the routing back).
+        if card_residency_applies(is_triton, store, like):
+            store.enable_device_decode({k: i for i, k in enumerate(layers)}, widest)
+        return n_file
+    except BaseException:       # the pinned places name their own experts again, and nobody keeps a half-built store
+        release_expert_store({'seq': seq, 'executor': executor, 'expert_store': store, 'held_experts': holders})
+        raise
+
+
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,
                              blocks: Dict[int, Dict[str, Any]], dev_idx: int, transfer_stream: int,
                              transfer_stream_torch: Any) -> Dict[str, Any]:
@@ -362,22 +388,17 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             f"selects expert_store only when the routed working set fits")
 
     unified = holds_expert_files(z3.context.allocations, component_name)
-    residency = _gated_residency(n_slots, dev_idx, executor, layers, views, unified)
+    in_place = unified and binds_in_place(views, compute)
+    residency = _gated_residency(n_slots, dev_idx, executor, layers, views, unified, copies_ahead=not in_place)
     if not is_triton:
         raise RuntimeError(f"ZERO FALLBACK: {component_name}: the Triton expert store is built for the Triton engine "
                            f"only (the PyTorch engine's is pytorch/strategies/expert_store.py)")
     from neurobrix.triton.expert_store import NBXExpertStore
     like = tuple(Tensor.empty_host(shape, d) for shape, d in geometry)      # the slots' geometry, read by nobody else
-    store = NBXExpertStore(residency, dev_idx, like, in_place=unified and binds_in_place(views, compute))
+    store = NBXExpertStore(residency, dev_idx, like, in_place=in_place)
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
-    store.ram_pool = _build_host_ram_pool(snap, executor, layers, _host_homes_of(executor, layers), compute, unified, getattr(executor, "_expert_file_hosts", None))
-    _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, getattr(seq, '_expert_cards', None) or ())
-    seq._expert_store = executor._expert_store = store
-    _attach_routing_record(component_name, executor, store, layers, top_k)
-    # A decode token's residency on the card (`NBXExpertStore.enable_device_decode`): half-precision experts copied
-    # into slots (not bound in place), once the routing's reuse curve is recorded (the trace reads the routing back).
-    if card_residency_applies(is_triton, store, like):
-        store.enable_device_decode({k: i for i, k in enumerate(layers)}, widest)
+    _n_file = _equip_store(z3, component_name, executor, seq, is_triton, store, holders, layers, snap, compute, unified,
+                           n_slots, top_k, like, widest)
 
     state: Dict[str, Any] = {
         'seq': seq,

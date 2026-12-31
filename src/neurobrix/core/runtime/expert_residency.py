@@ -29,6 +29,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
+from neurobrix.core.runtime.op_arguments import stated_argument
+
 #: The fused op the runtime's MoE recogniser emits (`moe_fusion.detect_and_fuse_moe`).
 FUSED_OP = "custom::moe_fused"
 
@@ -451,7 +453,8 @@ class LookaheadGate:
         self.total_wasted: int = 0
 
     def record_prediction(self, layer: Hashable, predicted: Iterable[int]) -> None:
-        self._pending[layer] = sorted({int(e) for e in predicted})
+        """Note the experts copied ahead for `layer`; what L+2 and then L+1 asked for is judged together."""
+        self._pending[layer] = sorted({int(e) for e in predicted}.union(self._pending.get(layer) or ()))
 
     def record_actual(self, layer: Hashable, actual: Iterable[int]) -> Tuple[int, int]:
         pred = self._pending.pop(layer, None)
@@ -702,8 +705,9 @@ class LookaheadTarget:
     norm_tid: Optional[str]
     top_k: int
     choice_routing: Optional[Dict[str, Any]]
-    residual_tid: Optional[str]
+    residual_tid: str
     residual_scale: float = 1.0     # the block's output is `residual + residual_scale * layer output`
+    norm_eps: Optional[float] = None    # what the graph's own norm op states, with `norm_tid`
 
 
 def _stack_prefix_of(canonical_key: str, block_idx: Optional[int]) -> str:
@@ -750,6 +754,15 @@ _RESHAPES = frozenset({"aten::view", "aten::reshape", "aten::_unsafe_view", "ate
 _ADDS = frozenset({"aten::add", "aten::add.Tensor", "aten::add_"})
 #: The sum and the next norm in one op, (residual, branch, weight), as each engine's fusion names it.
 _RESIDUAL_NORMS = frozenset({"custom::residual_rms_norm", "custom::residual_rms_norm_fused"})
+_RMS_NORMS = _RESIDUAL_NORMS | {"custom::rms_norm"}
+
+
+def _norm_epsilon(norm_tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Optional[float]:
+    """The epsilon stated by the RMS norm that reads the weight `norm_tid`; None when no RMS norm op reads it."""
+    for op in consumers.get(norm_tid) or ():
+        if op.get("op_type") in _RMS_NORMS:
+            return float(stated_argument(op.get("attributes") or {}, "epsilon", op["op_type"]))
+    return None
 
 
 def _consumers_of(ops: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
@@ -793,10 +806,9 @@ def _residual_of(tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Tuple[
 
 
 def _collect_moe_blocks(ops: Dict[str, Any], tensors: Dict[str, Any], tier_cache: Dict[str, Any],
-                        weight_tier_fn):
+                        weight_tier_fn, consumers: Dict[str, List[Dict[str, Any]]]):
     moe_by_block: Dict[Tuple[str, int], Tuple[str, int, Optional[Dict[str, Any]], Optional[int]]] = {}
     entries: List[Tuple[str, Tuple[str, int], Tuple[Optional[str], float]]] = []
-    consumers = _consumers_of(ops)
     for op in ops.values():
         if op.get("op_type") != FUSED_OP:
             continue
@@ -844,26 +856,29 @@ def _router_and_norm_for(tbkey: Tuple[str, int], hidden_dim: Optional[int],
 
 def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, List[LookaheadTarget]]:
     """Index L+1 and L+2 lookahead router targets for every `custom::moe_fused` layer in `dag`, calling
-    `weight_tier_fn` (NeuroTax `weight_residency_tier`) ONCE per weight key at load/compile time."""
+    `weight_tier_fn` (NeuroTax `weight_residency_tier`) ONCE per weight key at load/compile time. A layer whose output
+    reaches no residual sum, or a router whose norm is no RMS norm op, gives no target: its input is not computable."""
     if not dag:
         return {}
     tensors, ops = dag.get("tensors") or {}, dag.get("ops") or {}
     routers_by_block, norms_by_block, tier_cache = _index_block_roles(tensors, weight_tier_fn)
-    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn)
+    consumers = _consumers_of(ops)
+    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn, consumers)
     result: Dict[str, List[LookaheadTarget]] = {}
     for src_layer, (prefix, bidx), (res_tid, res_scale) in entries:
         targets: List[LookaheadTarget] = []
         for offset in (1, 2):
             tbkey = (prefix, bidx + offset)
-            if tbkey not in moe_by_block:
+            if res_tid is None or tbkey not in moe_by_block:
                 continue
             tgt_layer, top_k, choice, hidden_dim = moe_by_block[tbkey]
             router_tid, bias_tid, norm_tid = _router_and_norm_for(tbkey, hidden_dim, routers_by_block, norms_by_block)
-            if router_tid is None:
+            eps = _norm_epsilon(norm_tid, consumers) if norm_tid else None
+            if router_tid is None or (norm_tid and eps is None):
                 continue
             targets.append(LookaheadTarget(
                 src_layer, tgt_layer, offset, router_tid, bias_tid, norm_tid, top_k,
-                dict(choice) if isinstance(choice, dict) else None, res_tid, res_scale,
+                dict(choice) if isinstance(choice, dict) else None, res_tid, res_scale, eps,
             ))
         if targets:
             result[src_layer] = targets
@@ -886,7 +901,11 @@ def experts_in_files(host_homes: Optional[Dict[Any, Dict[int, str]]]) -> bool:
 
 
 def file_expert_dtypes(layers: Dict[Any, Any], host_homes: Dict[Any, Dict[int, str]], views: List[Any],
-                       name_of: Callable[[Any], str]) -> List[str]:
-    """The dtypes the experts left in the files are stored in. `views`: gate, up and down of every expert, in order."""
+                       name_of: Callable[[Any], str], file_hosts: Optional[Dict[Any, Any]] = None) -> List[str]:
+    """The dtypes the experts read from the files are stored in. `views`: gate, up and down of every expert, in order.
+    `file_hosts` {(layer, expert): file views}: beside pinned places, which are recycled, any expert may be read there."""
+    homes = {h for of_layer in host_homes.values() for h in of_layer.values()}
+    if file_hosts and {FILE, PINNED} <= homes:
+        return sorted({name_of(t) for trip in file_hosts.values() for t in trip})
     homes = [host_homes[key][e] for key, (gates, _up, _down) in layers.items() for e in range(len(gates))]
     return sorted({name_of(t) for i, home in enumerate(homes) if home == FILE for t in views[3 * i:3 * i + 3]})
