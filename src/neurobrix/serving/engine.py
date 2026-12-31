@@ -1446,10 +1446,16 @@ class InferenceEngine:
         if self._session is not None:
             self._session.clear()
 
-    def unload(self) -> None:
-        """Release all VRAM. Engine can be re-loaded later."""
+    def close(self) -> None:
+        """What a stop owes before its process ends: the KV host tier's disk store closed. The weights, the host pieces
+        and the KV caches are the process's own, given back by the driver and the system at its end; releasing them
+        component by component is `unload`'s work, for a process that lives on."""
         if self._executor is not None and getattr(self._executor, "kv_tier", None) is not None:
             self._executor.kv_tier.close()
+
+    def unload(self) -> None:
+        """Release all VRAM. Engine can be re-loaded later."""
+        self.close()
         # Clear persistent flags so weights can actually be freed
         if self._executor is not None:
             self._executor.hold_components(False)

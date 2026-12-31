@@ -1,7 +1,7 @@
 """Every engine call of a daemon runs on ONE long-lived thread (serving/worker.py), whichever connection sent it.
 
 A real ServingDaemon on a real Unix socket with a fake engine that records the thread of each call. Two clients,
-two connections: their generate / complete / chat / new_chat, the device syncs and the unload of the shutdown all
+two connections: their generate / complete / chat / new_chat, the device syncs and the close of the shutdown all
 land on the same thread, which is none of the connection threads.
 
 Injection (RED, then GREEN; see the commit message): the work run on the connection thread that received it (the
@@ -66,8 +66,8 @@ class ThreadRecordingEngine:
     def new_conversation(self):
         self._note("new_chat")
 
-    def unload(self):
-        self._note("unload")
+    def close(self):
+        self._note("close")
 
 
 def test_every_engine_call_from_two_connections_runs_on_one_thread(monkeypatch):
@@ -99,7 +99,7 @@ def test_every_engine_call_from_two_connections_runs_on_one_thread(monkeypatch):
         t.join(10)
         shutil.rmtree(d, ignore_errors=True)
     kinds = [k for k, _ in engine.threads]
-    for needed in ("generate", "complete", "chat", "new_chat", "sync", "unload"):
+    for needed in ("generate", "complete", "chat", "new_chat", "sync", "close"):
         assert needed in kinds, f"{needed} never reached the engine: {kinds}"
     idents = {i for _, i in engine.threads}
     assert len(idents) == 1, f"the engine was called from {len(idents)} threads: {engine.threads}"

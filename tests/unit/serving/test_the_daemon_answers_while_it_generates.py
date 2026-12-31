@@ -112,8 +112,8 @@ class FakeEngine:
     def new_conversation(self):
         self.note("new_chat")
 
-    def unload(self):
-        self.note("unloaded")
+    def close(self):
+        self.note("closed")
 
 
 @pytest.fixture
@@ -381,7 +381,7 @@ def test_every_client_method_still_works_and_carries_the_op_id(daemon):
             c.send("nope")
 
 
-def test_shutdown_during_a_generation_stops_it_then_unloads(daemon):
+def test_shutdown_during_a_generation_stops_it_then_closes_the_engine(daemon):
     srv, engine, _ = daemon
     t, box = _background(_generate, "late")
     _wait_running("late")
@@ -390,4 +390,4 @@ def test_shutdown_during_a_generation_stops_it_then_unloads(daemon):
     t.join(10)
     assert box["value"]["status"] == "stopped"
     when = {w: at for at, w in engine.log}
-    assert when["returned:late"] < when["synced"] < when["unloaded"]
+    assert when["returned:late"] < when["synced"] < when["closed"]

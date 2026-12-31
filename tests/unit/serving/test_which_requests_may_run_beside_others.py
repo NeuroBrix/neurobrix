@@ -142,6 +142,9 @@ def test_the_serve_command_hands_the_flag_to_the_daemon(monkeypatch):
         def start(self, **kw):
             pass
 
+        def end_process(self):
+            pass
+
     monkeypatch.setattr(client_mod.DaemonClient, "is_running", staticmethod(lambda: False))
     monkeypatch.setattr(serve_cmd, "_resolve_serve_mode", lambda _a: "compiled")
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
