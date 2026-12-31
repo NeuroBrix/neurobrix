@@ -9,11 +9,13 @@ single chunk regardless of vocabulary or layer size. The torch copy of
 from __future__ import annotations
 
 import operator
-from typing import Any, Iterable, Mapping, Sequence
+import os
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import torch
 
 from neurobrix.pytorch.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
+from neurobrix.pytorch.strategies.ssd_readahead import SSDReadaheadRing, ShardSpan, advise_willneed
 from neurobrix.pytorch.torch_dtypes import canonical_name, from_safetensors
 
 
@@ -79,6 +81,49 @@ def stream_embedding_rows(
     return out if out.dtype == target_dtype else out.to(target_dtype)
 
 
+def _chunk_span(
+    shard_path: str,
+    base_offset: int,
+    start_row: int,
+    nrows: int,
+    in_features: int,
+    row_bytes: int,
+    sf_dtype: str,
+    target_dtype: Any,
+) -> ShardSpan:
+    """Build the exact `ShardSpan` for one `[nrows, in_features]` chunk starting at `start_row`."""
+    return ShardSpan(
+        key="w",
+        shard_path=str(shard_path),
+        offset=int(base_offset) + int(start_row) * int(row_bytes),
+        nbytes=int(nrows) * int(row_bytes),
+        shape=(int(nrows), int(in_features)),
+        sf_dtype=sf_dtype,
+        target_dtype=target_dtype,
+    )
+
+
+def _move_host_chunk(tensor: torch.Tensor, dev: str) -> torch.Tensor:
+    """Transfer a host `torch.Tensor` to `dev` (no-op when already on `dev`)."""
+    return tensor if str(tensor.device) == dev else tensor.to(device=dev)
+
+
+def _acquire_chunk_weight(
+    ring: Optional[SSDReadaheadRing],
+    shard_maps: ShardMaps,
+    span: ShardSpan,
+    start_row: int,
+    dev: str,
+) -> torch.Tensor:
+    """Acquire one chunk weight on `dev` from `ring` (releasing its RAM slot immediately) or `read_mapped_tensor`."""
+    if ring is not None and ring.active:
+        w_host = ring.acquire(start_row, [span])["w"]
+        w_t = _move_host_chunk(w_host, dev)
+        ring.release(start_row)
+        return w_t
+    return read_mapped_tensor(shard_maps, span.shard_path, span.offset, span.shape, span.sf_dtype, device=dev)
+
+
 def stream_linear_chunks(
     shard_maps: ShardMaps,
     shard_path: str,
@@ -91,7 +136,12 @@ def stream_linear_chunks(
     chunk_bytes: int,
     compute_dtype: Any = None,
 ) -> torch.Tensor:
-    """Compute `hidden @ weight.T` via torch ops by streaming `[chunk_rows, in_features]` slices."""
+    """Compute `hidden @ weight.T` via torch ops by streaming `[chunk_rows, in_features]` slices.
+
+    Overlaps SSD->RAM readahead of `start_row + chunk_rows` via a bounded 2-slot `SSDReadaheadRing`
+    (`<= 2 * chunk_bytes`) on discrete accelerators (or explicit `readahead_ring`), and OS
+    `advise_willneed` on host CPU while preserving `give_back` / `MADV_DONTNEED`.
+    """
     if int(chunk_bytes) <= 0:
         raise ValueError(f"chunk_bytes must be > 0, got {chunk_bytes}")
     row_bytes, eff_row_bytes, target_dtype = row_bytes_for_stream(sf_dtype, in_features, compute_dtype)
@@ -100,15 +150,33 @@ def stream_linear_chunks(
     chunk_rows = max(1, int(chunk_bytes) // max(1, eff_row_bytes))
     dev = str(hidden.device)
     out = torch.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
-    for start_row in range(0, out_features, chunk_rows):
-        nrows = min(chunk_rows, out_features - start_row)
-        offset = int(base_offset) + start_row * row_bytes
-        w_t = read_mapped_tensor(shard_maps, shard_path, offset, (nrows, in_features), sf_dtype, device=dev)
-        if w_t.dtype != target_dtype:
-            w_t = w_t.to(target_dtype)
-        h_cast = hidden if hidden.dtype == w_t.dtype else hidden.to(w_t.dtype)
-        out[..., start_row:start_row + nrows] = torch.matmul(h_cast, torch.transpose(w_t, 0, 1))
-        del w_t
+    has_file = bool(shard_path) and os.path.isfile(str(shard_path))
+    ring = (
+        SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device=dev, no_cache=True)
+        if (has_file and out_features > chunk_rows and dev.split(":", 1)[0] != "cpu")
+        else None
+    )
+    try:
+        for start_row in range(0, out_features, chunk_rows):
+            nrows = min(chunk_rows, out_features - start_row)
+            cur_span = _chunk_span(shard_path, base_offset, start_row, nrows, in_features, row_bytes, sf_dtype, target_dtype)
+            w_t = _acquire_chunk_weight(ring, shard_maps, cur_span, start_row, dev)
+            if w_t.dtype != target_dtype:
+                w_t = w_t.to(target_dtype)
+            next_row = start_row + chunk_rows
+            if has_file and next_row < out_features:
+                next_nrows = min(chunk_rows, out_features - next_row)
+                next_span = _chunk_span(shard_path, base_offset, next_row, next_nrows, in_features, row_bytes, sf_dtype, target_dtype)
+                if ring is not None and ring.active:
+                    ring.prefetch(next_row, [next_span])
+                else:
+                    advise_willneed(next_span.shard_path, next_span.offset, next_span.nbytes)
+            h_cast = hidden if hidden.dtype == w_t.dtype else hidden.to(w_t.dtype)
+            out[..., start_row:start_row + nrows] = torch.matmul(h_cast, torch.transpose(w_t, 0, 1))
+            del w_t
+    finally:
+        if ring is not None:
+            ring.close()
     return out
 
 

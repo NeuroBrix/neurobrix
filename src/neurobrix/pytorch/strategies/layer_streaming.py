@@ -28,6 +28,7 @@ from __future__ import annotations
 from functools import partial
 import math
 import os
+from pathlib import Path
 from neurobrix.core.module.weights.user_lora import run_segment_with_user_lora
 
 import torch
@@ -253,7 +254,8 @@ class _PieceWindow:
     loaded that never ran (a run that raised), so no weights outlive the run the plan priced."""
 
     def __init__(self, load: Callable[[int], None], free: Callable[[int], None], needs: Callable[[int], bool],
-                 count: int, depth: int, transfer: Optional[_TransferStream]):
+                 count: int, depth: int, transfer: Optional[_TransferStream],
+                 ssd_prefetch: Optional[Callable[[int], None]] = None):
         self._load, self._free, self._needs = load, free, needs
         self._transfer = transfer if depth > 1 else None
         self._depth = depth if self._transfer is not None else 1
@@ -261,6 +263,7 @@ class _PieceWindow:
         self._next = 0                       # the position in `_order` of the next piece to load
         self._loading: Dict[int, Any] = {}   # piece -> the future of its load
         self._pool: Any = None
+        self._ssd_prefetch = ssd_prefetch
 
     def __enter__(self) -> "_PieceWindow":
         if self._transfer is not None:
@@ -278,14 +281,16 @@ class _PieceWindow:
 
     def acquire(self, i: int) -> None:
         """Piece i's weights on the device before its first op: loaded now (no window), or its load awaited and the
-        compute stream ordered after its copies."""
+        compute stream ordered after its copies. Schedules SSD->RAM readahead for the next disk-backed piece."""
         if self._transfer is None:
             if self._needs(i):
                 self._load(i)
-            return
-        future = self._loading.pop(i, None)
-        if future is not None:
-            self._transfer.compute_waits(future.result())
+        else:
+            future = self._loading.pop(i, None)
+            if future is not None:
+                self._transfer.compute_waits(future.result())
+        if self._ssd_prefetch is not None:
+            self._ssd_prefetch(i)
 
     def release(self, i: int) -> None:
         """Piece i has run: released (`free`), and the next piece of the window starts loading in its place."""
@@ -343,6 +348,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
         self._disk_shard_maps = None
         self._wired_disk_specs: Dict[str, Dict[str, Dict[str, Any]]] = {}   # component -> its streamed tensors' specs
         self._host_tiers: Dict[str, Any] = {}   # component -> its pieces held in host RAM (`_host_tier`)
+        self._ssd_rings: Dict[str, Any] = {}    # component -> bounded SSDReadaheadRing for disk-backed pieces
+        self._ssd_piece_spans: Dict[str, Dict[int, tuple]] = {}
 
     # -- segment executors -------------------------------------------------
 
@@ -941,6 +948,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
         tier = self._host_tiers.get(component_name)
         if tier is not None:
             tier.release()
+        ring = getattr(self, "_ssd_rings", {}).pop(component_name, None)
+        if ring is not None:
+            ring.close()
+        getattr(self, "_ssd_piece_spans", {}).pop(component_name, None)
         for seg_exec in [*(getattr(self, "_segment_executors", {}).get(component_name) or ()),
                          *(getattr(self, "_installed_pieces", {}).get(component_name) or ())]:
             drop_decoded_constants(seg_exec)
@@ -1131,22 +1142,116 @@ class LayerStreamingStrategy(ExecutionStrategy):
             return out.reshape(int(input_ids.shape[0]), int(input_ids.shape[1]), int(hidden_dim))
         return out
 
+    def _ssd_ring_for(self, component_name: str, device: Any) -> Any:
+        """Bounded 2-slot SSD->RAM readahead ring for disk-backed pieces of `component_name` (inert on Metal/MPS)."""
+        rings = getattr(self, "_ssd_rings", None)
+        if rings is None:
+            rings = self._ssd_rings = {}
+        ring = rings.get(component_name)
+        if ring is None or not ring.active:
+            from neurobrix.pytorch.prism.cpu_config import pinned_cap_mb
+            from neurobrix.pytorch.strategies.ssd_readahead import SSDReadaheadRing
+            ram = int(getattr(self.context, "cpu_ram_mb", 0) or 0)
+            cap_mb = float(pinned_cap_mb(ram)) if ram > 0 else 0.0
+            ring = SSDReadaheadRing(max_slots=2, pinned_cap_mb=cap_mb, device=str(device or "cuda:0"), no_cache=True)
+            rings[component_name] = ring
+        return ring
+
+    def _piece_ssd_spans(self, component_name: str, pieces: List[Any], nbx_path: str) -> Dict[int, tuple]:
+        """Map each piece index to its safetensors `ShardSpan` tuple (scanned once, ordered by NeuroTax)."""
+        cache = getattr(self, "_ssd_piece_spans", None)
+        if cache is None:
+            cache = self._ssd_piece_spans = {}
+        if component_name in cache:
+            return cache[component_name]
+        wdir = Path(str(nbx_path)) / "components" / component_name / "weights"
+        shard_paths = [str(p) for p in sorted(wdir.glob("*.safetensors"))] if wdir.is_dir() else []
+        if not shard_paths:
+            cache[component_name] = {}
+            return {}
+        from neurobrix.pytorch.strategies.ssd_readahead import scan_shard_spans
+        per_piece_keys: Dict[int, set] = {}
+        all_keys: set = set()
+        for idx, seg in enumerate(pieces):
+            fn = getattr(seg, "consumed_weight_names", None)
+            if not callable(fn):
+                continue
+            keys = set(fn() or ())
+            if keys:
+                per_piece_keys[idx] = keys
+                all_keys.update(keys)
+        if not all_keys:
+            cache[component_name] = {}
+            return {}
+        spans_map = scan_shard_spans(shard_paths, keys=all_keys, order_by_neurotax=True)
+        out: Dict[int, tuple] = {}
+        for idx, keys in per_piece_keys.items():
+            matched = tuple(spans_map[k] for k in spans_map if k in keys)
+            if matched:
+                out[idx] = matched
+        cache[component_name] = out
+        return out
+
+    @staticmethod
+    def _align_ring_dtypes(tensors: Dict[str, Any], seg_exec: Any) -> Dict[str, Any]:
+        """Align floating host tensors to `seg_exec`'s placement torch dtype (MOTEUR.md 5: compiled_weight_dtype)."""
+        fn = getattr(seg_exec, "_placement_torch_dtype", None)
+        target_dt = fn() if callable(fn) else getattr(seg_exec, "dtype", None)
+        if isinstance(target_dt, str):
+            from neurobrix.pytorch.torch_dtypes import canonical_name
+            target_dt = getattr(torch, canonical_name(target_dt))
+        if not isinstance(target_dt, torch.dtype):
+            return tensors
+        return {
+            k: (t.to(dtype=target_dt) if (getattr(t, "is_floating_point", lambda: False)() and t.dtype != target_dt) else t)
+            for k, t in tensors.items()
+        }
+
+    def _load_from_ssd_ring(self, ring: Any, slot_key: tuple, component_name: str, seg_exec, nbx_path: str) -> bool:
+        """Load `seg_exec` from a prefetched `SSDReadaheadRing` slot when complete; release slot and host_held on exit."""
+        tensors = ring.acquire(slot_key)
+        q_mode = str(getattr(seg_exec, "quantize_weights", "none") or "none").strip().lower()
+        fn = getattr(seg_exec, "consumed_weight_names", None)
+        needed = set(fn() or ()) if callable(fn) else set()
+        if not (tensors and q_mode == "none" and needed and needed.issubset(tensors.keys())):
+            ring.release(slot_key)
+            return False
+        aligned = self._align_ring_dtypes(tensors, seg_exec)
+        is_pinned = any(bool(getattr(t, "is_pinned", lambda: False)()) for t in aligned.values())
+        transient = type("_RingHeldPiece", (), {"host": aligned, "pinned": is_pinned})()
+        try:
+            seg_exec.load_weights(nbx_path, component_name, host_held=transient)
+        finally:
+            dev = str(getattr(seg_exec, "device", "cpu"))
+            if is_pinned and dev.split(":", 1)[0] != "cpu":
+                self.synchronize_device(dev)
+            setattr(seg_exec, "host_held", None)
+            transient.host = None
+            ring.release(slot_key)
+        return True
+
     def _load_piece(self, component_name: str, index: int, seg_exec, nbx_path: str) -> None:
-        """Piece `index`'s weights loaded for its run: a piece Prism holds in host RAM (`_host_tier`) from its host copy,
-        read from the container at its first run only (`GraphExecutor.load_weights(host_held=)`); any other from the
-        container."""
+        """Piece `index`'s weights loaded for its run: host tier, prefetched SSD->RAM slot, or container."""
         held = self._host_tier(component_name).pieces.get(index)
-        seg_exec.load_weights(nbx_path, component_name, **({"host_held": held} if held is not None else {}))
+        if held is not None:
+            seg_exec.load_weights(nbx_path, component_name, host_held=held)
+            return
+        ring = getattr(self, "_ssd_rings", {}).get(component_name)
+        slot_key = (component_name, index)
+        if ring is not None and slot_key in ring and self._load_from_ssd_ring(ring, slot_key, component_name, seg_exec, nbx_path):
+            return
+        seg_exec.load_weights(nbx_path, component_name)
 
     def _piece_window(self, component_name: str, pieces: List[Any], held, nbx_path: str) -> _PieceWindow:
         """The window one run of the component's pieces loads through (`_PieceWindow`): as deep as the plan priced it
         (`layer_stream_prefetch`, one piece when absent), on the pieces' device's transfer stream where it has one.
-        A piece loads unless it is held between runs and already loaded; after its run a streamed piece unloads and a
-        held one keeps its weights and nothing of its run: its arena keeps its slots - inputs, intermediates,
-        outputs - to the next run, and 33 held pieces of mochi-1-preview's transformer held 4.5 GB of them beside
-        10.8 GB of weights, MPS out of memory at the 27th (Apple silicon, 2026-10-27 23:26). Its outputs are taken into
-        the run's values, so the arena's references go then."""
+        Also schedules SSD->RAM readahead via `SSDReadaheadRing` for the next disk-backed piece `i+1` (neither VRAM
+        resident nor already host-held) while piece `i` computes on GPU (0 extra VRAM bytes)."""
         depth = int((getattr(self.context, "layer_prefetch", None) or {}).get(component_name) or 1)
+        host_held_indices = frozenset(self._host_tier(component_name).pieces.keys())
+        dev = getattr(pieces[0], "device", None) if pieces else None
+        ring = self._ssd_ring_for(component_name, dev) if pieces else None
+        piece_spans = self._piece_ssd_spans(component_name, pieces, nbx_path) if (ring is not None and ring.active) else {}
 
         def needs(i: int) -> bool:
             return i not in held or not getattr(pieces[i], "_weights_loaded", False)
@@ -1157,9 +1262,22 @@ class LayerStreamingStrategy(ExecutionStrategy):
             else:
                 _evict_piece_weights(pieces[i])
 
-        transfer = _TransferStream.on(getattr(pieces[0], "device", None)) if depth > 1 and pieces else None
+        def ssd_prefetch(i: int) -> None:
+            if ring is None or not ring.active or not piece_spans:
+                return
+            for nxt in range(i + 1, len(pieces)):
+                if nxt in held and getattr(pieces[nxt], "_weights_loaded", False):
+                    continue
+                if nxt in host_held_indices:
+                    continue
+                spans = piece_spans.get(nxt)
+                if spans:
+                    ring.prefetch((component_name, nxt), spans)
+                break
+
+        transfer = _TransferStream.on(dev) if depth > 1 and pieces else None
         return _PieceWindow(lambda i: self._load_piece(component_name, i, pieces[i], nbx_path), free, needs,
-                            len(pieces), depth, transfer)
+                            len(pieces), depth, transfer, ssd_prefetch=ssd_prefetch if piece_spans else None)
 
     def install_for_executor(self, component_name: str, executor) -> bool:
         """Make this component's own executor run segment by segment.

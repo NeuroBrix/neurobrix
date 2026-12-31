@@ -1077,6 +1077,7 @@ class RuntimeExecutor(RunReplanSteps):
             layer_swapped_pinned=dict(getattr(self.plan, "layer_stream_swapped_pinned", None) or {}),
             layer_resident={k: frozenset(v) for k, v in
                             (getattr(self.plan, "layer_stream_resident", None) or {}).items()},
+            layer_prefetch=dict(getattr(self.plan, "layer_stream_prefetch", None) or {}),
             layer_host_held=dict(getattr(self.plan, "layer_stream_host_held", None) or {}),
             cpu_ram_mb=int(getattr(self.plan, "cpu_ram_mb", 0) or 0), keep_host_tier=self.keep_host_tier,
             disk_stream_tensors=dict(getattr(self.plan, "disk_stream_tensors", None) or {}),

@@ -49,7 +49,8 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
 
         # Load weights if not loaded
         if component_name not in self._loaded_components:
-            self.load_weights(component_name)
+            if not self._load_component_via_cascade(component_name):
+                self.load_weights(component_name)
             self._loaded_components.add(component_name)
 
         # If this component has zero3 sub-strategy, pin CPU weights
@@ -75,6 +76,7 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
             logger.debug(f"[Z3DIAG] lazy.pre-run({component_name}) "
                          f"exec_id={id(executor) & 0xffffff:06x} cb="
                          f"{getattr(executor, '_persistent_pre_op_callback', None) is not None}")
+        self._prefetch_next_component(component_name)
         return executor.run(inputs or {})
 
     def install_for_executor(self, component_name: str, executor) -> None:

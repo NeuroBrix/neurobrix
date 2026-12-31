@@ -50,7 +50,8 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
             raise RuntimeError(f"ZERO FALLBACK: No executor for '{component_name}'")
 
         if component_name not in self._loaded_components:
-            self.load_weights(component_name)
+            if not self._load_component_via_cascade(component_name):
+                self.load_weights(component_name)
             self._loaded_components.add(component_name)
 
         # zero3 sub-strategy: NBX weight loader already allocates host
@@ -69,6 +70,7 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
             inputs = self.transfer_dict(
                 inputs, self._execution_device(component_name))
 
+        self._prefetch_next_component(component_name)
         return executor.run(inputs or {})
 
     def _execution_device(self, component_name: str) -> str:
