@@ -235,7 +235,12 @@ class _TransferStream:
     def load(self, fn: Callable[[], None], after: Any) -> Any:
         """Issue `fn` (a piece's load) on the transfer stream after `after` completes, and return its ready Event."""
         if after is not None:
-            self._stream.after(after)
+            try:
+                self._stream.after(after)
+            finally:
+                close_fn = getattr(after, "close", None)
+                if callable(close_fn):
+                    close_fn()
         fn()
         return self._stream.mark()
 
@@ -313,13 +318,12 @@ class _PieceWindow:
             return
         done = self._transfer.computed()
         self._free(i)
-        try:
+        if self._next < len(self._order):
             self._submit(done)
-        finally:
-            if self._next >= len(self._order):
-                close_fn = getattr(done, "close", None)
-                if callable(close_fn):
-                    close_fn()
+        else:
+            close_fn = getattr(done, "close", None)
+            if callable(close_fn):
+                close_fn()
 
     def __exit__(self, *exc: Any) -> None:
         if self._pool is not None:
