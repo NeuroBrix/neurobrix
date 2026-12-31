@@ -290,14 +290,14 @@ def test_host_ram_pool_recycles_the_pinned_places_in_place_and_brings_a_pinned_e
     cold, *others = _pinned(h)
     h.score = {key: 1.0 for key in others}
     new = _filed(h)[0]
-    assert h.get(*cold)[0] == f"{cold[0]}/{cold[1]}" and (h.pool.ram_hits, h.pool.ssd_reads) == (1, 0)
+    assert h.get(*cold)[0] == f"{cold[0]}/{cold[1]}" and (h.pool.ram_hits, h.pool.sync_ssd_reads) == (1, 0)
     got = h.get(*new)
     assert got == h.files[new] and id(got) in memory            # the coldest place, rewritten: no new memory
     assert h.fills == [(h.files[cold][0], h.files[new][0])] and h.released == h.files[new]
-    assert h.get(*new) is got and (h.pool.ram_hits, h.pool.ssd_reads, h.pool.evictions) == (2, 1, 1)
+    assert h.get(*new) is got and (h.pool.ram_hits, h.pool.sync_ssd_reads, h.pool.evictions) == (2, 1, 1)
     h.score[new] = 2.0
     back = h.get(*cold)                                         # initially pinned, evicted: read from its file views
-    assert back == h.files[cold] and id(back) in memory and h.pool.ssd_reads == 2
+    assert back == h.files[cold] and id(back) in memory and h.pool.sync_ssd_reads == 2
     assert h.pool.capacity == len(h.pool) == 3
 
 
@@ -969,12 +969,12 @@ def test_a_read_ahead_fills_a_pinned_place_without_the_engine_thread(held_host):
     assert h.pool.holds(*x) and not h.pool.filling(*x) and h.engine_reads == []
     got = h.get(*x)
     assert got == h.files[x] and id(got) in memory and {id(p) for p in h.slots.values()} == memory
-    assert (h.pool.async_ssd_reads, h.pool.engine_thread_ssd_reads, h.pool.ram_hits) == (1, 0, 1)
+    assert (h.pool.async_ssd_reads, h.pool.sync_ssd_reads, h.pool.ram_hits) == (1, 0, 1)
     assert h.kernel == [(_readers()[0].name, h.files[x][0])] and h.released == h.files[x]
     assert h.ahead(x) and h.by == [(True, h.files[x][0])]       # already in RAM: nothing to read
     h.get(*y)
-    assert h.engine_reads == h.files[y] and h.pool.engine_thread_ssd_reads == 1     # nobody predicted it
-    assert h.pool.ssd_reads == h.pool.async_ssd_reads + h.pool.sync_ssd_reads == 2
+    assert h.engine_reads == h.files[y] and h.pool.sync_ssd_reads == 1     # nobody predicted it
+    assert h.pool.async_ssd_reads == h.pool.sync_ssd_reads == 1
 
 
 def test_a_call_waits_for_the_read_under_way_and_never_reads_twice(held_host):
@@ -986,7 +986,7 @@ def test_a_call_waits_for_the_read_under_way_and_never_reads_twice(held_host):
     assert h.get(*x) == h.files[x]
     timer.join()
     assert h.by == [(True, h.files[x][0])]
-    assert (h.pool.waited_on_prefetch, h.pool.ssd_reads, h.pool.sync_ssd_reads, h.pool.ram_hits) == (1, 1, 0, 0)
+    assert (h.pool.waited_on_prefetch, h.pool.async_ssd_reads, h.pool.sync_ssd_reads, h.pool.ram_hits) == (1, 1, 0, 0)
 
 
 def test_a_place_read_ahead_is_kept_until_its_copy_to_the_card(held_host):
@@ -1124,8 +1124,9 @@ def _chained_stores(monkeypatch, h, n_slots=8):
     def pytorch():
         from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
         copied = []
-        s = object.__new__(TorchExpertStore)
-        s._stream, s.device, s._inflight, s.slots, s.trace = SimpleNamespace(synchronize=lambda: None), None, {}, [], None
+        s = store = object.__new__(TorchExpertStore)
+        store.trace = None
+        s._stream, s.device, s._inflight, s.slots = SimpleNamespace(synchronize=lambda: None), None, {}, []
 
         def copy(layer, experts, host, protect):
             for e in s.residency.reserve(layer, experts, protect):
@@ -1163,7 +1164,7 @@ def test_a_predicted_expert_goes_from_the_files_to_the_card_without_the_engine_t
         assert s.prefetch_lookahead("L0", [], []) == 2, branch
         assert copied[1:] == [(*x, h.files[x][0]), (*y, h.files[y][0])] and s._pending_h2d == ()
         assert s.residency.slot_of(*x) is not None and s.residency.slot_of(*y) is not None
-        assert h.pool.engine_thread_ssd_reads == reads and h.pool.async_ssd_reads == 2 and h.pool.file_serves == 0
+        assert h.pool.sync_ssd_reads == reads and h.pool.async_ssd_reads == 2 and h.pool.file_serves == 0
         assert s.prefetch_lookahead("L0", [], []) == 0 and len(copied) == 3                  # once only
 
 
