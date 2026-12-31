@@ -945,13 +945,13 @@ class Zero3Strategy(ExecutionStrategy):
 
     def _open_expert_copy_stream(self, dev_idx: int):
         """Open a CUDA stream for expert_store transfers, or None when unavailable."""
-        if not self.exec_device.startswith("cuda"):
-            return None
-        try:
-            import torch
-            return torch.cuda.Stream(device=dev_idx)
-        except Exception:
-            return None
+        if self.exec_device.startswith("cuda"):
+            try:
+                import torch
+                return torch.cuda.Stream(device=dev_idx)
+            except Exception:
+                return None
+        return None
 
     def _resident_budget_mb(self, component_name: str) -> float:
         """The MB of `component_name`'s weights the plan keeps resident on the card across

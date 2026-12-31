@@ -79,8 +79,7 @@ def _is_cpu_tensor(tensor: Any) -> bool:
 def _transfer_sync(tensor: Any, device_str: str, device_idx: int) -> Any:
     """Transfer a host tensor synchronously onto `device_str`."""
     if hasattr(tensor, "to"):
-        target = f"cuda:{device_idx}" if device_str.startswith("cuda") else device_str
-        return tensor.to(target)
+        return tensor.to(device_str)
     return tensor
 
 
@@ -224,7 +223,6 @@ class AsyncLayerPrefetcher:
         )
         moved: Dict[str, Any] = {}
         enqueued_async = False
-        on_cuda = target_str.startswith("cuda")
         for name, tensor in host_tensors.items():
             if tensor is None:
                 continue
@@ -234,7 +232,7 @@ class AsyncLayerPrefetcher:
             pinned_attr = getattr(tensor, "is_pinned", False)
             is_pinned = bool(pinned_attr()) if callable(pinned_attr) else bool(pinned_attr)
             if self._copy_stream is not None and is_pinned:
-                target = f"cuda:{target_idx}" if on_cuda else target_str
+                target = target_str
                 if hasattr(self._copy_stream, "__enter__"):
                     with self._copy_stream:
                         moved[name] = tensor.to(target, non_blocking=True)

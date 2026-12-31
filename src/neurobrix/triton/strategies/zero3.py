@@ -801,10 +801,7 @@ class Zero3Strategy(TritonStrategy):
             for tid in resident_tids:
                 cpu_t = state['cpu_originals'].get(tid)
                 if cpu_t is not None and getattr(getattr(cpu_t, 'device', None), 'kind', None) == 'cpu':
-                    if hasattr(cpu_t, 'to_device'):
-                        cache[tid] = cpu_t.to_device(dev_idx)
-                    elif hasattr(cpu_t, 'to'):
-                        cache[tid] = cpu_t.to(self.exec_device)
+                    cache[tid] = cpu_t.to_device(dev_idx)
         if cache:
             seq = state['seq']
             modified = seq.rebind_partial(cache)

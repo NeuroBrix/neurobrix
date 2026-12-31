@@ -24,45 +24,31 @@ import threading
 from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
-import torch
 
 from neurobrix.pytorch.neurotax import order_keys_for_first_read
-
-from .pinned_block import page_locks, pin_in_one_block
 
 logger = logging.getLogger(__name__)
 
 _UNIFIED_PREFIXES = ("mps", "metal")
-_SF_DTYPE_TO_TORCH: Dict[str, Tuple[Optional[np.dtype], torch.dtype, int]] = {
-    "F64": (np.dtype(np.float64), torch.float64, 8),
-    "F32": (np.dtype(np.float32), torch.float32, 4),
-    "F16": (np.dtype(np.float16), torch.float16, 2),
-    "BF16": (None, torch.bfloat16, 2),
-    "I64": (np.dtype(np.int64), torch.int64, 8),
-    "I32": (np.dtype(np.int32), torch.int32, 4),
-    "I16": (np.dtype(np.int16), torch.int16, 2),
-    "I8": (np.dtype(np.int8), torch.int8, 1),
-    "U8": (np.dtype(np.uint8), torch.uint8, 1),
-    "BOOL": (np.dtype(np.bool_), torch.bool, 1),
+_SF_DTYPE_SPECS: Dict[str, Tuple[str, int]] = {
+    "F64": ("float64", 8),
+    "F32": ("float32", 4),
+    "F16": ("float16", 2),
+    "BF16": ("bfloat16", 2),
+    "I64": ("int64", 8),
+    "I32": ("int32", 4),
+    "I16": ("int16", 2),
+    "I8": ("int8", 1),
+    "U8": ("uint8", 1),
+    "BOOL": ("bool", 1),
 }
-_TORCH_DTYPE_NAMES: Dict[str, torch.dtype] = {
-    "float64": torch.float64,
-    "fp64": torch.float64,
-    "f64": torch.float64,
-    "float32": torch.float32,
-    "fp32": torch.float32,
-    "f32": torch.float32,
-    "float16": torch.float16,
-    "fp16": torch.float16,
-    "f16": torch.float16,
-    "bfloat16": torch.bfloat16,
-    "bf16": torch.bfloat16,
-    "int64": torch.int64,
-    "int32": torch.int32,
-    "int16": torch.int16,
-    "int8": torch.int8,
-    "uint8": torch.uint8,
-    "bool": torch.bool,
+_TORCH_DTYPE_ALIASES: Dict[str, str] = {
+    "float64": "float64", "fp64": "float64", "f64": "float64",
+    "float32": "float32", "fp32": "float32", "f32": "float32",
+    "float16": "float16", "fp16": "float16", "f16": "float16",
+    "bfloat16": "bfloat16", "bf16": "bfloat16",
+    "int64": "int64", "int32": "int32", "int16": "int16",
+    "int8": "int8", "uint8": "uint8", "bool": "bool",
 }
 
 
@@ -226,17 +212,18 @@ def scan_shard_spans(
     return spans
 
 
-def _resolve_target_dtype(target_dtype: Any) -> Optional[torch.dtype]:
+def _resolve_target_dtype(target_dtype: Any) -> Any:
     """Normalize `target_dtype` (torch.dtype or string name) to `torch.dtype`."""
     if target_dtype is None:
         return None
+    import torch
     if isinstance(target_dtype, torch.dtype):
         return target_dtype
     name = str(target_dtype).replace("torch.", "").strip().lower()
-    resolved = _TORCH_DTYPE_NAMES.get(name)
-    if resolved is None:
+    attr = _TORCH_DTYPE_ALIASES.get(name)
+    if attr is None:
         raise ValueError(f"Unsupported target dtype for SSDReadaheadRing: {target_dtype!r}")
-    return resolved
+    return getattr(torch, attr)
 
 
 def _read_span_bytes(shard_path: str, offset: int, nbytes: int, *, no_cache: bool = True) -> bytearray:
@@ -283,12 +270,14 @@ def _read_span_bytes(shard_path: str, offset: int, nbytes: int, *, no_cache: boo
                 pass
 
 
-def _bytes_to_host_tensor(raw: bytearray, span: ShardSpan) -> torch.Tensor:
+def _bytes_to_host_tensor(raw: bytearray, span: ShardSpan) -> Any:
     """Convert raw safetensors bytes for `span` into an owned CPU `torch.Tensor` in target dtype."""
-    info = _SF_DTYPE_TO_TORCH.get(span.sf_dtype)
-    if info is None:
+    spec = _SF_DTYPE_SPECS.get(span.sf_dtype)
+    if spec is None:
         raise ValueError(f"Unsupported safetensors dtype {span.sf_dtype!r} for {span.key!r}")
-    _, torch_dt, itemsize = info
+    import torch
+    attr, itemsize = spec
+    torch_dt = getattr(torch, attr)
     elem_count = math.prod(span.shape) if span.shape else 1
     expected = elem_count * itemsize
     if len(raw) != expected:
@@ -311,10 +300,11 @@ def _slot_item_size(tensor: Any) -> int:
 
 
 def _pin_slot_tensors(
-    tensors: Dict[str, torch.Tensor],
+    tensors: Dict[str, Any],
     device: str,
-) -> Tuple[Dict[str, torch.Tensor], Any, int]:
+) -> Tuple[Dict[str, Any], Any, int]:
     """Page-lock `tensors` in one registered block when supported; returns `(tensors, holder, pinned_bytes)`."""
+    from .pinned_block import page_locks, pin_in_one_block
     if not tensors or not page_locks(device):
         return tensors, None, 0
     block = pin_in_one_block(tensors)
