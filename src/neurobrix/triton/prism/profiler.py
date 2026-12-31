@@ -942,13 +942,26 @@ class ActivationProfiler:
         for d in (q[:-3] if len(q) >= 4 else q[:-2]):
             batch *= int(d)
         kv_heads = int(v[-3]) if len(v) >= 4 else heads   # the key/value heads (fewer under grouped-query attention)
-        has_mask = len(ins) >= 4 and bool(ins[3])          # an explicit additive mask, made dense beside the scores
+        has_mask = len(ins) >= 4 and bool(ins[3])          # an explicit mask (floating additive or boolean)
         if cached_keys and op_uid not in self._cross_attention_uids():
+            # `paged_kv.chunk_mask` builds a float32 additive mask, never boolean
             return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]),
-                                         Hk=kv_heads, mask=True, keys_upto=int(cached_keys), key_dtype=key_dtype,
-                                         **run))
+                                         Hk=kv_heads, mask=True, mask_dtype="float32", keys_upto=int(cached_keys),
+                                         key_dtype=key_dtype, **run))
+        mask_kw: Dict[str, Any] = {}
+        if has_mask:
+            mask_tid = ins[3]
+            m_meta = self.tensors.get(mask_tid, {})
+            raw_dt = (widths.dtypes.get(mask_tid) if isinstance(widths, ExecutedWidths) else None) or m_meta.get("dtype")
+            if raw_dt is not None:
+                m_dt = str(raw_dt).rsplit(".", 1)[-1]
+                mask_kw["mask_dtype"] = "bool" if m_dt == "bool_" else m_dt
+            if m_meta:
+                m_sh = self._resolve_shape(m_meta, symbol_map)
+                if m_sh:
+                    mask_kw["mask_shape"] = tuple(int(d) for d in m_sh)
         return int(attention_scratch(batch, heads, int(q[-2]), int(v[-2]), D=int(q[-1]), Dv=int(v[-1]), Hk=kv_heads,
-                                     mask=has_mask, **run))
+                                     mask=has_mask, **mask_kw, **run))
 
     def add_attention_scratch(self, extra: Dict[str, int], symbol_map, attention_scratch, cached_keys: Optional[int] = None,
                               key_dtype: Optional[str] = None, widths=None) -> None:
