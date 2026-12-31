@@ -1071,6 +1071,12 @@ def _ref_softmax(x, dim, *_, **__):
     return e / e.sum(dim, keepdims=True)
 
 
+def _ref_safe_softmax(x, dim, *_, **__):
+    """A softmax whose row of nothing but -inf is zero."""
+    masked = np.isneginf(x).all(dim, keepdims=True)
+    return np.where(masked, 0, _ref_softmax(np.where(masked, 0, x), dim)).astype(x.dtype)
+
+
 def _ref_reduced(fn):
     return lambda x, dim=None, keepdim=False, **_: fn(x, axis=None if dim in (None, []) else tuple(np.atleast_1d(dim)),
                                                       keepdims=keepdim)
@@ -1098,6 +1104,7 @@ REFERENCE = {
     "aten::group_norm": lambda x, groups, w=None, b=None, eps=1e-5, *_: _ref_native_group_norm(
         x, w, b, *x.shape[:2], int(np.prod(x.shape[2:])), groups, eps)[0],
     "aten::_softmax": _ref_softmax, "aten::softmax": _ref_softmax,
+    "aten::_safe_softmax": _ref_safe_softmax,
     "aten::sum": _ref_reduced(np.sum), "aten::mean": _ref_reduced(np.mean),
     "aten::amax": _ref_reduced(np.max), "aten::amin": _ref_reduced(np.min),
     "aten::cat": _ref_cat, "aten::stack": lambda tensors, dim=0: np.stack(tensors, dim),
@@ -1349,7 +1356,9 @@ def _host_statistics(place, monkeypatch):
     monkeypatch.setattr(brick, "nbxtensor", SimpleNamespace(
         add=of(np.add), sub=of(np.subtract), mul=of(np.multiply), div=of(np.divide), exp=of(np.exp),
         maximum=of(np.maximum), minimum=of(np.minimum), clamp=of(lambda x, min: np.maximum(x, min)),
-        sum=of(lambda x, dim, keepdim=False: x.sum(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        sum=of(lambda x, dim, keepdim=False: x.astype(np.float64).sum(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        eq=lambda a, b: of(np.equal)(a, b, dtype=nbxtensor.DType.bool_), ones_like=of(np.ones_like),
+        where=lambda c, a, b: of(np.where)(c, a, b, dtype=a.nbx_dtype),
         amax=of(lambda x, dim, keepdim=False: x.max(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
         min=least, finfo=nbxtensor.finfo))
     monkeypatch.setattr(brick, "norm_statistics_of_slices", norm)
@@ -2002,6 +2011,13 @@ WINDOWS = {
     "conv2d_columns": (dict(x=R(2, 4, 6, 19)), dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), 3),
     "conv3d": (dict(x=R(1, 4, 13, 5, 5)), dict(w=R(4, 4, 3, 3, 3), b=R(4)),
                _conv(None, "x", "w", [1, 1, 1], [1, 1, 1], [1, 1, 1], b="b"), 2),
+    # one op, along an axis its kernel does not slide on
+    "conv2d_batch": (dict(x=R(11, 4, 7, 6)), dict(w=R(6, 4, 3, 3), b=R(6)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1], b="b"), 0),
+    "conv3d_batch": (dict(x=R(11, 4, 3, 5, 5)), dict(w=R(4, 4, 3, 3, 3)), _conv(None, "x", "w", [1, 1, 1], [1, 1, 1], [1, 1, 1]), 0),
+    "nearest2d_batch": (dict(x=R(11, 4, 5, 5)), {}, [_op("aten::upsample_nearest2d", "x", [10, 10], 2.0, 2.0)], 0),
+    "nearest2d_channels": (dict(x=R(2, 11, 5, 5)), {}, [_op("aten::upsample_nearest2d", "x", [10, 10], 2.0, 2.0)], 1),
+    "bilinear2d_batch": (dict(x=R(11, 4, 5, 5)), {}, [_op("aten::upsample_bilinear2d", "x", [10, 10], False, 2.0, 2.0)], 0),
+    "bilinear2d_channels": (dict(x=R(2, 11, 5, 5)), {}, [_op("aten::upsample_bilinear2d", "x", [10, 10], False, 2.0, 2.0)], 1),
     "conv2d_stride": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [2, 2], [1, 1], [1, 1]), 2),
     "conv2d_stride_no_padding": (G2, dict(w=R(6, 4, 2, 2)), _conv(None, "x", "w", [2, 2], [0, 0], [1, 1]), 2),
     "conv2d_dilation": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [2, 2], [2, 2]), 2),
@@ -2439,6 +2455,8 @@ TWO_PASS = {
     "_softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::_softmax", "x", 1, False)], 0, "one_pass"),
     "softmax_along": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", -1, None)], 1, "two_pass"),
     "_softmax_along": (dict(x=R(41, 3)), {}, [_op("aten::_softmax", "x", 0, False)], 0, "two_pass"),
+    "_safe_softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::_safe_softmax", "x", -1)], 0, "one_pass"),
+    "_safe_softmax_along": (dict(x=R(3, 41)), {}, [_op("aten::_safe_softmax", "x", -1)], 1, "two_pass"),
     "softmax_then_silu": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", 1, None), _op("aten::silu", "last")], 1, "two_pass"),
     **{f"{said}_beside_{'kept' if keep else 'dropped'}": (
         dict(x=R(11, 7, 3)), {}, [_op(f"aten::{said}", "x", [1], keep)], 0, "one_pass")
@@ -2485,6 +2503,70 @@ def test_a_reduction_of_the_cut_axis_is_put_together_from_its_slices(place, said
     for got in _in_slices(net, place, spec, base, dag):
         np.testing.assert_allclose(got["end"], net.want["end"], rtol=2e-3 if place[2] == "float16" else 1e-5,
                                    atol=1e-2 if place[2] == "float16" else 1e-5)
+
+
+@pytest.mark.parametrize("axis, kind", [(0, "one_pass"), (1, "two_pass")])
+def test_a_masked_line_of_a_safe_softmax_is_zero_and_never_a_nan(place, axis, kind, monkeypatch):
+    if place[0] == "triton" and kind == "one_pass":
+        pytest.skip("one pass runs the library's own kernel, whole or cut: nothing of this brick to compare")
+    _host_statistics(place, monkeypatch)
+    _cut_along(axis, place[0], monkeypatch)
+    x = R(11, 41)
+    x[2], x[5, ::3] = -np.inf, -np.inf
+    net = _Net(dict(x=x), {}, [_op("aten::_safe_softmax", "x", 1)], place[2])
+    base = net.executor(place)
+    dag = _cut(base)
+    host = _side(place[0]).module("core.module.operation_split_host")
+    spec = net.planner(dag, place[0])(11 * 41 * WIDTH[place[2]])
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == kind and spec.num_slices > 1, spec
+    assert not net.want["end"][2].any() and np.isfinite(net.want["end"]).all()
+    for got in _in_slices(net, place, spec, base, dag):
+        near = 2e-2 if place[2] == "float16" else 1e-5
+        np.testing.assert_allclose(got["end"], net.want["end"], rtol=near, atol=near)
+
+
+def _two_passes(place, op, x, *args, **kwargs):
+    """`op` on `x` from two slices of its rows, as the splitter calls the two passes: (the answer, its dtype's name)."""
+    side = _side(place[0])
+    host = side.module("core.module.operation_split_host")
+    slices = [side.put(part, place[2], place[1]) for part in np.split(x, 2)]
+    found = host._statistics_of(iter(slices), op, x.shape)
+    made = [host._from_statistics(op, lambda: found)(part, *args, **kwargs) for part in slices]
+    said = made[0].nbx_dtype.name if place[0] == "triton" else str(made[0].dtype)
+    return [_numpy(m) for m in made], said.removeprefix("torch.").replace("fp", "float")
+
+
+@pytest.mark.parametrize("op_type, args, kwargs, wide", [
+    ("aten::_softmax", (0, True), {}, True), ("aten::_softmax", (0, False), {}, False),
+    ("aten::_softmax", (0,), {"half_to_float": True}, True), ("aten::softmax", (0,), {}, False)])
+def test_a_softmax_in_two_passes_answers_in_the_dtype_its_call_asks(place, op_type, args, kwargs, wide, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    place = (*place[:2], "float16")
+    x = R(8, 3)
+    op = {"op_type": op_type, "attributes": {"args": [_t("x"), *map(_v, args)], "kwargs": {k: _v(v) for k, v in kwargs.items()}}}
+    made, dtype = _two_passes(place, op, x, *args, **kwargs)
+    assert dtype == ("float32" if wide else "float16")
+    np.testing.assert_allclose(np.concatenate(made), _ref_softmax(x, 0), rtol=2e-2, atol=1e-2)
+
+
+@pytest.mark.parametrize("asked", ["float32", None])
+def test_a_sum_in_two_passes_is_not_cut_short_by_the_width_it_reads(place, asked, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    place = (*place[:2], "float16")
+    x = np.full((8, 2), 20000.0, np.float32)
+    x[4:, 1] = -20000.0
+    dtype = asked and _side(place[0]).put(np.zeros(1), asked, "cpu")
+    dtype = dtype if dtype is None else dtype.nbx_dtype if place[0] == "triton" else dtype.dtype
+    kwargs = {} if asked is None else {"dtype": dtype}
+    op = {"op_type": "aten::sum", "attributes": {
+        "args": [_t("x"), {"type": "list", "value": [0]}, _v(False)],
+        "kwargs": {} if asked is None else {"dtype": _v(f"torch.{asked}")}}}
+    made, said = _two_passes(place, op, x, [0], False, **kwargs)
+    # 160000 is over the greatest fp16: an answer asked in fp32 keeps it, one in fp16 is what the
+    # branch narrows it to (infinite, or the greatest fp16); the slices add up in fp32 on the way either way
+    assert said == (asked or "float16")
+    assert made[0][0] == 160000.0 if asked else made[0][0] >= 65504.0
+    assert made[0][1] == 0.0
 
 
 A, B_, C = R(11, 4, 3), R(11, 2, 3), R(11, 4, 3)
