@@ -722,6 +722,30 @@ class Zero3Strategy(TritonStrategy):
         prefetcher = AsyncLayerPrefetcher(prefetch_depth=prefetch_depth, device=self.exec_device)
         transfer_stream = prefetcher.copy_stream_handle
 
+        return self._assemble_ratchet_state(
+            component_name, executor, seq, is_triton, dev_idx, blocks, real_blocks,
+            op_to_block, cpu_originals, alloc, prefetcher, prefetch_depth,
+            transfer_stream, transfer_stream_torch,
+        )
+
+    def _assemble_ratchet_state(
+        self,
+        component_name: str,
+        executor: Any,
+        seq: Any,
+        is_triton: bool,
+        dev_idx: int,
+        blocks: Dict[int, Dict[str, Any]],
+        real_blocks: Dict[int, Dict[str, Any]],
+        op_to_block: Dict[int, int],
+        cpu_originals: Dict[str, Any],
+        alloc: Any,
+        prefetcher: AsyncLayerPrefetcher,
+        prefetch_depth: int,
+        transfer_stream: int,
+        transfer_stream_torch: Any,
+    ) -> Dict[str, Any]:
+        """Finalize residency selection, SSD ring wiring, initial bindings, and ratchet state dict."""
         nonblock = blocks.get(-1)
         if nonblock is not None and nonblock.get('weight_tensor_ids'):
             cpu_originals.update(self._snapshot_cpu_originals(executor, {-1: nonblock}))
@@ -737,31 +761,17 @@ class Zero3Strategy(TritonStrategy):
             component_name, executor, real_blocks, resident, resident_weight_tids, cpu_originals
         )
         state_blocks = {**real_blocks, **({-1: nonblock} if -1 in resident else {})}
-
         state: Dict[str, Any] = {
-            'seq': seq,
-            'is_triton': is_triton,
-            'exec_dev_idx': dev_idx,
-            'blocks': state_blocks,
-            'op_to_block': op_to_block,
-            'cpu_originals': cpu_originals,
-            'gpu_cache': {},
-            'resident_weight_tids': resident_weight_tids,
-            'resident_weight_gpu_cache': {},
-            'block_events': {},
-            'current_block': -1,
-            'transfer_stream': transfer_stream,
-            'transfer_stream_torch': transfer_stream_torch,
-            'prefetcher': prefetcher,
-            'prefetch_depth': prefetch_depth,
-            'compute_stream': None,
-            'ssd_ring': ssd_ring,
-            'ssd_spans_by_block': ssd_spans_by_block,
+            'seq': seq, 'is_triton': is_triton, 'exec_dev_idx': dev_idx,
+            'blocks': state_blocks, 'op_to_block': op_to_block, 'cpu_originals': cpu_originals,
+            'gpu_cache': {}, 'resident_weight_tids': resident_weight_tids,
+            'resident_weight_gpu_cache': {}, 'block_events': {}, 'current_block': -1,
+            'transfer_stream': transfer_stream, 'transfer_stream_torch': transfer_stream_torch,
+            'prefetcher': prefetcher, 'prefetch_depth': prefetch_depth, 'compute_stream': None,
+            'ssd_ring': ssd_ring, 'ssd_spans_by_block': ssd_spans_by_block,
             'ssd_weight_tids': ssd_weight_tids,
             'ssd_placeholder': _empty_cpu_placeholder() if ssd_weight_tids else None,
-            'primed': False,
-            'executor': executor,
-            'resident': resident,
+            'primed': False, 'executor': executor, 'resident': resident,
             'resident_bytes': int(resident_bytes),
             'window_bytes': _two_largest_streamed_bytes(
                 real_blocks, resident, cpu_originals, resident_weight_tids, ssd_spans_by_block
@@ -818,6 +828,49 @@ class Zero3Strategy(TritonStrategy):
             return []
         return [str(p) for p in sorted(wdir.glob("*.safetensors"))]
 
+    @staticmethod
+    def _select_ssd_spill_tids(
+        comp: str,
+        alloc: Dict[str, Any],
+        real_blocks: Dict[int, Dict[str, Any]],
+        streamed_blocks: List[int],
+        resident_weight_tids: Set[str],
+        cpu_originals: Dict[str, Any],
+    ) -> Set[str]:
+        """Select graph-consumed streamed weights that overflow `host_weight_budget_mb` (Tier 2 first)."""
+        all_tids: List[str] = list(dict.fromkeys(
+            tid for b in streamed_blocks for tid in real_blocks[b].get("weight_tensor_ids", ())
+            if tid not in resident_weight_tids
+        ))
+        if not all_tids:
+            return set()
+        host_budget_mb = alloc.get("host_weight_budget_mb")
+        if host_budget_mb is None:
+            return set(all_tids)
+        budget = int(float(host_budget_mb) * 1024 * 1024)
+        tiers = _classify_weight_tiers(all_tids, comp, bool(alloc.get("single_phase", False)))
+        order_idx = {t: i for i, t in enumerate(all_tids)}
+        used, spill = 0, set()
+        for tid in sorted(all_tids, key=lambda t: (tiers[t], order_idx[t])):
+            w = cpu_originals.get(tid)
+            wbytes = int(w.nbytes()) if callable(getattr(w, "nbytes", None)) else int(getattr(w, "nbytes", 0) or 0)
+            if used + wbytes <= budget:
+                used += wbytes
+            else:
+                spill.add(tid)
+        return spill
+
+    def _resolve_ssd_pinned_cap_mb(self, alloc: Dict[str, Any]) -> float:
+        """Resolve pinned host RAM cap (MB) for the SSD readahead ring."""
+        cap = float(alloc.get("ssd_pinned_cap_mb", 0.0) or 0.0)
+        if cap > 0.0:
+            return cap
+        rp = getattr(self.context, "residency_plan", None)
+        if rp is None:
+            return 0.0
+        raw = rp.get("host_pinned_budget_mb", 0.0) if isinstance(rp, dict) else getattr(rp, "host_pinned_budget_mb", 0.0)
+        return max(0.0, float(raw or 0.0))
+
     def _configure_ssd_ring(
         self,
         component_name: str,
@@ -833,91 +886,33 @@ class Zero3Strategy(TritonStrategy):
         if not isinstance(alloc, dict):
             return None, {}, set()
         ssd_ring_slots = int(alloc.get("ssd_ring_slots", 0) or 0)
-        host_budget_mb = alloc.get("host_weight_budget_mb")
-        host_budget_bytes = None if host_budget_mb is None else int(float(host_budget_mb) * 1024 * 1024)
-        if ssd_ring_slots <= 0 and host_budget_bytes is None:
+        if ssd_ring_slots <= 0 and alloc.get("host_weight_budget_mb") is None:
             return None, {}, set()
-
         streamed_blocks = [b for b in sorted(real_blocks) if b not in resident]
-        if not streamed_blocks:
-            return None, {}, set()
-
-        all_streamed_tids: List[str] = []
-        seen_tids: Set[str] = set()
-        for b in streamed_blocks:
-            for tid in real_blocks[b].get("weight_tensor_ids", ()):
-                if tid not in resident_weight_tids and tid not in seen_tids:
-                    seen_tids.add(tid)
-                    all_streamed_tids.append(tid)
-        if not all_streamed_tids:
-            return None, {}, set()
-
-        tiers = _classify_weight_tiers(all_streamed_tids, comp, bool(alloc.get("single_phase", False)))
-        spill_tids: Set[str] = set()
-        if host_budget_bytes is not None:
-            ordered = sorted(all_streamed_tids, key=lambda t: (tiers[t], all_streamed_tids.index(t)))
-            used = 0
-            for tid in ordered:
-                w = cpu_originals.get(tid)
-                nbytes_fn = getattr(w, "nbytes", None)
-                wbytes = int(nbytes_fn()) if callable(nbytes_fn) else int(nbytes_fn or 0)
-                if used + wbytes <= host_budget_bytes:
-                    used += wbytes
-                else:
-                    spill_tids.add(tid)
-        else:
-            spill_tids = set(all_streamed_tids)
-
-        if not spill_tids:
-            return None, {}, set()
-        shard_paths = self._resolve_shard_paths(component_name, executor)
+        spill_tids = self._select_ssd_spill_tids(
+            comp, alloc, real_blocks, streamed_blocks, resident_weight_tids, cpu_originals
+        )
+        shard_paths = self._resolve_shard_paths(component_name, executor) if spill_tids else []
         if not shard_paths:
             return None, {}, set()
-
-        target_dtypes: Dict[str, Any] = {}
-        for tid in spill_tids:
-            w = cpu_originals.get(tid)
-            if w is not None and getattr(w, "dtype", None) is not None:
-                target_dtypes[tid] = w.dtype
-        spans_map = scan_shard_spans(
-            shard_paths,
-            keys=spill_tids,
-            target_dtypes=target_dtypes,
-            order_by_neurotax=True,
-        )
-        if not spans_map:
-            return None, {}, set()
-
+        target_dtypes = {
+            tid: cpu_originals[tid].dtype for tid in spill_tids
+            for w in (cpu_originals.get(tid),) if w is not None and getattr(w, "dtype", None) is not None
+        }
+        spans_map = scan_shard_spans(shard_paths, keys=spill_tids, target_dtypes=target_dtypes, order_by_neurotax=True)
         ssd_spans_by_block: Dict[int, List[ShardSpan]] = {}
-        active_ssd_tids: Set[str] = set()
         for b in streamed_blocks:
-            b_spans: List[ShardSpan] = []
-            for tid in dict.fromkeys(real_blocks[b].get("weight_tensor_ids", ())):
-                sp = spans_map.get(tid)
-                if sp is not None:
-                    b_spans.append(sp)
-                    active_ssd_tids.add(tid)
+            b_spans = [spans_map[tid] for tid in dict.fromkeys(real_blocks[b].get("weight_tensor_ids", ())) if tid in spans_map]
             if b_spans:
                 ssd_spans_by_block[b] = b_spans
-
         if not ssd_spans_by_block:
             return None, {}, set()
-
+        active_ssd_tids = {sp.key for sps in ssd_spans_by_block.values() for sp in sps}
         for tid in active_ssd_tids:
             cpu_originals.pop(tid, None)
-
-        pinned_cap_mb = float(alloc.get("ssd_pinned_cap_mb", 0.0) or 0.0)
-        if pinned_cap_mb <= 0.0:
-            rp = getattr(self.context, "residency_plan", None)
-            if rp is not None:
-                pinned_cap_mb = float(
-                    rp.get("host_pinned_budget_mb", 0.0)
-                    if isinstance(rp, dict)
-                    else getattr(rp, "host_pinned_budget_mb", 0.0)
-                )
         ring = SSDReadaheadRing(
             max_slots=max(2, ssd_ring_slots or 2),
-            pinned_cap_mb=max(0.0, pinned_cap_mb),
+            pinned_cap_mb=self._resolve_ssd_pinned_cap_mb(alloc),
             device=self.exec_device,
             no_cache=True,
         )
