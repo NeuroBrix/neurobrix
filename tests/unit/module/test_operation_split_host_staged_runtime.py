@@ -2549,6 +2549,18 @@ def test_a_softmax_in_two_passes_answers_in_the_dtype_its_call_asks(place, op_ty
     np.testing.assert_allclose(np.concatenate(made), _ref_softmax(x, 0), rtol=2e-2, atol=1e-2)
 
 
+@pytest.mark.parametrize("op_type, zero", [("aten::softmax", False), ("aten::_softmax", False), ("aten::_safe_softmax", True)])
+def test_only_the_safe_softmax_answers_a_masked_line_with_zeros(place, op_type, zero, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    x = R(8, 3)
+    x[:, 1] = -np.inf
+    args = (0, False) if op_type == "aten::_softmax" else (0,)
+    op = {"op_type": op_type, "attributes": {"args": [_t("x"), *map(_v, args)], "kwargs": {}}}
+    made = np.concatenate(_two_passes(place, op, x, *args)[0])
+    assert np.isfinite(made[:, [0, 2]]).all()
+    assert (made[:, 1] == 0).all() if zero else np.isnan(made[:, 1]).all()
+
+
 @pytest.mark.parametrize("asked", ["float32", None])
 def test_a_sum_in_two_passes_is_not_cut_short_by_the_width_it_reads(place, asked, monkeypatch):
     _host_statistics(place, monkeypatch)

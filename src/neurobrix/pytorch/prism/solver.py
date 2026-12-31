@@ -2363,7 +2363,7 @@ class PrismSolver:
         _r2 = None if forced else self._try_zero3_with_operation_split(candidates, container, neural_components, input_config, profile, component_memory, devices, shard_sizes, strategies)
         if _r2 is not None: candidates = _r2
         # Rung 3, after every cut above: the op no cut holds reads its inputs from the host in slices. Never where the host is the card.
-        if not forced and not any(d.has_unified_memory for d in profile.devices) and (_r3 := self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory, devices, shard_sizes, profile, container, beyond_walls=True, host_outputs=True, host_staged=True)) is not None: candidates = _r3
+        if not forced and not getattr(self, "_host_staged_waits", False) and not any(d.has_unified_memory for d in profile.devices) and (_r3 := self._park_values_between_pieces(candidates, strategies, sorted_components, component_memory, devices, shard_sizes, profile, container, beyond_walls=True, host_outputs=True, host_staged=True)) is not None: candidates = _r3
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
         # rest of solve() would fall through to the final _fail_error path.
@@ -3130,11 +3130,28 @@ class PrismSolver:
         one does not hold, at the longest that does (`spoken_lengths.plan_by_length`). `lengths`: those now known.
         `live_before`: {device: MB} what this run holds on the card before the component it plans again, read by the
         executor once the refused plan let go (`RuntimeExecutor._replan_after_oom`): no piece may count on it."""
-        from neurobrix.core.runtime.spoken_lengths import plan_by_length
         self._live_before = dict(live_before or {})
-        return plan_by_length(
+        return self._plan_by_length(
             lambda config, again: self._solve_now(container, profile, config, serve_mode, mode, again, declined, observed),
             input_config, replan, lengths)
+
+    def _plan_by_length(self, solve, input_config, replan: bool, lengths):
+        """`spoken_lengths.plan_by_length`, the ops read from the host in slices last of all: a length half as long that
+        the card holds without them runs before the longest with them. So where several lengths may be planned, they are
+        all tried without that rung first, and that answer stands wherever it keeps every component on the card."""
+        from neurobrix.core.runtime.spoken_lengths import plan_by_length
+        flow = getattr(input_config, "flow", None)
+        if replan and lengths is None and flow is not None and flow.shares_of_a_length(input_config):
+            self._host_staged_waits = True
+            try:
+                plan = plan_by_length(solve, input_config, replan, lengths)
+                if not any("cpu" in placed.devices for placed in plan.components.values()):
+                    return plan
+            except RuntimeError as refusal:
+                _log.debug(f"   [Prism] no length holds before the ops read from the host in slices: {refusal}")
+            finally:
+                self._host_staged_waits = False
+        return plan_by_length(solve, input_config, replan, lengths)
 
     def _solve_now(self, container, profile, input_config, serve_mode: bool, mode: str, replan: bool, declined, observed):
         """The plan sized by the pool's facts; and when the machine is busy NOW (the execution door: what is free is

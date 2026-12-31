@@ -14,16 +14,21 @@ component whose first value is 6 GB, nothing priced or detected by a stand-in:
 7. A weight stored by another component (canary's head) is no load of the streamed one."""
 from __future__ import annotations
 
+import contextlib
 import importlib
+import copy
+import dataclasses
 import hashlib
 import json
+import math
 from types import SimpleNamespace
 
 import pytest
 
 import tests.unit.prism.test_operation_split_ladder_rung1_parity as rung1
 import tests.unit.prism.test_operation_split_ladder_rung2_zero3 as rung2
-from tests.unit.prism._cut_graphs import skip_chain_graph
+import tests.unit.prism.test_streamed_pieces_stay_in_host_ram_when_it_fits as held
+from tests.unit.prism._cut_graphs import _reads, _row, skip_chain_graph
 
 pytestmark = pytest.mark.parametrize("branch", rung2._BRANCHES)
 KB, MIB = 1 << 10, 1 << 20
@@ -42,9 +47,9 @@ def _scalar(value):
     return {"type": "scalar", "value": value}
 
 
-def _chain_of_silus(channels=48, uncut=None, op_uids=True):
+def _chain_of_silus(channels=48, uncut=None, op_uids=True, alone=False):
     """x [1, channels, 8192, 8192] fp16 (6 GB at 48) -> silu -> [`uncut`, an op with no cut] -> silu -> mean, beside two
-    small blocks of weights."""
+    small blocks of weights; `alone`: the weights are factors of the chain itself, the component's only ops."""
     graph, index, blocks = rung2._synth_zero3_upsample_conv_graph(num_blocks=2, block_mb=8, in_c=8, out_c=8, in_hw=8, up_hw=16)
     for uid in ("up", "conv"):
         graph["ops"].pop(uid)
@@ -68,13 +73,26 @@ def _chain_of_silus(channels=48, uncut=None, op_uids=True):
     if uncut:
         out = add("uncut::0", uncut[0], out, shape, *uncut[1:])
     out = add("mean::0", "mean", add("silu::1", "silu", out, shape), [1, channels], [2, 3], False)
+    outputs = [out, [u for u in graph["execution_order"] if u.startswith("blk")][-1] + "::out_0"]
+    if alone:
+        for i in "01":
+            graph["ops"].pop(f"blk_{i}")
+            graph["execution_order"].remove(f"blk_{i}")
+            graph["tensors"].pop(f"blk_{i}::out_0")
+            factor, op = f"param::blocks.{i}.weight", graph["ops"][f"silu::{i}"]
+            graph["tensors"][factor]["shape"] = [1]
+            op["op_type"] = "aten::mul"
+            op["input_tensor_ids"].append(factor)
+            op["input_shapes"].append([1])
+            op["attributes"]["args"].append(_tensor(factor))
+        outputs = [out]
     for tid, t in graph["tensors"].items():
         if t.get("is_parameter"):
             t["weight_name"] = tid[len("param::"):]
     if not op_uids:
         for op in graph["ops"].values():
             op.pop("op_uid", None)
-    graph["output_tensor_ids"] = [out, [u for u in graph["execution_order"] if u.startswith("blk")][-1] + "::out_0"]
+    graph["output_tensor_ids"] = outputs
     return graph, index, blocks
 
 
@@ -97,7 +115,111 @@ def test_an_op_no_earlier_cut_holds_is_read_from_the_host_in_slices(branch, monk
     assert chain["in_host_bytes"] == 6144 * MIB
     part = solver._layer_stream_partitions["decoder"]
     assert part.peak_resident_bytes <= 8192 * MIB
-    assert part.peak_host_parked_bytes >= 6144 * MIB and part.swapped_moved_bytes[0] >= 0
+    assert part.peak_host_parked_bytes >= 6144 * MIB
+    said = plan.selection_reason
+    assert "decoder run 1 chain(s) of ops in slices read from the host: no cut on the card held them" in said
+    assert "decoder: the values between pieces wait on the host" in said
+    assert "1 chain of ops cut from system RAM" in _of(branch, "slow_plan").plan_strategy_label(plan, plan.strategy)
+
+
+def test_a_component_that_is_one_chain_streams_in_one_piece(branch, monkeypatch):
+    _, plan = _solved(branch, monkeypatch, alone=True)
+    chain, = plan.layer_stream_host_staged["decoder"]
+    assert plan.layer_stream_plan == {"decoder": [["silu::0", "mean::0"]]} and chain["weight_bytes"] == 16 * MIB
+    assert str(plan.components["decoder"].device) == "cuda:0"
+
+
+def _rungs_asked(branch, monkeypatch):
+    """Whether each call of `_park_values_between_pieces` asked for the host-staged rung, filled as a solve runs."""
+    solver_class = rung2._branch_mods(branch)[0]
+    asked, park = [], solver_class._park_values_between_pieces
+    monkeypatch.setattr(solver_class, "_park_values_between_pieces",
+                        lambda self, *a, **kw: asked.append(kw.get("host_staged", False)) or park(self, *a, **kw))
+    return asked
+
+
+def test_a_strategy_the_user_forces_is_not_answered_by_this_rung(branch, monkeypatch):
+    asked = _rungs_asked(branch, monkeypatch)
+    _solved(branch, monkeypatch)
+    assert asked.pop() is True and True not in asked           # the last one asked
+    asked.clear()
+    pin = rung2._pin_env
+    monkeypatch.setattr(rung2, "_pin_env", lambda *a, **kw: (pin(*a, **kw), monkeypatch.setenv("NBX_FORCE_STRATEGY", "layer_streaming")))
+    with pytest.raises(Exception):
+        _solved(branch, monkeypatch)
+    assert True not in asked
+
+
+def _by_length(branch, holds, asked, awaited=True):
+    """`_plan_by_length` of a request of 8 units of a length born as it runs: `holds(units, slices)` -> the device its
+    plan is on, None where Prism refuses. `asked`: each (units, slices) planned, in order."""
+    solver = _of(branch, "solver").PrismSolver()
+    asked_of = SimpleNamespace(shares_of_a_length=lambda config: [2, 4] if awaited else [],
+                               lengths_awaited=lambda config, share: {"voice": {"s1": 8 // share}},
+                               at_lengths=lambda known: SimpleNamespace(units=known["voice"]["s1"]))
+    asked_of.units = 8
+
+    def solve(config, again):
+        units, slices = config.flow.units, not getattr(solver, "_host_staged_waits", False)
+        asked.append((units, slices))
+        device = holds(units, slices)
+        if device is None:
+            raise RuntimeError(f"{units} units do not hold")
+        return SimpleNamespace(execution_door=None, on=(units, slices, device), components={"voice": SimpleNamespace(devices=[device])})
+    config = dataclasses.make_dataclass("Asked", ["flow"])(asked_of)
+    return lambda replan=True, lengths=None: solver._plan_by_length(solve, config, replan, lengths)
+
+
+def test_a_shorter_length_the_card_holds_runs_before_the_longest_in_slices(branch):
+    """Kokoro-82M, triton, 6 GB free: half its longest sound held on the card; the longest in slices is 17 times slower."""
+    asked = []
+    plan = _by_length(branch, lambda units, slices: "cuda:0" if slices or units <= 4 else None, asked)()
+    assert plan.on == (4, False, "cuda:0") and asked == [(8, False), (4, False)]
+
+
+@pytest.mark.parametrize("before", [None, "cpu"], ids=["refused", "on the processor"])
+def test_the_slices_are_asked_once_no_length_holds_on_the_card(branch, before):
+    asked = []
+    plan = _by_length(branch, lambda units, slices: "cuda:0" if slices else before, asked)()
+    assert plan.on == (8, True, "cuda:0") and asked[0] == (8, False) and asked[-1] == (8, True)
+    with pytest.raises(RuntimeError, match="8 units do not hold"):
+        _by_length(branch, lambda units, slices: None, [])()
+
+
+@pytest.mark.parametrize("awaited, said", [(False, {}), (True, {"replan": False}), (True, {"lengths": {"voice": {"s1": 6}}})],
+                         ids=["no length awaited", "a dry plan", "a length known"])
+def test_a_request_of_one_length_is_planned_once_with_the_slices(branch, awaited, said):
+    asked = []
+    _by_length(branch, lambda units, slices: "cuda:0", asked, awaited)(**said)
+    assert asked == [(6 if "lengths" in said else 8, True)]
+
+
+def test_the_slices_wait_while_shorter_lengths_are_tried(branch, monkeypatch):
+    monkeypatch.setattr(_of(branch, "solver").PrismSolver, "_host_staged_waits", True, raising=False)
+    asked = _rungs_asked(branch, monkeypatch)
+    with contextlib.suppress(RuntimeError):
+        _solved(branch, monkeypatch)
+    assert asked and not any(asked)
+
+
+def test_a_component_decoded_in_chunks_of_time_has_no_chain(branch, monkeypatch):
+    LayerPartitioner = _of(branch, "layer_partition").LayerPartitioner
+    allowed, init = [], LayerPartitioner.__init__
+    monkeypatch.setattr(LayerPartitioner, "__init__", lambda self, *a, **kw: (
+        allowed.append(kw.get("allow_host_staged_ops", False)), init(self, *a, **kw))[1])
+    _solved(branch, monkeypatch)
+    assert True in allowed
+    allowed.clear()
+    solver_class = rung2._branch_mods(branch)[0]
+    # declared to this rung only: what the earlier ones make of such a stream is their own tests'
+    monkeypatch.setattr(solver_class, "_stream_declaration",
+                        lambda self, *a: {"vendor_chunks": {"frames": 9}} if self.__dict__.get("_host_staged_ops") else None)
+    monkeypatch.setattr(solver_class, "_temporal_stream", lambda self, *a, **kw: None)
+    try:
+        _solved(branch, monkeypatch)
+    except RuntimeError as refused:
+        assert branch == "triton", refused                      # no rung is left on the card
+    assert allowed and True not in allowed
 
 
 def test_a_graph_whose_ops_carry_no_uid_of_their_own_gets_the_same_chain(branch, monkeypatch):
@@ -115,10 +237,7 @@ def test_a_request_an_earlier_rung_holds_gets_no_chain(branch, monkeypatch):
 
 
 def test_a_unified_memory_never_reads_an_op_from_the_host(branch, monkeypatch):
-    solver_class = rung2._branch_mods(branch)[0]
-    asked, park = [], solver_class._park_values_between_pieces
-    monkeypatch.setattr(solver_class, "_park_values_between_pieces",
-                        lambda self, *a, **kw: asked.append(kw.get("host_staged", False)) or park(self, *a, **kw))
+    asked = _rungs_asked(branch, monkeypatch)
     try:
         _, plan = _solved(branch, monkeypatch, profile=rung2._unified_mac_profile, vram_mb=24576, host_mb=24576, channels=128)
     except RuntimeError:
@@ -148,6 +267,9 @@ def test_a_machine_without_the_room_refuses_with_both_figures(branch, monkeypatc
 
 @pytest.mark.parametrize("uncut", [("cumsum", -1), ("sort", -1, False), ("topk", 48, 1), ("fft_fft",)], ids=lambda u: u[0])
 def test_an_op_without_a_correct_cut_is_named_and_the_processor_is_the_last_rung(branch, uncut, monkeypatch):
+    solver_class = rung2._branch_mods(branch)[0]
+    asked, park = [], solver_class._park_values_between_pieces
+    monkeypatch.setattr(solver_class, "_park_values_between_pieces", lambda self, *a, **kw: asked.append(self) or park(self, *a, **kw))
     if branch == "triton":
         from neurobrix.core.slow_consent import CpuPlanUnderPyTorch
         with pytest.raises(CpuPlanUnderPyTorch) as refused:
@@ -157,6 +279,8 @@ def test_an_op_without_a_correct_cut_is_named_and_the_processor_is_the_last_rung
         solver, plan = _solved(branch, monkeypatch, uncut=uncut)
         assert str(plan.components["decoder"].device) == "cpu" and not plan.layer_stream_host_staged
         said = str(solver._later_rung_refusals)
+    # a rung declined leaves nothing of itself behind
+    assert not (asked[-1]._host_staged_ops or asked[-1]._swap_values or asked[-1]._outputs_on_host)
     assert f"uncut::0 (aten::{uncut[0]})" in said and "required=" in said and "budget=" in said, said
 
 
@@ -171,15 +295,78 @@ def test_the_host_ledger_counts_the_most_one_phase_parks(branch):
     assert parked({"c": parts["c"]}, placed, None, ops=ops) == {} == parked(None, placed, None, ops=ops)
 
 
+def _cut(branch, graph, kb, sizes=(), staged=True, **kw):
+    """`graph` cut at `kb` KB, its values of 4 bytes parked between the pieces."""
+    return _of(branch, "layer_partition").LayerPartitioner(
+        graph, dict(sizes), {}, 4, swap_values=True, allow_host_staged_ops=staged, **kw).partition(kb * KB)
+
+
+def _ops_of(part):
+    return [(s.index, s.first_op, s.last_op) for s in part.segments]
+
+
 def test_the_partitioner_reads_from_the_host_only_what_no_piece_holds(branch):
-    LayerPartitioner = _of(branch, "layer_partition").LayerPartitioner
-    graph, sizing = skip_chain_graph(), dict(swap_values=True)
-    whole = LayerPartitioner(graph, {}, **sizing).partition(18 * KB)
-    same = LayerPartitioner(graph, {}, allow_host_staged_ops=True, **sizing).partition(18 * KB)
-    assert whole.fits and [(s.first_op, s.last_op) for s in same.segments] == [(s.first_op, s.last_op) for s in whole.segments]
-    assert not same.host_staged and not whole.host_staged
-    refused = LayerPartitioner(graph, {}, **sizing).partition(15 * KB)
+    for staged in (False, True):                       # room for the graph whole: one piece, nothing waits
+        whole = _cut(branch, skip_chain_graph(), 64, staged=staged)
+        assert whole.fits and not whole.swapped and _ops_of(whole) == [(0, "neg::0", "mul::0")]
+        assert (whole.peak_resident_bytes, whole.peak_host_parked_bytes, whole.swapped_moved_bytes) == (20 * KB, 0, (0, 0))
+    pieces = [(0, "neg::0", "neg::1"), (1, "neg::2", "neg::2"), (2, "neg::3", "neg::3"), (3, "mul::0", "mul::0")]
+    before, after = (_cut(branch, skip_chain_graph(), 18, staged=staged) for staged in (False, True))
+    assert before.fits and _ops_of(before) == _ops_of(after) == pieces and not before.host_staged and not after.host_staged
+    # what crosses the link is counted for this rung alone: x, then `a` parked for the last piece
+    assert (before.peak_host_parked_bytes, before.swapped_moved_bytes) == (0, (0, 0))
+    assert (after.peak_host_parked_bytes, after.swapped_moved_bytes) == (4 * KB, (4 * KB + 64, 4 * KB))
+    refused = _cut(branch, skip_chain_graph(), 15, staged=False)
     assert not refused.fits and "'neg::2'" in refused.refusal
+    part = _cut(branch, skip_chain_graph(), 15)
+    chain, = part.host_staged
+    assert part.fits and _ops_of(part) == pieces and list(chain["op_uids"]) == ["neg::2"] and chain["num_slices"] == 2
+    assert chain["h2d_bytes"] == chain["d2h_bytes"] == 8 * KB and list(chain["sliced_input_tids"]) == ["b"]
+    # b goes up in slices and is counted by its chain, c comes down by it: neither is moved a second time by a piece
+    assert part.swapped_moved_bytes == (12 * KB + 64, 12 * KB)
+    assert (part.peak_resident_bytes, part.peak_host_parked_bytes) == (12 * KB + 64, 20 * KB)
+    assert not _cut(branch, skip_chain_graph(), 9).fits
+
+
+def _chain_with_a_weight():
+    """x -> neg -> mul by the weight `w.k` -> neg -> neg, every value 8 KB."""
+    tensors = {"input::x": _row(2048, is_input=True), "w": _row(1, is_parameter=True, weight_name="w.k"),
+               **{t: _row(2048) for t in "abcd"}}
+    ops = [_reads("neg::0", "aten::neg", ["input::x"], ["a"]), _reads("mul::0", "aten::mul", ["a", "w"], ["b"]),
+           _reads("neg::1", "aten::neg", ["b"], ["c"]), _reads("neg::2", "aten::neg", ["c"], ["d"])]
+    return {"tensors": tensors, "ops": {o["op_uid"]: o for o in ops}, "execution_order": [o["op_uid"] for o in ops],
+            "input_tensor_ids": ["input::x"], "output_tensor_ids": ["d"], "torch_dtype": "float32"}
+
+
+def test_a_chain_carries_its_weights_and_its_own_peak(branch):
+    part = _cut(branch, _chain_with_a_weight(), 15, {"w.k": 4})
+    piece, = part.segments
+    chain, = part.host_staged
+    assert (piece.first_op, piece.last_op, piece.weight_names, piece.weight_bytes) == ("neg::0", "neg::2", {"w.k"}, 4)
+    assert part.fits and part.peak_resident_bytes == chain["peak_device_bytes"] + 4 == 12 * KB + 4
+
+
+@pytest.mark.parametrize("graph, taken", [(skip_chain_graph, "neg::2"), (_chain_with_a_weight, "neg::1")], ids=["alone", "in_a_chain"])
+def test_an_op_the_cache_or_state_runs_is_never_cut(branch, graph, taken):
+    part = _cut(branch, graph(), 15, {"w.k": 4}, intercepted_op_uids=[taken])
+    assert not part.fits and f"'{taken}'" in part.refusal
+    assert "is run by the component's cache or state, which reads its inputs whole" in part.refusal
+
+
+def test_the_pages_of_the_parked_values_are_taken_from_the_streamed_pieces(branch):
+    lp, _, cc, _ = held._branch(branch)
+    profile, room = held._profile(cc), held._rung_mb(55 * 1024)
+    cap = cc.pinned_cap_mb(profile.cpu.ram_mb) * MIB
+
+    def locked(**parked):
+        plan, part = held._plan(), held._partition(lp)
+        for name, value in parked.items():
+            setattr(part, name, value)
+        assert lp.hold_on_host(plan, {"model": part}, lambda: {"model"}, room, profile)
+        return plan.layer_stream_host_held["model"]["pinned_bytes"]
+    parked = int(cap * 0.75)
+    assert locked() == locked(swapped_pinned=False, peak_host_parked_bytes=parked) > cap - parked
+    assert 0 < locked(swapped_pinned=True, peak_host_parked_bytes=parked) <= cap - parked
 
 
 # ---- the vendor's tile
@@ -235,22 +422,82 @@ def _tiled_plan(branch, vram_mb, host_gbps, tmp_path, monkeypatch):
     container = NBXContainer.load(str(_tiled_container(tmp_path / "Synth-Tiled", channels)))
     rung2._pin_env(branch, monkeypatch, vram_mb=vram_mb, host_ram_mb=131072)
     solver = solver_class()
+    solver.container_of_the_test = container
     solver._host_budget_mb = lambda profile: float(profile.cpu.ram_mb)
     profile = rung2._discrete_profile(load_profile, vram_mb=vram_mb, host_ram_mb=131072)
-    profile.host_measured = {"host_memory_gbps": host_gbps, "host_matmul_gflops": 100.0}
+    profile.host_measured = {"host_memory_gbps": host_gbps, "host_matmul_gflops": 100.0, "host_slab_gbps": 2.0}
     request = InputConfig(batch_size=1, height=64, width=64, num_frames=16, vae_scale=1, temporal_compression=1)
     return solver, solver.solve_smart(container, profile, request, mode=_MODE[branch])
 
 
 @pytest.mark.parametrize("vram_mb", [6144, 4096])
 def test_a_vendor_tile_over_the_rung_is_kept_and_runs_in_pieces(branch, vram_mb, tmp_path, monkeypatch):
-    _, plan = _tiled_plan(branch, vram_mb, 1.0, tmp_path, monkeypatch)
+    solver, plan = _tiled_plan(branch, vram_mb, 1.0, tmp_path, monkeypatch)
     assert str(plan.components["vae"].device) == "cuda:0"
     tiling = plan.component_tiling["vae"]
     assert tiling["tile_extent"] == {"height": 32, "width": 32}
     assert plan.layer_stream_host_staged["vae"] and "vae" in plan.layer_stream_swapped
     # what a tile holds at once is what its pieces hold, not the two values an op reads and makes
-    assert 0 < tiling["tiled_activation_bytes"] <= vram_mb * MIB
+    # beside the ends of the clip and the tiles kept
+    part, beside = solver._layer_stream_partitions["vae"], solver._layer_stream_tiles["vae"]["reserve"]
+    assert beside > 0 and tiling["tiled_activation_bytes"] == part.peak_resident_bytes + beside <= vram_mb * MIB
+    assert solver._sizing_in_pieces("vae", vram_mb * MIB)[1] == vram_mb * MIB - beside
+
+
+def test_a_vendor_tile_is_not_cut_in_pieces_where_pieces_cannot_serve_it(branch, tmp_path, monkeypatch):
+    solver, _ = _tiled_plan(branch, 6144, 1.0, tmp_path, monkeypatch)
+    container, beside = solver.__dict__["container_of_the_test"], solver._layer_stream_tiles["vae"]["reserve"]
+
+    def declined(room=6144 * MIB):
+        solver.__dict__.setdefault("_tiling_declined", {}).pop("vae", None)
+        return solver._tile_in_pieces(container, "vae", room), solver._tiling_declined.get("vae", "")
+    assert declined()[0]["reserve"] == beside
+    tile, why = declined(beside)
+    assert tile is None and "what stays beside its vendor's tile needs" in why
+    with monkeypatch.context() as mp:
+        mp.setattr(solver, "_stream_declaration", lambda *a: {"vendor_chunks": {"frames": 9}})
+        tile, why = declined()
+    assert tile is None and "its vendor's tile runs in chunks of time, which pieces cannot cut" in why
+    solver._host_staged_ops = False
+    assert declined() == (None, "")
+
+
+def test_every_tile_of_the_request_pays_its_slices(branch, tmp_path, monkeypatch):
+    solver_class, TE = rung2._branch_mods(branch)[0], _of(branch, "time_estimate")
+
+    def seconds(name, *patch):
+        with monkeypatch.context() as mp:
+            if patch:
+                mp.setattr(*patch)
+            solver, _ = _tiled_plan(branch, 6144, 1000.0, tmp_path / name, mp)
+            return solver._time_estimates["layer_streaming"], solver._tiles_in_pieces("vae"), solver
+    whole, tiles, solver = seconds("whole")
+    extents = solver._tiled_extents("vae", decl := solver._vendor_tiling_declaration("vae")).values()
+    # a ramp's tiles start at every stride of the clip, the last ones short of a whole tile
+    assert decl["method"] == "ramp_crop" and tiles == math.prod(len(range(0, n, s)) for n, s in zip(extents, decl["stride"])) > 1
+    with monkeypatch.context() as mp:       # the other methods walk whole tiles only
+        mp.setattr(solver, "_vendor_tiling_declaration", lambda name: {"method": "blend", "tile_in": [4, 8, 8], "stride_in": [2, 6, 6]})
+        mp.setattr(solver, "_tiled_extents", lambda name, decl: {"t": 8, "h": 20, "w": 8})
+        assert solver._tiles_in_pieces("vae") == 3 * 3 * 1
+    one = seconds("one", solver_class, "_tiles_in_pieces", lambda self, name: 1)[0]
+    free = seconds("free", TE, "host_staged_seconds", lambda *a: 0.0)[0]
+    slices = []
+    real = TE.host_staged_seconds
+    seconds("spy", TE, "host_staged_seconds", lambda *a: slices.append(real(*a)) or slices[-1])
+    assert whole - free == pytest.approx(slices[-1] * tiles) and slices[-1] > 0
+    assert one < whole and solver._tiles_in_pieces("another") == 1
+
+
+def test_the_processor_is_weighed_against_the_slices_it_would_replace(branch, tmp_path, monkeypatch):
+    if branch == "triton":
+        pytest.skip("the Triton branch computes on the card in every plan")
+    TE = _of(branch, "time_estimate")
+    first = TE.cpu_first_when_faster
+    # the lazy placement on the processor stands in the streamed plan's own rank; without it the arbitration decides
+    monkeypatch.setattr(TE, "cpu_first_when_faster", lambda ranked, times: first(
+        [c for c in ranked if c[1] != "lazy_sequential"], times))
+    _, plan = _tiled_plan(branch, 6144, 1000.0, tmp_path, monkeypatch)
+    assert plan.strategy == "cpu_execution" and str(plan.components["vae"].device) == "cpu"
 
 
 def test_the_processor_computes_the_tiles_where_it_is_timed_faster(branch, tmp_path, monkeypatch):
@@ -304,6 +551,48 @@ def test_the_processor_goes_first_only_when_it_is_timed_faster(branch):
     assert first(ranked[1:], {"cpu_streaming": 1.0}) == ranked[1:]
 
 
+def test_a_plan_names_the_pages_of_the_components_that_park_and_of_no_other(branch):
+    lp = _of(branch, "layer_partition")
+    parts = {}
+    for name, pinned in {"locked": True, "pageable": False, "whole": None}.items():
+        parts[name] = held._partition(lp)
+        parts[name].swapped_pinned = pinned
+    plan = held._plan()
+    if branch == "triton":
+        from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
+        attach_disk_stream_to_plan(plan, parts, None, None, None)
+    else:
+        lp.record_partitions(plan, parts)
+    assert plan.layer_stream_swapped_pinned == {"locked": True, "pageable": False}
+
+
+def test_components_of_one_size_are_placed_in_the_order_of_their_names(branch, monkeypatch):
+    class Placed(Exception):
+        pass
+    solver_class = rung2._branch_mods(branch)[0]
+    compute, placed = solver_class._compute_memory, []
+
+    def twice(self, *a, **kw):
+        memory = compute(self, *a, **kw)
+        return {"decoder": memory["decoder"], "a_twin": copy.deepcopy(memory["decoder"])}
+
+    def place(self, strategies, ranked, *a, **kw):
+        placed.append([name for name, _ in ranked])
+        raise Placed
+    monkeypatch.setattr(solver_class, "_compute_memory", twice)
+    monkeypatch.setattr(solver_class, "_declared_streams", lambda *a: None)
+    monkeypatch.setattr(solver_class, "_evaluate_all_strategies", place)
+    with pytest.raises(Placed):
+        _solved(branch, monkeypatch)
+    assert placed == [["a_twin", "decoder"]]
+
+
+def test_the_way_down_is_read_from_its_own_measure(branch):
+    rates = {"matmul_tflops": {"float16": 14.0}, "memory_gbps": 800.0, "h2d_gbps": 8.0, "h2d_pageable_gbps": 5.0, "d2h_gbps": 3.0}
+    device = _of(branch, "time_estimate").device_facts(rates, "cuda:0")
+    assert (device.h2d_bps, device.h2d_pageable_bps, device.d2h_bps) == (8e9, 5e9, 3e9)
+
+
 # ---- a tied weight
 
 def test_a_weight_another_component_stores_is_no_load_of_the_streamed_one(branch):
@@ -317,3 +606,7 @@ def test_a_weight_another_component_stores_is_no_load_of_the_streamed_one(branch
     assert streamed_loads(plan, parts, llm, tie)["streamed_loads"] == {"llm": [{"blk.0"}, {"blk.1"}]}
     # a name no tie explains is still handed to the footprint, which refuses it
     assert streamed_loads(plan, parts, llm, {})["streamed_loads"]["llm"][1] == {"blk.1", "head.weight"}
+    # tied to a weight of its own, the load reads that weight
+    own = {"components": {"llm": {"tied_weights": [
+        {"param": "head.weight", "source_component": "llm", "source_weight": "embed.weight"}]}}}
+    assert streamed_loads(plan, parts, llm, own)["streamed_loads"]["llm"][1] == {"blk.1", "embed.weight"}
