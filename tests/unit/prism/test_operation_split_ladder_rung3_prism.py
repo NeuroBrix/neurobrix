@@ -346,6 +346,35 @@ def test_a_chain_carries_its_weights_and_its_own_peak(branch):
     assert part.fits and part.peak_resident_bytes == chain["peak_device_bytes"] + 4 == 12 * KB + 4
 
 
+def _ran_out(chain, held_kb, **more):
+    """The measure of `chain`, refused by the card while it held `held_kb` KB beside its weights."""
+    return {"first_op": chain["first_op"], "last_op": chain["last_op"], "priced_bytes": chain["peak_device_bytes"],
+            "sizes": {}, "activation_mb": held_kb / 1024, **more}
+
+
+def test_a_chain_the_card_refused_comes_back_finer_and_leaves_room_for_what_its_price_missed(branch):
+    cut = lambda kb, seen=(): _cut(branch, _chain_with_a_weight(), kb, {"w.k": 4}, seen=list(seen))
+    first, = cut(15).host_staged
+    assert (first["num_slices"], first["peak_device_bytes"]) == (2, 12 * KB)
+    # its price covers what it held: the same slices would be refused again, the next ones are finer
+    covered, = cut(15, [_ran_out(first, 12)]).host_staged
+    assert covered["num_slices"] > 2 and covered["peak_device_bytes"] < 12 * KB
+    # it held 8 KB its price does not see: the next chain leaves them free
+    missed, = cut(15, [_ran_out(first, 20)]).host_staged
+    assert missed["num_slices"] > 2 and missed["peak_device_bytes"] + 4 + 8 * KB <= 15 * KB
+    assert missed["num_slices"] > covered["num_slices"]
+    # a smaller card's measure forbids no slice, and says all the same what the price misses
+    same, = cut(15, [_ran_out(first, 12, smaller_card=True)]).host_staged
+    assert same["num_slices"] == 2
+    small, = cut(15, [_ran_out(first, 20, smaller_card=True)]).host_staged
+    assert small["num_slices"] == missed["num_slices"]
+    # another request, or ops this graph does not run, says nothing here
+    for other in (_ran_out(first, 20, sizes={"s0": 3}), {**_ran_out(first, 20), "first_op": "gone::0"}):
+        assert cut(15, [other]).host_staged == [first]
+    # nothing is left once what the price misses fills the budget
+    assert not cut(15, [_ran_out(first, 40)]).fits
+
+
 @pytest.mark.parametrize("graph, taken", [(skip_chain_graph, "neg::2"), (_chain_with_a_weight, "neg::1")], ids=["alone", "in_a_chain"])
 def test_an_op_the_cache_or_state_runs_is_never_cut(branch, graph, taken):
     part = _cut(branch, graph(), 15, {"w.k": 4}, intercepted_op_uids=[taken])

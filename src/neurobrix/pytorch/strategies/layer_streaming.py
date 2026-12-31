@@ -108,8 +108,8 @@ def _stretch_ran(base: Any, seg_exec: Any, dag: Dict[str, Any]) -> Dict[str, Any
     """The stretch a piece runs, as `stretch_bounds` names it; one staged from the host has no token axis to name.
     `order`: the ops of the component `base` runs, in the order they run, where its graph names one (`not_finer`)."""
     spec, order = getattr(seg_exec, "_spec", None), (getattr(base, "_dag", None) or {}).get("execution_order")
-    ran = ({"first_op": spec.first_op, "last_op": spec.last_op} if spec is not None
-           else stretch_bounds(getattr(seg_exec, "_chunk", None), dag))
+    ran = ({"first_op": spec.first_op, "last_op": spec.last_op, "priced_bytes": spec.peak_device_bytes}
+           if spec is not None else stretch_bounds(getattr(seg_exec, "_chunk", None), dag))
     return {**ran, "order": order} if order else ran
 
 

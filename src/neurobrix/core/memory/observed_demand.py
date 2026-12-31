@@ -36,7 +36,7 @@ OBSERVED_METHOD = "oom-component-activation-floor-v3"
 
 #: what names one measured stretch: two measures that differ in any of these are two stretches
 _STRETCH_KEYS = ("first_op", "last_op", "symbol", "unit", "slice", "host_reads", "host_outputs", "sizes", "split",
-                 "card_mb")
+                 "card_mb", "priced_bytes")
 
 
 def merged_stretches(*lists: Any) -> List[Dict[str, Any]]:

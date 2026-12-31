@@ -289,6 +289,8 @@ class LayerPartitioner:
     #: (first, last, bytes) of the stretches the card refuted: what each was seen to need over its price here; none
     #: while `_refuted_prices` prices them
     _refuted: Sequence[Tuple[int, int, int]] = ()
+    #: (first, last, price of the worst slice or None where it forbids none, bytes over it) of the refused host chains
+    _refused_chains: Sequence[Tuple[int, int, Optional[int], int]] = ()
 
     def __init__(self, graph: Dict[str, Any],
                  weight_sizes: Optional[Dict[str, int]] = None,
@@ -436,6 +438,11 @@ class LayerPartitioner:
             if first is None or last is None or last < first or one["sizes"] != self._sizes:
                 continue
             self._keep_refused(one, first, last)
+            if one.get("priced_bytes"):
+                priced = int(one["priced_bytes"])
+                self._refused_chains = [*self._refused_chains, (first, last, None if one.get("smaller_card") else priced,
+                                                                int(float(one["activation_mb"]) * _MB) - priced)]
+                continue
             if one.get("slice") is None:
                 continue
             ax = self._axis(one["symbol"], int(one["unit"]))
@@ -1044,12 +1051,18 @@ class LayerPartitioner:
             return _refused_swapped(f"op {self.order[s]!r} is run by the component's cache or state, which reads its "
                                     f"inputs whole, over the {budget_bytes / _MB:.1f} MB budget")
         shapes, widths = self._extents_and_widths()
-        spec = plan_host_staged_stretch(
-            self._dag, s, ours - 1, shapes, widths,
-            lambda uid: sum(self._bytes_for(m) for m in self._op_weight_names(uid)), budget_bytes,
-            protected=sorted(self.protected))
-        if isinstance(spec, HostStagedRefusal):
-            return _refused_swapped(spec.message())
+        room, spec = budget_bytes, None
+        while spec is None:
+            spec = plan_host_staged_stretch(
+                self._dag, s, ours - 1, shapes, widths,
+                lambda uid: sum(self._bytes_for(m) for m in self._op_weight_names(uid)), room,
+                protected=sorted(self.protected))
+            if isinstance(spec, HostStagedRefusal):
+                return _refused_swapped(spec.message())
+            over = self._over_a_refused_chain(s, self.order.index(spec.last_op, s), spec.peak_device_bytes)
+            held = spec.weight_bytes + spec.peak_device_bytes
+            if over is not None and (over < 0 or held + over > budget_bytes):
+                room, spec = min(held - 1, budget_bytes - max(over, 0)), None
         last = self.order.index(spec.last_op, s)
         names = set().union(*(self._op_weight_names(uid) for uid in self.order[s:last + 1]))
         return Partition(
@@ -1057,6 +1070,17 @@ class LayerPartitioner:
                               weight_names=names, weight_bytes=spec.weight_bytes)],
             total_weight_bytes=spec.weight_bytes, peak_resident_bytes=spec.weight_bytes + spec.peak_device_bytes,
             peak_live_bytes=spec.peak_device_bytes, swapped=True, host_staged=[spec.to_dict()])
+
+    def _over_a_refused_chain(self, first: int, last: int, peak: int) -> Optional[int]:
+        """What a chain over ops `first`..`last` holds beside its price, as the chains of these ops that ran out of
+        device memory at this request held over theirs; -1 where its worst slice, `peak` bytes, is priced no smaller
+        than one this card refused (a smaller card's measure forbids no slice); None where none of its ops ran in such
+        a chain."""
+        ran = [(priced, over) for f, l, priced, over in self._refused_chains if f <= last and first <= l]
+        if not ran:
+            return None
+        refused = [priced for priced, _over in ran if priced is not None]
+        return -1 if refused and peak >= min(refused) else max(0, *(over for _priced, over in ran))
 
     def _intercepted(self, uid: str) -> bool:
         return uid in self._intercepted_op_uids or (self.ops.get(uid) or {}).get("op_type") in self._intercepted_op_types
