@@ -1241,7 +1241,9 @@ def test_a_reached_layer_drops_the_reads_of_the_experts_it_did_not_route(monkeyp
         else:
             s.prefetch_lookahead("L1", [z[1]], [])
         h.go.set()
-        assert h.get(*z) == h.files[z], branch
+        _reads_over(h.pool)
+        assert h.pool.holds(*z), branch         # the routed one is read before any call waits for it
+        assert h.get(*z) == h.files[z] and h.pool.sync_ssd_reads == 0
         assert h.pool.overtaken == 1 and not h.pool.holds(*y) and h.pool.holds(*x) and h.engine_reads == []
 
 
