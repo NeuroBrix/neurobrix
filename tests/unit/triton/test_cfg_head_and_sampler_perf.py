@@ -4,6 +4,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 import numpy as np
 
+from nbxtensor import Tensor
+
 from neurobrix.triton import samplers as samplers_mod
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 from neurobrix.triton.flow.autoregressive import TritonImageStrategy
@@ -102,7 +104,7 @@ def test_sample_next_id_passes_context_ids_directly_without_from_numpy(monkeypat
 
     def _sampler(row, input_ids=None, generated_ids=None):
         seen_input_ids.append(input_ids)
-        return SimpleNamespace(item=lambda: 7)
+        return Tensor.from_numpy(np.array([7], dtype=np.int64), device="cpu")   # the drawn id, a real host tensor
     _sampler.suppress_tokens = ()
 
     assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [1, 9, 3, 4]) == 7

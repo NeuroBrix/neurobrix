@@ -11,6 +11,35 @@ from typing import Any, Dict, Optional
 import nbxtensor as nt
 import numpy as np
 from nbxtensor import DType, Tensor, outside_nucleus, penalize_repeats
+from nbxtensor.backend.device_facts import launch_facts
+
+
+# =============================================================================
+# Host readout of the decode loop (token ids, logits rows)
+# =============================================================================
+
+def reads_in_place(t: Tensor) -> bool:
+    """Whether the host reads `t` at its own address, with no copy (`Tensor.host_view`): a contiguous tensor on the
+    host, or on a backend whose device addresses the host reads (the launch fact `host_reads_device_address`, true on
+    Metal's shared storage). A strided tensor, or a card of discrete memory, is read by a copy (`numpy()`)."""
+    if not t.is_contiguous():
+        return False
+    return t.device.kind == "cpu" or bool(launch_facts()["host_reads_device_address"]["value"])
+
+
+def read_host_array(t: Tensor) -> np.ndarray:
+    """`t` on the host as a numpy array: the zero-copy view where `reads_in_place(t)`, else the copy of `numpy()`. The
+    view shares the tensor's memory: the caller consumes it at once (a value, `tolist()`, a cast that copies) and
+    never writes into it nor keeps it past a kernel that rewrites `t`."""
+    return t.host_view() if reads_in_place(t) else t.numpy()
+
+
+def read_scalar_int(t: Tensor) -> int:
+    """The one element of `t` (a drawn token id) as a Python int: read in place where `reads_in_place(t)`, else by
+    `item()`. A bfloat16 element, which numpy cannot name, is read by `item()`."""
+    if t.numel() == 1 and t.nbx_dtype != DType.bfloat16 and reads_in_place(t):
+        return int(t.host_view().reshape(-1)[0])
+    return int(t.item())
 
 # =============================================================================
 # Config (pure Python - shared with native mode)
@@ -239,7 +268,7 @@ def apply_presence_penalty(logits: Tensor, generated_ids: Optional[Any], penalty
     """Subtract `penalty` once per distinct generated token id (OpenAI / vLLM / Qwen3 semantics; zero Torch)."""
     if generated_ids is None or penalty == 0.0:
         return logits
-    arr = np.asarray(generated_ids.numpy() if isinstance(generated_ids, Tensor) else generated_ids, dtype=np.int64)
+    arr = np.asarray(read_host_array(generated_ids) if isinstance(generated_ids, Tensor) else generated_ids, dtype=np.int64)
     if arr.size == 0:
         return logits
     if arr.ndim == 1:
@@ -273,7 +302,7 @@ def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refuse
         words = step_mask(constraint, int(row.shape[-1]))
         row = row.contiguous()
         apply_token_bitmask(row, words.reshape(1, -1))
-    token = int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None).item())
+    token = read_scalar_int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None))
     if constraint is not None:
         constraint.advance(token)
     return token

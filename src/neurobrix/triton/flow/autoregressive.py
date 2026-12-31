@@ -18,6 +18,7 @@ from nbxtensor.memory import parse_device_idx
 
 from neurobrix.core.runtime.steps import drain
 from neurobrix.triton.generator import TritonGenerator
+from neurobrix.triton.samplers import read_host_array
 from neurobrix.triton.prism.served_prefill import UNTIMED      # the plan's phrase for a chunk no certified time chose
 from neurobrix.triton.session import TritonLMSession
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
@@ -183,7 +184,7 @@ def _dump_first_logits(logits, path: str) -> None:
         flat = arr
         while flat.ndim > 1:
             flat = flat[0]
-        vals = flat.to(DType.float32).numpy().reshape(-1).tolist()
+        vals = read_host_array(flat.to(DType.float32)).reshape(-1).tolist()
     else:
         # Triton logits are always Tensor (the branch above). A
         # non-NBX tensor here would mean a wiring bug, not a torch
@@ -415,7 +416,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
             # Per-step token diagnostic (mirrors the compiled flow's NBX_DEBUG_DECODE)
             # for triton-seq-vs-sequential decode parity: the first id, read through the library.
             if os.environ.get("NBX_DEBUG_DECODE") == "1" and step_idx < 15:
-                _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(next_token.numpy().reshape(-1)[0])}")
+                _log.debug(f"  [DBG-TRITON] step={step_idx} token={int(read_host_array(next_token).reshape(-1)[0])}")
 
             if is_done:
                 break
@@ -560,7 +561,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         evaluation boundary."""
         import json as _json
         logits = strategy.get_logits_all(hidden)
-        la = logits.float().numpy()
+        la = read_host_array(logits.float())
         la = la[0].astype(np.float64)          # [T, V]
         ids = np.asarray(self._read_ids_to_list(input_ids),
                          dtype=np.int64)       # [T] (batch 1 contract)
@@ -583,7 +584,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
 
     def _read_ids_to_list(self, input_ids: Tensor) -> List[int]:
         """Read token IDs from GPU to Python list (small transfer)."""
-        return list(input_ids.numpy().reshape(-1))
+        return list(read_host_array(input_ids).reshape(-1))
 
     def _create_session(self, *, decode_budget: Optional[int] = None) -> TritonLMSession:
         """Create TritonLMSession with executor and KV cache."""

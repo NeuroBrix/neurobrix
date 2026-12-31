@@ -13,7 +13,7 @@ Contract
            rejected rows are cut), so the cache then holds that token too. `held_ids` stays consistent either way.
   refuses (by name, ZERO FALLBACK): a batch above one, a sampling temperature, a grammar constraint, a missing paged
            KV cache, a cache bounded to its card pages (host spill: a verify pass is not cut to the card), a recurrent state, a non-text strategy.
-No torch import: tokens are read through numpy, tensors are nbxtensor's.
+No torch import: tokens are read through numpy (in place where the host reads the tensor's memory), tensors are nbxtensor's.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ import numpy as np
 
 from neurobrix.core.runtime.decode_bound import decode_bound   # NBX_DECODE_BOUND harness, as the one-token loop
 from neurobrix.core.state.ngram_speculative import lookup_ngram_draft
+from neurobrix.triton.samplers import read_host_array
 
 _log = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ def can_speculate(ctx, session, strategy, generator, batch_size: int, text_strat
 
 
 def _token_id(token) -> int:
-    return int(np.asarray(token.numpy()).reshape(-1)[0])
+    return int(np.asarray(read_host_array(token)).reshape(-1)[0])
 
 
 def _verify(session, strategy, generator, next_token, draft: List[int], step_idx: int) -> Tuple[List[int], int, bool, object]:
