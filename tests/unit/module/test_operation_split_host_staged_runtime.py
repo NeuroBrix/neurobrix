@@ -1402,11 +1402,19 @@ def _staged_as_whole(net, place, monkeypatch, *, cut=None, ops=None, exact=False
     whole = {n: _numpy(v) for n, v in whole.run(net.feed(place)).items() if n in net.outputs}
     near = dict(rtol=0, atol=0) if exact else (dict(rtol=2e-2, atol=1e-2) if net.dtype == "float16"
                                                else dict(rtol=1e-5, atol=1e-5))
-    by_hand = near if exact or net.dtype == "float16" else dict(rtol=1e-4, atol=1e-4)
+
+    def by_hand(told):
+        if exact:
+            return near
+        if net.dtype != "float16":
+            return dict(rtol=1e-4, atol=1e-4)
+        # each op rounds what it gives: where large terms cancel, what is left is off by a step of the large ones
+        most = np.abs(told, where=np.isfinite(told), out=np.zeros(told.shape)).max(initial=0)
+        return dict(rtol=2e-2, atol=max(1e-2, float(np.finfo(np.float16).eps * most)))
     for got in _in_slices(net, place, spec, base, dag, *([path] if path else [])):
         for n, want in whole.items():
             told = net.want[n].astype(want.dtype) if exact else net.want[n]     # an exact answer, at the run's width
-            np.testing.assert_allclose(want, told, **by_hand, err_msg=f"{n}, whole against numpy")
+            np.testing.assert_allclose(want, told, **by_hand(told), err_msg=f"{n}, whole against numpy")
             np.testing.assert_allclose(got[n], want, **near, err_msg=f"{n}, slices against whole")
     return spec
 
