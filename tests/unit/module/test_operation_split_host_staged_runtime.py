@@ -2585,6 +2585,28 @@ def test_a_reduction_is_priced_with_the_wider_of_its_two_copies(branch, cast, he
     assert spec.peak_device_bytes == 5 * (4 + max(held, 2)) * spec.slice_len + 3 * 8 * 5
 
 
+@pytest.mark.parametrize("cast, more", [(4, 0), (12, 0), (16, 4)])
+@pytest.mark.parametrize("windowed", [False, True])
+def test_the_casts_of_an_op_in_two_passes_are_in_what_it_works_in(branch, windowed, cast, more, monkeypatch):
+    """A normalisation holds 12 bytes an entry beside its slice, its fp32 cast among them: only a wider one adds."""
+    after = _conv(None, "last", "v", [1, 1], [1, 1], [1, 1]) if windowed else []
+    params = dict(w=R(4), b=R(4), **({"v": R(4, 4, 3, 3)} if windowed else {}))
+    net = _Net(dict(x=R(1, 4, 32, 6)), params,
+               [_op("aten::native_group_norm", "x", "w", "b", 1, 4, 192, 2, 1e-5), *after], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    uid, big = net.chain[0], 1 << 30
+    x, most = net.ops[uid]["input_tensor_ids"][0], []
+    for n in (0, cast):
+        said = {uid: {x: n * 768}}
+        spec = net.planner(net.dag(), branch, casts=said, beside={uid: n * 768})(big)
+        assert isinstance(spec, host.HostStagedSpec) and bool(spec.windows) == windowed, spec
+        most.append((spec.num_slices, spec.peak_device_bytes))
+    (slices, bare), (same, held) = most
+    rows = spec.slice_len + windowed * min(slices - 1, 2)      # and the edges the convolution after it reads
+    assert same == slices and held - bare == more * 4 * 6 * rows
+
+
 @pytest.mark.parametrize("asked", ["float16", "bfloat16"])
 def test_a_reduction_adds_entries_of_the_dtype_it_is_asked(branch, asked, monkeypatch):
     host = _side(branch).module("core.module.operation_split_host")
