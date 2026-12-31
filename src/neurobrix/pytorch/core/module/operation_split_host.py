@@ -145,7 +145,7 @@ class _Op:
             raise _NoCut(f"its input {tid} has another extent on the cut axis")
         self._ask(tid, (axis, unit))
 
-    def broadcast(self, tid: Optional[str], from_end: Optional[int] = None, dropped: int = 0) -> None:
+    def slice_or_whole(self, tid: Optional[str], from_end: Optional[int] = None, dropped: int = 0) -> None:
         """A tensor broadcast to the output: its slice, or the whole of it where it has one entry there. `from_end`:
         the cut axis' place from the last; `dropped`: the last axes of `tid` that are no batch axis."""
         if tid is None:
@@ -160,7 +160,7 @@ class _Op:
 
 def _cut_elementwise(op: _Op) -> None:
     for tid in op.read:
-        op.broadcast(tid)
+        op.slice_or_whole(tid)
 
 
 def _cut_product(op: _Op, left: str, right: str) -> None:
@@ -169,7 +169,7 @@ def _cut_product(op: _Op, left: str, right: str) -> None:
     places = (["column"] if len(b) > 1 else []) + (["row"] if len(a) > 1 else [])
     if op.from_end > len(places):
         for tid, shape in ((left, a), (right, b)):
-            op.broadcast(tid, op.from_end - len(places), dropped=min(2, len(shape)))
+            op.slice_or_whole(tid, op.from_end - len(places), dropped=min(2, len(shape)))
     elif places[op.from_end - 1] == "row":
         op.take(left, len(a) - 2)
         op.whole(right)
@@ -189,7 +189,7 @@ def _cut_matmul_other(op: _Op) -> None:
 def _cut_addmm(op: _Op) -> None:
     second = "batch" if op.kind == "aten::baddbmm" else "mat"
     _cut_product(op, op.tensor(f"{second}1", 1), op.tensor(f"{second}2", 2))
-    op.broadcast(op.tensor("self", 0))
+    op.slice_or_whole(op.tensor("self", 0))
 
 
 def _cut_linear(op: _Op) -> None:
@@ -239,8 +239,8 @@ def _cut_rms_norm(op: _Op) -> None:
 def _cut_residual_rms_norm(op: _Op) -> None:
     """(norm(x + residual), x + residual)"""
     _outside(op, 1)
-    op.broadcast(op.tensor("x", 0))
-    op.broadcast(op.tensor("residual", 1))
+    op.slice_or_whole(op.tensor("x", 0))
+    op.slice_or_whole(op.tensor("residual", 1))
     op.whole(op.tensor("weight", 2))
     for tid in op.made[1:]:
         op.take(tid, op.axis)
@@ -261,7 +261,7 @@ def _cut_attention(op: _Op) -> None:
     if op.from_end == 1:
         raise _NoCut("the cut axis is its heads' width")
     op.take(query, op.axis)
-    op.broadcast(mask)
+    op.slice_or_whole(mask)
     if op.from_end == 2:
         op.whole(key, value)
         if op.value(causal_name, causal_at):
@@ -269,8 +269,8 @@ def _cut_attention(op: _Op) -> None:
                 raise _NoCut("it is causal and has a mask besides")
             op.causal_keys = op.shape(key)[_keys_axis(op.attributes)]
     else:
-        op.broadcast(key)
-        op.broadcast(value)
+        op.slice_or_whole(key)
+        op.slice_or_whole(value)
     op.unread = op.made[1:]
 
 
@@ -297,7 +297,7 @@ def _cut_reshape(op: _Op) -> None:
 def _cut_expand(op: _Op) -> None:
     if len(op.listed("size", 1)) != len(op.out):
         raise _NoCut("its sizes are not its output's axes")
-    op.broadcast(op.read[0])
+    op.slice_or_whole(op.read[0])
 
 
 def _cut_moved_axes(op: _Op) -> None:
@@ -969,10 +969,6 @@ def _to_transposed(value: Any) -> Any:
     return value.t()
 
 
-def _bool_on_host(rows: "np.ndarray") -> Any:
-    return torch.from_numpy(rows)
-
-
 def _queries_are_last(attributes: Mapping[str, Any]) -> bool:
     """Which keys row i of a causal attention reads where it has fewer queries than keys: torch's flag reads its first
     i + 1 (top-left); a flag the engine set in place of a mask reads the queries as the last of the keys."""
@@ -1184,7 +1180,8 @@ class HostStagedSplitter:
                 for uid, (count, offset) in keys.items():
                     unit = self._causal[uid][1][1]
                     rows = np.arange(start * unit, (start + length) * unit)[:, None]
-                    feed[f"{_CAUSAL_ROWS}::{uid}"] = to_device(_bool_on_host(np.arange(count) <= rows + offset), device)
+                    seen = torch.from_numpy(np.arange(count) <= rows + offset)
+                    feed[f"{_CAUSAL_ROWS}::{uid}"] = to_device(seen, device)
                 self._write(done, ex.run({**whole, **feed}, *args, **kwargs), total, start, length)
         finally:
             ex.unload_weights(keep_compiled=True)
