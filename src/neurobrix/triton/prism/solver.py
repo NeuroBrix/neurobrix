@@ -7647,7 +7647,6 @@ class PrismSolver:
                 _n += int(_comp in _ph and not _held)
                 _held = _comp in _ph
             loads_per_run[_comp] = max(_n, 1)
-        tiles = {_comp: self._tiles_in_pieces(_comp) for _comp in works}
         for _s, name, allocs, _d in ranked:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
@@ -7657,7 +7656,7 @@ class PrismSolver:
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container),
                                                   held=held if name == "layer_streaming" else None,
-                                                  flow=flow, tiles=tiles if name == "layer_streaming" else None))
+                                                  flow=flow, tiles={_c: self._tiles_in_pieces(_c) for _c in works} if name == "layer_streaming" else None))
                 if name == "layer_streaming":
                     out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host)
             except (TE.MissingFact, RuntimeError) as exc:

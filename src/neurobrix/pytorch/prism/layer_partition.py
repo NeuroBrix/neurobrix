@@ -1022,15 +1022,22 @@ class LayerPartitioner:
             peak_resident = max(peak_resident, wbytes + in_bytes + run_peak)
             peak_live = max(peak_live, in_bytes + run_peak)
             s = e + 1
-        owed = self._owed_from_host(staged)
+        return self._handed_back(Partition(
+            segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident, peak_live_bytes=peak_live,
+            swapped=True, sizes=self._sizes, host_staged=staged), budget_bytes)
+
+    def _handed_back(self, part: Partition, budget_bytes: int) -> Partition:
+        """`part` with what its values take on the host, and with the values the component returns counted together on
+        the card, where they all are once its last chain is done; refused when those are over the budget."""
+        owed = self._owed_from_host(part.host_staged)
         if owed > budget_bytes:
             return _refused_swapped(f"the values the component returns hold {owed / _MB:.1f} MB together, over the "
                                     f"{budget_bytes / _MB:.1f} MB budget")
-        peak_resident, peak_live = max(peak_resident, owed), max(peak_live, owed)
-        traffic = self._host_traffic(segments, staged) if self._host_staged_ok else (0, 0, 0)
-        return Partition(segments=segments, total_weight_bytes=total, peak_resident_bytes=peak_resident,
-                         peak_live_bytes=peak_live, swapped=True, sizes=self._sizes, host_staged=staged,
-                         peak_host_parked_bytes=traffic[0], swapped_moved_bytes=traffic[1:])
+        part.peak_resident_bytes, part.peak_live_bytes = max(part.peak_resident_bytes, owed), max(part.peak_live_bytes, owed)
+        if self._host_staged_ok:
+            parked, *moved = self._host_traffic(part.segments, part.host_staged)
+            part.peak_host_parked_bytes, part.swapped_moved_bytes = parked, tuple(moved)
+        return part
 
     def _region_parked(self, region: "_Region", budget_bytes: int) -> Partition:
         """A stretch run in slices, one segment priced parked (`_region_peak`: the buffers it reads, its outputs, its

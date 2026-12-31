@@ -361,6 +361,19 @@ def test_the_values_the_component_returns_are_counted_together_after_a_chain(bra
     assert chain["peak_device_bytes"] + 4 < end.peak_resident_bytes == end.peak_live_bytes == 16 * KB
 
 
+def test_the_returned_values_are_the_peak_where_no_piece_holds_as_much(branch):
+    """A one-row input spread over `b`, then an operation whose own work keeps it off the card whole: the pieces stay under
+    what the two returned values hold together at the end."""
+    tensors = {"input::x": _row(1, is_input=True), "b": _row(2048), "c": _row(2048)}
+    ops = [_reads("neg::0", "aten::neg", ["input::x"], ["b"]), _reads("neg::1", "aten::neg", ["b"], ["c"])]
+    graph = {"tensors": tensors, "ops": {o["op_uid"]: o for o in ops}, "execution_order": [o["op_uid"] for o in ops],
+             "input_tensor_ids": ["input::x"], "output_tensor_ids": ["b", "c"], "torch_dtype": "float32"}
+    part = _cut(branch, graph, 16, {}, op_extra={"neg::1": 8 * KB})
+    assert part.fits, part.refusal
+    chain, = part.host_staged
+    assert chain["peak_device_bytes"] < part.peak_resident_bytes == part.peak_live_bytes == 16 * KB
+
+
 def test_a_chain_is_cut_with_the_casts_of_its_operands(branch):
     plain = _cut(branch, _chain_with_a_weight(), 15, {"w.k": 4})
     held = _cut(branch, _chain_with_a_weight(), 15, {"w.k": 4}, op_extra={"neg::1": 8 * KB})

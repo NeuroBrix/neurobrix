@@ -295,7 +295,7 @@
     3
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._greedy_swapped": [
-    69,
+    68,
     4
    ],
    "src/neurobrix/pytorch/prism/layer_partition.py::LayerPartitioner._new_region": [
