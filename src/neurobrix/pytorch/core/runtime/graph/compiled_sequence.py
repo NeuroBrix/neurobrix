@@ -1645,7 +1645,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if _store is not None:
                 # step 3: the compute of this layer is enqueued - copy ahead, beside it, the experts the
                 # previous token routed to at the next layer (core/runtime/expert_residency.py)
-                _store.run_sequence_lookahead(_seq.dag, _tid_slots, arena, _layer_key, _routed, hidden_states, output)
+                _store.run_sequence_lookahead(getattr(_seq, "dag", None), _tid_slots, arena, _layer_key, _routed, hidden_states, output)
             _dnat("result_final", output)
             if _home is not None:
                 output = to_card(output, _home)

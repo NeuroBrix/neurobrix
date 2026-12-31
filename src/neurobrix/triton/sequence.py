@@ -1164,7 +1164,7 @@ class TritonSequence(SequenceSteps):
                 topk_indices=None if _ti_slot is None else arena[_ti_slot],
                 topk_weights=None if _tw_slot is None else arena[_tw_slot],
                 weights_per_call=_per_call, expert_store=_store, expert_layer=_layer_key,
-                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation, lookahead_ctx=(_seq.dag, _tid_slots, arena),
+                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation, lookahead_ctx=(getattr(_seq, "dag", None), _tid_slots, arena),
             )
 
         # Output slots

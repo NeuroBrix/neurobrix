@@ -27,7 +27,7 @@ from typing import Optional, Callable, Dict, List, Tuple
 
 import torch
 
-from neurobrix.core.runtime.expert_residency import ExpertResidency, FILE, HostRamPool
+from neurobrix.core.runtime.expert_residency import ExpertResidency, FILE, HostRamPool, is_ssd_backed
 import logging
 
 Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
@@ -157,14 +157,6 @@ class TorchExpertStore:
         return copied
 
     # ── step 3: L+1 / L+2 lookahead prefetch behind the calibrated profitability gate ──────────────
-    def _is_ssd_backed(self, layer, experts) -> bool:
-        homes = self.host_homes.get(layer) or {}
-        for e in experts:
-            if homes.get(int(e)) == FILE:
-                if self.ram_pool is None or self.ram_pool.tier_of(layer, int(e)) is None:
-                    return True
-        return False
-
     def should_lookahead(self, target_layer, protect) -> bool:
         """True when evaluating the lookahead router for `target_layer` can issue a profitable async copy."""
         if self._stream is None or target_layer not in self.hosts:
@@ -195,7 +187,7 @@ class TorchExpertStore:
             if target_layer not in self.hosts or not predicted:
                 continue
             if gate is not None and not gate.should_prefetch(
-                target_layer, from_ssd=self._is_ssd_backed(target_layer, predicted)
+                target_layer, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, target_layer, predicted)
             ):
                 self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
                 continue
@@ -229,7 +221,7 @@ class TorchExpertStore:
                 preds.append((tgt.target_layer, pred_ids))
         return self.prefetch_lookahead(layer, routed, preds) if preds else 0
 
-    def prefetch_next(self, layer, routed, predicted=None) -> int:
+    def prefetch_next(self, layer, routed) -> int:
         """Copy ahead, on the side stream, the predicted experts for the next layer (active by default;
         filtered by `residency.gate` when calibrated). Never evicts `routed`."""
         if self._stream is None:
@@ -237,12 +229,10 @@ class TorchExpertStore:
         nxt = self.residency.next_layer(layer)
         if nxt is None or nxt not in self.hosts:
             return 0
-        if predicted is not None:
-            return self.prefetch_lookahead(layer, routed, [(nxt, predicted)])
         protect = {(layer, int(e)) for e in routed}
         gate = self.residency.gate
         pred = self.residency.predicted(nxt)
-        if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=self._is_ssd_backed(nxt, pred)):
+        if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
             return 0
         experts = self.residency.plan_prefetch(nxt, protect)

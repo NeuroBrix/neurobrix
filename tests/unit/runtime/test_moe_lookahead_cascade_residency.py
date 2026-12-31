@@ -147,16 +147,16 @@ def test_lookahead_gate_online_calibration_allows_profitable_and_blocks_wasteful
 
 def test_routing_reuse_persists_lookahead_rates_for_prism_lot_d(tmp_path, monkeypatch):
     monkeypatch.setattr("neurobrix.core.dtype.calibration.store_dir", lambda m, b=None: tmp_path / (b or "triton") / m)
-    assert RR.recorded_lookahead("m1", "lm", "triton") is None
+    assert RR.load("m1", "lm", "triton") is None
     g = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0, min_samples=2)
     g.record_prediction("L1", [1, 2])
     g.record_actual("L1", [1, 3])
-    trace = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
-    trace.note("L1", [1, 3])
-    trace.note("L1", [1, 2])
-    written = trace.write("unit test", lookahead=g.stats())
+    rec = RR.ExpertTrace("m1", "lm", "triton", top_k=2, n_experts=8)
+    rec.note("L1", [1, 3])
+    rec.note("L1", [1, 2])
+    written = rec.write("unit test", lookahead=g.stats())
     assert written is not None
-    loaded = RR.recorded_lookahead("m1", "lm", "triton")
+    loaded = (RR.load("m1", "lm", "triton") or {}).get("lookahead")
     assert loaded is not None
     assert loaded["lookahead_hit_rate"] == 0.5
     assert loaded["lookahead_waste_rate"] == 0.5
@@ -176,7 +176,7 @@ def test_dynamic_host_ram_pool_ssd_to_ram_promotion_unified_eviction_and_metal_z
     assert pool.put("L0", 0, "e0", score_fn=r.utility_score) == "pinned"
     assert pool.put("L0", 1, "e1", score_fn=r.utility_score) == "pinned"
     # Mark (L0, 0) as predicted demand -> protects it over (L0, 1) when (L0, 2) arrives
-    r.set_predicted_demand("L0", [0], boost=5.0)
+    r.set_predicted_demand("L0", [0])
     assert pool.put("L0", 2, "e2", score_fn=r.utility_score) == "pinned"
     assert pool.tier_of("L0", 0) == "pinned"
     assert pool.tier_of("L0", 1) == "pageable"   # demoted from pinned to pageable
@@ -199,7 +199,7 @@ def test_residency_unified_eviction_protects_predicted_l1_l2_experts():
     r.assign("L0", [0, 1])
     r.assign("L1", [2])
     # Boost (L0, 0) as predicted demand: even though (L0, 0) is oldest, (L0, 1) must be evicted instead!
-    r.set_predicted_demand("L0", [0], boost=5.0)
+    r.set_predicted_demand("L0", [0])
     r.assign("L2", [7])
     assert r.slot_of("L0", 0) is not None
     assert r.slot_of("L0", 1) is None

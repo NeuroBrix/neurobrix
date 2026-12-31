@@ -220,10 +220,3 @@ def record_lookahead(model: str, component: str, branch: str, lookahead: Mapping
     os.replace(tmp, p)
     return p
 
-
-def recorded_lookahead(model: str, component: str, branch: Optional[str] = None) -> Optional[Dict[str, object]]:
-    """Return the recorded lookahead stats (`lookahead_hit_rate`, `lookahead_waste_rate`, `by_layer`) for
-    `model`/`component` in `branch`'s store, or None if not yet observed (zero cold-start guessing)."""
-    data = load(model, component, branch)
-    got = (data or {}).get("lookahead")
-    return dict(got) if isinstance(got, Mapping) else None

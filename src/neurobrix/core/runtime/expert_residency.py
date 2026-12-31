@@ -149,10 +149,10 @@ class ExpertResidency:
         score = fv * (0.5 ** (t - ft)) + sv * (0.9 ** (t - st))
         return score + self._predicted_demand.get(key, 0.0)
 
-    def set_predicted_demand(self, layer: Hashable, experts: Iterable[int], boost: float = 2.0) -> None:
+    def set_predicted_demand(self, layer: Hashable, experts: Iterable[int]) -> None:
         """Mark `experts` at `layer` as predicted by L+1/L+2 lookahead so eviction protects them."""
         for e in experts:
-            self._predicted_demand[(layer, int(e))] = float(boost)
+            self._predicted_demand[(layer, int(e))] = 5.0
 
     def clear_predicted_demand(self, layer: Hashable) -> None:
         """Clear lookahead demand boosts for `layer` once its real routing arrives."""
@@ -590,7 +590,7 @@ class HostRamPool:
         self._pageable[key] = payload
         return True
 
-    def _evict_one_pinned(self, score_fn, protect_set: set) -> None:
+    def _demote_entry(self, score_fn, protect_set: set) -> None:
         victim = self._pick_victim(self._pinned, score_fn, protect_set)
         if victim is None:
             return
@@ -615,7 +615,7 @@ class HostRamPool:
         protect_set = set(protect) | {key}
         if prefer_pinned and self.pinned_cap > 0:
             if len(self._pinned) >= self.pinned_cap:
-                self._evict_one_pinned(score_fn, protect_set)
+                self._demote_entry(score_fn, protect_set)
             if len(self._pinned) < self.pinned_cap:
                 self._pinned[key] = payload
                 return "pinned"
@@ -764,3 +764,15 @@ def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, Li
         if targets:
             result[src_layer] = targets
     return result
+
+
+
+def is_ssd_backed(host_homes: Mapping[Hashable, Mapping[int, str]], ram_pool: Optional[HostRamPool],
+                  layer: Hashable, experts: Iterable[int]) -> bool:
+    """True when any expert in `experts` at `layer` lives on SSD (`FILE`) and is not currently cached in `ram_pool`."""
+    homes = host_homes.get(layer) or {}
+    for e in experts:
+        if homes.get(int(e)) == FILE:
+            if ram_pool is None or ram_pool.tier_of(layer, int(e)) is None:
+                return True
+    return False

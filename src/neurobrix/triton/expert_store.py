@@ -11,7 +11,7 @@ own policy over it:
   * L+1 / L+2 lookahead prefetch (`prefetch_lookahead`, `on_enqueued`) active by default behind
     the calibrated profitability gate (`LookaheadGate`, no `NBX_EXPERT_PREFETCH` opt-in guard);
   * the recording of the component's routing reuse curve and observed lookahead hit/waste rates
-    (`trace`, `core/runtime/routing_reuse.py`).
+    (`trace`).
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import logging
 
 from nbxtensor.memory import ExpertSlotStore
 
-from neurobrix.core.runtime.expert_residency import FILE
+from neurobrix.core.runtime.expert_residency import FILE, is_ssd_backed
 
 
 class NBXExpertStore(ExpertSlotStore):
@@ -85,14 +85,6 @@ class NBXExpertStore(ExpertSlotStore):
     def on_routed(self, layer, routed, host) -> None:
         self.hosts[layer] = host    # the next layer's prefetch reads it (step 3)
 
-    def _is_ssd_backed(self, layer, experts) -> bool:
-        homes = self.host_homes.get(layer) or {}
-        for e in experts:
-            if homes.get(int(e)) == FILE:
-                if self.ram_pool is None or self.ram_pool.tier_of(layer, int(e)) is None:
-                    return True
-        return False
-
     def should_lookahead(self, target_layer, protect) -> bool:
         """True when evaluating the lookahead router for `target_layer` can issue a profitable async copy."""
         if self.in_place or target_layer not in self.hosts:
@@ -123,7 +115,7 @@ class NBXExpertStore(ExpertSlotStore):
             if target_layer not in self.hosts or not predicted:
                 continue
             if gate is not None and not gate.should_prefetch(
-                target_layer, from_ssd=self._is_ssd_backed(target_layer, predicted)
+                target_layer, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, target_layer, predicted)
             ):
                 self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
                 continue
@@ -148,7 +140,7 @@ class NBXExpertStore(ExpertSlotStore):
         protect = {(layer, int(e)) for e in routed}
         gate = self.residency.gate
         pred = self.residency.predicted(nxt)
-        if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=self._is_ssd_backed(nxt, pred)):
+        if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
             return 0
         experts = self.residency.plan_prefetch(nxt, protect)
