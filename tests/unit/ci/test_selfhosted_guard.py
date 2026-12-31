@@ -1,4 +1,4 @@
-"""Tests ensuring fork pull requests cannot reach self-hosted runner labels."""
+"""Tests ensuring fork pull requests and guard bypasses cannot reach self-hosted runner labels."""
 from __future__ import annotations
 
 import importlib.util
@@ -29,6 +29,31 @@ jobs:
     found = guard.offenders(bad)
     assert len(found) == 3
     assert guard.main([str(bad)]) == 1
+
+
+def test_guard_rejects_or_bypass_and_nested_interpolation(tmp_path: Path) -> None:
+    bypasses = tmp_path / "bypasses.yml"
+    bypasses.write_text(
+        f"""on: [pull_request, push, workflow_dispatch]
+jobs:
+  or_left:
+    runs-on: [self-hosted, nbx-linux]
+    if: "true || ({guard.GUARD})"
+    steps: [{{run: echo bad}}]
+  or_right:
+    runs-on: [self-hosted, nbx-linux]
+    if: "({guard.GUARD}) || github.event_name == 'pull_request'"
+    steps: [{{run: echo bad}}]
+  nested_expr:
+    runs-on: [self-hosted, nbx-macos]
+    if: "{guard.GUARD} && (${{{{ !cancelled() }}}})"
+    steps: [{{run: echo bad}}]
+""",
+        encoding="utf-8",
+    )
+    found = guard.offenders(bypasses)
+    assert len(found) == 3, found
+    assert guard.main([str(bypasses)]) == 1
 
 
 def test_guarded_fallback_workflow_passes(tmp_path: Path) -> None:
