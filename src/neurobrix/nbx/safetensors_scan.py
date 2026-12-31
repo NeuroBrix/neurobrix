@@ -15,6 +15,12 @@ import numpy as np
 FP16_MAX = 65504.0
 _STEP = 1 << 18
 _SCAN_NUMPY = {"F16": np.float16, "F32": np.float32, "F64": np.float64}
+_BF16_ABS_MASK = np.uint16(0x7FFF)
+_BF16_INF_BITS = np.uint16(0x7F80)
+_F16_ABS_MASK = np.uint16(0x7FFF)
+_F16_INF_BITS = np.uint16(0x7C00)
+_F32_ABS_MASK = np.uint32(0x7FFFFFFF)
+_F32_INF_BITS = np.uint32(0x7F800000)
 
 
 class Fp16RangeScan(NamedTuple):
@@ -27,29 +33,65 @@ class Fp16RangeScan(NamedTuple):
     abs_max: Optional[float] = None
 
 
+def _bits_abs_max(flat: np.ndarray, abs_mask, inf_bits, uint_dtype) -> int:
+    """Peak unsigned magnitude bits over IEEE 754 float patterns, ignoring NaNs (> inf_bits)."""
+    if flat.size == 0:
+        return 0
+    inf_int = int(inf_bits)
+    if flat.size <= _STEP:
+        mag = np.bitwise_and(flat, abs_mask)
+        m = int(mag.max())
+        if m > inf_int:
+            mag[mag > inf_bits] = uint_dtype(0)
+            m = int(mag.max())
+        return m
+    top_bits = 0
+    buf = np.empty(_STEP, dtype=uint_dtype)
+    for i in range(0, flat.size, _STEP):
+        n = min(_STEP, flat.size - i)
+        mag = buf[:n]
+        np.bitwise_and(flat[i:i + n], abs_mask, out=mag)
+        m = int(mag.max())
+        if m > inf_int:
+            mag[mag > inf_bits] = uint_dtype(0)
+            m = int(mag.max())
+        if m > top_bits:
+            top_bits = m
+            if top_bits == inf_int:
+                return inf_int
+    return top_bits
+
+
 def _tensor_abs_max(body: np.ndarray, dt: str) -> Optional[float]:
-    """Compute peak magnitude of a floating safetensors buffer, ignoring NaNs."""
+    """Compute peak magnitude of a floating safetensors buffer, ignoring NaNs (infinity -> inf)."""
     if dt == "BF16":
-        flat = np.ascontiguousarray(body.view(np.uint16)).reshape(-1)
+        flat = body.view(np.uint16).reshape(-1)
+        top_bits = _bits_abs_max(flat, _BF16_ABS_MASK, _BF16_INF_BITS, np.uint16)
+        if top_bits == 0x7F80:
+            return float("inf")
+        return float(np.uint32(top_bits << 16).view(np.float32))
+    if dt == "F16":
+        flat = body.view(np.uint16).reshape(-1)
+        top_bits = _bits_abs_max(flat, _F16_ABS_MASK, _F16_INF_BITS, np.uint16)
+        if top_bits == 0x7C00:
+            return float("inf")
+        return float(np.uint16(top_bits).view(np.float16))
+    if dt == "F32":
+        flat = body.view(np.uint32).reshape(-1)
+        top_bits = _bits_abs_max(flat, _F32_ABS_MASK, _F32_INF_BITS, np.uint32)
+        if top_bits == 0x7F800000:
+            return float("inf")
+        return float(np.uint32(top_bits).view(np.float32))
+    if dt == "F64":
+        arr = body.view(np.float64)
         top = 0.0
-        for i in range(0, flat.size, _STEP):
-            vals = (flat[i:i + _STEP].astype(np.uint32) << np.uint32(16)).view(np.float32)
-            vals = np.abs(vals[~np.isnan(vals)])
+        for i in range(0, arr.size, _STEP):
+            vals = np.abs(arr[i:i + _STEP])
+            vals = vals[~np.isnan(vals)]
             if vals.size:
                 top = max(top, float(vals.max()))
         return top
-    np_dt = _SCAN_NUMPY.get(dt)
-    if np_dt is None:
-        return None
-    arr = body.view(np_dt)
-    cast_dt = np.float64 if np_dt == np.float64 else np.float32
-    top = 0.0
-    for i in range(0, arr.size, _STEP):
-        vals = np.abs(arr[i:i + _STEP].astype(cast_dt))
-        vals = vals[~np.isnan(vals)]
-        if vals.size:
-            top = max(top, float(vals.max()))
-    return top
+    return None
 
 
 def fp16_range_scan(paths) -> Fp16RangeScan:
