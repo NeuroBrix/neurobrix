@@ -406,10 +406,6 @@
     77,
     3
    ],
-   "src/neurobrix/pytorch/strategies/zero3.py::Zero3Strategy._build_ratchet_state": [
-    63,
-    2
-   ],
    "src/neurobrix/serving/openai_api/door.py::port_owner": [
     41,
     5
