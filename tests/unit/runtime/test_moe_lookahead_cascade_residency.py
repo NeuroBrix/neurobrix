@@ -9,6 +9,8 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import importlib.util
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -447,8 +449,10 @@ def test_triton_store_reads_the_recycled_places_and_protects_copies_until_the_ho
     x, y, z = [key for key in _filed(h) if key[0] == "L1"][:3]
 
     assert s.should_lookahead("L1", set())
-    assert s.prefetch_lookahead("L0", [], [("L1", [x[1], y[1]])]) == 2
-    assert [c[2] for c in copied] == [h.files[x][0], h.files[y][0]] and h.pool.ssd_reads == 2
+    assert s.prefetch_lookahead("L0", [], [("L1", [x[1], y[1]])]) == 0 and copied == []     # both are in the files
+    _reads_over(h.pool)
+    s.on_routed("L0", [], by_name)
+    assert [c[2] for c in copied] == [h.files[x][0], h.files[y][0]] and h.pool.async_ssd_reads == 2
     assert h.pool.holds(*x) and h.pool.holds(*y)
     s._acquire(z[0], [z[1]], 4, by_name)                        # both places feed copies nobody has waited for
     assert h.pool.file_serves == 1 and h.pool.holds(*x) and h.pool.holds(*y)
@@ -478,7 +482,7 @@ def test_triton_store_waits_for_a_prefetched_copy_before_it_calls_its_place_free
     s.residency, s.in_place, s._inflight = SimpleNamespace(utility_score=lambda k: 0.0), False, {}
     s.hosts = {"L0": None}
     x, y, z = _filed(h)
-    s._copy_ahead("L0", [x[1]], set())
+    s._copy_now("L0", [x[1]], set())
     s.on_routed("L0", [y[1]], None)                             # no call waited for x: nothing says it is done
     s._acquire("L0", [y[1]], 4, None)
     assert h.pool.holds(*x) and h.pool.file_serves == 1
@@ -500,18 +504,18 @@ def _pool_builders():
         yield "pytorch", pt
 
 
-def _tensors(branch, value, dtype):
+def _tensors(branch, value, dtype, shape=(2, 3)):
     if branch == "pytorch":
         import torch
-        return tuple(torch.full((2, 3), value, dtype=getattr(torch, dtype)) for _ in range(3))
+        return tuple(torch.full(shape, value, dtype=getattr(torch, dtype)) for _ in range(3))
     import numpy as np
     from nbxtensor import Tensor
     from nbxtensor.dtype import parse_dtype
     from nbxtensor.io import convert_into
     from neurobrix.triton.strategies.expert_store import _host_bytes_of
     dtype = parse_dtype(dtype)
-    out = tuple(Tensor.empty_host((2, 3), dtype) for _ in range(3))
-    src = np.full((2, 3), value, np.float32).reshape(-1).view(np.uint8)
+    out = tuple(Tensor.empty_host(shape, dtype) for _ in range(3))
+    src = np.full(shape, value, np.float32).reshape(-1).view(np.uint8)
     for t in out:
         convert_into(src, parse_dtype("float32"), dtype, _host_bytes_of(t))
     return out
@@ -529,17 +533,18 @@ def _values(branch, t):
     return out.tolist()
 
 
-def _built(branch, mod, pinned_bytes, unified=False, file_hosts=True):
+def _built(branch, mod, pinned_bytes, unified=False, file_hosts=True, shape=(2, 3)):
     """`_build_host_ram_pool` on the homes Prism's own `expert_host_homes` gives 2 layers of 4 experts, 36 bytes each;
     every expert is stored in BF16 and held in FP16."""
     keys = {f"L{i}": tuple([f"L{i}.{e}.{r}" for e in range(4)] for r in "gud") for i in range(2)}
     homes = expert_host_homes({k: 4 for k in keys}, 36, pinned_bytes)
     value = {(k, e): float(1 + 4 * i + e) for i, k in enumerate(keys) for e in range(4)}
-    views = {key: _tensors(branch, v, "bfloat16") for key, v in value.items()}
+    views = {key: _tensors(branch, v, "bfloat16", shape) for key, v in value.items()}
     held = {tid: t for (k, e), v in value.items() if homes[k][e] == PINNED
-            for tid, t in zip([ids[e] for ids in keys[k]], _tensors(branch, v, "float16"))}
+            for tid, t in zip([ids[e] for ids in keys[k]], _tensors(branch, v, "float16", shape))}
     freed = []
-    ex = SimpleNamespace(release_mapped_expert_pages=freed.append)
+    ex = SimpleNamespace(release_mapped_expert_pages=freed.append, asked=[])
+    ex.read_ahead_expert_pages = lambda t: ex.asked.append((threading.current_thread().name, t))
     if file_hosts:
         ex._expert_file_hosts = views
     if branch == "pytorch":
@@ -550,6 +555,7 @@ def _built(branch, mod, pinned_bytes, unified=False, file_hosts=True):
         compute = parse_dtype("float16")
     pool = mod._build_host_ram_pool(lambda _ex, blocks: {t: held[t] for t in blocks[0]["weight_tensor_ids"]},
                                     ex, keys, homes, compute, unified, getattr(ex, "_expert_file_hosts", None))
+    pool.asked = ex.asked
     return pool, homes, value, held, freed
 
 
@@ -896,3 +902,431 @@ def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
         assert predict(router, [[3.0, 0.0]], top_k=9) == [0, 1, 2]
         assert predict(router, [[3.0, 0.0]], card=False) == []          # a router on the host is never evaluated
     assert predict([[1.0, 0.0, 0.0]] * 5, [[3.0, 0.0]]) == []           # neither layout fits the hidden width
+
+
+# --- the reads ahead: SSD -> RAM on the pool's reader thread, RAM -> card without the engine thread waiting ---
+
+READER = "nbx-expert-ssd"
+
+
+def _readers():
+    return [t for t in threading.enumerate() if t.name.startswith(READER)]
+
+
+def _reads_over(pool):
+    """Wait for every read under way (what a decode does by computing its next layers)."""
+    for future, _index in list(pool._fills.values()):
+        future.exception()
+
+
+class _HeldHost(_Host):
+    """A host whose reader thread waits for `go` before each read, and whose reads say which thread made them."""
+
+    def __init__(self, *a, **k):
+        self.go, self.by, self.kernel = threading.Event(), [], []
+        super().__init__(*a, **k)
+        self.pool._read_ahead = lambda views: self.kernel.append((threading.current_thread().name, views[0]))
+
+    def _fill(self, slot, views):
+        name = threading.current_thread().name
+        self.by.append((name.startswith(READER), views[0]))
+        if name.startswith(READER):
+            assert self.go.wait(20)
+        super()._fill(slot, views)
+
+    def ahead(self, key, protect=()):
+        return self.pool.prefetch_to_ram(*key, score_fn=lambda k: self.score.get(k, 0.0), protect=protect)
+
+    @property
+    def engine_reads(self):
+        return [v for reader, v in self.by if not reader]
+
+
+@pytest.fixture
+def held_host():
+    made = []
+
+    def make(*a, **k):
+        made.append(_HeldHost(*a, **k))
+        return made[-1]
+    yield make
+    for h in made:
+        h.go.set()
+        h.pool.close()
+    assert not _readers()
+
+
+def test_a_read_ahead_fills_a_pinned_place_without_the_engine_thread(held_host):
+    h = held_host({"L0": 4}, 2)
+    (a, b), (x, y) = _pinned(h), _filed(h)
+    h.score = {b: 1.0}
+    memory = {id(p) for p in h.slots.values()}
+    assert not _readers()                                       # no thread before the first read ahead
+    assert h.ahead(x) and h.ahead(x)                            # returns while the read is held; asked once
+    assert h.pool.filling(*x) and not h.pool.holds(*x) and not h.pool.holds(*a) and len(_readers()) == 1
+    h.go.set()
+    _reads_over(h.pool)
+    assert h.pool.holds(*x) and not h.pool.filling(*x) and h.engine_reads == []
+    got = h.get(*x)
+    assert got == h.files[x] and id(got) in memory and {id(p) for p in h.slots.values()} == memory
+    assert (h.pool.async_ssd_reads, h.pool.engine_thread_ssd_reads, h.pool.ram_hits) == (1, 0, 1)
+    assert h.kernel == [(_readers()[0].name, h.files[x][0])] and h.released == h.files[x]
+    assert h.ahead(x) and h.by == [(True, h.files[x][0])]       # already in RAM: nothing to read
+    h.get(*y)
+    assert h.engine_reads == h.files[y] and h.pool.engine_thread_ssd_reads == 1     # nobody predicted it
+    assert h.pool.ssd_reads == h.pool.async_ssd_reads + h.pool.sync_ssd_reads == 2
+
+
+def test_a_call_waits_for_the_read_under_way_and_never_reads_twice(held_host):
+    h = held_host({"L0": 4}, 2)
+    x = _filed(h)[0]
+    h.ahead(x)
+    timer = threading.Timer(0.05, h.go.set)
+    timer.start()
+    assert h.get(*x) == h.files[x]
+    timer.join()
+    assert h.by == [(True, h.files[x][0])]
+    assert (h.pool.waited_on_prefetch, h.pool.ssd_reads, h.pool.sync_ssd_reads, h.pool.ram_hits) == (1, 1, 0, 0)
+
+
+def test_a_place_read_ahead_is_kept_until_its_copy_to_the_card(held_host):
+    h = held_host({"L0": 5}, 2)
+    (a, b), (x, y, z) = _pinned(h), _filed(h)
+    h.score = {a: 1.0, b: 2.0}
+    h.ahead(x)
+    assert not h.ahead(y, protect={b}) and h.pool.holds(*b)     # x's place is being written, b is routed now
+    h.go.set()
+    _reads_over(h.pool)
+    assert not h.ahead(y, protect={b}) and h.pool.holds(*x)     # x is in RAM, not copied yet
+    finished = []
+    h.get(*x)
+    h.pool.guard(*x, lambda: bool(finished))
+    assert not h.ahead(y, protect={b}) and h.pool.holds(*x)     # its copy to the card reads the place
+    finished.append(1)
+    assert h.ahead(y, protect={b}) and not h.pool.holds(*x)
+    _reads_over(h.pool)
+    h.pool.let_go(*y)                                           # no copy will follow
+    assert h.ahead(z, protect={b}) and not h.pool.holds(*y)
+
+
+def test_a_call_takes_a_promised_place_before_it_reads_outside_the_places(held_host):
+    h = held_host({"L0": 5}, 1)
+    x, y, z = _filed(h)[:3]
+    h.ahead(x)
+    timer = threading.Timer(0.05, h.go.set)
+    timer.start()
+    assert h.get(*y) == h.files[y]                              # the only place was being filled with x
+    timer.join()
+    assert h.pool.file_serves == 0 and h.pool.holds(*y)
+    assert (h.pool.waited_on_slot, h.pool.waited_on_prefetch, h.pool.sync_ssd_reads) == (1, 0, 1)
+    h.ahead(x)
+    _reads_over(h.pool)
+    h.get(*z)                                                   # x is promised, and a call goes first
+    assert h.pool.file_serves == 0 and h.pool.holds(*z) and not h.pool.holds(*x)
+
+
+def test_a_pool_without_a_place_has_no_thread_and_no_lock():
+    pool = HostRamPool()
+    assert not pool.prefetch_to_ram("L0", 0, score_fn=lambda k: 0.0)
+    assert not _readers() and pool._reader is None and not isinstance(pool._lock, type(threading.Lock()))
+    pool.close()
+    for branch, mod in _pool_builders():
+        unified, homes, *_ = _built(branch, mod, 3 * 36, unified=True)
+        assert unified.capacity == 0 and not unified.prefetch_to_ram("L0", 0, score_fn=lambda k: 0.0), branch
+        assert not _readers()
+
+
+def test_restore_waits_for_the_reads_under_way_and_ends_the_thread(held_host):
+    h = held_host({"L0": 4}, 2)
+    x, y = _filed(h)
+    for _request in range(2):
+        h.go.clear()
+        h.ahead(x)
+        h.ahead(y)
+        timer = threading.Timer(0.05, h.go.set)
+        timer.start()
+        h.pool.restore()
+        timer.join()
+        assert not _readers() and h.pool._fills == {}
+        assert h.slots == {key: h.files[key] for key in h.slots} and all(h.pool.holds(*key) for key in h.slots)
+
+
+def test_wait_inflight_returns_once_no_place_is_written_any_more(held_host):
+    h = held_host({"L0": 4}, 2)
+    x, y = _filed(h)
+    h.pool.wait_inflight()                                      # nothing under way: at once
+    h.ahead(x)
+    h.ahead(y)
+    timer = threading.Timer(0.05, h.go.set)
+    timer.start()
+    h.pool.wait_inflight()
+    assert h.pool.holds(*x) and h.pool.holds(*y) and h.pool.async_ssd_reads == 2
+    timer.join()
+
+
+def test_a_read_ahead_that_failed_is_told_once_and_the_places_come_back(held_host):
+    h = held_host({"L0": 4}, 2)
+    x, y = _filed(h)
+    h.go.set()
+    real = h.pool._fill
+
+    def broken(slot, views):
+        if threading.current_thread().name.startswith(READER):
+            raise OSError("read")
+        real(slot, views)
+    h.pool._fill = broken
+    h.ahead(x)
+    _reads_over(h.pool)
+    assert not h.pool.holds(*x)
+    with pytest.raises(OSError, match="read"):
+        h.get(*x)
+    assert h.get(*x) == h.files[x]                              # told once; the next call reads it itself
+    h.ahead(y)
+    h.pool.close()
+    with pytest.raises(OSError, match="read"):
+        h.pool.restore()
+    assert h.slots == {key: h.files[key] for key in h.slots}
+    h.pool.restore()
+
+
+def _chained_stores(monkeypatch, h, n_slots=8):
+    """Both branches' stores on `h`, their copy to the card replaced by one that records what it read."""
+    from nbxtensor.memory.expert_slots import ExpertSlotStore
+    from neurobrix.triton.expert_store import NBXExpertStore
+
+    def refuse(e):
+        raise AssertionError("a routed expert was read by weight name")
+
+    def ready(s, copied):
+        s.residency = ExpertResidency(n_slots, gate=LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0,
+                                                                  storage_read_gbps=4.0, min_samples=2))
+        s.ram_pool, s.host_homes = h.pool, h.homes
+        s.hosts = {la: refuse for la in h.homes}
+        for la in h.homes:                      # the decode's layer order, which `prefetch_next` predicts from
+            s.residency.assign(la, [])
+        return s, copied
+
+    def triton():
+        copied = []
+
+        def copy(self, layer, experts, read, protect=()):
+            for e in self.residency.reserve(layer, experts, protect):
+                copied.append((layer, e, read(e)[0]))
+                self._inflight[(layer, e)] = "event"
+            return len(experts)
+        monkeypatch.setattr(ExpertSlotStore, "__init__", lambda self, *a, **k: None)
+        monkeypatch.setattr(ExpertSlotStore, "prefetch", copy)
+        monkeypatch.setattr(ExpertSlotStore, "release", lambda self: None)
+        s = NBXExpertStore(None, 0, tuple(SimpleNamespace(nbx_dtype="float16") for _ in range(3)), ram_pool=h.pool)
+        s.in_place, s._inflight, s._stream = False, {}, 0
+        return ready(s, copied)
+
+    def pytorch():
+        from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
+        copied = []
+        s = object.__new__(TorchExpertStore)
+        s._stream, s.device, s._inflight, s.slots, s.trace = SimpleNamespace(synchronize=lambda: None), None, {}, [], None
+
+        def copy(layer, experts, host, protect):
+            for e in s.residency.reserve(layer, experts, protect):
+                copied.append((layer, e, s.host_expert(layer, e, host, protect)[0]))
+                s.host_read(layer, e, lambda: False)
+            return len(experts)
+        s.prefetch = copy
+        return ready(s, copied)
+    yield "triton", triton
+    if _has_torch_branch():
+        yield "pytorch", pytorch
+
+
+def _chain(monkeypatch, held_host, layers, k, **kw):
+    """(branch, host, store, copies made) for each branch, a fresh host each."""
+    branches = ["triton"] + (["pytorch"] if _has_torch_branch() else [])
+    for i, branch in enumerate(branches):
+        h = held_host(layers, k)
+        s, copied = dict(_chained_stores(monkeypatch, h, **kw))[branch]()
+        yield branch, h, s, copied
+
+
+def test_a_predicted_expert_goes_from_the_files_to_the_card_without_the_engine_thread(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4, "L2": 4}, 4):
+        in_ram = ("L1", 0)
+        h.homes["L1"][0] == PINNED or h.get(*in_ram)
+        reads = h.pool.sync_ssd_reads
+        x, y = [key for key in _filed(h) if key[0] == "L2" and key != in_ram][:2]
+        assert s.prefetch_lookahead("L0", [], [("L1", [0]), ("L2", [x[1], y[1]])]) == 1, branch
+        assert [c[:2] for c in copied] == [in_ram]              # in RAM: copied now; in the files: read ahead
+        assert s._pending_h2d == (x, y) and h.pool.filling(*x) and h.pool.filling(*y)
+        assert s.prefetch_next("L0", []) == 0 and s.prefetch_lookahead("L0", [], []) == 0   # still read: no wait
+        h.go.set()
+        _reads_over(h.pool)
+        assert s.prefetch_lookahead("L0", [], []) == 2, branch
+        assert copied[1:] == [(*x, h.files[x][0]), (*y, h.files[y][0])] and s._pending_h2d == ()
+        assert s.residency.slot_of(*x) is not None and s.residency.slot_of(*y) is not None
+        assert h.pool.engine_thread_ssd_reads == reads and h.pool.async_ssd_reads == 2 and h.pool.file_serves == 0
+        assert s.prefetch_lookahead("L0", [], []) == 0 and len(copied) == 3                  # once only
+
+
+def test_prefetch_next_reads_ahead_and_drains_too(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4}, 2):
+        x = next(key for key in _filed(h) if key[0] == "L1")
+        s.residency.plan_prefetch = lambda layer, protect: [x[1]] if not s._pending_h2d and not copied else []
+        s.residency.gate = None
+        assert s.prefetch_next("L0", []) == 0 and s._pending_h2d == (x,), branch
+        h.go.set()
+        _reads_over(h.pool)
+        assert s.prefetch_next("L0", []) == 1 and copied == [(*x, h.files[x][0])] and h.engine_reads == []
+
+
+def test_the_copy_that_follows_a_read_ahead_never_evicts_a_routed_expert(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4}, 2, n_slots=2):
+        x = next(key for key in _filed(h) if key[0] == "L1")
+        s.residency.assign("L0", [0, 1])
+        assert s.send_ahead("L1", [x[1]], {("L0", 0)}) == 0
+        h.go.set()
+        _reads_over(h.pool)
+        both = {("L0", 0), ("L0", 1)}
+        assert s.drain_ahead(both) == 0 and copied == [], branch            # the card has no place but the routed ones
+        assert all(s.residency.slot_of(*key) is not None for key in both) and s._pending_h2d == ()
+        assert not h.pool._slots[h.pool._owner[x]].promised                 # and its host place can be reused
+        assert s.send_ahead("L1", [x[1]], {("L0", 0)}) == 1                 # in RAM now: copied at once
+        assert s.residency.slot_of("L0", 0) is not None and s.residency.slot_of(*x) is not None
+
+
+def test_a_prediction_with_no_host_place_is_asked_again(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4}, 1):
+        (home,), x = _pinned(h), next(key for key in _filed(h) if key[0] == "L1")
+        assert s.send_ahead("L1", [x[1]], {home}) == 0 and not h.pool.filling(*x), branch
+        assert s._pending_h2d == (x,) and h.pool.holds(*home)               # the only place holds a routed expert
+        assert s.drain_ahead(set()) == 0 and h.pool.filling(*x)
+        h.go.set()
+        _reads_over(h.pool)
+        assert s.drain_ahead(set()) == 1 and h.pool.file_serves == h.pool.sync_ssd_reads == 0
+
+
+def test_the_pending_experts_of_a_reached_layer_belong_to_its_call(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4}, 2):
+        x = next(key for key in _filed(h) if key[0] == "L1")
+        s.residency.plan_prefetch = lambda layer, protect: []
+        reached = [lambda: s.on_routed("L1", [0], None)] if branch == "triton" else [
+            lambda: s.prefetch_lookahead("L1", [0], []), lambda: s.prefetch_next("L1", [0])]
+        for call in reached:
+            assert s.send_ahead("L1", [x[1]], set()) == 0 and s._pending_h2d == (x,)
+            call()
+            assert s._pending_h2d == () and copied == [], branch
+            assert not any(slot.promised for slot in h.pool._slots)
+
+
+def test_settle_and_release_end_the_reads_ahead(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4}, 2):
+        x = next(key for key in _filed(h) if key[0] == "L1")
+        for end in ([s.settle] if branch == "triton" else []) + [s._free]:
+            h.go.clear()
+            s.hosts = {la: None for la in h.homes}
+            s.prefetch_lookahead("L0", [], [("L1", [x[1]])])
+            assert _readers() and s._pending_h2d == (x,)
+            timer = threading.Timer(0.05, h.go.set)
+            timer.start()
+            if branch == "pytorch":
+                import torch
+                monkeypatch.setattr(torch.cuda, "current_stream",
+                                    lambda device: SimpleNamespace(wait_stream=lambda stream: None))
+            end()
+            timer.join()
+            assert not _readers() and s._pending_h2d == () and not h.pool._fills, (branch, end)
+            h.pool.restore()
+        assert h.slots == {key: h.files[key] for key in h.slots} and copied == []
+
+
+def test_each_branch_converts_on_the_reader_thread_into_the_pinned_place():
+    for branch, mod in _pool_builders():
+        pool, homes, value, held, freed = _built(branch, mod, 3 * 36)
+        x = next(key for key in value if homes[key[0]][key[1]] == FILE)
+        places = {id(t) for t in held.values()}
+        if branch == "pytorch":                                 # a weight that asks for a gradient refuses the write
+            for t in held.values():                             # unless the reader thread is under `no_grad` itself
+                t.requires_grad_(True)
+        assert pool.prefetch_to_ram(*x, score_fn=lambda k: 0.0)
+        _reads_over(pool)
+        got = pool.get(*x, score_fn=lambda k: 0.0)
+        assert all(id(t) in places for t in got) and pool.sync_ssd_reads == 0, branch
+        assert [_values(branch, t.detach() if branch == "pytorch" else t) for t in got] == [[value[x]] * 6] * 3
+        assert [name.startswith(READER) for name, _t in pool.asked] == [True] * 3 and len(freed) == 3
+        pool.restore()
+        assert not _readers()
+
+
+def test_the_reader_thread_writes_places_loaded_in_inference_mode():
+    """The loader's weights are inference tensors: a thread outside that mode is refused by torch."""
+    if not _has_torch_branch():
+        pytest.skip("the PyTorch branch is not installed")
+    import torch
+    mod = dict(_pool_builders())["pytorch"]
+    with torch.inference_mode():
+        pool, homes, value, _held, _freed = _built("pytorch", mod, 72)
+        assert all(t.is_inference() for slot in pool._slots for t in slot.payload)
+        key = next((k, e) for k in homes for e in homes[k] if homes[k][e] != PINNED)
+        assert pool.prefetch_to_ram(*key, score_fn=lambda _k: 0.0)
+        got = pool.get(*key, score_fn=lambda _k: 0.0)
+        assert all(_values("pytorch", t) == [value[key]] * 6 for t in got)
+        pool.restore()
+
+
+def _engine_share(start, over):
+    """The share of the time from `start()` to `over()` in which this thread kept running Python: every pause of more
+    than a millisecond (another thread kept the interpreter) is taken off."""
+    t0 = last = time.perf_counter()
+    start()
+    lost = 0.0
+    while not over():
+        now = time.perf_counter()
+        lost += now - last if now - last > 1e-3 else 0.0
+        last = now
+    end = time.perf_counter()
+    lost += end - last if end - last > 1e-3 else 0.0
+    return 1.0 - lost / (end - t0), end - t0
+
+
+def test_the_engine_thread_keeps_running_while_an_expert_is_converted_behind_it():
+    """BF16 files into FP16 places, 12 MiB an expert, through each branch's own conversion."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as keeper:       # the meter sees a thread that keeps the interpreter
+        held = []
+        share, _s = _engine_share(lambda: held.append(keeper.submit(sum, range(20_000_000))), lambda: held[0].done())
+        assert share < 0.3, share
+    for branch, mod in _pool_builders():
+        shares = []
+        for _attempt in range(4):               # a busy machine pauses a thread too: one quiet run is the proof
+            pool, homes, _value, _held, _freed = _built(branch, mod, 144, shape=(1024, 2048))
+            filed = [(k, e) for k in homes for e in homes[k] if homes[k][e] != PINNED]
+            assert pool.capacity == len(filed) == 4
+            share, seconds = _engine_share(
+                lambda: [pool.prefetch_to_ram(*key, score_fn=lambda _k: 0.0) for key in filed],
+                lambda: pool.async_ssd_reads == 4)
+            assert pool.sync_ssd_reads == 0 and all(pool.holds(*key) for key in filed)
+            pool.close()
+            shares.append((round(share, 3), round(seconds, 4)))
+            if share > 0.6:
+                break
+        print(branch, "engine share, seconds of conversion:", shares)
+        assert shares[-1][0] > 0.6, (branch, shares)
+
+
+def test_the_kernel_is_asked_for_exactly_the_bytes_of_the_span(tmp_path, monkeypatch):
+    from neurobrix.core.runtime import expert_files
+    shard = tmp_path / "shard"
+    shard.write_bytes(bytes(64))
+    span = expert_files.ExpertFileSpan(**{**{f.name: None for f in dataclasses.fields(expert_files.ExpertFileSpan)},
+                                          "shard": str(shard), "offset": 16, "nbytes": 24})
+    asked = []
+    monkeypatch.setattr(expert_files.os, "posix_fadvise", lambda fd, *a: asked.append(a), raising=False)
+    monkeypatch.setattr(expert_files.os, "POSIX_FADV_WILLNEED", 3, raising=False)
+    view = object()
+    ask = expert_files.read_ahead_of({id(view): span})
+    ask(view)
+    with pytest.raises(KeyError):
+        ask(object())
+    assert asked == [(16, 24, 3)]
+    monkeypatch.delattr(expert_files.os, "posix_fadvise")
+    expert_files.read_ahead(span)                               # macOS and Windows have none: nothing is asked
+    assert asked == [(16, 24, 3)]
