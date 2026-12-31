@@ -165,7 +165,7 @@ HOST_HELD = frozenset({"zero3", "expert_store"})
 STORED_AS = {"bfloat16": "BF16", "float32": "F32", "float16": "F16"}
 
 
-def _loader_bps(f: DeviceFacts, engine: Optional[str], stored: Optional[str], where: str, state: str,
+def loader_bps(f: DeviceFacts, engine: Optional[str], stored: Optional[str], where: str, state: str,
                 dev: str) -> float:
     """The engine's measured loader rate for weights stored as `stored`, to `where` ("device" | "host") in `state`
     ("cold" | "warm"), bytes/s."""
@@ -333,7 +333,7 @@ def _miss_bps(f: DeviceFacts, engine: Optional[str], comp: str, stored: Optional
     the DMA moves 8.1 - priced at the DMA, a DeepSeek decode's misses were under-priced by a third, 2026-11-03), the
     compiled store's DMA (`h2d_bps`); refused by name when the rate is not measured."""
     if f.unified:
-        return _loader_bps(f, engine, stored, "device", "cold", dev)
+        return loader_bps(f, engine, stored, "device", "cold", dev)
     if engine == "triton":
         if f.expert_copy_bps is None:
             raise MissingFact(f"{comp}: the Triton expert store's miss copy is not measured (`measured.expert_copy`, "
@@ -411,7 +411,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         if host_held:
             # the blocks land in page-locked host memory once; then, a ratchet streams the blocks beyond what the card
             # keeps at every pass, an expert store only the routed experts a use reads (priced per use below)
-            total += w.weight_bytes / _loader_bps(f, engine, st, "host", "cold", dev)
+            total += w.weight_bytes / loader_bps(f, engine, st, "host", "cold", dev)
             if not w.expert_bytes_per_use:
                 kept_b = float((resident or {}).get(comp, getattr(alloc, "resident_weight_mb", 0.0)) or 0.0) * 2 ** 20
                 total += passes * max(0.0, w.weight_bytes - kept_b) / f.h2d_bps
@@ -420,12 +420,12 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
             # measured reload rate (`weight_reload_gbps`), refused by name without it (the maintainer 2026-11-02 06:40)
             # the pieces held between uses (`held`, S5 2026-10-27) load once: only the rest is reloaded
             moved = w.weight_bytes * (1.0 - float((held or {}).get(comp, 0.0)))
-            total += w.weight_bytes / _loader_bps(f, engine, st, "device", "cold", dev)
+            total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev)
             if passes > 1 and moved > 0:
                 total += (passes - 1) * moved / reload_bps(host, engine, st)
         else:
-            total += w.weight_bytes / _loader_bps(f, engine, st, "device", "cold", dev) + \
-                (loads - 1) * w.weight_bytes / _loader_bps(f, engine, st, "device", "warm", dev)
+            total += w.weight_bytes / loader_bps(f, engine, st, "device", "cold", dev) + \
+                (loads - 1) * w.weight_bytes / loader_bps(f, engine, st, "device", "warm", dev)
         if strategy not in RESIDENT_STRATEGIES and (w.expert_bytes_per_use or (first and first.expert_bytes_per_use)):
             # an expert store: the routed experts a use reads cross the host link at every use (per token for a
             # generating component, the prompt's set once) - unpriced, Qwen3-30B estimated 15 s against 174 s measured

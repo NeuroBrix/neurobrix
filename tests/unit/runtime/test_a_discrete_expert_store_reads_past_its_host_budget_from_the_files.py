@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from neurobrix.core.runtime.graph_executor import GraphExecutor
+from tests.unit.runtime.stated_hardware import state_the_cards_rates
 from tests.unit.runtime.test_a_unified_expert_store_maps_its_experts_from_the_files import (
     _dag, _tensors, _write_component)
 
@@ -65,10 +66,10 @@ def test_the_loader_splits_its_load_set_by_the_plans_pinned_budget(tmp_path):
     assert ex._expert_homes == {LAYER: {0: "pinned", 1: "pinned", 2: "pinned", 3: "file"}}
 
 
-def _say_their_library_dtype(weights):
+def _say_their_library_dtype(ex):
     """The Triton twin reads a weight's `nbx_dtype`: these stand-ins say the one they are stored in."""
     from nbxtensor import DType
-    for t in weights.values():
+    for t in [*ex._weights.values(), *(t for triple in getattr(ex, "_expert_file_hosts", {}).values() for t in triple)]:
         t.nbx_dtype = DType.bfloat16
 
 
@@ -136,6 +137,22 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
     store._release(weights["model.layers.0.mlp.experts.0.gate_proj.weight"])
     assert len(advised) == 1
 
+    # A setup that fails once a pinned place was recycled gives it back, and nobody keeps the half-built store
+    store.release()
+    pinned = {k: weights[k].clone() for k in _keys(3) | _keys(1)}
+    recycled = []
+
+    def _fails_after_recycling(_component, _executor, st, *_a):
+        st.ram_pool.get(LAYER, 0, score_fn=lambda key: 0.0)
+        recycled.extend(k for k, v in pinned.items() if not torch.equal(weights[k], v))
+        raise OSError("the routing record cannot be read")
+    monkeypatch.setattr(pt_es, "_attach_routing_record", _fails_after_recycling)
+    seq_failed = SimpleNamespace()
+    with pytest.raises(OSError, match="routing record"):
+        pt_es.build_expert_store_state(_Z3(), "language_model", ex, seq_failed, False, blocks, 0, 0, None)
+    assert len(recycled) == 3 and all(torch.equal(weights[k], v) for k, v in pinned.items())
+    assert seq_failed._expert_store is None and ex._expert_store is None
+
     # Triton twin builds the same host_homes and pre-fills the card cache in the same order
     class _FakeNBXStore:
         def __init__(self, residency, dev_idx, like, in_place=False):
@@ -145,15 +162,28 @@ def test_the_store_exposes_host_homes_primes_card_cache_and_releases_file_views_
             self.residency.assign(layer, routed)
             for e in routed: host(e)
         def enable_device_decode(self, *a): pass
+        def settle(self): pass
     import neurobrix.triton.expert_store as tr_mod
     monkeypatch.setattr(tr_mod, "NBXExpertStore", _FakeNBXStore)
     monkeypatch.setattr(tr_es, "card_residency_applies", lambda *a: False)
-    _say_their_library_dtype(ex._weights)
+    _say_their_library_dtype(ex)
+    state_the_cards_rates(monkeypatch.setattr)
     seq_tr = SimpleNamespace()
     tr_es.build_expert_store_state(_Z3(), "language_model", ex, seq_tr, True, blocks, 0, 0, None)
     assert seq_tr._expert_store.host_homes == store.host_homes
     assert seq_tr._expert_store.residency.slot_of(LAYER, 3) is not None
     assert seq_tr._expert_store.residency.slot_of(LAYER, 1) is not None
+
+    released = []
+
+    def _fails(*_a):
+        raise OSError("the routing record cannot be read")
+    monkeypatch.setattr(_FakeNBXStore, "release", lambda self: released.append(self), raising=False)
+    monkeypatch.setattr(tr_es, "_attach_routing_record", _fails)
+    seq_failed = SimpleNamespace()
+    with pytest.raises(OSError, match="routing record"):
+        tr_es.build_expert_store_state(_Z3(), "language_model", ex, seq_failed, True, blocks, 0, 0, None)
+    assert len(released) == 1 and seq_failed._expert_store is None and ex._expert_store is None
 
 
 def test_m2_loader_and_store_reuse_prisms_decision_without_rereading_disk(tmp_path, monkeypatch):
@@ -193,6 +223,8 @@ def test_m2_loader_and_store_reuse_prisms_decision_without_rereading_disk(tmp_pa
 
     # Now setup store cache (using in-memory tensors for snapshot) without hitting recorded_frequency
     ex._weights = tensors
+    ex._expert_file_hosts = {(LAYER, e): tuple(tensors[k] for k in sorted(_keys(e), key=lambda k: (
+        "gate_proj" not in k, "up_proj" not in k))) for e in range(N)}
     class _Z3:
         exec_device = "cpu"
         context = SimpleNamespace(allocations={"language_model": {
@@ -300,13 +332,15 @@ def test_m9_multicard_priming_skips_layers_held_on_other_cards(monkeypatch):
             self.residency.assign(layer, routed)
             for e in routed: host(e)
         def enable_device_decode(self, *a): pass
+        def settle(self): pass
     import neurobrix.triton.expert_store as tr_mod
     monkeypatch.setattr(tr_mod, "NBXExpertStore", _FakeNBXStore)
     monkeypatch.setattr(tr_es, "card_residency_applies", lambda *a: False)
     import neurobrix.triton.strategies.expert_store as tr_es_mod
     monkeypatch.setattr(tr_es_mod, "_hold_experts_on_cards",
                         lambda z3, cn, ex_, sq, it, lays: (setattr(sq, "_expert_cards", {L0: ("cuda:1", None)}) or []))
-    _say_their_library_dtype(ex._weights)
+    _say_their_library_dtype(ex)
+    state_the_cards_rates(monkeypatch.setattr)
     seq_tr = SimpleNamespace()
     tr_es.build_expert_store_state(_Z3(), "language_model", ex, seq_tr, True, blocks, 0, 0, None)
     assert seq_tr._expert_store.residency.slot_of(L0, 0) is None

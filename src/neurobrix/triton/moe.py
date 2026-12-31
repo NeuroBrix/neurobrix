@@ -12,6 +12,7 @@ several cards. What stays here is the engine's own choice:
     layer's experts copied ahead).
 """
 import logging
+import math
 import os
 
 import numpy as np
@@ -234,6 +235,7 @@ def execute_moe_fused(
     choice_bias=None,
     *,
     activation: str,
+    lookahead_ctx=None,
 ):
     """One fused MoE op of the Triton engine (`nbxtensor.nn.functional.fused_moe`, whose arguments these are), with
     the engine's switches read and its diagnostics attached. `cache_key` names the call in the diagnostics;
@@ -242,6 +244,8 @@ def execute_moe_fused(
     `choice_routing` / `choice_bias` a choice-score routing cluster (sigmoid/softmax + bias + group mask + scale)."""
     if activation not in ("silu", "gelu", "gelu_tanh"):
         raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
+    if lookahead_ctx is not None and expert_store is not None and expert_layer is not None:
+        _prepare_triton_lookahead(lookahead_ctx, expert_store, expert_layer)
     if choice_routing is not None:
         gs_dev = _gpu_dev_index(gate_scores)
         if choice_bias is not None and gs_dev is not None and _gpu_dev_index(choice_bias) != gs_dev:
@@ -251,21 +255,25 @@ def execute_moe_fused(
             gate_scores, top_k=top_k, norm_topk_prob=norm_topk_prob,
             choice_routing=choice_routing, choice_bias=choice_bias,
         )
-        return fused_moe(
+        _res = fused_moe(
             None, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
             activation=activation,
             norm_topk_prob=False, topk_indices=topk_indices, topk_weights=topk_weights,
             weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
-    eff_norm = False if (gate_scores is None and topk_indices is not None and topk_weights is not None) else norm_topk_prob
-    return fused_moe(
-        gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
-        activation=activation,
-        norm_topk_prob=eff_norm, topk_indices=topk_indices, topk_weights=topk_weights,
-        weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
-        int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
-        dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    else:
+        eff_norm = False if (gate_scores is None and topk_indices is not None and topk_weights is not None) else norm_topk_prob
+        _res = fused_moe(
+            gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
+            activation=activation,
+            norm_topk_prob=eff_norm, topk_indices=topk_indices, topk_weights=topk_weights,
+            weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
+            int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
+            dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    if lookahead_ctx is not None and expert_store is not None and expert_layer is not None:
+        _run_triton_lookahead(lookahead_ctx, expert_store, expert_layer, _res)
+    return _res
 
 
 def _gpu_dev_index(t):
@@ -323,3 +331,90 @@ def run_moe_held_on_card(
     _nbx_dev.select(restore)
     _nbx_dev.select_for_launch(restore)
     return out_home
+
+
+
+def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
+    """Index L+1/L+2 targets once via NeuroTax `weight_residency_tier` and arm `lookahead_driven` BEFORE `fused_moe`
+    so `on_enqueued` never fires the legacy t-1 prefetch on the first call."""
+    if store.in_place or getattr(store, "device_decode", False):
+        return
+    dag, _, _ = lookahead_ctx
+    if store.lookahead_index is None:
+        from neurobrix.core.runtime.expert_residency import index_lookahead_routers
+        from neurobrix.triton.neurotax import weight_residency_tier
+        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+    store.lookahead_driven = True       # `_run_triton_lookahead` also relays the layers no router looks ahead of
+
+
+def _predict_triton_lookahead(tid_to_slot, arena, target, output) -> list:
+    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm, bias, and topk) on GPU via public nbxtensor API."""
+    from nbxtensor.nn import functional as _F
+
+    r_slot = tid_to_slot.get(target.router_tid)
+    router_w = arena[r_slot] if r_slot is not None else None
+    if not isinstance(router_w, Tensor) or router_w.device.kind == "cpu":
+        return []
+    if not isinstance(output, Tensor) or output.device.kind == "cpu":
+        return []
+    res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
+    res_t = arena[res_slot] if res_slot is not None else None
+    if not (isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape[-1] == output.shape[-1]
+            and math.prod(res_t.shape) == math.prod(output.shape)):
+        return []                                           # the next router's input is not known without it
+    x = res_t.reshape(tuple(output.shape)) + output * target.residual_scale     # reshaped as the graph does for its sum
+    if x.ndim > 2:
+        x = x.reshape((-1, x.shape[-1]))
+    if x.device != router_w.device:
+        x = x.to_device(router_w.device.index)
+    if x.nbx_dtype != router_w.nbx_dtype:
+        x = x.to(dtype=router_w.nbx_dtype)
+    if target.norm_tid:
+        n_slot = tid_to_slot.get(target.norm_tid)
+        norm_w = arena[n_slot] if n_slot is not None else None
+        if not (isinstance(norm_w, Tensor) and norm_w.device == x.device and tuple(norm_w.shape) == (x.shape[-1],)):
+            return []
+        x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=target.norm_eps)
+    if router_w.ndim != 2:
+        return []
+    if router_w.shape[1] == x.shape[-1]:
+        logits = _F.linear(x, router_w)
+    elif router_w.shape[0] == x.shape[-1]:
+        logits = nt.matmul(x, router_w)
+    else:
+        return []
+    bias_w = None
+    if target.bias_tid:
+        b_slot = tid_to_slot.get(target.bias_tid)
+        bias_w = arena[b_slot] if b_slot is not None else None
+        if not (isinstance(bias_w, Tensor) and tuple(bias_w.shape) == (logits.shape[-1],)):
+            return []
+    k = min(int(target.top_k), int(logits.shape[-1]))
+    if target.choice_routing:       # the target's own routing: score, bias, groups
+        _, top_idx = choice_route_triton(logits, k, False, target.choice_routing, bias_w)
+    else:
+        if bias_w is not None:
+            b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
+            logits = logits + (b_dev if b_dev.nbx_dtype == logits.nbx_dtype else b_dev.to(dtype=logits.nbx_dtype))
+        _, top_idx = nt.topk(logits, k, dim=-1)
+    return sorted({int(e) for e in np.asarray(host_values(top_idx)).reshape(-1).tolist()})
+
+
+def _run_triton_lookahead(lookahead_ctx, store, layer_key, output) -> int:
+    """Issue gated Triton lookahead prefetch for L+1/L+2 targets already indexed by `_prepare_triton_lookahead`."""
+    if store.in_place or getattr(store, "device_decode", False):
+        return 0
+    _prepare_triton_lookahead(lookahead_ctx, store, layer_key)
+    _, tid_to_slot, arena = lookahead_ctx
+    targets = (store.lookahead_index or {}).get(layer_key) or ()
+    routed = store.residency.last_routed.get(layer_key) or []
+    if not targets:
+        return store.prefetch_next(layer_key, routed)
+    protect = {(layer_key, int(e)) for e in routed}
+    preds = []
+    for tgt in targets:
+        if store.should_lookahead(tgt.target_layer, protect):
+            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, output)
+            if pred_ids:
+                preds.append((tgt.target_layer, pred_ids))
+    return store.prefetch_lookahead(layer_key, routed, preds) if preds else 0

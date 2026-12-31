@@ -399,7 +399,7 @@
     3
    ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
-    84,
+    81,
     1
    ],
    "src/neurobrix/pytorch/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
@@ -711,7 +711,7 @@
     6
    ],
    "src/neurobrix/triton/strategies/expert_store.py::build_expert_store_state": [
-    83,
+    80,
     1
    ],
    "src/neurobrix/triton/strategies/layer_streaming.py::LayerStreamingStrategy._run_pieces": [
@@ -772,6 +772,7 @@
    "src/neurobrix/triton/core/module/audio/__init__.py": "src/neurobrix/pytorch/core/module/audio/__init__.py",
    "src/neurobrix/triton/core/module/audio/output_processor.py": "src/neurobrix/pytorch/core/module/audio/output_processor.py",
    "src/neurobrix/triton/core/module/operation_split_host.py": "src/neurobrix/pytorch/core/module/operation_split_host.py",
+   "src/neurobrix/triton/core/module/operation_split_host_rules.py": "src/neurobrix/pytorch/core/module/operation_split_host_rules.py",
    "src/neurobrix/triton/core/module/operation_splitter.py": "src/neurobrix/pytorch/core/module/operation_splitter.py",
    "src/neurobrix/triton/core/module/temporal_stream_runner.py": "src/neurobrix/pytorch/core/module/temporal_stream_runner.py",
    "src/neurobrix/triton/core/module/text/__init__.py": "src/neurobrix/pytorch/core/module/text/__init__.py",

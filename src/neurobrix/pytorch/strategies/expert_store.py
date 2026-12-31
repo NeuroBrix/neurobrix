@@ -29,9 +29,11 @@ The PyTorch branch's (RED_LINES.md lines 16-22): the Triton engine's store is it
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Set
+from typing import Optional, Any, Dict, Iterable, Set
 
 from neurobrix.core.runtime.expert_residency import (
+    HostRamPool, file_expert_dtypes,
+    LookaheadGate,
     FILE, FUSED_OP, PINNED, ExpertResidency, routed_layers, stacked_layers)
 from neurobrix.core.workspace import expert_host_compute_max_tokens
 import logging
@@ -115,12 +117,19 @@ def held_torch_dtype(stored, compute):
     return getattr(torch, held_dtype(stored, compute, expert_dtype_reader()))
 
 
+def _host_homes_of(executor: Any, layers: Dict[str, Any]) -> Dict[str, Dict[int, str]]:
+    """{layer: {expert: "pinned" | "file"}} as the plan placed them (`expert_host_homes`); all pinned without files."""
+    return (getattr(executor, "_expert_homes", None)
+            or getattr(executor, "expert_host_homes", None)
+            or {key: {e: PINNED for e in range(len(g))} for key, (g, _u, _d) in layers.items()})
+
+
 def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: str, executor: Any,
                           store: Any, layers: Dict[str, Any], n_slots: int, release_fn,
                           skip_layers: Iterable[str] = ()) -> int:
-    store.host_homes = (getattr(executor, "_expert_homes", None)
-                        or getattr(executor, "expert_host_homes", None)
-                        or {key: {e: PINNED for e in range(len(g))} for key, (g, _u, _d) in layers.items()})
+    store.host_homes = _host_homes_of(executor, layers)
+    pool = getattr(store, "ram_pool", None)
+    recycled = pool is not None and pool.capacity > 0
     n_file = sum(1 for homes in store.host_homes.values() for h in homes.values() if h == FILE)
     skipped = set(skip_layers)
     home_layers = {k: len(g) for k, (g, _u, _d) in layers.items() if k not in skipped}
@@ -140,13 +149,15 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
         _, events = store.acquire(key, [e], lambda _e, _t=trip: _t)
         for ev in events.values():
             ev.wait()
-        if release_fn is not None and events and store.host_homes[key][e] == FILE:
+        if release_fn is not None and not recycled and events and store.host_homes[key][e] == FILE:
             for _t in trip:
                 release_fn(_t)
     store.residency.hits = store.residency.misses = 0
     store.residency.order.clear()
     store.residency.last_routed.clear()
     store.bytes_in = 0
+    if recycled:
+        pool.ram_hits = pool.ssd_reads = pool.evictions = pool.file_serves = 0
     return n_file
 
 
@@ -154,9 +165,102 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
 def _attach_routing_record(component_name: str, executor: Any, store: Any, layers: Dict[str, Any], top_k: int) -> None:
     from neurobrix.core.runtime import routing_reuse as _rr
     _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
-    if _model and _rr.load(_model, component_name, "pytorch") is None:      # this branch's own curve
-        _n_exp = max(len(ids[0]) for ids in layers.values())
-        store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
+    if _model:
+        store.lookahead_record = (_model, component_name)
+        _existing = _rr.load(_model, component_name, "pytorch")
+        if _existing is None or not _existing.get("curve"):      # this branch's own curve
+            _n_exp = max(len(ids[0]) for ids in layers.values())
+            store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
+
+
+def _build_lookahead_gate(dev_idx: int, file_dtypes: Iterable[str] = ()) -> Optional[LookaheadGate]:
+    """Calibrate `LookaheadGate` from the active hardware profile's measured bandwidths (propagates MissingFact).
+    `file_dtypes`: what the experts a copy reads from the files are stored in. Their rate is the profile's storage
+    rate, or, on a profile that states none, this engine's measured cold load to the host: the same read and convert."""
+    from neurobrix.pytorch.prism import autodetect as _auto
+    from neurobrix.pytorch.prism import loader as _loader
+    from neurobrix.pytorch.prism import time_estimate as _te
+    hw_id = _auto.ACTIVE_HARDWARE_ID
+    if not hw_id:
+        raise _te.MissingFact("no active hardware profile: LookaheadGate has no measured bandwidth to price a copy on")
+    profile = _loader.load_profile(hw_id)
+    dev = next((d for d in profile.devices if d.index == int(dev_idx)), None)
+    if dev is None:
+        raise _te.MissingFact(f"cuda:{dev_idx}: the profile {hw_id!r} declares no device of that index "
+                              f"(it declares {[d.index for d in profile.devices]})")
+    df = _te.device_facts(
+        getattr(dev, "measured", None), f"cuda:{dev_idx}",
+        declared_memory_gbps=getattr(dev, "memory_bandwidth_gbps", None),
+    )
+    hf = _te.host_facts(
+        getattr(profile, "host_measured", None),
+        declared_memory_gbps=getattr(profile, "host_memory_bandwidth_gbps", None),
+    )
+    if not df.h2d_bps:
+        raise _te.MissingFact(f"cuda:{dev_idx}: missing h2d_gbps for LookaheadGate")
+    if not hf.memory_bps:
+        raise _te.MissingFact("host: missing host_memory_gbps for LookaheadGate")
+    storage_gbps = None if hf.storage_bps is None else hf.storage_bps / 1e9      # a stated 0 is refused by the gate
+    if storage_gbps is None and file_dtypes:
+        storage_gbps = min(_te.loader_bps(df, "compiled", d, "host", "cold", f"cuda:{dev_idx}") for d in file_dtypes) / 1e9
+    return LookaheadGate(df.h2d_bps / 1e9, hf.memory_bps / 1e9, storage_gbps)
+
+
+def _gated_residency(n_slots: int, dev_idx: int, executor: Any, layers: Dict[str, Any], views,
+                     unified: bool, copies_ahead: bool) -> ExpertResidency:
+    """The store's residency, its lookahead gate priced on the dtypes the plan's file experts are stored in. A store
+    that never copies ahead (`copies_ahead` False) has no copy to price and no gate."""
+    if not copies_ahead:
+        return ExpertResidency(n_slots)
+    in_files = [] if unified else file_expert_dtypes(layers, _host_homes_of(executor, layers), views,
+                                                     lambda t: str(t.dtype).removeprefix("torch."),
+                                                     getattr(executor, "_expert_file_hosts", None))
+    return ExpertResidency(n_slots, gate=_build_lookahead_gate(dev_idx, in_files))
+
+
+def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_homes: Dict[str, Dict[int, str]],
+                         compute, unified: bool, file_hosts: Optional[Dict[Any, Any]]) -> HostRamPool:
+    """The recycled host experts: the weights of the experts the plan pinned, in the memory they were loaded into, so
+    the pool stays within Prism's `expert_host_pinned_mb` to the byte. Inactive when the plan leaves no expert in the
+    files, pins none, or the card reads the files itself (`unified`). `file_hosts` {(layer, expert): (gate, up, down)
+    file views} are the executor's (`GraphExecutor._expert_file_views`)."""
+    homes = {h for of_layer in host_homes.values() for h in of_layer.values()}
+    if unified or not {FILE, PINNED} <= homes:
+        return HostRamPool()
+    if not file_hosts:
+        raise RuntimeError("ZERO FALLBACK: the plan pins some experts and leaves others in the files, and the executor "
+                           "has no `_expert_file_hosts` views to refill the pinned places from")
+    slots = {}
+    for key, (g, u, d) in layers.items():
+        for e in range(len(g)):
+            if host_homes[key][e] == PINNED:
+                t = snap_fn(executor, {0: {"weight_tensor_ids": [g[e], u[e], d[e]]}})
+                slots[(key, e)] = (t[g[e]], t[u[e]], t[d[e]])
+
+    from neurobrix.pytorch.core.runtime.graph.invariant_tensors import address
+
+    def held(stored):
+        return held_torch_dtype(stored, compute)
+
+    def fill(slot, views):
+        from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
+        for dst, src in zip(slot, views):
+            safe_dtype_convert(src, dst.dtype, out=dst)
+
+    def serve(views):
+        """The views themselves where the store copies them as stored (bf16 converts in its fp16 slot), else a copy in
+        the held dtype that lasts as long as the read."""
+        import torch
+        as_stored = {(torch.bfloat16, torch.float16)}
+        return tuple(t if held(t.dtype) == t.dtype or (t.dtype, held(t.dtype)) in as_stored
+                     else held_host_copy(t, compute) for t in views)
+    return HostRamPool(
+        slots, file_hosts=file_hosts,
+        geometry=lambda trip: tuple((tuple(t.shape), t.dtype) for t in trip),
+        held_geometry=lambda trip: tuple((tuple(t.shape), held(t.dtype)) for t in trip),
+        fill=fill, serve=serve,
+        release_pages=lambda trip: [executor.release_mapped_expert_pages(t) for t in trip],
+        address=lambda trip: [address(t) for t in trip])
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):
@@ -180,6 +284,27 @@ def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of)
                     f"ZERO FALLBACK: expert {e} of {key!r} is {geo}, expert 0 of {layer0!r} is {geometry} "
                     f"- the store's slots hold one expert geometry per component")
     return geometry, views
+
+
+def _equip_store(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool, store: Any, holders: list,
+                 layers: Dict[str, Any], snap: Any, compute: Any, unified: bool, n_slots: int, top_k: int, like: Any,
+                 widest: int, rel: Any) -> int:
+    """Give the store its host pool, its hosts, its first experts and its routing record, and publish it on the sequence
+    and the executor; a step that fails releases what the earlier ones took. Returns the experts read from the files."""
+    try:
+        store.ram_pool = _build_host_ram_pool(snap, executor, layers, _host_homes_of(executor, layers), compute,
+                                              unified, getattr(executor, "_expert_file_hosts", None))
+        n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers,
+                                       n_slots, rel, getattr(seq, '_expert_cards', None) or ())
+        seq._expert_store = executor._expert_store = store
+        _attach_routing_record(component_name, executor, store, layers, top_k)
+        # A decode token's residency on the card: the Triton engine's alone (`card_residency_applies`).
+        if card_residency_applies(is_triton, store, like):
+            store.enable_device_decode({k: i for i, k in enumerate(layers)}, widest)
+        return n_file
+    except BaseException:       # the pinned places name their own experts again, and nobody keeps a half-built store
+        release_expert_store({'seq': seq, 'executor': executor, 'expert_store': store, 'held_experts': holders})
+        raise
 
 
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,
@@ -224,24 +349,20 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads - Prism "
             f"selects expert_store only when the routed working set fits")
 
-    residency = ExpertResidency(n_slots)
+    unified = holds_expert_files(z3.context.allocations, component_name)
+    residency = _gated_residency(n_slots, dev_idx, executor, layers, _views, unified,
+                                 copies_ahead=torch.device(z3.exec_device).type == "cuda")
     if is_triton:
         raise RuntimeError(f"ZERO FALLBACK: {component_name}: the Triton branch's strategies are "
                            f"neurobrix.triton.strategies (this is the PyTorch engine's expert store)")
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
-    unified = holds_expert_files(z3.context.allocations, component_name)
     rel = (executor._release_expert_pages if unified
            else (getattr(executor, "release_mapped_expert_pages", None)
                  if getattr(executor, "_expert_file_keys", None) else None))
-    store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel,
-                             host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
+    store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel, host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
-    _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, rel, getattr(seq, '_expert_cards', None) or ())
-    seq._expert_store = executor._expert_store = store
-    _attach_routing_record(component_name, executor, store, layers, top_k)
-    # A decode token's residency on the card: the Triton engine's alone (`card_residency_applies`).
-    if card_residency_applies(is_triton, store, like):
-        store.enable_device_decode({k: i for i, k in enumerate(layers)}, widest)
+    _n_file = _equip_store(z3, component_name, executor, seq, is_triton, store, holders, layers, snap, compute, unified,
+                           n_slots, top_k, like, widest, rel)
 
     state: Dict[str, Any] = {
         'seq': seq,

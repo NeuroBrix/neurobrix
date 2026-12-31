@@ -8045,7 +8045,7 @@ class PrismSolver:
 
     def _stored_dtype_major(self, container) -> Dict[str, str]:
         """{component: the floating dtype most of its weights' bytes are stored in} (the weights index) - what its
-        load converts from, the key of the measured loader rate (`time_estimate._loader_bps`). Read once per solve."""
+        load converts from, the key of the measured loader rate (`time_estimate.loader_bps`). Read once per solve."""
         memo = self.__dict__.setdefault("_stored_major", {})
         base = getattr(container, "cache_path", None)
         if base is None:

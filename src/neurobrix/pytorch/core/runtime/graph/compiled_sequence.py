@@ -1427,7 +1427,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the string the triton and triton-sequential dispatchers pass too.
         _layer_key = gate_weight_ids[0]
-        _seq = self
+        _seq, _tid_slots = self, self._tensor_id_to_slot
 
         def moe_fused_dispatch(arena):
             """
@@ -1577,7 +1577,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                                            for i in range(0, len(_routed), _n_slots))}
 
                 def _host_expert(e):
-                    return (arena[_gate_w_slots[e]], arena[_up_w_slots[e]], arena[_down_w_slots[e]])
+                    return _store.checked(_layer_key, e, (arena[_gate_w_slots[e]], arena[_up_w_slots[e]], arena[_down_w_slots[e]]))
                 _store.hosts[_layer_key] = _host_expert     # the next layer's prefetch reads it (step 3)
             _on_card, _ready = {}, {}
             _hs_host = None
@@ -1602,7 +1602,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 elif _store is not None and expert_id in _cpu_set:
                     if _hs_host is None:
                         _hs_host = hidden_states.to("cpu")
-                    _store.run_host_expert(_host_expert(expert_id), _hs_host, expert_token_ids,
+                    _store.run_off_card(_layer_key, expert_id, _host_expert, _hs_host, expert_token_ids,
                                            scores.flatten()[perm[start:end]].unsqueeze(-1), w_dtype, _compute_dev, output, to_card, _activation)
                     start = end
                     continue
@@ -1612,7 +1612,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                     _ev = _ready.get(expert_id)
                     if _ev is not None:
                         _ev.wait()
-                        _store.release_views(_host_expert(expert_id))
+                        _store.release_host(_layer_key, expert_id, _host_expert)
                     gate_w, up_w, down_w = _on_card[expert_id]
                 else:
                     gate_w = arena[_gate_w_slots[expert_id]]
@@ -1645,7 +1645,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if _store is not None:
                 # step 3: the compute of this layer is enqueued - copy ahead, beside it, the experts the
                 # previous token routed to at the next layer (core/runtime/expert_residency.py)
-                _store.prefetch_next(_layer_key, _routed)
+                _store.run_sequence_lookahead(getattr(_seq, "dag", None), _tid_slots, arena, _layer_key, _routed, output)
             _dnat("result_final", output)
             if _home is not None:
                 output = to_card(output, _home)

@@ -120,9 +120,10 @@ def frequency(sequence: Dict[str, List[List[int]]], n_experts: int) -> Dict[str,
 
 
 def record(model: str, component: str, branch: str, traces: Dict[str, List[List[int]]], top_k: int, n_experts: int,
-           source: str, sequence: Optional[Dict[str, List[List[int]]]] = None) -> Optional[Path]:
+           source: str, sequence: Optional[Dict[str, List[List[int]]]] = None,
+           lookahead: Optional[Mapping[str, object]] = None) -> Optional[Path]:
     """Write the curve of `traces` (the decode calls) for `model`/`component` in `branch`'s part of the store (the
-    branch whose expert store saw them) unless one is recorded already, with,
+    branch whose expert store saw them) unless a curve is recorded already, with,
     when `sequence` is given (every call of the run in order, a prompt's routed set included), each layer's routing
     `frequency` per expert and the `sequence` itself - what an expert cache's policy is chosen on (the maintainer
     2026-11-03 12:25: one record, no new mechanism); returns the path written. Under the census shadow nothing is
@@ -131,7 +132,8 @@ def record(model: str, component: str, branch: str, traces: Dict[str, List[List[
     if census.active():
         return None
     p = path(model, component, branch)
-    if p.is_file():
+    kept = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    if kept.get("curve"):       # a file that holds lookahead rates alone still waits for its curve
         return None
     tokens = max((len(c) for c in traces.values()), default=0)
     data = {"curve": {str(k): v for k, v in curve(traces, top_k, n_experts).items()}, "tokens": tokens,
@@ -139,6 +141,8 @@ def record(model: str, component: str, branch: str, traces: Dict[str, List[List[
     if sequence:
         data["frequency"] = frequency(sequence, n_experts)
         data["sequence"] = {str(k): v for k, v in sequence.items()}
+    if lookahead or kept.get("lookahead"):
+        data["lookahead"] = dict(lookahead or kept["lookahead"])
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
@@ -178,9 +182,42 @@ class ExpertTrace:
         if len(routed) <= self.top_k:
             self.calls.setdefault(str(layer), []).append(r)
 
-    def write(self, source: str) -> Optional[Path]:
-        if self.written or not any(self.calls.values()):
+    def write(self, source: str, lookahead: Optional[Mapping[str, object]] = None) -> Optional[Path]:
+        if self.written:
+            return None
+        if not any(self.calls.values()):
+            if lookahead:
+                self.written = True
+                return record_lookahead(self.model, self.component, self.branch, lookahead, source)
             return None
         self.written = True
-        return record(self.model, self.component, self.branch, self.calls, self.top_k, self.n_experts, source,
-                      self.sequence)
+        written = record(self.model, self.component, self.branch, self.calls, self.top_k, self.n_experts, source,
+                         self.sequence, lookahead=lookahead)
+        if written is None and lookahead:
+            return record_lookahead(self.model, self.component, self.branch, lookahead, source)
+        return written
+
+
+
+def record_lookahead(model: str, component: str, branch: str, lookahead: Mapping[str, object],
+                     source: str) -> Optional[Path]:
+    """Persist observed lookahead hit/waste rates (`lookahead_hit_rate`, `lookahead_waste_rate`, `by_layer`) in
+    `branch`'s routing_reuse record so Prism Lot D reads real observed rates without ever inventing cold-start rates.
+    Preserves any existing reuse curve/frequency; skipped when census is active."""
+    from neurobrix.kernels import census
+    if census.active() or not lookahead:
+        return None
+    p = path(model, component, branch)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.is_file():
+        data = json.loads(p.read_text(encoding="utf-8"))
+    else:
+        data = {"curve": {}, "source": source}
+    entry = dict(lookahead)
+    entry["source"] = source
+    data["lookahead"] = entry
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+    return p
+

@@ -1738,24 +1738,34 @@ class GraphExecutor(_GraphReloadMixin):
     def _expert_file_views(self, nbx_path, component, keys, compute_dtype):
         """{loader key: a host view of its stored bytes} for the routed experts `keys`, in this
         engine's tensor type (`expert_files.bind_views`), and {slice name: a host copy in its held dtype} for the
-        experts the plan pins in a slab left in the files."""
-        from neurobrix.core.runtime.expert_files import build_expert_file_views, experts_brought_into_ram
+        experts the plan pins in a slab left in the files. A plan that pins some experts and leaves others in the files
+        also gets the views of every routed expert, the pinned ones included, as `_expert_file_hosts` {(layer key,
+        expert): (gate, up, down)}: what `HostRamPool` refills the pinned places from."""
+        from neurobrix.core.runtime.expert_files import (
+            build_expert_file_views, experts_brought_into_ram, pooled_expert_keys)
         view_builder_fn, held_host_copy = _branch_door.names(
             "strategies", "expert_store", "expert_file_view_builder", "held_host_copy", mode=self.mode)
         view_builder, note_pages = view_builder_fn(compute_dtype)
         dag = getattr(self, "_dag", None) or {}
         homes = getattr(self, "_expert_homes", None)
         pinned = experts_brought_into_ram(dag, homes) if homes else set()
+        binding = getattr(self, "_pending_weight_binding", None)
+        pooled = pooled_expert_keys(dag, binding, homes)
+        asked = set(keys) | pinned
+        of_pool = {k for trip in pooled.values() for k in trip}
         views, maps, spans, view_ids = build_expert_file_views(
-            nbx_path, getattr(self, "_cache_path", None), component, set(keys) | pinned, view_builder,
-            note_pages=note_pages, dag=dag, binding=getattr(self, "_pending_weight_binding", None))
+            nbx_path, getattr(self, "_cache_path", None), component, asked | of_pool, view_builder,
+            note_pages=note_pages, dag=dag, binding=binding, converted=of_pool - set(keys))
         self._expert_maps, self._expert_view_ids = maps, view_ids
-        left = [s.nbytes for k, s in spans.items() if k not in pinned and len(s.shape) == 2]
+        self._expert_file_hosts = {key: tuple(views[k] for k in trip) for key, trip in pooled.items()}
+        left = [spans[k].nbytes for k in asked - pinned if len(spans[k].shape) == 2]
+        views = {k: views[k] for k in asked}
         for name in pinned:
             view = views[name]
             views[name] = held_host_copy(view, compute_dtype)
             self.release_mapped_expert_pages(view)
-            view_ids.discard(id(view))
+            if name not in of_pool:         # else it stays the pool's view of this expert
+                view_ids.discard(id(view))
         _log.debug(f"   [{'Triton' if self.mode.startswith('triton') else 'Compiled'}] '{component}': "
                    f"{len(left)} routed expert weights mapped from {len(maps)} shard(s), "
                    f"{sum(left) / 2**20:.0f} MB left in the files")
