@@ -56,6 +56,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             # device torch runs as `cuda`: its width pass asks the plan's profile; the Triton GEMMs align their operands
             # in the kernel wrapper and ask nothing
             "runtime_widths.py": {"profile_runs_cuda"},
+            # torch gives every thread a compute team of the full width: the thread that reads experts ahead takes a
+            # narrower one, so that it leaves the engine's its cores; the Triton reader converts through the library,
+            # on its own thread alone, and has no team to narrow
+            "cpu_config.py": {"side_threads", "compute_beside_the_engine"},
             # the compiled engine alone may run a component on the processor: a plan cut from host memory is weighed
             # against it in seconds; the Triton branch computes on the card in every plan and has nothing to weigh
             "time_estimate.py": {"cpu_first_when_faster"}}
