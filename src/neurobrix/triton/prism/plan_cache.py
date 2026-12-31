@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 from contextlib import contextmanager
@@ -69,22 +70,22 @@ def with_plan_session_memo(fn: Callable) -> Callable:
 
 
 def memo_read_defaults(container: Any) -> Optional[Dict[str, Any]]:
-    """Read `runtime/defaults.json` once per `cache_path` in the active session memo, shared read-only."""
+    """Read `runtime/defaults.json` once per `cache_path` in the active session memo."""
     if container is None or not container.cache_path:
         return None
-    from neurobrix.core.read_only import read_only
     bucket = plan_memo_bucket("defaults")
     key = str(container.cache_path)
     if bucket is not None and key in bucket:
-        return bucket[key]
+        cached = bucket[key]
+        return copy.deepcopy(cached) if cached is not None else None
     p = container.cache_path / "runtime" / "defaults.json"
     if not p.exists():
         val = None
     else:
         with open(p, encoding="utf-8") as f:
-            val = read_only(json.load(f))
+            val = json.load(f)
     if bucket is not None:
-        bucket[key] = val
+        bucket[key] = copy.deepcopy(val) if val is not None else None
     return val
 
 

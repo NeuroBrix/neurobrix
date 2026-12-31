@@ -57,26 +57,17 @@ def test_vendor_file_for_device_caches_directory_scan(monkeypatch):
 
 
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
-def test_memo_read_defaults_and_topology_are_read_only_without_deepcopy(tmp_path, branch):
+def test_memo_flow_topology_is_read_only_without_deepcopy(tmp_path, branch):
     if branch == "pytorch":
         pytest.importorskip("torch")
         from neurobrix.pytorch.prism import plan_cache as pc
     else:
         from neurobrix.triton.prism import plan_cache as pc
 
-    (tmp_path / "runtime").mkdir()
-    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": 128, "nested": [1, 2]}))
     (tmp_path / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive_generation"}}))
     c = SimpleNamespace(cache_path=tmp_path)
     solver = SimpleNamespace()
     with pc.use_plan_session_memo(solver):
-        d1 = pc.memo_read_defaults(c)
-        d2 = pc.memo_read_defaults(c)
-        assert d1 is d2
-        assert isinstance(d1, ReadOnlyDict)
-        with pytest.raises(TypeError):
-            d1["max_tokens"] = 999
-
         t1 = pc.memo_flow_topology(c, None)
         t2 = pc.memo_flow_topology(c, None)
         assert t1 is t2
