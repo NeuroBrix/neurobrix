@@ -1387,7 +1387,8 @@ def test_the_reader_thread_writes_places_loaded_in_inference_mode():
         pool.restore()
 
 
-def test_the_reader_thread_converts_alone_and_the_engine_keeps_its_threads():
+@pytest.mark.parametrize("width, reader", [(3, 1), (16, 4), (40, 4)])
+def test_the_reader_thread_converts_on_a_few_threads_and_the_engine_keeps_its_own(width, reader):
     """The engine thread computes the experts off the card on the host's cores: a reader converting with a team of the
     same width slowed the whole answer (granite, 96 MB of pinned experts: 32 s against 21 s)."""
     if not _has_torch_branch():
@@ -1396,7 +1397,7 @@ def test_the_reader_thread_converts_alone_and_the_engine_keeps_its_threads():
     import torch
     mod = dict(_pool_builders())["pytorch"]
     before, seen, later = torch.get_num_threads(), [], []
-    torch.set_num_threads(3)
+    torch.set_num_threads(width)
     try:
         pool, homes, value, _held, _freed = _built("pytorch", mod, 72)
         fill = pool._fill
@@ -1411,13 +1412,13 @@ def test_the_reader_thread_converts_alone_and_the_engine_keeps_its_threads():
                 assert pool.prefetch_to_ram(*key, score_fn=lambda _k: 0.0)
                 got = pool.get(*key, score_fn=lambda _k: 0.0)
                 assert all(_values("pytorch", t) == [value[key]] * 6 for t in got)
-            assert torch.get_num_threads() == 3
+            assert torch.get_num_threads() == width
             other = threading.Thread(target=lambda: later.append(torch.get_num_threads()))
             other.start()
             other.join()
-            assert [n for name, n in seen if name == "nbx-expert-ssd"] == [1, 1] * (turn + 1)
+            assert [n for name, n in seen if name == "nbx-expert-ssd"] == [reader, reader] * (turn + 1)
             pool.restore()
-        assert later == [3, 3]
+        assert later == [width, width]
     finally:
         torch.set_num_threads(before)
 

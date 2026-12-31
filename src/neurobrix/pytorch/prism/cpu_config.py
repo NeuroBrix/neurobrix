@@ -103,14 +103,19 @@ def strategy_involves_cpu(strategy: str, device_count: int) -> bool:
     return strategy in _CPU_COMPUTE_STRATEGIES
 
 
-def compute_on_this_thread_alone() -> None:
-    """The calling thread computes by itself from now on; every other thread, and those to come, keep the width
-    `apply_thread_config` set. For a thread that works beside the engine's: torch gives each thread a team of the full
-    width, and two teams on the same cores slow both."""
+def side_threads(compute_threads: int) -> int:
+    """The threads of the work done beside the engine's own computation: a quarter of its threads, at most 4."""
+    return max(1, min(4, compute_threads // 4))
+
+
+def compute_beside_the_engine() -> None:
+    """The calling thread computes with `side_threads` from now on; every other thread, and those to come, keep the
+    width `apply_thread_config` set. For a thread that works beside the engine's: torch gives each thread a team of the
+    full width, and two such teams on the same cores slow both."""
     import threading
     import torch
     width = torch.get_num_threads()     # asked first: a thread's first question to torch sets its team to the width
-    torch.set_num_threads(1)            # this thread's team, and the width of the threads to come: given back below
+    torch.set_num_threads(side_threads(width))  # this thread's team, and the threads to come: given back below
     giver = threading.Thread(target=torch.set_num_threads, args=(width,), name="nbx-torch-width")
     giver.start()
     giver.join()
@@ -130,7 +135,7 @@ def apply_thread_config(cpu: CPUConfig, involves_cpu: bool, mode: str = "compile
         raise ValueError(f"apply_thread_config: mode {mode!r} runs the Triton branch, whose thread variables are set by "
                          f"its own Prism (neurobrix.triton.prism.cpu_config); the PyTorch Prism sets the PyTorch modes'")
     intra_threads = cpu.compute_threads
-    inter_threads = max(1, min(4, intra_threads // 4))
+    inter_threads = side_threads(intra_threads)
     import os
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TRITON_CPU_MAX_THREADS"):
         os.environ[var] = str(intra_threads)
