@@ -3,6 +3,8 @@
 
 id: rtx3060-12g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 3.0/4.0 desktop platform (dual-channel DDR4-3200, 51.2 GB/s; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 51.2
 summary:
   total_gpus: 1
   total_vram_gb: 12
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA GeForce RTX 3060
   memory_mb: 12288
+  # NVIDIA GeForce RTX 3060 12GB specs (GDDR6, 192-bit, 15 Gbps): https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3060-3060ti/
+  memory_bandwidth_gbps: 360
   compute_capability: '8.6'
   supports_dtypes:
   - float32

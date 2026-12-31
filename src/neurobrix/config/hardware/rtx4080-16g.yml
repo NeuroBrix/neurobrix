@@ -3,6 +3,8 @@
 
 id: rtx4080-16g
 vendor: nvidia
+# Platform reference RAM bandwidth: Ada desktop platform (dual-channel DDR5-5600, 89.6 GB/s; JEDEC JESD79-5)
+host_memory_bandwidth_gbps: 89.6
 summary:
   total_gpus: 1
   total_vram_gb: 16
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA GeForce RTX 4080
   memory_mb: 16384
+  # NVIDIA GeForce RTX 4080 16GB specs (GDDR6X, 256-bit, 22.4 Gbps): https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4080-family/
+  memory_bandwidth_gbps: 716.8
   compute_capability: '8.9'
   supports_dtypes:
   - float32

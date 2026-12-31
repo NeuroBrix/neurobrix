@@ -286,20 +286,48 @@ def take_host_facts(data: dict, name: str, sibling: Mapping, took: list) -> None
             took.append(f"host: {k} from {name}")
 
 
+def host_memory_owed(vendor: Optional[Mapping], host: Optional[Mapping], engine: str) -> bool:
+    """Whether `engine` owes its host memory copy bandwidth (`host_memory_gbps`, measured at first launch): neither the
+    vendor's `host_measured` block nor the profile's states its figure."""
+    return not (has(vendor, "host_memory_gbps", engine) or has(host, "host_memory_gbps", engine))
+
+
+def put_host_memory(data: dict, engine: str, gbps: float, source: str) -> List[str]:
+    """`engine`'s host memory copy bandwidth into the profile `data`'s `host_measured`, beside the other engine's, with
+    its source line; the keys written."""
+    host = data.setdefault("host_measured", {})
+    put(host, "host_memory_gbps", engine, gbps)
+    host["source"] = (f"{host['source']}; " if host.get("source") else "") + f"{engine}: {source}"
+    return ["host_memory_gbps"]
+
+
 def host_facts_owed(vendor: Optional[Mapping], host: Optional[Mapping], engine: str) -> bool:
-    """Whether `engine` owes its host GEMM and copy: neither the vendor's `host_measured` block nor the profile's
-    states its figure."""
+    """Whether `engine` owes its host GEMM (`host_matmul_gflops`, measured lazily when a host-placed plan is priced):
+    neither the vendor's `host_measured` block nor the profile's states its figure."""
     return not (has(vendor, "host_matmul_gflops", engine) or has(host, "host_matmul_gflops", engine))
 
 
-def put_host_facts(data: dict, engine: str, gflops: float, gbps: float, source: str) -> List[str]:
-    """`engine`'s host GEMM and copy into the profile `data`'s `host_measured`, beside the other engine's, with their
-    source line; the keys written."""
+def put_host_facts(
+    data: dict,
+    engine: str,
+    gflops: Optional[float],
+    gbps: Optional[float],
+    source: str,
+) -> List[str]:
+    """`engine`'s host GEMM and/or copy into the profile `data`'s `host_measured`, beside the other engine's, with their
+    source line; the keys written. A None figure is left untouched (so a lazy `host_matmul_gflops` measure keeps the
+    `host_memory_gbps` already measured at first launch)."""
     host = data.setdefault("host_measured", {})
-    put(host, "host_matmul_gflops", engine, gflops)
-    put(host, "host_memory_gbps", engine, gbps)
-    host["source"] = (f"{host['source']}; " if host.get("source") else "") + f"{engine}: {source}"
-    return ["host_matmul_gflops", "host_memory_gbps"]
+    written: List[str] = []
+    if gflops is not None:
+        put(host, "host_matmul_gflops", engine, gflops)
+        written.append("host_matmul_gflops")
+    if gbps is not None:
+        put(host, "host_memory_gbps", engine, gbps)
+        written.append("host_memory_gbps")
+    if written:
+        host["source"] = (f"{host['source']}; " if host.get("source") else "") + f"{engine}: {source}"
+    return written
 
 
 def device_speeds_owed(first: Mapping, engine: str) -> bool:
@@ -315,3 +343,49 @@ def put_device_speeds(first: dict, engine: str, speeds: Dict[str, Any], source: 
         put(first, key, engine, figure)
     first["source"] = (f"{first['source']}; " if first.get("source") else "") + f"{engine}: {source}"
     return sorted(speeds)
+
+
+def _read_edac_ram_types() -> List[str]:
+    """Return sorted distinct non-empty EDAC DIMM memory types readable without sudo on Linux."""
+    from pathlib import Path
+    edac = Path("/sys/devices/system/edac/mc")
+    if not edac.is_dir():
+        return []
+    found = set()
+    for p in sorted(edac.glob("mc*/dimm*/dimm_mem_type")):
+        try:
+            val = p.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        if val and val.lower() not in ("unknown", "empty", "reserved"):
+            found.add(val)
+    return sorted(found)
+
+
+def detect_ram_info() -> Dict[str, Any]:
+    """Read-only, non-privileged OS RAM metadata when exposed without sudo; {} otherwise."""
+    import platform
+    import subprocess
+    system = platform.system()
+    if system == "Linux":
+        types = _read_edac_ram_types()
+        return {"type": ", ".join(types), "source": "sysfs:/sys/devices/system/edac"} if types else {}
+    if system == "Darwin":
+        try:
+            r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=2)
+        except Exception:
+            return {}
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            return {"memsize_bytes": int(r.stdout.strip()), "source": "sysctl:hw.memsize"}
+    return {}
+
+
+def record_ram_info(data: dict) -> None:
+    """Record unprivileged OS RAM metadata into `cpu` or `host_measured` when available and not yet set."""
+    cpu = data.get("cpu")
+    target = cpu if isinstance(cpu, dict) else data.setdefault("host_measured", {})
+    if "ram_info" in target:
+        return
+    info = detect_ram_info()
+    if info:
+        target["ram_info"] = info

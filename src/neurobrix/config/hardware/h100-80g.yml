@@ -3,6 +3,8 @@
 
 id: h100-80g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 5.0 datacenter platform (8-channel DDR5-4800, 307.2 GB/s per socket; JEDEC JESD79-5)
+host_memory_bandwidth_gbps: 307.2
 summary:
   total_gpus: 1
   total_vram_gb: 80
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA H100-SXM5-80GB
   memory_mb: 81920
+  # NVIDIA H100 SXM5 80GB datasheet (3.35 TB/s HBM3): https://resources.nvidia.com/en-us-tensor-core/nvidia-tensor-core-gpu-datasheet
+  memory_bandwidth_gbps: 3350
   compute_capability: '9.0'
   supports_dtypes:
   - float32

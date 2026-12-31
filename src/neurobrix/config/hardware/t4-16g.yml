@@ -3,6 +3,8 @@
 
 id: t4-16g
 vendor: nvidia
+# Platform reference RAM bandwidth: PCIe 3.0 server platform (6-channel DDR4-2933, 140.8 GB/s per socket; JEDEC JESD79-4)
+host_memory_bandwidth_gbps: 140.8
 summary:
   total_gpus: 1
   total_vram_gb: 16
@@ -12,6 +14,8 @@ devices:
   brand: nvidia
   model: NVIDIA Tesla T4
   memory_mb: 16384
+  # NVIDIA Tesla T4 datasheet (16 GB GDDR6, 256-bit): https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/tesla-t4/t4-tensor-core-datasheet-951643.pdf
+  memory_bandwidth_gbps: 300
   compute_capability: '7.5'
   supports_dtypes:
   - float32
