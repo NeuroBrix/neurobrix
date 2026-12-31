@@ -32,3 +32,10 @@ jobs:
             exit 1
           fi
           echo "Commit message hygiene gate passed."
+  selfhosted-guard:
+    name: Enforce self-hosted workflow guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Verify self-hosted runner guard
+        run: python3 scripts/ci/selfhosted_guard_check.py .github/workflows/*.yml

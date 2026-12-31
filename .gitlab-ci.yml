@@ -92,3 +92,49 @@ pages:
   artifacts:
     paths:
       - public
+
+build-package-selfhosted:
+  stage: build
+  tags:
+    - nbx-linux
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - python3 -m venv .venv-gl
+    - source .venv-gl/bin/activate
+    - python -m pip install --disable-pip-version-check --upgrade pip build
+    - python -m build --outdir dist
+    - rm -rf .venv-gl
+  artifacts:
+    paths:
+      - dist/
+
+release-gitlab:
+  stage: publish
+  tags:
+    - nbx-linux
+  needs:
+    - job: build-package-selfhosted
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - |
+      python3 - <<'PY'
+      import json, os, pathlib, urllib.parse, urllib.request
+      api, pid, tag, tok = os.environ["CI_API_V4_URL"], os.environ["CI_PROJECT_ID"], os.environ["CI_COMMIT_TAG"], os.environ["CI_JOB_TOKEN"]
+      ver = tag.lstrip("v")
+      links = []
+      for f in sorted(pathlib.Path("dist").glob("*")):
+          if not f.is_file():
+              continue
+          url = f"{api}/projects/{pid}/packages/generic/neurobrix/{ver}/{urllib.parse.quote(f.name)}"
+          req = urllib.request.Request(url, data=f.read_bytes(), method="PUT", headers={"JOB-TOKEN": tok})
+          with urllib.request.urlopen(req, timeout=120) as r:
+              assert r.status in (200, 201), r.status
+          links.append({"name": f.name, "url": url, "direct_asset_path": f"/{f.name}", "link_type": "package"})
+      payload = json.dumps({"name": f"neurobrix {tag}", "tag_name": tag, "assets": {"links": links}}).encode()
+      req = urllib.request.Request(f"{api}/projects/{pid}/releases", data=payload, method="POST", headers={"JOB-TOKEN": tok, "Content-Type": "application/json"})
+      with urllib.request.urlopen(req, timeout=60) as r:
+          print("Release created:", r.status)
+      PY
