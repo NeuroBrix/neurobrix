@@ -196,8 +196,8 @@ class _PhaseCascadeMixin:
         if ring is not None:
             ring.release(component_name)
 
-    def cleanup_cascade(self) -> None:
-        """Close the component-level `SSDReadaheadRing` and clear cached shard spans."""
+    def cleanup(self) -> None:
+        """Close the component-level `SSDReadaheadRing`, clear cached shard spans, and chain parent cleanup."""
         ring = getattr(self, "_cascade_ssd_ring", None)
         if ring is not None:
             ring.close()
@@ -205,6 +205,9 @@ class _PhaseCascadeMixin:
         spans = getattr(self, "_cascade_spans", None)
         if spans is not None:
             spans.clear()
+        parent = getattr(super(), "cleanup", None)
+        if callable(parent):
+            parent()
 
 
 def _load_sharded_weights(self, component_name: str) -> None:

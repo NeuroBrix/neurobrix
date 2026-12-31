@@ -147,7 +147,6 @@ def stream_linear_chunks(
     *,
     chunk_bytes: int,
     compute_dtype: Any = None,
-    readahead_ring: Optional[SSDReadaheadRing] = None,
 ) -> nbxtensor.Tensor:
     """Compute `hidden @ weight.T` via `nbxtensor` ops by streaming `[chunk_rows, in_features]` slices.
 
@@ -165,11 +164,11 @@ def stream_linear_chunks(
     out = None
     lead_slices = (slice(None),) * max(0, len(hidden.shape) - 1)
     has_file = bool(shard_path) and os.path.isfile(str(shard_path))
-    owns_ring = False
-    ring = readahead_ring
-    if ring is None and has_file and out_features > chunk_rows and dev.split(":", 1)[0] != "cpu":
-        ring = SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device=dev, no_cache=True)
-        owns_ring = True
+    ring = (
+        SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device=dev, no_cache=True)
+        if (has_file and out_features > chunk_rows and dev.split(":", 1)[0] != "cpu")
+        else None
+    )
     try:
         for start_row in range(0, out_features, chunk_rows):
             nrows = min(chunk_rows, out_features - start_row)
@@ -197,7 +196,7 @@ def stream_linear_chunks(
             out[(*lead_slices, slice(start_row, start_row + nrows))] = part
             del w_t, part
     finally:
-        if owns_ring and ring is not None:
+        if ring is not None:
             ring.close()
     return out
 

@@ -130,7 +130,6 @@ def stream_linear_chunks(
     *,
     chunk_bytes: int,
     compute_dtype: Any = None,
-    readahead_ring: Optional[SSDReadaheadRing] = None,
 ) -> torch.Tensor:
     """Compute `hidden @ weight.T` via torch ops by streaming `[chunk_rows, in_features]` slices.
 
@@ -147,11 +146,11 @@ def stream_linear_chunks(
     dev = str(hidden.device)
     out = torch.empty((*hidden.shape[:-1], int(out_features)), dtype=target_dtype, device=dev)
     has_file = bool(shard_path) and os.path.isfile(str(shard_path))
-    owns_ring = False
-    ring = readahead_ring
-    if ring is None and has_file and out_features > chunk_rows and dev.split(":", 1)[0] != "cpu":
-        ring = SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device=dev, no_cache=True)
-        owns_ring = True
+    ring = (
+        SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device=dev, no_cache=True)
+        if (has_file and out_features > chunk_rows and dev.split(":", 1)[0] != "cpu")
+        else None
+    )
     try:
         for start_row in range(0, out_features, chunk_rows):
             nrows = min(chunk_rows, out_features - start_row)
@@ -171,7 +170,7 @@ def stream_linear_chunks(
             out[..., start_row:start_row + nrows] = torch.matmul(h_cast, torch.transpose(w_t, 0, 1))
             del w_t
     finally:
-        if owns_ring and ring is not None:
+        if ring is not None:
             ring.close()
     return out
 

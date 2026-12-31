@@ -438,7 +438,9 @@ def test_phase_and_cpu_streaming_prefetch_next_component_and_demote(branch, stra
         assert execs["transformer"].load_calls[-1]["host_held"] is not None, "must load from prefetched RAM buffer"
         assert "vae" in ring, "must prefetch vae during transformer compute"
     finally:
-        strat.cleanup_cascade()
+        ring_c = getattr(strat, '_cascade_ssd_ring', None)
+        if ring_c is not None:
+            ring_c.close()
 
 
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
@@ -487,7 +489,9 @@ def test_cold_initial_load_resident_strategies_prefetches_in_execution_order(bra
             ring = getattr(strat, "_cascade_ssd_ring", None)
             assert ring is not None and "core" in ring, f"{cls.__name__} ({branch}) must prefetch next component on cold load"
         finally:
-            strat.cleanup_cascade()
+            ring_c = getattr(strat, '_cascade_ssd_ring', None)
+        if ring_c is not None:
+            ring_c.close()
 
 
 @pytest.mark.parametrize("branch", ["triton", "pytorch"])
@@ -529,7 +533,9 @@ def test_phase_cascade_respects_ram_budget_and_metal_inert(branch, tmp_path):
     )
     strat_mps = LazySequentialStrategy(ctx_mps, "lazy_sequential")
     assert strat_mps._prefetch_next_component("c1") is False
-    strat_mps.cleanup_cascade()
+    ring_m = getattr(strat_mps, '_cascade_ssd_ring', None)
+    if ring_m is not None:
+        ring_m.close()
 
 
 # =========================================================================
@@ -554,58 +560,101 @@ def test_stream_linear_chunks_ssd_readahead_ring_bit_identical_and_bounded(branc
     if branch == "pytorch":
         import torch
         from neurobrix.pytorch.mapped_pages import ShardMaps
-        from neurobrix.pytorch.strategies.disk_tensor_stream import stream_linear_chunks
+        import neurobrix.pytorch.strategies.disk_tensor_stream as dts
         from neurobrix.pytorch.strategies.ssd_readahead import SSDReadaheadRing
 
         maps = ShardMaps(no_cache=True)
         h = torch.from_numpy(h_np)
-        ref = stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96)
-        with SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device="cpu", no_cache=True) as ring:
-            prefetched_rows: List[int] = []
-            max_slots_seen = 0
-            orig_pf = ring.prefetch
+        ref = dts.stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96)
 
-            def spy_pf(gk, spans):
+        # Exercise bounded 2-slot SSDReadaheadRing path on a discrete-device stream
+        prefetched_rows: List[int] = []
+        max_slots_seen = 0
+        final_len: List[int] = []
+
+        class _SpyRing(SSDReadaheadRing):
+            def prefetch(self, gk, spans):
                 nonlocal max_slots_seen
                 prefetched_rows.append(int(gk))
-                res = orig_pf(gk, spans)
-                max_slots_seen = max(max_slots_seen, len(ring))
+                res = super().prefetch(gk, spans)
+                max_slots_seen = max(max_slots_seen, len(self))
                 return res
 
-            ring.prefetch = spy_pf  # type: ignore[method-assign]
-            got = stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96, readahead_ring=ring)
-            assert torch.equal(got, ref), "output bytes must be strictly identical"
-            assert prefetched_rows == [3, 6, 9], f"expected sequential next-chunk prefetch, got {prefetched_rows}"
-            assert max_slots_seen <= 2
-            assert len(ring) == 0, "all chunk slots must be released after streaming"
+            def close(self):
+                final_len.append(len(self))
+                super().close()
+
+        class _FakeCudaHidden:
+            def __init__(self, t):
+                self._t = t
+                self.shape = t.shape
+                self.dtype = t.dtype
+                self.device = "cuda:0"
+
+            def to(self, dtype):
+                return self._t.to(dtype)
+
+        orig_empty = torch.empty
+        orig_matmul = torch.matmul
+        monkeypatch.setattr(dts, "SSDReadaheadRing", _SpyRing)
+        monkeypatch.setattr(dts, "_acquire_chunk_weight", lambda ring, sm, span, sr, dev: (
+            (ring.acquire(sr, [span])["w"], ring.release(sr))[0] if (ring is not None and ring.active)
+            else dts.read_mapped_tensor(sm, span.shard_path, span.offset, span.shape, span.sf_dtype, device="cpu")
+        ))
+        monkeypatch.setattr(dts.torch, "empty", lambda shape, dtype=None, device=None: orig_empty(shape, dtype=dtype, device="cpu"))
+        monkeypatch.setattr(dts.torch, "matmul", lambda a, b: orig_matmul(a._t if isinstance(a, _FakeCudaHidden) else a, b))
+
+        got = dts.stream_linear_chunks(maps, str(shard), off, _FakeCudaHidden(h), 12, 8, "F32", chunk_bytes=96)
+        assert torch.equal(got, ref), "output bytes must be strictly identical"
+        assert prefetched_rows == [3, 6, 9], f"expected sequential next-chunk prefetch, got {prefetched_rows}"
+        assert max_slots_seen <= 2
+        assert final_len and all(n == 0 for n in final_len), f"all chunk slots must be released before close: {final_len}"
     else:
         import nbxtensor
         from neurobrix.triton.mapped_pages import ShardMaps
-        from neurobrix.triton.strategies.disk_tensor_stream import stream_linear_chunks
+        import neurobrix.triton.strategies.disk_tensor_stream as dts
         from neurobrix.triton.strategies.ssd_readahead import SSDReadaheadRing
 
         monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1), device="cpu"))
-        monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
+        monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(
+            (a._t.numpy() if hasattr(a, "_t") else a.numpy()) @ b.numpy(), device="cpu"
+        ))
         monkeypatch.setattr(nbxtensor, "empty", lambda shape, dtype=None, device=None: nbxtensor.from_numpy(np.empty(shape, dtype=np.float32), device="cpu"))
 
         maps = ShardMaps(no_cache=True)
         h = nbxtensor.from_numpy(h_np, device="cpu")
-        ref = stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96)
-        with SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device="cpu", no_cache=True) as ring:
-            prefetched_rows = []
-            max_slots_seen = 0
-            orig_pf = ring.prefetch
+        ref = dts.stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96)
 
-            def spy_pf(gk, spans):
+        prefetched_rows = []
+        max_slots_seen = 0
+        final_len = []
+
+        class _SpyRing(SSDReadaheadRing):
+            def prefetch(self, gk, spans):
                 nonlocal max_slots_seen
                 prefetched_rows.append(int(gk))
-                res = orig_pf(gk, spans)
-                max_slots_seen = max(max_slots_seen, len(ring))
+                res = super().prefetch(gk, spans)
+                max_slots_seen = max(max_slots_seen, len(self))
                 return res
 
-            ring.prefetch = spy_pf  # type: ignore[method-assign]
-            got = stream_linear_chunks(maps, str(shard), off, h, 12, 8, "F32", chunk_bytes=96, readahead_ring=ring)
-            assert np.array_equal(got.numpy(), ref.numpy()), "output bytes must be strictly identical"
-            assert prefetched_rows == [3, 6, 9], f"expected sequential next-chunk prefetch, got {prefetched_rows}"
-            assert max_slots_seen <= 2
-            assert len(ring) == 0, "all chunk slots must be released after streaming"
+            def close(self):
+                final_len.append(len(self))
+                super().close()
+
+        class _FakeCudaNBX:
+            def __init__(self, t):
+                self._t = t
+                self.shape = t.shape
+                self.dtype = t.dtype
+                self.device = "cuda:0"
+
+            def to(self, dtype):
+                return self._t.to(dtype)
+
+        monkeypatch.setattr(dts, "SSDReadaheadRing", _SpyRing)
+        monkeypatch.setattr(dts, "_move_host_chunk", lambda t, dev: t)
+        got = dts.stream_linear_chunks(maps, str(shard), off, _FakeCudaNBX(h), 12, 8, "F32", chunk_bytes=96)
+        assert np.array_equal(got.numpy(), ref.numpy()), "output bytes must be strictly identical"
+        assert prefetched_rows == [3, 6, 9], f"expected sequential next-chunk prefetch, got {prefetched_rows}"
+        assert max_slots_seen <= 2
+        assert final_len and all(n == 0 for n in final_len), f"all chunk slots must be released before close: {final_len}"
