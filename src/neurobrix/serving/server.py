@@ -315,6 +315,14 @@ class ServingDaemon:
         finally:
             self._watchdog_exit_fn(self._close_forked_child(code))
 
+    def end_process(self) -> None:
+        """End the process of a foreground daemon that served and stopped: the log is flushed, then the process ends as a
+        forked child's does. The command runs it as the last exit handler, after those of the libraries: the
+        interpreter's teardown, which follows, would free the graphs and the weights object by object, seconds after the
+        listener closed, for memory the process's end gives back at once."""
+        logging.shutdown()
+        self._watchdog_exit_fn(self._close_forked_child(0))
+
     def _close_forked_child(self, code: int) -> int:
         """Write what the exit handlers would have written and flush the log; the exit code, made non-zero when either
         failed (the log may have lost its last lines: not a clean end)."""
@@ -1145,16 +1153,19 @@ class ServingDaemon:
 
     def _shutdown(self) -> Dict[str, Any]:
         """Stop every running operation (`stopped`), wait for it to return,
-        then unload under the inference lock. The listener closes once this
-        reply is sent."""
+        then close the engine's stores on the inference worker. The listener
+        closes once this reply is sent, and the process ends: its end gives the
+        card back whole. A release component by component collected the whole
+        process once per component, longer than the client waits for this reply,
+        and the daemon was killed while it answered."""
         self._running = False
         for op in self._ops.stop_all("shutdown"):
             op.done.wait(self._settings["cancel_ack_timeout_s"])
-        job = self._worker.submit(self._engine.unload, "unload")
+        job = self._worker.submit(self._engine.close, "close")
         if not job.done.wait(self._settings["cancel_ack_timeout_s"]):
             self._close_listener()
             return make_response(error="shutdown: the running generation did not stop within "
-                                       "serving.cancel_ack_timeout_s; the daemon exits without unloading")
+                                       "serving.cancel_ack_timeout_s; the daemon exits without closing its stores")
         job.outcome()
         return make_response({"status": "ok"})
 

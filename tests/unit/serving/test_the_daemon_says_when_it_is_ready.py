@@ -55,7 +55,7 @@ class LoadingEngine(FakeEngine):
         if self.fail:
             raise RuntimeError(self.fail)
 
-    def unload(self):
+    def close(self):
         pass
 
     def context_line(self):

@@ -179,7 +179,7 @@ class FakeEngine:
     def new_conversation(self):
         pass
 
-    def unload(self):
+    def close(self):
         pass
 
 

@@ -145,8 +145,20 @@ def _start_with_slow_consent(build_daemon, start_daemon, *, accept_slow: bool) -
         start_daemon(build_daemon(True))
 
 
+def _ends_the_process_it_served_in() -> list:
+    """The list a foreground `serve` puts its daemon in once it has served and stopped: that daemon then ends the process
+    as the last exit handler. Handlers run last-in first-out: called before the engine's libraries are loaded, so theirs
+    run first. A daemon that never served is not in it, and the process ends as any other."""
+    import atexit
+    served: list = []
+    atexit.register(lambda: served and served[0].end_process())
+    return served
+
+
 def cmd_serve(args):
     """Start the serving daemon."""
+    foreground = getattr(args, 'foreground', False)
+    served = _ends_the_process_it_served_in() if foreground else []
     from neurobrix.serving.client import DaemonClient
     from neurobrix.serving.server import ServingDaemon, validate_keep_alive
 
@@ -162,7 +174,6 @@ def cmd_serve(args):
     mode = _resolve_serve_mode(args)
 
     timeout = _resolve_serve_timeout(args)
-    foreground = getattr(args, 'foreground', False)
     from neurobrix.core.state.price import validate_max_context
     try:
         max_context = validate_max_context(getattr(args, 'max_context', None))
@@ -199,6 +210,11 @@ def cmd_serve(args):
         max_concurrent = getattr(args, "max_concurrent", 1)
         if max_concurrent != 1:
             extra_kw["max_concurrent"] = max_concurrent          # validated by the daemon (an integer >= 1)
+        def _serve(daemon) -> None:
+            daemon.start(foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
+                         ready_file=getattr(args, 'ready_file', None))
+            served.append(daemon)
+
         _start_with_slow_consent(
             lambda allow_slow: ServingDaemon(
                 model_name=args.model, hardware_id=hardware_id, mode=mode,
@@ -207,10 +223,7 @@ def cmd_serve(args):
                 **extra_kw, **kv_runtime_kwargs_from(args),
                 **accel_runtime_kwargs_from(args),
             ),
-            lambda daemon: daemon.start(
-                foreground=foreground, ready_fd=getattr(args, 'ready_fd', None),
-                ready_file=getattr(args, 'ready_file', None),
-            ),
+            _serve,
             accept_slow=bool(getattr(args, 'accept_slow', False)),
         )
     except Exception as exc:
@@ -226,7 +239,7 @@ def cmd_serve(args):
 
 
 def stop_daemon(quiet: bool = False) -> bool:
-    """Stop the running serving daemon with escalation: socket shutdown (clean VRAM unload)
+    """Stop the running serving daemon with escalation: socket shutdown (the daemon ends by itself)
     -> SIGTERM -> SIGKILL. Returns True if no daemon is running afterward, False if it could
     not be stopped."""
     import os

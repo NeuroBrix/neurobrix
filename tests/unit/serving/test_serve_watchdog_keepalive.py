@@ -52,6 +52,9 @@ class _FakeEngine:
         self.load_calls += 1
         self._is_loaded = True
 
+    def close(self) -> None:
+        pass
+
     def unload(self) -> None:
         self.unload_calls += 1
         self._is_loaded = False

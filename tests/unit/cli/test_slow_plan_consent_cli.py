@@ -255,6 +255,9 @@ def test_cmd_serve_foreground_prompts_on_tty_and_exits_75_when_declined(monkeypa
             if not self.accept_slow:
                 raise SlowPlanConsentRequired(self.model_name, _slow_assessment())
 
+        def end_process(self):
+            pass
+
     monkeypatch.setattr(client_mod.DaemonClient, "is_running", staticmethod(lambda: False))
     monkeypatch.setattr(serve_cmd, "_resolve_serve_mode", lambda _args: "triton")
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
