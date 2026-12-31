@@ -42,7 +42,7 @@ from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.pytorch.prism.per_card_kv import (
     chosen_kv_quant, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    duplex_state_breakdown_for, finalize_rung_kv_room, fit_paged_cache_len, kv_paged_bytes, kv_plan_page, skip_tied_for_component, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve,
+    duplex_state_breakdown_for, finalize_rung_kv_room, kv_paged_bytes, kv_plan_page, skip_tied_for_component, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve,
 )
 from neurobrix.pytorch.prism import candidate_cuts as CC, owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -4386,9 +4386,9 @@ class PrismSolver:
             except RuntimeError:
                 session_reach = None
         layer_k_dims, layer_v_dims = kv_layer_dims(entry)
-        fitted_len, llm_mem_bytes = fit_paged_cache_len(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self))
+        llm_mem_bytes = kv_paged_bytes(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self))
         plan = KVCachePlan(
-            max_cache_len=fitted_len, num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]), k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype,
+            max_cache_len=size["max_cache_len"], num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]), k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype,
             memory_bytes=llm_mem_bytes + duplex_extra, per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
             session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)), layer_k_dims=layer_k_dims, layer_v_dims=layer_v_dims, duplex_state_bytes=duplex_extra)
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)

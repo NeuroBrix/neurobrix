@@ -211,6 +211,8 @@ neurobrix run [options]
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--duplex` | - | Run a simultaneous full-duplex streaming conversation (models declaring flow.duplex) |
+| `--duplex-window` `{off,basic,context}` | - | Duplex sliding-window mode when running with --duplex (off, basic, context) |
 | `--profile-kernels` `JSON` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
 | `--proof-card` `N` | - | A spare card the run is given for the element-wise proofs of its first launch (a visible ordinal, numbered as the plan numbers its cards; Triton modes): declared to the library with the plan's own cards, the proof's worker runs on the freest of them. Without it, only the plan's cards |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -636,6 +638,8 @@ neurobrix plan [options] [target]
 | `--input-video` `INPUT_VIDEO` | - | Optional input video path |
 | `--messages` `FILE` | - | Optional JSON file of a whole conversation, as `run` reads it |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
+| `--duplex` | off | Plan for a simultaneous full-duplex streaming session |
+| `--duplex-window` `{off,basic,context}` | - | Duplex sliding-window mode when planning with --duplex |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
@@ -840,6 +844,8 @@ neurobrix calibrate [options]
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--duplex` | - | Run a simultaneous full-duplex streaming conversation (models declaring flow.duplex) |
+| `--duplex-window` `{off,basic,context}` | - | Duplex sliding-window mode when running with --duplex (off, basic, context) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## autotune
@@ -1089,6 +1095,8 @@ neurobrix drift [options]
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
+| `--duplex` | - | Run a simultaneous full-duplex streaming conversation (models declaring flow.duplex) |
+| `--duplex-window` `{off,basic,context}` | - | Duplex sliding-window mode when running with --duplex (off, basic, context) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## coverage

@@ -1,5 +1,5 @@
 """Bidirectional RFC 6455 WebSocket door for live full-duplex conversations (`/v1/duplex/ws`)
-and half-duplex `/v1/chat/completions` orchestration.
+and half-duplex `/v1/chat/completions` handling.
 
 Pure Python stdlib framing (zero external WebSocket dependency, zero torch import).
 Single-user invariant (`MOTEUR.md` sub-engine 17): only one duplex session may be active
@@ -671,7 +671,7 @@ def handle_duplex_ws(door, handler) -> None:
         _release_duplex_lock(door)
 
 
-# -- Half-duplex `/v1/chat/completions` orchestration --------------------------
+# -- Half-duplex `/v1/chat/completions` handling --------------------------
 
 def is_half_duplex_request(body: Dict[str, Any]) -> bool:
     if body.get("duplex_mode") is not None:

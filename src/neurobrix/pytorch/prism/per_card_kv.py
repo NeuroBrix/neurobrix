@@ -313,22 +313,6 @@ def kv_paged_bytes(positions: int, token_bytes: int, entry, kv_dtype: str, kv_de
     return -(-int(positions) // page) * page * int(token_bytes)
 
 
-def fit_paged_cache_len(positions: int, token_bytes: int, entry, kv_dtype: str, kv_devices, profile, room_bytes: int,
-                        kv_quant: str = "none") -> Tuple[int, int]:
-    """Return `(max_cache_len, memory_bytes)` fitted to whole KV pages within `room_bytes` when possible."""
-    specs = {int(d.index): d for d in getattr(profile, "devices", None) or ()}
-    page = max((kv_page_tokens(entry, kv_dtype, str(d), specs.get(int(str(d).rsplit(":", 1)[1])), room_bytes, kv_quant)
-                for d in (kv_devices or ()) if specs and ":" in str(d)), default=1)
-    pos = int(positions)
-    paged_pos = -(-pos // page) * page
-    mem = paged_pos * int(token_bytes)
-    if page > 1 and int(room_bytes) > 0 and mem > int(room_bytes):
-        fitted = (int(room_bytes) // (page * int(token_bytes))) * page
-        if fitted > 0:
-            return fitted, fitted * int(token_bytes)
-    return pos, mem
-
-
 def plan_beside_the_stage(plan_kv, remaining: int, stage: Dict[str, int]):
     """The decode cache in the room the staging buffer leaves (`served_stage_reserve`), the buffer recorded on it
     (`KVCachePlan.stage_reserve`). The served floor is never lowered for the buffer: where the buffer alone keeps the
