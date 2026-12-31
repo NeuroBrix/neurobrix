@@ -69,7 +69,9 @@ convolution embeds, is added. Its two entries (vendor nvidia/volta, active 7.0) 
 dropped under the new pin each is the figure stored before, so no other value moved.
 2026-12-27 (pin nbxtensor 7edf3c0): the ladders `autotune.buckets.one_deep_columns`, `attention_rows` and `attention_keys` of
 nvidia/volta are added. The same two entries are re-derived: with those three keys dropped under the new pin each is
-the figure stored before, so no other value moved."""
+the figure stored before, so no other value moved.2026-12-31 (pin nbxtensor 49b891e8): 48 vendor/active entries re-derived for nbxtensor 49b891e8 (attention_weights
+#4120 and apple_m4_pro ladders #4251); all other profile values unchanged.
+"""
 import hashlib
 import json
 import subprocess
