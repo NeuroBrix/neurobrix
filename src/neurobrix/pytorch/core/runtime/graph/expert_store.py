@@ -381,7 +381,14 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) 
         norm_w = arena[n_slot] if n_slot is not None else None
         if isinstance(norm_w, torch.Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
             x = x * torch.rsqrt(x.float().pow(2).mean(dim=-1, keepdim=True) + 1e-6).to(x.dtype) * norm_w.to(x.dtype)
-    logits = torch.nn.functional.linear(x, router_w)
+    if router_w.ndim != 2:
+        return []
+    if router_w.shape[1] == x.shape[-1]:
+        logits = torch.nn.functional.linear(x, router_w)
+    elif router_w.shape[0] == x.shape[-1]:
+        logits = torch.matmul(x, router_w)
+    else:
+        return []
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None

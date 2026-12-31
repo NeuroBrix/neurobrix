@@ -376,7 +376,14 @@ def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output)
         norm_w = arena[n_slot] if n_slot is not None else None
         if isinstance(norm_w, Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
             x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=1e-6)
-    logits = _F.linear(x, router_w)
+    if router_w.ndim != 2:
+        return []
+    if router_w.shape[1] == x.shape[-1]:
+        logits = _F.linear(x, router_w)
+    elif router_w.shape[0] == x.shape[-1]:
+        logits = nt.matmul(x, router_w)
+    else:
+        return []
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
