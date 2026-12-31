@@ -237,8 +237,11 @@ def _cut_layer_norm(op: OpCut) -> None:
     _outside(op, len(op.listed("normalized_shape", 1)))
     op.take(op.tensor("input", 0), op.axis)
     op.whole(op.maybe("weight", 2), op.maybe("bias", 3))
-    for tid in op.made[1:]:
-        op.take(tid, op.axis)
+    for tid in op.made[1:]:                      # its statistics, recorded at the traced extent where no op reads them
+        if op.shape(tid)[op.axis] == op.extent:
+            op.take(tid, op.axis)
+        else:
+            op.unread += (tid,)
 
 
 def _cut_rms_norm(op: OpCut) -> None:
