@@ -806,7 +806,7 @@ def test_triton_chunked_piece_preserves_compiled_passes_across_steps_and_recompi
 
     piece = _make_piece()
     compile_counts: List[int] = []
-    pass_seq_ids: List[int] = []
+    pass_seqs: List[Any] = []  # held: a freed address would be handed out again
 
     for s in range(3):
         current_step["i"] = s
@@ -822,7 +822,7 @@ def test_triton_chunked_piece_preserves_compiled_passes_across_steps_and_recompi
         pass_ex = piece._passes[0]
         assert pass_ex._triton_seq is not None
         assert len(pass_ex._weights) == 0
-        pass_seq_ids.append(id(pass_ex._triton_seq))
+        pass_seqs.append(pass_ex._triton_seq)
 
         # Reference: fresh piece compiled from scratch on this step.
         ref_piece = _make_piece()
@@ -841,8 +841,8 @@ def test_triton_chunked_piece_preserves_compiled_passes_across_steps_and_recompi
     # Step 0 compiled once; Step 1 reused the exact same compiled sequence (0 recompiles);
     # Step 2 changed fp32 pins so TritonSequence was dropped and recompiled.
     assert compile_counts == [1, 0, 1]
-    assert pass_seq_ids[0] == pass_seq_ids[1]
-    assert pass_seq_ids[2] != pass_seq_ids[1]
+    assert pass_seqs[0] is pass_seqs[1]
+    assert pass_seqs[2] is not pass_seqs[1]
 
     # End-of-request teardown destroys all compiled sequences.
     piece.unload_weights()
@@ -923,7 +923,7 @@ def test_pytorch_chunked_piece_preserves_compiled_passes_across_steps_and_recomp
 
     piece = _make_piece()
     compile_counts: List[int] = []
-    pass_seq_ids: List[int] = []
+    pass_seqs: List[Any] = []  # held: a freed address would be handed out again
     orig_compile = CompiledSequence.compile
     compile_log: List[int] = []
 
@@ -947,7 +947,7 @@ def test_pytorch_chunked_piece_preserves_compiled_passes_across_steps_and_recomp
         pass_ex = piece._passes[0]
         assert pass_ex._compiled_seq is not None
         assert len(pass_ex._weights) == 0
-        pass_seq_ids.append(id(pass_ex._compiled_seq))
+        pass_seqs.append(pass_ex._compiled_seq)
 
         # Reference: fresh piece compiled from scratch on this step.
         ref_piece = _make_piece()
@@ -961,8 +961,8 @@ def test_pytorch_chunked_piece_preserves_compiled_passes_across_steps_and_recomp
     # Step 0 compiled once; Step 1 did ZERO recompilation and kept the same CompiledSequence;
     # Step 2 changed fp32 pins so CompiledSequence recompiled.
     assert compile_counts == [1, 0, 1]
-    assert pass_seq_ids[0] == pass_seq_ids[1]
-    assert pass_seq_ids[2] != pass_seq_ids[1]
+    assert pass_seqs[0] is pass_seqs[1]
+    assert pass_seqs[2] is not pass_seqs[1]
 
     # End-of-request teardown destroys all compiled sequences.
     piece.unload_weights()
