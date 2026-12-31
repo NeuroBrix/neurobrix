@@ -4933,26 +4933,18 @@ class PrismSolver:
             duplex_extra_bytes=int(dup.get("non_primary_kv_bytes", 0)), duplex_window_tokens=dup.get("llm_window_tokens"),
         )
 
-    def _compute_kv_cache_plan(
-        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None,
-    ) -> Optional[KVCachePlan]:
-        """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
-        budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
-        beyond the window. None when the flow decodes nothing; refused by name below the minimum. ZERO FALLBACK."""
+    def _compute_kv_cache_plan(self, container, remaining_vram_bytes: int, profile=None, kv_devices=None) -> Optional[KVCachePlan]:
         from neurobrix.core.state.price import kv_cache_size, kv_layer_dims, prompt_margin_of
-        declared = self._kv_declared(container)
-        if declared is None:
+        if (declared := self._kv_declared(container)) is None:
             return None
         _, entry = declared
         defaults, kv_dtype = self._read_defaults(container) or {}, self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
-        prompt_margin = prompt_margin_of(container, defaults)
-        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
+        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin_of(container, defaults))
         duplex = self._duplex_state_breakdown(container, profile=profile, kv_devices=kv_devices, room_bytes=remaining_vram_bytes)
         duplex_extra = int(duplex["non_primary_kv_bytes"]) if duplex is not None else 0
-        llm_remaining = int(remaining_vram_bytes) - duplex_extra
+        llm_remaining, cap = int(remaining_vram_bytes) - duplex_extra, self._max_context()
         room = {"remaining_bytes": llm_remaining, "page": lambda: kv_plan_page(entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self))}
-        cap = self._max_context()
         target_upper = (cap := min(cap, int(duplex["llm_window_tokens"])) if cap is not None else int(duplex["llm_window_tokens"])) if duplex is not None else None
         size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), target_upper=target_upper, **room)
         session_reach = None
@@ -4963,14 +4955,10 @@ class PrismSolver:
                 session_reach = None
         layer_k_dims, layer_v_dims = kv_layer_dims(entry)
         fitted_len, llm_mem_bytes = fit_paged_cache_len(size["max_cache_len"], per_token_bytes, entry, kv_dtype, kv_devices, profile, llm_remaining, chosen_kv_quant(self))
-        mem_bytes = llm_mem_bytes + duplex_extra
         plan = KVCachePlan(
-            max_cache_len=fitted_len, num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]),
-            k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype, memory_bytes=mem_bytes,
-            per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
-            session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)),
-            layer_k_dims=layer_k_dims, layer_v_dims=layer_v_dims, duplex_state_bytes=duplex_extra,
-        )
+            max_cache_len=fitted_len, num_layers=int(entry["layers"]), num_kv_heads=int(entry["kv_heads"]), k_head_dim=int(entry["k_dim"]), v_head_dim=int(entry["v_dim"]), dtype=kv_dtype,
+            memory_bytes=llm_mem_bytes + duplex_extra, per_token_bytes=per_token_bytes, initial_cache_len=size["initial_cache_len"], kv_quant=chosen_kv_quant(self),
+            session_reach=session_reach, max_context=cap, served=bool(getattr(self, "_serve_requested", False)), layer_k_dims=layer_k_dims, layer_v_dims=layer_v_dims, duplex_state_bytes=duplex_extra)
         plan.prefill_chunk, plan.prefill_chunk_reason = self._prefill_chunk(container, plan, defaults, profile, kv_devices)
         return plan
 

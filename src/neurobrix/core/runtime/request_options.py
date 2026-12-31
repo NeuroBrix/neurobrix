@@ -880,9 +880,10 @@ _HTTP_ALIASES: Dict[str, str] = {
     "phonemes": "input_type",
     "height": "size",
     "width": "size",
+    "duplex_window": "window",
 }
 #: Options that are CLI-only or passed inside nested HTTP payloads (`messages`, `chat_template_kwargs`).
-_CLI_OR_NESTED_ONLY = frozenset({"turns", "system", "chat_mode", "citations", "hallucinations", "clear_thinking"})
+_CLI_OR_NESTED_ONLY = frozenset({"turns", "system", "chat_mode", "citations", "hallucinations", "clear_thinking", "duplex"})
 #: Real `/v1/...` HTTP field name for each option in `FLAGS` (None when CLI-only or nested in messages/chat_template_kwargs).
 API_FIELDS: Dict[str, Optional[str]] = {
     opt: (None if opt in _CLI_OR_NESTED_ONLY else _HTTP_ALIASES.get(opt, opt))
@@ -1021,6 +1022,8 @@ OPTION_SPECS: Dict[str, OptionSpec] = {
     "stack_frames": OptionSpec("integer", "Container video preprocessor accepts a frame-stacking factor.", conditional=True, condition="Active when a video input is passed."),
     "video_sound": OptionSpec("boolean", "Container video preprocessor hears the audio track of input videos.", conditional=True, condition="Active when a video input is passed."),
     "frame_sampling": OptionSpec("string", "Container video preprocessor accepts a frame sampling strategy.", conditional=True, condition="Active when a video input is passed."),
+    "duplex": OptionSpec("boolean", "Container declares topology.json flow.duplex."),
+    "duplex_window": OptionSpec("string", "Container declares topology.json flow.duplex.", static_choices=("off", "basic", "context")),
 }
 
 
