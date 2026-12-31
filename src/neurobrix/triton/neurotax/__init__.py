@@ -22,8 +22,8 @@ V4 Changes:
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
-from dataclasses import dataclass
+from typing import Dict, Iterable, List, Optional, Tuple
+from dataclasses import dataclass, replace
 
 #: The neurotaxe's version; the container builder writes it in the manifest (`neurotax_version`).
 #: VERSION RULE: the MINOR rises when the vocabulary is EXTENDED (names added, nothing renamed,
@@ -1469,16 +1469,8 @@ def _block_position(tokens: List[str], stems: List[Tuple[str, Optional[int]]]) -
     return None
 
 
-# CALLER PENDING: 4255 2026-12-31
-def weight_residency_tier(canonical_key: str, *, component_role: Optional[str] = None,
-                          single_phase: bool = False) -> WeightResidencyInfo:
-    """The residency tier and the role of one weight, read from its canonical key alone.
-
-    0: light and always active (norms, routers, modulation, embeddings, heads and stems outside the blocks);
-    1: active at every step (attention, recurrent state, convolution of a block, shared experts);
-    2: dense feed-forward of a block; 3: routed experts (`expert_idx` is None for a slab that stacks them all).
-    `demote_after_phase`: the caller says `single_phase`, or `component_role` holds the NeuroTax word of a component
-    that works in one phase. An empty or non-canonical key raises a ValueError that names it."""
+def _read_key(canonical_key: str) -> Tuple[List[str], Optional[int], WeightResidencyInfo]:
+    """One canonical key: its words without glued index, the position its block opens at (None outside), its tier."""
     refused = first_non_canonical([canonical_key]) if canonical_key else (canonical_key, "a weight key")
     if refused is not None:
         raise ValueError(f"NEUROTAX KEYS: {canonical_key!r} is not a NeuroTax {NEUROTAX_VERSION} key: "
@@ -1507,8 +1499,75 @@ def weight_residency_tier(canonical_key: str, *, component_role: Optional[str] =
         # `up` and `down` alone under the block are the two matrices of its feed-forward.
         inside = tokens[block[0]:-1]
         tier = 2 if words & _FFN_WORDS or inside in (["up"], ["down"]) else 1
-    roles = {_unglued(SynonymRegistry.resolve(w))[0] for w in (component_role or "").split(".")}
-    return WeightResidencyInfo(
+    return [s for s, _ in stems], None if block is None else block[0], WeightResidencyInfo(
         tier=tier, block_idx=None if block is None else block[1], expert_idx=expert_idx, is_router=is_router,
-        is_shared_expert=is_shared_expert, is_norm=is_norm,
-        demote_after_phase=bool(single_phase or roles & _SINGLE_PHASE_ROLES))
+        is_shared_expert=is_shared_expert, is_norm=is_norm, demote_after_phase=False)
+
+
+# CALLER PENDING: 4255 2026-12-31
+def weight_residency_tier(canonical_key: str, *, component_role: Optional[str] = None,
+                          single_phase: bool = False) -> WeightResidencyInfo:
+    """The residency tier and the role of one weight, read from its canonical key alone.
+
+    0: light and always active (norms, routers, modulation, embeddings, heads and stems outside the blocks);
+    1: active at every step (attention, recurrent state, convolution of a block, shared experts);
+    2: dense feed-forward of a block; 3: routed experts (`expert_idx` is None for a slab that stacks them all).
+    `demote_after_phase`: the caller says `single_phase`, or `component_role` holds the NeuroTax word of a component
+    that works in one phase. An empty or non-canonical key raises a ValueError that names it."""
+    info = _read_key(canonical_key)[2]
+    roles = {_unglued(SynonymRegistry.resolve(w))[0] for w in (component_role or "").split(".")}
+    return replace(info, demote_after_phase=bool(single_phase or roles & _SINGLE_PHASE_ROLES))
+
+
+#: The words `order_keys_for_first_read` places a key by: the part of a component, then the stack inside a part.
+_PART_WORDS = {"encoder": 1, "decoder": 3, "vocoder": 3}
+_WRAPPER_WORDS = frozenset({"model", "transformer", "backbone", "bridge", "text", "vision", "trunk"})
+_LEAD_STACK_WORDS = frozenset({"context_refiner", "latent_refiner", "ref_refiner", "control_block", "in_block"})
+_DOWN_STACK_WORDS = frozenset({"down", "down_sample", "source_down", "enc_resnet"})
+_MID_STACK_WORDS = frozenset({"mid", "bottleneck_block"})
+_UP_STACK_WORDS = frozenset({"up", "up_sample", "up_enc_layer", "dec_resnet"})
+_LAST_STACK_WORDS = frozenset({"single_block", "out_block"})
+#: The first word, after the part and the wrappers, of a weight read once the blocks are done.
+_TAIL_WORDS = frozenset({"norm", "final_norm", "ln_final", "norm_out", "post_norm", "fast_norm", "out_bn_act",
+                         "trunk_conv", "pre_up_conv", "mm_proj", "enc_proj", "conv_out", "temporal_conv_out",
+                         "proj_out", "out", "fast_out", "head_proj", "pred_proj", "pool_attn", "all_final_layer",
+                         "up_sample", "hr_conv", "joint", "logit_scale"})
+
+
+def _first_read_rank(key: str) -> Tuple[int, ...]:
+    """The place of one canonical key in the order of first read."""
+    stems, at, info = _read_key(key)
+    before = stems[:at]
+    part = next((_PART_WORDS[s] for s in before if s in _PART_WORDS), None)
+    if at is None:
+        first = next((s for s in before if s not in _PART_WORDS and s not in _WRAPPER_WORDS), "")
+        tail = first in _TAIL_WORDS or first.endswith("head")
+        if part is None:
+            part = 4 if tail else 2 if "quant" in first else 0
+        return part, 2 if tail else 0, 0, 0, 0 if info.is_norm or not tail else 1
+    stack = set(before)
+    if stack & _LEAD_STACK_WORDS or "head" in stack:  # blocks under a head: the front a trunk stands behind
+        rank = 0
+    elif stack & _LAST_STACK_WORDS:
+        rank = 6
+    elif stack & _MID_STACK_WORDS:
+        rank = 3
+    elif stack & _DOWN_STACK_WORDS:
+        rank = 1
+    elif stack & _UP_STACK_WORDS:
+        rank = 5
+    else:
+        rank = 2 if part == 1 else 4  # the middle of an encoder follows its blocks, that of a decoder leads them
+    return 2 if part is None else part, 1, rank, -1 if info.block_idx is None else info.block_idx, info.tier
+
+
+# CALLER PENDING: 4256 2026-12-31
+def order_keys_for_first_read(canonical_keys: Iterable[str]) -> List[str]:
+    """The weights of one component in the order a forward pass first reads them, from their canonical keys alone.
+
+    The embeddings and stems outside the blocks, then the blocks by index, each in tier order (0, 1, 2, 3), then the
+    final norm and the head. An encoder comes whole before a decoder, and the stacks of one part in the order of use
+    (refiners, down, middle, up, single blocks); stacks no word sets apart advance together by index. Equal keys keep
+    the order given, every key is returned as often as it came, and a non-canonical key raises a ValueError. It is an
+    order to read ahead by, never a proof of use: a name does not say that a stack counts its blocks backwards."""
+    return sorted(canonical_keys, key=_first_read_rank)

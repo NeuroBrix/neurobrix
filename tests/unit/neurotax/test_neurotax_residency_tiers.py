@@ -181,3 +181,90 @@ def test_a_key_outside_the_vocabulary_is_refused_by_name(nt, key):
 def test_the_answer_cannot_be_changed(nt):
     with pytest.raises(dataclasses.FrozenInstanceError):
         nt.weight_residency_tier("head.weight").tier = 3
+
+
+#: Components as a forward pass reads them, first to last.
+READ = {
+    "decoder only": "model.token_embed model.block.0.input_norm model.block.0.attn.query model.block.0.ffn.up "
+                    "model.block.1.router model.block.1.shared_expert.up "
+                    "model.block.1.ffn.up model.block.1.expert.0.up model.block.2.attn.query model.block.10.attn.query "
+                    "model.norm head",
+    "autoencoder": "encoder.conv_in encoder.down.0.conv1 encoder.down.1.conv1 encoder.mid.block1.conv1 "
+                   "encoder.norm_out encoder.conv_out quant_conv decoder.conv_in decoder.mid.block1.conv1 "
+                   "decoder.up.0.conv1 decoder.up.1.conv1 decoder.norm_out decoder.conv_out",
+    "mirrored blocks": "encoder.conv_block.0.conv1 encoder.mid.0.conv1 decoder.mid.0.conv1 decoder.conv_block.0.conv1",
+    "two transformers": "patch_embed.proj context_refiner.0.attn.query context_refiner.1.attn.query block.0.attn.query "
+                        "block.1.attn.query single_block.0.attn.query single_block.1.attn.query norm_out.proj proj_out",
+    "encoder and decoder": "token_embed encoder.conv1 encoder.block.0.attn.query encoder.block.1.attn.query "
+                           "encoder.final_norm decoder.pos_embed decoder.block.0.attn.query decoder.final_norm head",
+}
+
+
+@pytest.mark.parametrize("name", READ)
+def test_the_keys_come_in_the_order_of_first_read(nt, name):
+    keys = [k + ".weight" for k in READ[name].split()]
+    assert nt.order_keys_for_first_read(keys) == keys
+    assert nt.order_keys_for_first_read(keys[::-1]) == keys
+    assert nt.order_keys_for_first_read(sorted(keys)) == keys
+
+
+@pytest.mark.parametrize("before,after", [
+    ("context_refiner latent_refiner ref_refiner control_block in_block head.block", "down"),
+    ("down down_sample source_down enc_resnet", "mid"),
+    ("mid bottleneck_block", "block"),
+    ("block resblock stage", "up"),
+    ("up up_sample up_enc_layer dec_resnet", "single_block"),
+])
+def test_every_stack_has_its_place(nt, before, after):
+    for word in before.split():
+        keys = [f"{word}.7.conv1.weight", f"{after}.0.conv1.weight"]
+        assert nt.order_keys_for_first_read(keys[::-1]) == keys, word
+
+
+def test_what_follows_the_blocks_is_read_last(nt):
+    for word in ("norm final_norm ln_final norm_out post_norm fast_norm out_bn_act trunk_conv pre_up_conv mm_proj enc_proj "
+                 "conv_out temporal_conv_out proj_out out fast_out head_proj pred_proj pool_attn all_final_layer up_sample "
+                 "hr_conv joint logit_scale head speech_head").split():
+        for lead in ("", "model.", "transformer.", "backbone.", "bridge.model.", "text.", "vision.", "trunk."):
+            keys = ["block.3.attn.query.weight", f"{lead}{word}.weight"]
+            assert nt.order_keys_for_first_read(keys[::-1]) == keys, lead + word
+    for stack in ("single_block.0", "out_block.0"):
+        keys = ["up.9.conv1.weight", f"{stack}.conv1.weight", "norm.weight", "head.weight"]
+        assert nt.order_keys_for_first_read(keys[::-1]) == keys, stack
+    # a head, a norm or an output inside another module is not the end of the component
+    for stem in ("time_embed.pool_head.out", "patch_embed.norm", "cond_encoder.resampler.attn.norm"):
+        keys = [f"{stem}.weight", "block.0.attn.query.weight"]
+        assert nt.order_keys_for_first_read(keys[::-1]) == keys, stem
+
+
+@pytest.mark.parametrize("keys", [
+    ("encoder.down.7.conv1.weight", "encoder.block.0.conv1.weight"),  # an encoder goes down before its own blocks
+    ("encoder.block.3.conv1.weight", "block.0.attn.query.weight"),  # blocks of no part follow the encoder
+    ("mid.attn.query.weight", "mid.0.attn.query.weight"),  # a stack's own weights lead its numbered blocks
+])
+def test_what_leads(nt, keys):
+    assert nt.order_keys_for_first_read(keys[::-1]) == list(keys)
+
+
+def test_ties_and_repeats_keep_the_order_given(nt):
+    keys = ["block.0.attn.value.weight", "block.0.attn.key.weight", "block.0.attn.value.weight"]
+    assert nt.order_keys_for_first_read(iter(keys)) == keys
+    assert nt.order_keys_for_first_read([]) == []
+    # a stage and the step that closes it share a number: the order given tells them apart
+    keys = [f"{w}.{i}.conv.weight" for i in (0, 1) for w in ("down_block", "stage")]
+    assert nt.order_keys_for_first_read(sorted(keys)) == keys
+    # the decoder and the vocoder of a component both follow its blocks
+    keys = ["pitch_conv.weight", "token_embed.weight", "block.0.attn.query.weight", "vocoder.conv_in.weight",
+            "decoder.conv_in.weight"]
+    assert nt.order_keys_for_first_read(keys) == keys
+
+
+def test_a_key_outside_the_vocabulary_has_no_place(nt):
+    with pytest.raises(ValueError, match="model.layers.0"):
+        nt.order_keys_for_first_read(["head.weight", "model.layers.0.self_attn.q_proj.weight"])
+
+
+def test_every_word_of_the_order_is_a_word_of_the_registry(nt):
+    words = (nt._WRAPPER_WORDS | nt._LEAD_STACK_WORDS | nt._DOWN_STACK_WORDS | nt._MID_STACK_WORDS | nt._UP_STACK_WORDS
+             | nt._LAST_STACK_WORDS | nt._TAIL_WORDS | set(nt._PART_WORDS))
+    assert nt.first_non_canonical(sorted(words)) is None
