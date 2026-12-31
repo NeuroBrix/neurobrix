@@ -552,15 +552,19 @@ class Zero3Strategy(ExecutionStrategy):
         got recorded (synchronous prefetch path).
         """
         _refuse_the_other_branch(is_triton, "wait")
+        ssd_ring = state.get('ssd_ring')
+        has_ssd = ssd_ring is not None and bidx in (state.get('ssd_spans_by_block') or ())
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
-            prefetcher.await_layer(bidx, compute_stream=state.get('compute_stream'))
+            prefetcher.await_layer(bidx, compute_stream=state.get('compute_stream'), host_sync=has_ssd)
         else:
             ev = state['block_events'].pop(bidx, None)
             if ev is not None:
-                ev.wait()
-        ssd_ring = state.get('ssd_ring')
-        if ssd_ring is not None and bidx in (state.get('ssd_spans_by_block') or ()):
+                if has_ssd and hasattr(ev, "synchronize"):
+                    ev.synchronize()
+                else:
+                    ev.wait()
+        if has_ssd:
             ssd_ring.release(bidx)
 
     def _evict_block(
@@ -715,7 +719,6 @@ class Zero3Strategy(ExecutionStrategy):
         dev_idx = self._exec_dev_idx()
         transfer_stream = 0                          # the Triton engine's copy stream: none on this branch
         transfer_stream_torch = None
-        import torch
         # The torch path's machinery IS CUDA: streams, events,
         # set_device, memory stats - none of it exists for mps and the
         # first prefetch dies at torch.cuda.set_device (Sana 4Kpx

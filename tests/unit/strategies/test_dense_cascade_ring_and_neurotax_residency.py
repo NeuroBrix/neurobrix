@@ -561,3 +561,234 @@ def test_pytorch_zero3_three_tier_ssd_ring_cascade_bit_identical(tmp_path, monke
     assert "dead_unused.weight" not in cinfo["ssd_spans_keys"]
     assert "param::model.block.0.ffn.ffn_gate.weight" not in cinfo["cpu_originals_keys"]
     assert cinfo["ssd_stats"]["prefetched"] >= 2
+
+
+# ---------------------------------------------------------------------------
+# 5. Mutant-killing tests: ring eviction without release (m4), pinned_cap_mb
+#    cap & rollback & release (m5), Tier 0/1 preservation on _evict_block (m7),
+#    and host_sync DMA barrier before ssd_ring.release
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("branch", _branches())
+def test_ssd_readahead_ring_evicts_oldest_when_full_without_release(tmp_path, branch):
+    """Kills mutant m4: acquiring 3 slots into a max_slots=2 ring without calling release()
+    must evict slot 0 and keep len(ring) == 2."""
+    mod = importlib.import_module(f"neurobrix.{branch}.strategies.ssd_readahead")
+    shard = _write_safetensors(
+        tmp_path / "evict.safetensors",
+        {
+            f"model.block.{b}.ffn.ffn_gate.weight": ("F32", (4,), np.full(4, float(b), dtype=np.float32).tobytes())
+            for b in range(3)
+        },
+    )
+    spans = mod.scan_shard_spans([str(shard)], order_by_neurotax=True)
+    with mod.SSDReadaheadRing(max_slots=2, pinned_cap_mb=0.0, device="cuda:0", unified_memory=False) as ring:
+        for b in range(3):
+            sp = spans[f"model.block.{b}.ffn.ffn_gate.weight"]
+            ring.acquire(b, [sp])
+            assert len(ring) <= 2
+        assert len(ring) == 2
+        assert 0 not in ring
+        assert set(ring.cached_keys) == {1, 2}
+
+
+@pytest.mark.parametrize("branch", _branches())
+def test_ssd_readahead_ring_pinned_cap_enforced_released_and_exception_safe(tmp_path, monkeypatch, branch):
+    """Kills mutant m5: pinned_cap_mb > 0 caps pinned bytes, returns budget on release(),
+    and rolls back pinned_bytes_in_use if _pin_slot_tensors raises."""
+    mod = importlib.import_module(f"neurobrix.{branch}.strategies.ssd_readahead")
+    # Each tensor is 256 KiB (65536 float32) -> 0.25 MiB
+    n_elems = 65536
+    slot_bytes = n_elems * 4
+    shard = _write_safetensors(
+        tmp_path / "pin.safetensors",
+        {
+            f"model.block.{b}.ffn.ffn_gate.weight": ("F32", (n_elems,), np.zeros(n_elems, dtype=np.float32).tobytes())
+            for b in range(3)
+        },
+    )
+    spans = mod.scan_shard_spans([str(shard)], order_by_neurotax=True)
+
+    pin_calls: List[int] = []
+
+    def _fake_pin(tensors, device):
+        pin_calls.append(len(tensors))
+        return tensors, object(), slot_bytes
+
+    monkeypatch.setattr(mod, "_pin_slot_tensors", _fake_pin)
+
+    # Cap = 0.35 MiB: fits 1 slot (0.25 MiB), rejects 2nd slot (0.50 MiB > 0.35 MiB)
+    with mod.SSDReadaheadRing(max_slots=3, pinned_cap_mb=0.35, device="cuda:0", unified_memory=False) as ring:
+        ring.acquire(0, [spans["model.block.0.ffn.ffn_gate.weight"]])
+        assert ring.stats()["pinned_bytes"] == slot_bytes
+        assert len(pin_calls) == 1
+
+        # 2nd slot exceeds cap -> stays pageable, _pin_slot_tensors not called
+        ring.acquire(1, [spans["model.block.1.ffn.ffn_gate.weight"]])
+        assert ring.stats()["pinned_bytes"] == slot_bytes
+        assert len(pin_calls) == 1
+
+        # Releasing slot 0 returns its pinned budget
+        ring.release(0)
+        assert ring.stats()["pinned_bytes"] == 0
+
+        # Now slot 2 fits under cap and gets pinned
+        ring.acquire(2, [spans["model.block.2.ffn.ffn_gate.weight"]])
+        assert ring.stats()["pinned_bytes"] == slot_bytes
+        assert len(pin_calls) == 2
+
+        # Exception in _pin_slot_tensors must roll back reserved pinned_bytes
+        ring.release(2)
+        assert ring.stats()["pinned_bytes"] == 0
+        monkeypatch.setattr(mod, "_pin_slot_tensors", lambda t, d: (_ for _ in ()).throw(RuntimeError("pin boom")))
+        with pytest.raises(RuntimeError, match="pin boom"):
+            ring.acquire(0, [spans["model.block.0.ffn.ffn_gate.weight"]])
+        assert ring.stats()["pinned_bytes"] == 0
+
+
+@pytest.mark.parametrize("branch", _branches())
+def test_zero3_evict_block_preserves_tier_0_and_1_resident_weights(tmp_path, monkeypatch, branch):
+    """Kills mutant m7: evicting block 0 must NOT evict or restore Tier 0/1 resident weights,
+    while Tier 2 FFN is evicted and rebound to the 0-byte SSD placeholder."""
+    order, ops, raw_weights, shard = _build_4block_graph_and_shard(tmp_path)
+    view = SequentialWeightView(order, ops)
+    view.materialize_slots_depending_on = lambda _slots: 0
+
+    if branch == "triton":
+        import nbxtensor
+        from nbxtensor.memory import block_upload
+        monkeypatch.setattr(block_upload, "wait_device", lambda: None)
+        monkeypatch.setattr(block_upload, "drop_upload_events", lambda _evs: None)
+        monkeypatch.setattr(
+            "neurobrix.triton.strategies.async_prefetch._transfer_sync",
+            lambda t, _ds, _di: nbxtensor.from_numpy(t.numpy().copy(), device="cpu"),
+        )
+        weights = {k: nbxtensor.from_numpy(v.copy(), device="cpu") for k, v in raw_weights.items()}
+        ctx = TritonStrategyContext(
+            strategy_name="zero3",
+            allocations={"lm": {
+                "device": "zero3:cuda:0",
+                "strategy": "zero3",
+                "resident_weight_mb": 1152 / (1024 * 1024),
+                "ssd_ring_slots": 2,
+                "host_weight_budget_mb": 0.0,
+                "shard_paths": [str(shard)],
+            }},
+            residency_plan={"prefetch_depth": 1},
+        )
+        strat = TritonZero3Strategy(ctx)
+        monkeypatch.setattr(
+            strat,
+            "_install_resident_weights",
+            lambda st: (
+                st["resident_weight_gpu_cache"].update({
+                    tid: nbxtensor.from_numpy(st["cpu_originals"][tid].numpy().copy(), device="cpu")
+                    for tid in st["resident_weight_tids"]
+                    if tid in st["cpu_originals"]
+                })
+                or st["seq"].rebind_partial(st["resident_weight_gpu_cache"])
+            ),
+        )
+        executor = SimpleNamespace(_weights=weights, _triton_seq=view, _compiled_seq=None)
+    else:
+        import torch
+        from neurobrix.pytorch.strategies.base import StrategyContext as PtStrategyContext
+        from neurobrix.pytorch.strategies.zero3 import Zero3Strategy as PtZero3Strategy
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(torch.cuda, "set_device", lambda _idx: None)
+        monkeypatch.setattr(torch.cuda, "synchronize", lambda _idx=None: None)
+        monkeypatch.setattr(
+            "neurobrix.pytorch.strategies.async_prefetch._transfer_sync",
+            lambda t, _ds, _di: t.clone(),
+        )
+        weights = {k: torch.from_numpy(v.copy()) for k, v in raw_weights.items()}
+        ctx = PtStrategyContext(
+            strategy_name="zero3",
+            allocations={"lm": {
+                "device": "zero3:cuda:0",
+                "strategy": "zero3",
+                "resident_weight_mb": 1152 / (1024 * 1024),
+                "ssd_ring_slots": 2,
+                "host_weight_budget_mb": 0.0,
+                "shard_paths": [str(shard)],
+            }},
+            residency_plan={"prefetch_depth": 1},
+        )
+        strat = PtZero3Strategy(ctx)
+        monkeypatch.setattr(
+            strat,
+            "_install_resident_weights",
+            lambda st: (
+                st["resident_weight_gpu_cache"].update({
+                    tid: st["cpu_originals"][tid].clone()
+                    for tid in st["resident_weight_tids"]
+                    if tid in st["cpu_originals"]
+                })
+                or st["seq"].rebind_partial(st["resident_weight_gpu_cache"])
+            ),
+        )
+        executor = SimpleNamespace(_weights=weights, _compiled_seq=view, _triton_seq=None)
+
+    store = {f"param::{k}": v for k, v in weights.items()}
+    view.bind_store(store)
+
+    # Step through block 0 (ops 0..2) then enter block 1 (op 3) which evicts block 0
+    for op_idx in range(4):
+        strat.step_ratchet_op("lm", executor, op_idx)
+    state = strat._ratchet["lm"]
+    t0_tid = "param::model.block.0.input_norm.weight"
+    t1_tid = "param::model.block.0.attn.query.weight"
+    t2_tid = "param::model.block.0.ffn.ffn_gate.weight"
+    # Tier 0 and Tier 1 of evicted block 0 MUST still point at resident_weight_gpu_cache (never restored to CPU)
+    assert store[t0_tid] is state["resident_weight_gpu_cache"][t0_tid]
+    assert store[t1_tid] is state["resident_weight_gpu_cache"][t1_tid]
+    # Tier 2 FFN of evicted block 0 MUST be evicted to the 0-byte SSD placeholder
+    assert store[t2_tid] is state["ssd_placeholder"]
+    strat._uninstall("lm")
+
+
+@pytest.mark.parametrize("branch", _branches())
+def test_zero3_wait_for_block_host_syncs_before_ssd_ring_release(branch):
+    """Verifies DMA safety: event.synchronize() MUST run before ssd_ring.release(bidx)
+    even when compute_stream is non-None (prevents cudaHostUnregister during active H2D DMA)."""
+    ap_mod = importlib.import_module(f"neurobrix.{branch}.strategies.async_prefetch")
+    z3_mod = importlib.import_module(f"neurobrix.{branch}.strategies.zero3")
+    log: List[str] = []
+
+    class _Ev:
+        def synchronize(self):
+            log.append("event.synchronize")
+
+        def wait(self):
+            log.append("event.wait")
+
+        def close(self):
+            log.append("event.close")
+
+    class _ComputeStream:
+        def wait_event(self, ev):
+            log.append("compute.wait_event")
+
+        def after(self, ev):
+            log.append("compute.after")
+
+    class _FakeRing:
+        def release(self, bidx):
+            log.append(f"ring.release:{bidx}")
+
+    p = ap_mod.AsyncLayerPrefetcher(prefetch_depth=0, device="cpu")
+    p._events[0] = _Ev()
+    p._buffers[0] = {}
+
+    strat = object.__new__(z3_mod.Zero3Strategy)
+    state = {
+        "prefetcher": p,
+        "compute_stream": _ComputeStream(),
+        "ssd_ring": _FakeRing(),
+        "ssd_spans_by_block": {0: [object()]},
+        "block_events": {},
+    }
+    strat._wait_for_block(state, 0, is_triton=(branch == "triton"))
+    assert "event.synchronize" in log
+    assert "ring.release:0" in log
+    assert log.index("event.synchronize") < log.index("ring.release:0")

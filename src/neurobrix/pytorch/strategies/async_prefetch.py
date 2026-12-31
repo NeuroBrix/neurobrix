@@ -255,8 +255,10 @@ class AsyncLayerPrefetcher:
                 self._events[key] = ev
         return moved
 
-    def await_layer(self, key: Hashable, compute_stream: Any = None) -> Dict[str, Any]:
-        """Ensure `key` async H2D transfer is visible to `compute_stream` and return GPU tensors."""
+    def await_layer(
+        self, key: Hashable, compute_stream: Any = None, *, host_sync: bool = False
+    ) -> Dict[str, Any]:
+        """Ensure `key` async H2D transfer is visible to `compute_stream` (and host-complete when `host_sync`)."""
         event = self._events.pop(key, None)
         if event is not None:
             try:
@@ -267,11 +269,13 @@ class AsyncLayerPrefetcher:
                         compute_stream.after(event)
                     else:
                         event.wait()
-                else:
-                    if hasattr(event, "wait"):
-                        event.wait()
-                    elif hasattr(event, "synchronize"):
+                    if host_sync and hasattr(event, "synchronize"):
                         event.synchronize()
+                else:
+                    if hasattr(event, "synchronize"):
+                        event.synchronize()
+                    elif hasattr(event, "wait"):
+                        event.wait()
             finally:
                 _close_event_quietly(event)
         return self._buffers.get(key, {})

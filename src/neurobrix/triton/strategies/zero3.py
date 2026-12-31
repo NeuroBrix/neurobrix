@@ -538,16 +538,17 @@ class Zero3Strategy(TritonStrategy):
     ) -> None:
         """Make the compute stream wait until block bidx is fully H2D'd."""
         _refuse_the_other_branch(is_triton, "wait")
+        ssd_ring = state.get('ssd_ring')
+        has_ssd = ssd_ring is not None and bidx in (state.get('ssd_spans_by_block') or ())
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
-            prefetcher.await_layer(bidx, compute_stream=state.get('compute_stream'))
+            prefetcher.await_layer(bidx, compute_stream=state.get('compute_stream'), host_sync=has_ssd)
         else:
             ev = state['block_events'].pop(bidx, None)
             if ev is not None:
                 from nbxtensor.memory import block_upload
                 block_upload.wait_for_upload(ev)
-        ssd_ring = state.get('ssd_ring')
-        if ssd_ring is not None and bidx in (state.get('ssd_spans_by_block') or ()):
+        if has_ssd:
             ssd_ring.release(bidx)
 
     def _evict_block(

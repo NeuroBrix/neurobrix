@@ -343,7 +343,6 @@ class SSDReadaheadRing:
         self._executor: Optional[ThreadPoolExecutor] = None
         self._futures: Dict[Hashable, Future] = {}
         self._slots: "OrderedDict[Hashable, Tuple[Dict[str, nbxtensor.Tensor], Any, int]]" = OrderedDict()
-        self._in_use: set = set()
         self._pinned_bytes_in_use: int = 0
         self._closed: bool = False
         self._prefetched_count: int = 0
@@ -389,17 +388,19 @@ class SSDReadaheadRing:
             if can_pin:
                 self._pinned_bytes_in_use += total_bytes
         if can_pin:
-            tensors, pin_holder, pinned_bytes = _pin_slot_tensors(tensors, self._device)
+            try:
+                tensors, pin_holder, pinned_bytes = _pin_slot_tensors(tensors, self._device)
+            except Exception:
+                with self._lock:
+                    self._pinned_bytes_in_use = max(0, self._pinned_bytes_in_use - total_bytes)
+                raise
             with self._lock:
-                self._pinned_bytes_in_use += pinned_bytes - total_bytes
+                self._pinned_bytes_in_use = max(0, self._pinned_bytes_in_use + pinned_bytes - total_bytes)
         return tensors, pin_holder, pinned_bytes
 
     def _evict_oldest_locked(self) -> None:
         while len(self._slots) >= max(1, self._max_slots):
-            victim = next((k for k in self._slots if k not in self._in_use), None)
-            if victim is None:
-                break
-            _, _, pbytes = self._slots.pop(victim)
+            _, (_, _, pbytes) = self._slots.popitem(last=False)
             self._pinned_bytes_in_use = max(0, self._pinned_bytes_in_use - pbytes)
 
     def prefetch(self, group_key: Hashable, spans: Sequence[ShardSpan]) -> bool:
@@ -427,7 +428,6 @@ class SSDReadaheadRing:
         """Return host CPU tensors for `group_key`, waiting on in-flight prefetch or reading synchronously."""
         with self._lock:
             if group_key in self._slots:
-                self._in_use.add(group_key)
                 self._slots.move_to_end(group_key)
                 return self._slots[group_key][0]
             fut = self._futures.pop(group_key, None)
@@ -437,7 +437,6 @@ class SSDReadaheadRing:
                 if not self._closed:
                     self._evict_oldest_locked()
                     self._slots[group_key] = (tensors, pin_holder, pinned_bytes)
-                    self._in_use.add(group_key)
                 else:
                     self._pinned_bytes_in_use = max(0, self._pinned_bytes_in_use - pinned_bytes)
             return tensors
@@ -449,7 +448,6 @@ class SSDReadaheadRing:
             if self._active and not self._closed:
                 self._evict_oldest_locked()
                 self._slots[group_key] = (tensors, pin_holder, pinned_bytes)
-                self._in_use.add(group_key)
             else:
                 self._pinned_bytes_in_use = max(0, self._pinned_bytes_in_use - pinned_bytes)
         return tensors
@@ -457,7 +455,6 @@ class SSDReadaheadRing:
     def release(self, group_key: Hashable) -> None:
         """Release the host RAM slot for `group_key` and return its pinned budget."""
         with self._lock:
-            self._in_use.discard(group_key)
             fut = self._futures.pop(group_key, None)
             entry = self._slots.pop(group_key, None)
             if entry is not None:
@@ -479,7 +476,6 @@ class SSDReadaheadRing:
             futs = list(self._futures.values())
             self._futures.clear()
             self._slots.clear()
-            self._in_use.clear()
             self._pinned_bytes_in_use = 0
         for fut in futs:
             fut.cancel()
@@ -504,7 +500,6 @@ class SSDReadaheadRing:
             futs = list(self._futures.values())
             self._futures.clear()
             self._slots.clear()
-            self._in_use.clear()
             self._pinned_bytes_in_use = 0
             executor = self._executor
             self._executor = None
