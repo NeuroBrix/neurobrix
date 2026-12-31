@@ -14,7 +14,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from neurobrix import decode_progress, decode_stop
 from nbxtensor import DType, Tensor
 
-from .samplers import CombinedSampler
+from .samplers import CombinedSampler, read_host_array, read_scalar_int
 
 
 @dataclass
@@ -141,7 +141,7 @@ class TritonGenerator:
         # (numpy at the diagnostic boundary, R33-safe).
         if _topk_path:
             import json as _json
-            _row = np.asarray(logits.numpy(), dtype=np.float64).reshape(-1, logits.shape[-1])[0]
+            _row = np.asarray(read_host_array(logits), dtype=np.float64).reshape(-1, logits.shape[-1])[0]
             _idx = np.argsort(-_row)[:4]
             _vals = [float(_row[i]) for i in _idx]
             with open(_topk_path, "a", encoding="utf-8") as _tf:
@@ -161,7 +161,7 @@ class TritonGenerator:
         next_token = self._sampler(logits, input_ids=context_ids, generated_ids=gen_ids)
 
         # Read token ID to CPU (single int)
-        token_id = int(next_token.item())
+        token_id = read_scalar_int(next_token)
         if self.constraint is not None:
             self.constraint.advance(token_id)
         self._state.generated_tokens.append(token_id)
