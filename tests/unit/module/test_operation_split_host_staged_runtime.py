@@ -21,6 +21,9 @@ from nbxtensor import device as nbx_device
 from neurobrix.core.module.operation_splitter import OperationSplitPlan
 from neurobrix.core.optim.passes.normalize import graph_fingerprint
 from neurobrix.core.runtime.graph_executor import GraphExecutor
+from neurobrix.core.runtime.op_arguments import optional_argument
+from neurobrix.core.runtime.symexpr import SHAPE as EXTENT
+from neurobrix.core.runtime.symexpr import evaluate
 from tests.unit._compute_kept import declare_profile
 
 COMPONENT = "vae"
@@ -867,7 +870,7 @@ def test_every_spelling_of_a_one_pass_op_is_cut(branch, op_type, args, shapes, k
 
 
 @pytest.mark.parametrize("op_type, args, shapes, kwargs, budget, reason", [
-    ("aten::softmax", [_t("a"), _v(-1)], X, {}, 100, "not a one-pass elementwise op"),
+    ("aten::multinomial", [_t("a"), _v(1)], X, {}, 100, "not a one-pass elementwise op"),
     ("custom::moe_fused", [_t("a")], X, {}, 100, "not a one-pass elementwise op"),
     ("custom::rms_norm", [_t("a")], X, {"epsilon": _v(1e-5)}, 100, "its weight is no tensor"),
     ("aten::mul", [_t("a"), {"type": "unknown"}], X, {}, 100, "its argument '1' is of no kind a slice can read"),
@@ -995,7 +998,110 @@ def _ref_residual(x, residual, weight, epsilon):
     return _ref_norm(x + residual, (-1,), epsilon, weight=weight, rms=True), x + residual
 
 
+def _per_axis(said, axes, default):
+    """A list of ATen on every spatial axis: one number stands for all of them."""
+    said = [default] if said is None else [said] if np.isscalar(said) else list(said) or [default]
+    return said * axes if len(said) == 1 else said
+
+
+def _ref_convolution(x, w, b=None, stride=1, padding=0, dilation=1, transposed=False, output_padding=0, groups=1, *_):
+    assert not transposed
+    n = w.ndim - 2
+    stride, padding, dilation = (_per_axis(v, n, d) for v, d in ((stride, 1), (padding, 0), (dilation, 1)))
+    x = np.pad(x, [(0, 0), (0, 0)] + [(p, p) for p in padding])
+    reach = [d * (k - 1) + 1 for d, k in zip(dilation, w.shape[2:])]
+    windows = np.lib.stride_tricks.sliding_window_view(x, reach, axis=tuple(range(2, 2 + n)))
+    windows = windows[(slice(None), slice(None), *(slice(None, None, s) for s in stride),
+                       *(slice(None, None, d) for d in dilation))]
+    each = [np.tensordot(part, kernel, axes=([1, *range(2 + n, 2 + 2 * n)], list(range(1, 2 + n))))
+            for part, kernel in zip(np.split(windows, groups, 1), np.split(w, groups, 0))]
+    y = np.moveaxis(np.concatenate(each, -1), -1, 1)
+    return y if b is None else y + b.reshape(-1, *[1] * n)
+
+
+def _ref_conv(x, w, b=None, stride=1, padding=0, dilation=1, groups=1):
+    return _ref_convolution(x, w, b, stride, padding, dilation, False, 0, groups)
+
+
+def _ref_pad(x, pad, mode="constant", value=None):
+    sides = [(0, 0)] * (x.ndim - len(pad) // 2) + list(zip(pad[::2], pad[1::2]))[::-1]
+    if mode == "constant":
+        return np.pad(x, sides, constant_values=value or 0)
+    return np.pad(x, sides, {"replicate": "edge", "reflect": "reflect"}[mode])
+
+
+def _ref_upsample(kind):
+    """ATen's upsamples, `(x, sizes, [align_corners], scales...)` and `.vec` `(x, None, [align_corners], factors)`."""
+    def run(x, sizes, *rest):
+        n, corners = x.ndim - 2, False
+        if kind == "linear":
+            corners, *rest = rest
+        said = rest[0] if rest and isinstance(rest[0], (list, tuple)) else list(rest)
+        said = list(said or []) + [None] * (n - len(said or []))
+        sizes = sizes or [int(np.floor(i * f)) for i, f in zip(x.shape[2:], said)]
+        for axis, (out, scale) in enumerate(zip(sizes, said), 2):
+            size = x.shape[axis]
+            step, i = 1 / scale if scale else size / out, np.arange(out)
+            if kind != "linear":
+                at = np.floor((i + (0.5 if kind == "exact" else 0)) * step).astype(np.int64)
+                x = np.take(x, np.minimum(at, size - 1), axis)
+                continue
+            at = i * ((size - 1) / (out - 1) if out > 1 else 0) if corners else np.maximum((i + 0.5) * step - 0.5, 0)
+            low = np.minimum(np.floor(at).astype(np.int64), size - 1)
+            part = (at - low).astype(x.dtype).reshape(-1, *[1] * (x.ndim - axis - 1))
+            x = np.take(x, low, axis) * (1 - part) + np.take(x, np.minimum(low + 1, size - 1), axis) * part
+        return x
+    return run
+
+
+def _ref_native_group_norm(x, weight, bias, n, c, hxw, groups, eps):
+    assert (n, c, hxw) == (*x.shape[:2], int(np.prod(x.shape[2:]))), "a count that is not the one of the tensor"
+    held = x.reshape(n, groups, -1)
+    mean, rstd = held.mean(-1), 1 / np.sqrt(held.var(-1) + eps)
+    y = ((held - mean[..., None]) * rstd[..., None]).reshape(x.shape)
+    rows = (-1, *[1] * (x.ndim - 2))
+    y = y * (1 if weight is None else weight.reshape(rows)) + (0 if bias is None else bias.reshape(rows))
+    return y, mean, rstd
+
+
+def _ref_softmax(x, dim, *_, **__):
+    e = np.exp(x - x.max(dim, keepdims=True))
+    return e / e.sum(dim, keepdims=True)
+
+
+def _ref_reduced(fn):
+    return lambda x, dim=None, keepdim=False, **_: fn(x, axis=None if dim in (None, []) else tuple(np.atleast_1d(dim)),
+                                                      keepdims=keepdim)
+
+
+def _ref_cat(tensors, dim=0):
+    return np.concatenate([t for t in tensors if t.shape != (0,)], dim)
+
+
+def _ref_split(x, size, dim=0):
+    if np.isscalar(size):
+        size = [min(size, x.shape[dim] - at) for at in range(0, x.shape[dim], size)]
+    return tuple(np.split(x, np.cumsum(size)[:-1], dim))
+
+
 REFERENCE = {
+    "aten::convolution": _ref_convolution, "aten::conv1d": _ref_conv, "aten::conv2d": _ref_conv,
+    "aten::constant_pad_nd": lambda x, pad, value=0: _ref_pad(x, pad, "constant", value), "aten::pad": _ref_pad,
+    **{f"aten::{said}_pad{n}d": lambda x, padding, mode=mode: _ref_pad(x, padding, mode)
+       for said, mode in (("replication", "replicate"), ("reflection", "reflect")) for n in (1, 2, 3)},
+    **{f"aten::upsample_nearest{n}d": _ref_upsample("nearest") for n in (1, 2, 3)},
+    "aten::_upsample_nearest_exact2d": _ref_upsample("exact"),
+    **{f"aten::upsample_{said}": _ref_upsample("linear") for said in ("linear1d", "bilinear2d", "trilinear3d")},
+    "aten::native_group_norm": _ref_native_group_norm,
+    "aten::group_norm": lambda x, groups, w=None, b=None, eps=1e-5, *_: _ref_native_group_norm(
+        x, w, b, *x.shape[:2], int(np.prod(x.shape[2:])), groups, eps)[0],
+    "aten::_softmax": _ref_softmax, "aten::softmax": _ref_softmax,
+    "aten::sum": _ref_reduced(np.sum), "aten::mean": _ref_reduced(np.mean),
+    "aten::amax": _ref_reduced(np.max), "aten::amin": _ref_reduced(np.min),
+    "aten::cat": _ref_cat, "aten::stack": lambda tensors, dim=0: np.stack(tensors, dim),
+    "aten::split": _ref_split, "aten::split_with_sizes": _ref_split,
+    "aten::chunk": lambda x, chunks, dim=0: _ref_split(x, -(-x.shape[dim] // chunks), dim),
+    "aten::index_select": lambda x, dim, index: np.take(x, index, dim), "aten::add": lambda a, b, alpha=1: a + alpha * b,
     "aten::silu": lambda x: x / (1 + np.exp(-x)), "aten::mul": lambda a, b: a * b, "aten::neg": lambda x: -x,
     "aten::mm": np.matmul, "aten::matmul": np.matmul, "aten::bmm": np.matmul,
     "aten::linear": lambda x, w, b=None: x @ w.T + (0 if b is None else b),
@@ -1032,11 +1138,14 @@ def _reference_kernel(fn):
     """`fn` as a host kernel of the Triton branch; what it makes has the dtype of its first float operand."""
     def run(*args, **kwargs):
         def read(a):
+            if isinstance(a, (list, tuple)):
+                return type(a)(map(read, a))
             if not hasattr(a, "host_view"):
                 return a
             a = a.contiguous().host_view()
             return a.astype(np.float32) if a.dtype.kind == "f" else a
-        held = [a.contiguous().host_view().dtype for a in args if hasattr(a, "host_view")]
+        flat = [t for a in args for t in (a if isinstance(a, (list, tuple)) else [a])]
+        held = [a.contiguous().host_view().dtype for a in flat if hasattr(a, "host_view")]
         width = next(str(d) for d in held if d.kind == "f")
         out = fn(*map(read, args), **{k: read(v) for k, v in kwargs.items()})
         return tuple(_nbx(np.ascontiguousarray(o), width) for o in out) if isinstance(out, tuple) else _nbx(
@@ -1051,10 +1160,13 @@ def _op(kind, *args, kw=None, attrs=None, out=None):
 
 class _Net:
     """Two ends (x * 1 before, the last value * 1 after) and the ops of the test between them, each its own piece.
-    `before`: ops of the first piece, whose values the chain is fed."""
+    `before`: ops of the first piece, whose values the chain is fed. `symbols`: name -> the (input, axis) it is read from,
+    for the calls that write a number as an expression."""
 
-    def __init__(self, inputs, params, ops, dtype, outputs=(), before=()):
+    def __init__(self, inputs, params, ops, dtype, outputs=(), before=(), symbols=None):
         self.inputs, self.params, self.dtype = inputs, params, dtype
+        self.symbols = {s: {"source": f"input::{n}::dim_{axis}", "trace_value": inputs[n].shape[axis], "constraints": {}}
+                        for s, (n, axis) in (symbols or {}).items()}
         self.tensors, self.ops, self.values = {}, {}, {}
         for n, v in inputs.items():
             self._tensor(f"input::{n}", v, n, is_input=True, input_name=n)
@@ -1091,9 +1203,19 @@ class _Net:
         def said(a):
             if isinstance(a, str) and a in self.names:
                 return _t(self.names[a])
+            if isinstance(a, tuple):
+                return {"type": "tensor_tuple", "tensor_ids": [self.names[n] for n in a]}
+            if isinstance(a, dict):
+                return a
             return {"type": "list", "value": a} if isinstance(a, list) else {"type": "scalar", "value": a}
 
         def read(a):
+            if isinstance(a, tuple):
+                return tuple(map(read, a))
+            if isinstance(a, list):
+                return [read(v) for v in a]
+            if isinstance(a, dict):
+                return evaluate(a, lambda sid, _node: self.symbols[sid]["trace_value"], EXTENT)
             return self.values[self.names[a]] if isinstance(a, str) and a in self.names else a
         args, kw = [said(a) for a in op.args], {k: said(v) for k, v in op.kw.items()}
         made = REFERENCE[op.kind](*map(read, op.args), **{k: read(v) for k, v in op.kw.items()})
@@ -1103,7 +1225,8 @@ class _Net:
             self._tensor(tid, value, op.out if op.out and not i else tid, producer_op_uid=uid, output_index=i)
         self.names["last"] = outs[0]
         self.ops[uid] = {"op_uid": uid, "op_type": op.kind, "output_tensor_ids": outs,
-                         "input_tensor_ids": [a["tensor_id"] for a in (*args, *kw.values()) if a["type"] == "tensor"],
+                         "input_tensor_ids": [t for a in (*args, *kw.values()) for t in
+                                              a.get("tensor_ids", [a["tensor_id"]] if a["type"] == "tensor" else [])],
                          "attributes": {"args": args, "kwargs": kw, **op.attrs}}
         return outs[0], uid
 
@@ -1112,7 +1235,7 @@ class _Net:
         return copy.deepcopy({"component_name": COMPONENT, "format": "tensor_dag", "version": "0.1", "torch_dtype": self.dtype,
                 "tensors": self.tensors, "ops": self.ops, "execution_order": list(self.ops),
                 "input_tensor_ids": [f"input::{n}" for n in self.inputs], "output_tensor_ids": list(self.outputs.values()),
-                "symbolic_context": {"symbols": {}, "expressions": {}}})
+                "symbolic_context": {"symbols": self.symbols, "expressions": {}}})
 
     def executor(self, place):
         net = self
@@ -1191,6 +1314,46 @@ def _container(path, params, dtype, ties=()):
     return str(path)
 
 
+def _host_statistics(place, monkeypatch):
+    """Without a card the Triton branch's statistics are computed by numpy, as its kernels are."""
+    if place[:2] != ("triton", "cpu"):
+        return
+
+    def of(fn):
+        def run(*args, dtype=None, **kwargs):
+            read = [a.host_view() if hasattr(a, "host_view") else a for a in args]
+            return _nbx(np.asarray(fn(*read, **kwargs)), str((dtype or args[0].nbx_dtype).name))
+        return run
+
+    def least(x, dim, keepdim=False):
+        return of(lambda x: x.min(dim, keepdims=keepdim))(x), None
+
+    def norm(slices, groups, eps):
+        x = np.concatenate([x.host_view().astype(np.float32) for x in slices], 2)
+        _, mean, rstd = _ref_native_group_norm(x, None, None, x.shape[0], x.shape[1], x[0, 0].size, groups, eps)
+        return _nbx(mean, "float32"), _nbx(rstd, "float32")
+
+    def normed(x, weight, bias, groups, mean, rstd):
+        n, c = x.shape[:2]
+        along = [n, groups, -1] + [1] * (len(x.shape) - 2)
+        by = np.repeat(np.stack([mean.host_view(), rstd.host_view()]), c // groups, 2).reshape([2, n, c] + along[3:])
+        y = (x.host_view() - by[0]) * by[1]
+        y = y if weight is None else y * weight.host_view().reshape([1, c] + along[3:])
+        y = y if bias is None else y + bias.host_view().reshape([1, c] + along[3:])
+        return _nbx(y, x.nbx_dtype.name), mean, rstd
+
+    import nbxtensor
+    brick = _side("triton").module("core.module.operation_split_host")
+    monkeypatch.setattr(brick, "nbxtensor", SimpleNamespace(
+        add=of(np.add), sub=of(np.subtract), mul=of(np.multiply), div=of(np.divide), exp=of(np.exp),
+        maximum=of(np.maximum), minimum=of(np.minimum), clamp=of(lambda x, min: np.maximum(x, min)),
+        sum=of(lambda x, dim, keepdim=False: x.sum(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        amax=of(lambda x, dim, keepdim=False: x.max(tuple(np.atleast_1d(dim)), keepdims=keepdim)),
+        min=least, finfo=nbxtensor.finfo))
+    monkeypatch.setattr(brick, "norm_statistics_of_slices", norm)
+    monkeypatch.setattr(brick, "group_norm_apply", normed)
+
+
 def _in_slices(net, place, spec, base, dag, nbx_path="<no container: weights come from the test>"):
     """The net's three pieces through the loop's own door."""
     streaming = _side(place[0]).module("strategies.layer_streaming").LayerStreamingStrategy
@@ -1211,9 +1374,22 @@ def _in_slices(net, place, spec, base, dag, nbx_path="<no container: weights com
     return [{n: _numpy(o[n]) for n in net.outputs} for o in outs]
 
 
+def _runs_here(net, place):
+    """An op the Triton branch has no kernel for stops the component whole or cut: nothing to compare."""
+    from neurobrix.triton.kernels.classification import kernel_for
+    lacking = {o["op_type"] for o in net.ops.values()} & {"aten::amin", "aten::conv3d", "aten::upsample_trilinear3d"}
+    lacking = sorted(k for k in lacking if kernel_for(k) is None)
+    if place[0] == "triton" and lacking:
+        pytest.skip(f"the Triton branch has no kernel for {', '.join(lacking)}, whole or cut")
+    if _triton_card(place) and any(o["op_type"] == "aten::_upsample_nearest_exact2d" and
+                                   optional_argument(o["attributes"], "scales_h", 2) == 0.5 for o in net.ops.values()):
+        pytest.skip("nbxtensor's card kernel repeats entries a whole number of times, whole or cut")
+
+
 def _staged_as_whole(net, place, monkeypatch, *, cut=None, ops=None, exact=False, path=None):
     """The net whole, in slices, and by numpy: one answer. Gives the plan it ran."""
     mode = place[0]
+    _runs_here(net, place)
     base = net.executor(place)
     dag = _cut(base)
     host = _side(mode).module("core.module.operation_split_host")
@@ -1229,7 +1405,8 @@ def _staged_as_whole(net, place, monkeypatch, *, cut=None, ops=None, exact=False
     by_hand = near if exact or net.dtype == "float16" else dict(rtol=1e-4, atol=1e-4)
     for got in _in_slices(net, place, spec, base, dag, *([path] if path else [])):
         for n, want in whole.items():
-            np.testing.assert_allclose(want, net.want[n], **by_hand, err_msg=f"{n}, whole against numpy")
+            told = net.want[n].astype(want.dtype) if exact else net.want[n]     # an exact answer, at the run's width
+            np.testing.assert_allclose(want, told, **by_hand, err_msg=f"{n}, whole against numpy")
             np.testing.assert_allclose(got[n], want, **near, err_msg=f"{n}, slices against whole")
     return spec
 
@@ -1283,6 +1460,8 @@ BANDS = {
     "mm": (dict(x=W(3, 4)), dict(w=W(4, 95)), [_op("aten::mm", "x", "w")], 1),
     "mm_of_a_transposed_weight": (dict(x=W(3, 4)), dict(w=W(95, 4)),
                                   [_op("aten::t", "w", out="turned"), _op("aten::mm", "x", "turned")], 1),
+    "mm_of_a_weight_transposed_by_its_dims": (dict(x=W(3, 4)), dict(w=W(95, 4)), [
+        _op("aten::transpose", "w", 0, -1, out="turned"), _op("aten::mm", "x", "turned")], 1),
     "linear": (dict(x=W(2, 3, 4)), dict(w=W(95, 4), b=W(95)), [_op("aten::linear", "x", "w", "b")], 2),
     "matmul": (dict(x=W(2, 3, 4)), dict(w=W(4, 95)), [_op("aten::matmul", "x", "w")], 2),
     "addmm": (dict(x=W(3, 4)), dict(s=W(95), w=W(4, 95)), [_op("aten::addmm", "s", "x", "w")], 1),
@@ -1299,6 +1478,19 @@ def test_a_stored_matrix_too_large_for_the_card_is_read_in_bands(place, name, mo
     assert spec.split_axis == axis and spec.weight_bytes == 0 and spec.num_slices > 2
     assert len(spec.banded_tids) == len(params)
     assert spec.peak_device_bytes < params["w"].size * WIDTH[place[2]]
+
+
+@pytest.mark.parametrize("dims, banded", [((0, 1), True), ((-2, 1), True), ((1, -2), True), ((1, 1), False),
+                                          ((0, -2), False), ((-1, 1), False)])
+def test_a_transpose_of_an_axis_with_itself_turns_no_weight(branch, dims, banded, monkeypatch):
+    """`transpose(w, 1, -1)` of a matrix is the matrix: read in bands as a turned one, its rows would be its columns."""
+    net = _Net(dict(x=W(3, 9)), dict(w=W(9, 9)),
+               [_op("aten::transpose", "w", *dims, out="turned"), _op("aten::mm", "x", "turned")], "float16")
+    _only(branch, (1, 1), monkeypatch)
+    plan = net.planner(net.dag(), branch)
+    host = _side(branch).module("core.module.operation_split_host")
+    plans = [s for s in map(plan, range(2, 2000, 2)) if isinstance(s, host.HostStagedSpec)]
+    assert any(s.banded_tids for s in plans) is banded
 
 
 def test_a_band_of_a_weight_the_container_does_not_store_is_an_error_that_names_it(place, monkeypatch, tmp_path):
@@ -1411,6 +1603,8 @@ ATTENTIONS = {
     "mask_two_axes": _attention(R(1, 2, 11, 8), R(1, 2, 5, 8), R(1, 2, 5, 8), "m", 0.0, False, params=dict(m=R(11, 5))),
     "causal": _attention(R(1, 2, 11, 8), R(1, 2, 11, 8), R(1, 2, 11, 8), None, 0.0, True),
     "causal_by_name": _attention(R(1, 2, 11, 8), R(1, 2, 11, 8), R(1, 2, 11, 8), None, 0.0, is_causal=True),
+    "causal_by_its_attribute_too": _attention(R(1, 2, 11, 8), R(1, 2, 11, 8), R(1, 2, 11, 8), None, 0.0, True,
+                                              attrs={"is_causal": True}),
     "causal_after_a_cache": _attention(R(1, 2, 7, 8), R(1, 2, 16, 8), R(1, 2, 16, 8), None, 0.0, True, attrs=MASKED),
     "causal_after_a_cache_by_its_flag": _attention(R(1, 2, 7, 8), R(1, 2, 16, 8), R(1, 2, 16, 8), None, 0.0, True,
                                                    corner=False),
@@ -1581,13 +1775,61 @@ REFUSED = {
     "pixel_shuffle_half_a_row": (dict(x=W(1, 8, 4, 4)), {}, _op("aten::pixel_shuffle", "x", 2), (2, 1), {},
                                  "not a whole number of its 2 rows"),
     "squeeze_of_the_cut": (dict(x=W(4, 8)), {}, _op("aten::squeeze", "x", 0), (0, 1), {}, "drops the cut axis"),
-    "square_of_a_matrix": (dict(x=W(8, 8)), {}, _op("aten::mm", "x", "x"), (0, 1), {}, "needed in two ways")}
+    "square_of_a_matrix": (dict(x=W(8, 8)), {}, _op("aten::mm", "x", "x"), (0, 1), {}, "needed in two ways"),
+    "conv_channels": (dict(x=R(2, 4, 8, 6)), dict(w=R(6, 4, 3, 3)),
+                      _op("aten::convolution", "x", "w", None, [1, 1], [1, 1], [1, 1], False, [0], 1), (1, 1), {},
+                      "its channels', which it mixes"),
+    "conv_depthwise_channels": (dict(x=R(2, 4, 8, 6)), dict(w=R(4, 1, 3, 3)),
+                                _op("aten::conv2d", "x", "w", None, [1, 1], [1, 1], [1, 1], 4), (1, 1), {},
+                                "its channels', which it mixes"),
+    "group_norm_channels": (dict(x=R(2, 4, 8, 6)), dict(w=R(4), b=R(4)),
+                            _op("aten::native_group_norm", "x", "w", "b", 2, 4, 48, 2, 1e-5), (1, 1), {},
+                            "which its groups are made of"),
+    "cat_along_the_cut": (dict(x=W(8, 4), y=W(8, 4)), {}, _op("aten::cat", ("x", "y"), 0), (0, 1), {}, "it joins along"),
+    "stack_along_the_cut": (dict(x=W(8, 4), y=W(8, 4)), {}, _op("aten::stack", ("x", "y"), -2), (1, 1), {}, "it joins along"),
+    "split_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split", "x", 3, 0), (0, 1), {}, "it splits"),
+    "split_with_sizes_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::split_with_sizes", "x", [6, 2], -2), (0, 1), {},
+                                       "it splits"),
+    "chunk_along_the_cut": (dict(x=W(8, 4)), {}, _op("aten::chunk", "x", 2, 0), (0, 1), {}, "it splits")}
 
 
 @pytest.mark.parametrize("name", REFUSED)
 def test_an_op_cut_along_the_axis_it_works_on_is_refused(branch, name, monkeypatch):
     inputs, params, op, cut, attrs, reason = REFUSED[name]
     assert reason in _refused(branch, _Net(inputs, params, [op], "float16"), cut, monkeypatch, attrs)
+
+
+CONV_ARGS = [_t("x"), _t("w"), _v(None), *({"type": "list", "value": [n]} for n in (2, 1, 1))]
+
+
+@pytest.mark.parametrize("op_type, args, shapes, cut, reason", [
+    ("aten::convolution", [*CONV_ARGS, _v(True), {"type": "list", "value": [1]}, _v(1)],
+     {"x": [1, 4, 32], "w": [4, 6, 3], "out": [1, 6, 64]}, (2, 1), "it is transposed"),
+    ("aten::conv_transpose1d", CONV_ARGS[:5], {"x": [1, 4, 32], "w": [4, 6, 3], "out": [1, 6, 63]}, (2, 1),
+     "not a one-pass"),
+    ("aten::conv1d", [*CONV_ARGS, _v(1)], {"x": [4, 32], "w": [6, 4, 3], "out": [6, 16]}, (1, 1),
+     "its input has no batch axis"),
+    ("aten::conv2d", [_t("x"), _t("w"), _v(None), *({"type": "list", "value": [1, 1]},) * 3, _v(1)],
+     {"x": [4, 16, 16], "w": [6, 4, 3, 3], "out": [6, 16, 16]}, (1, 1), "its input has no batch axis"),
+    ("aten::conv1d", [*CONV_ARGS[:4], _v("same"), CONV_ARGS[5], _v(1)],
+     {"x": [1, 4, 32], "w": [6, 4, 3], "out": [1, 6, 16]}, (2, 1), "its padding is 'same'"),
+    ("aten::conv1d", [*CONV_ARGS[:3], {"type": "list", "value": [2, 2]}, *CONV_ARGS[4:], _v(1)],
+     {"x": [1, 4, 32], "w": [6, 4, 3], "out": [1, 6, 16]}, (2, 1), "its stride is [2, 2]"),
+    ("aten::upsample_nearest1d", [_t("x"), {"type": "list", "value": [64]}, {"type": "device", "value": "cpu"}],
+     {"x": [1, 4, 32], "out": [1, 4, 64]}, (2, 1), "its scale is"),
+    ("aten::pad", [_t("x"), {"type": "list", "value": [1, 1]}, _v("circular"), _v(None)],
+     {"x": [1, 4, 32], "out": [1, 4, 34]}, (2, 1), "its mode is 'circular'"),
+    ("aten::constant_pad_nd", [_t("x"), {"type": "list", "value": [-1, 2]}, _v(0.0)],
+     {"x": [1, 4, 32], "out": [1, 4, 33]}, (2, 1), "it takes entries off the cut axis"),
+    ("aten::sum", [_t("x"), {"type": "list", "value": ["last"]}, _v(True)], {"x": [4, 32], "out": [4, 1]}, (0, 1), "its dim is")])
+def test_a_call_no_slice_can_follow_is_refused_by_the_plan(branch, op_type, args, shapes, cut, reason, monkeypatch):
+    _only(branch, cut, monkeypatch)
+    dag, shapes, widths = _one_op(op_type, args, shapes)
+    for budget in (40, 200, 1 << 30):
+        host, no = _planned(branch, (dag, shapes, widths), budget)
+        assert isinstance(no, host.HostStagedRefusal) and "ZERO FALLBACK" in no.message(), no
+        assert op_type in no.message()
+    assert reason in no.reason
 
 
 def test_a_tensor_no_rule_reads_is_refused_by_its_name(branch):
@@ -1602,6 +1844,18 @@ def test_a_causal_attention_with_a_mask_besides_is_not_cut_along_its_rows(branch
     net = _Net(case.inputs, {}, [case.op], "float16")
     net.ops[net.chain[0]]["attributes"]["args"][5] = {"type": "scalar", "value": True}
     assert "causal and has a mask besides" in _refused(branch, net, (2, 1), monkeypatch, KNOWN)
+
+
+@pytest.mark.parametrize("flags", [{"is_causal": True}, {"is_causal": True, "nbx_causal_from_mask": True}])
+def test_the_rows_fed_to_an_attention_leave_it_no_causal_flag(branch, flags):
+    """Beside the rows of the triangle, a flag left anywhere in the op would ask for the triangle twice."""
+    case = _attention(R(1, 2, 11, 8), R(1, 2, 5, 8), R(1, 2, 5, 8), None, 0.0, is_causal=True, attrs={**KNOWN, **flags})
+    net = _Net(case.inputs, {}, [case.op], "float16")
+    uid, sub = net.chain[0], {**net.dag(), "segment_input_names": []}
+    _side(branch).module("core.module.operation_split_host")._with_causal_rows(sub, uid, net.names["k"], 1)
+    said = sub["ops"][uid]["attributes"]
+    assert {k for k in said if "causal" in k} == set() and said["kwargs"]["is_causal"] == {"type": "scalar", "value": False}
+    assert said["args"][3]["type"] == "tensor" and said["args"][3]["tensor_id"] in sub["ops"][uid]["input_tensor_ids"]
 
 
 def test_an_attention_whose_second_output_is_read_is_not_cut(branch, monkeypatch):
@@ -1672,15 +1926,15 @@ def test_a_batch_norm_of_the_batch_itself_is_refused(branch, kind, args, reason)
 
 def test_a_pair_of_reals_is_a_complex_number_on_every_axis_but_its_own(branch, monkeypatch):
     """`view_as_complex` of [1, 40, 4522, 64, 2]: cut along its axes 0..3, never through a number."""
-    host = _side(branch).module("core.module.operation_split_host")
+    rules = _side(branch).module("core.module.operation_split_host_rules")
     shape = [2, 40, 4522, 64, 2]
     for to_real, (one, two) in enumerate(((shape, shape[:-1]), (shape[:-1], shape))):
         kind = ("aten::view_as_complex", "aten::view_as_real")[to_real]
         dag, shapes, _ = _one_op(kind, [_t("a")], {"a": one, "out": two})
         for axis in range(4):
-            assert host._asked_by(dag["ops"]["op::0"], shapes.get, axis).asked["a"] == (axis, 1)
-    with pytest.raises(host._NoCut):
-        host._asked_by(dag["ops"]["op::0"], shapes.get, 4)
+            assert rules.asked_by(dag["ops"]["op::0"], shapes.get, axis).asked["a"] == (axis, 1)
+    with pytest.raises(rules.NoCut):
+        rules.asked_by(dag["ops"]["op::0"], shapes.get, 4)
 
 
 def test_a_rotation_by_complex_numbers_is_cut_with_its_chain(place, monkeypatch):
@@ -1696,7 +1950,7 @@ def test_a_rotation_by_complex_numbers_is_cut_with_its_chain(place, monkeypatch)
 
 
 @pytest.mark.parametrize("op_type", ["custom::moe_fused", "custom::gated_delta_rule", "custom::adaln_modulate_fused",
-                                     "aten::conv2d", "aten::group_norm", "aten::cat"])
+                                     "aten::cumsum", "aten::sort", "aten::einsum"])
 def test_an_op_with_no_rule_is_refused_by_its_name(branch, op_type):
     host, no = _planned(branch, _one_op(op_type, [_t("a"), _t("b")], {**Y, "out": [4, 8]}), 1 << 30)
     assert isinstance(no, host.HostStagedRefusal) and no.reason == "not a one-pass elementwise op"
@@ -1722,9 +1976,532 @@ def test_a_plan_that_does_not_say_how_a_value_is_cut_is_refused(place):
         host.HostStagedSplitter(_cut(_executor(place)), host.HostStagedSpec.from_dict(record), lambda *a: None)
 
 
+# -- halos: a slice reads the rows its kernel reaches, padded as the whole is ------------------------------------------
+def _conv(name, x, w, *rest, b=None, groups=1, n=None):
+    """`aten::convolution` of 9 arguments, or a `conv{n}d` of 7."""
+    said = [_op("aten::convolution", x, w, b, *rest, False, [0], groups) if n is None else
+            _op(f"aten::conv{n}d", x, w, b, *rest, groups)]
+    return said if name is None else [*name, *said]
+
+
+G2 = dict(x=R(2, 4, 19, 6))
+WINDOWS = {
+    # one op, along the axis its kernel slides on
+    "conv1d": (dict(x=R(2, 4, 37)), dict(w=R(6, 4, 3), b=R(6)), _conv(None, "x", "w", [1], [1], [1], b="b"), 2),
+    "conv2d": (G2, dict(w=R(6, 4, 3, 3), b=R(6)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1], b="b"), 2),
+    "conv2d_columns": (dict(x=R(2, 4, 6, 19)), dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), 3),
+    "conv3d": (dict(x=R(1, 4, 13, 5, 5)), dict(w=R(4, 4, 3, 3, 3), b=R(4)),
+               _conv(None, "x", "w", [1, 1, 1], [1, 1, 1], [1, 1, 1], b="b"), 2),
+    "conv2d_stride": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [2, 2], [1, 1], [1, 1]), 2),
+    "conv2d_stride_no_padding": (G2, dict(w=R(6, 4, 2, 2)), _conv(None, "x", "w", [2, 2], [0, 0], [1, 1]), 2),
+    "conv2d_dilation": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [2, 2], [2, 2]), 2),
+    "conv2d_mixed_lists": (dict(x=R(2, 4, 20, 8)), dict(w=R(6, 4, 2, 2), b=R(6)),
+                           _conv(None, "x", "w", [2, 2], [0], [1], b="b"), 2),
+    "conv2d_even_kernel": (G2, dict(w=R(6, 4, 4, 3)), _conv(None, "x", "w", [1, 1], [2, 1], [1, 1]), 2),
+    "conv2d_unlike_axes": (dict(x=R(2, 4, 9, 20)), dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [1, 2], [0, 1], [2, 1]), 3),
+    "conv2d_stride_of_one_entry": (G2, dict(w=R(6, 4, 1, 1)), _conv(None, "x", "w", [2, 2], [0, 0], [1, 1]), 2),
+    "conv2d_of_padding_alone": (dict(x=R(2, 4, 9, 6)), dict(w=R(6, 4, 1, 1)), _conv(None, "x", "w", [1, 1], [3, 3], [1, 1]), 2),
+    "conv2d_groups": (G2, dict(w=R(6, 2, 3, 3), b=R(6)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1], b="b", groups=2), 2),
+    "conv2d_depthwise": (G2, dict(w=R(4, 1, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1], groups=4), 2),
+    "conv1d_of_seven": (dict(x=R(2, 4, 37)), dict(w=R(4, 1, 3), b=R(4)),
+                        _conv(None, "x", "w", [1], [1], [1], b="b", groups=4, n=1), 2),
+    "conv2d_of_seven": (G2, dict(w=R(6, 4, 3, 3)), _conv(None, "x", "w", [2, 2], [1, 1], [1, 1], n=2), 2),
+    # pads, alone and under a convolution
+    "constant_pad": (G2, {}, [_op("aten::constant_pad_nd", "x", [1, 0, 2, 3], 1.0)], 2),
+    "constant_pad_below": (G2, {}, [_op("aten::constant_pad_nd", "x", [0, 0, 0, 1], 0.0)], 2),
+    "constant_pad_beside": (G2, {}, [_op("aten::constant_pad_nd", "x", [1, 2], 1.0)], 2),
+    "aten_pad": (G2, {}, [_op("aten::pad", "x", [1, 1, 2, 1], "constant", 1.0)], 2),
+    "aten_pad_reflect": (G2, {}, [_op("aten::pad", "x", [1, 1, 2, 1], "reflect", None)], 2),
+    "aten_pad_replicate": (G2, {}, [_op("aten::pad", "x", [1, 1, 2, 1], "replicate", None)], 2),
+    "replication_pad1d": (dict(x=R(2, 4, 37)), {}, [_op("aten::replication_pad1d", "x", [3, 2])], 2),
+    "replication_pad2d": (G2, {}, [_op("aten::replication_pad2d", "x", [1, 1, 3, 2])], 2),
+    "replication_pad3d": (dict(x=R(1, 4, 13, 5, 5)), {}, [_op("aten::replication_pad3d", "x", [1, 1, 1, 1, 2, 0],
+                                                              attrs={"padding": [1, 1, 1, 1, 2, 0]})], 2),
+    "replication_pad3d_of_nothing": (dict(x=R(1, 4, 13, 5, 5)), {},
+                                     [_op("aten::replication_pad3d", "x", [0] * 6, attrs={"padding": [0] * 6})], 2),
+    "reflection_pad1d": (dict(x=R(2, 4, 37)), {}, [_op("aten::reflection_pad1d", "x", [3, 2])], 2),
+    "reflection_pad2d": (G2, {}, [_op("aten::reflection_pad2d", "x", [1, 1, 3, 2])], 2),
+    "reflection_pad3d": (dict(x=R(1, 4, 13, 5, 5)), {}, [_op("aten::reflection_pad3d", "x", [1, 1, 1, 1, 2, 1])], 2),
+    **{f"{said}_pad_then_conv": (G2, dict(w=R(6, 4, 3, 3), b=R(6)), _conv(
+        [_op(kind, "x", [0, 1, 0, 1] if said == "constant" else [1, 1, 1, 1], *value, out="padded")],
+        "padded", "w", [2, 2], [0, 0], [1, 1], b="b"), 2)
+       for said, kind, value in (("constant", "aten::constant_pad_nd", (0.0,)), ("ones", "aten::constant_pad_nd", (1.0,)),
+                                 ("replication", "aten::replication_pad2d", ()),
+                                 ("reflection", "aten::reflection_pad2d", ()))},
+    "replication_pad3d_then_conv": (dict(x=R(1, 4, 13, 5, 5)), dict(w=R(4, 4, 3, 3, 3)), _conv(
+        [_op("aten::replication_pad3d", "x", [1, 1, 1, 1, 2, 0], out="padded")],
+        "padded", "w", [1, 1, 1], [0, 0, 0], [1, 1, 1]), 2),
+    # upsamples: the frame is the whole one's, whatever the slice
+    "nearest1d": (dict(x=R(2, 4, 13)), {}, [_op("aten::upsample_nearest1d", "x", [26], 2.0)], 2),
+    "nearest1d_no_scale": (dict(x=R(2, 4, 13)), {}, [_op("aten::upsample_nearest1d", "x", [31], None)], 2),
+    "nearest1d_by_its_scale": (dict(x=R(2, 4, 13)), {}, [_op("aten::upsample_nearest1d", "x", [26], 2.07)], 2),
+    "nearest2d": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_nearest2d", "x", [16, 16], 2.0, 2.0)], 2),
+    "nearest2d_columns": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_nearest2d", "x", [16, 16], 2.0, 2.0)], 3),
+    "nearest2d_vec": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_nearest2d", "x", None, [2.0, 2.0])], 2),
+    "nearest2d_to_15": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_nearest2d", "x", [15, 15], None, None)], 2),
+    "nearest3d": (dict(x=R(1, 4, 8, 4, 4)), {}, [_op("aten::upsample_nearest3d", "x", [16, 8, 8], 2.0, 2.0, 2.0)], 2),
+    "exact2d": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::_upsample_nearest_exact2d", "x", [16, 16], 2.0, 2.0)], 2),
+    "exact2d_vec": (dict(x=R(2, 4, 8, 8)), {}, [_op("aten::_upsample_nearest_exact2d", "x", None, [2.0, 2.0])], 2),
+    "exact2d_to_half": (dict(x=R(2, 4, 16, 16)), {}, [_op("aten::_upsample_nearest_exact2d", "x", [8, 8], 0.5, 0.5)], 2),
+    "linear1d": (dict(x=R(2, 4, 13)), {}, [_op("aten::upsample_linear1d", "x", [26], False, 2.0)], 2),
+    **{f"bilinear2d_{'corners' if c else 'centres'}_to_{n}": (
+        dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_bilinear2d", "x", [n, n], c, None, None)], 2)
+       for c in (True, False) for n in (16, 15)},
+    **{f"bilinear2d_vec_{'corners' if c else 'centres'}": (
+        dict(x=R(2, 4, 8, 8)), {}, [_op("aten::upsample_bilinear2d", "x", None, c, [2.0, 2.0])], 2) for c in (True, False)},
+    **{f"bilinear2d_to_half_{'corners' if c else 'centres'}": (
+        dict(x=R(2, 4, 16, 16)), {}, [_op("aten::upsample_bilinear2d", "x", [8, 8], c, 0.5, 0.5)], 2)
+       for c in (True, False)},
+    "trilinear3d": (dict(x=R(1, 4, 8, 4, 4)), {}, [_op("aten::upsample_trilinear3d", "x", [16, 8, 8], False, 2.0, 2.0, 2.0)], 2),
+    # chains
+    "upsample_then_conv": (dict(x=R(2, 4, 8, 8)), dict(w=R(4, 4, 3, 3), b=R(4)), _conv(
+        [_op("aten::upsample_nearest2d", "x", None, [2.0, 2.0], out="up")], "up", "w", [1, 1], [1, 1], [1, 1], b="b"), 2),
+    "upsample_then_conv_stride": (dict(x=R(2, 4, 16, 8)), dict(w=R(4, 4, 3, 3)), _conv(
+        [_op("aten::upsample_bilinear2d", "x", [32, 16], True, None, None, out="up")],
+        "up", "w", [2, 2], [1, 1], [1, 1]), 2),
+    "pixel_shuffle_then_conv": (dict(x=R(2, 16, 9, 4)), dict(w=R(4, 4, 3, 3)), _conv(
+        [_op("aten::pixel_shuffle", "x", 2, out="spread")], "spread", "w", [1, 1], [1, 1], [1, 1]), 2),
+    "conv_silu_conv": (G2, dict(w=R(4, 4, 3, 3), v=R(6, 4, 3, 3), b=R(6)),
+                       [*_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::silu", "last", out="mid"),
+                        *_conv(None, "mid", "v", [2, 2], [1, 1], [1, 1], b="b")], 2),
+    "conv_beside_what_it_read": (G2, dict(w=R(4, 4, 3, 3)), [
+        *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::add", "last", "x", kw=dict(alpha=1))], 2)}
+
+
+def _of_rows(kind, right, rows="rows"):
+    return {"type": kind, "left": {"type": "symbol", "id": rows, "symbol_id": rows}, "right": right}
+
+
+ROWS = {"type": "symbol", "id": "rows", "symbol_id": "rows"}
+SYMBOLIC = {                                     # the numbers of a call written as lengths of its whole input
+    "pad_to_a_multiple": (G2, dict(w=R(6, 4, 3, 3)), _conv(
+        [_op("aten::constant_pad_nd", "x", [0, 0, 0, _of_rows("sub", 16)], 1.0, out="padded")],
+        "padded", "w", [2, 2], [0, 0], [1, 1]), 2, {"rows": ("x", 2)}),
+    "pad_of_a_remainder": (G2, {}, [_op("aten::pad", "x", [0, 0, _of_rows("mod", 4), 1], "replicate", None)], 2,
+                           {"rows": ("x", 2)}),
+    "nearest_to_a_length": (dict(x=R(2, 4, 8, 8)), {}, [
+        _op("aten::upsample_nearest2d", "x", [_of_rows("mul", 2), 16], 2.0, 2.0)], 2, {"rows": ("x", 2)}),
+    "group_norm_by_its_batch": (dict(x=R(5, 4, 11, 6)), dict(w=R(4), b=R(4)), [
+        _op("aten::native_group_norm", "x", "w", "b", ROWS, 4, 66, 2, 1e-5)], 0, {"rows": ("x", 0)}),
+    "group_norm_by_its_plane": (dict(x=R(5, 4, 11, 6)), dict(w=R(4), b=R(4)), [
+        _op("aten::native_group_norm", "x", "w", "b", 5, 4, _of_rows("mul", 6), 2, 1e-5)], 2, {"rows": ("x", 2)})}
+
+
+@pytest.mark.parametrize("name", SYMBOLIC)
+def test_a_number_written_as_a_length_is_the_whole_input_s_in_every_slice(place, name, monkeypatch):
+    inputs, params, ops, axis, symbols = SYMBOLIC[name]
+    _host_statistics(place, monkeypatch)
+    _cut_along(axis, place[0], monkeypatch)
+    spec = _staged_as_whole(_Net(inputs, params, ops, place[2], symbols=symbols), place, monkeypatch)
+    assert spec.split_axis == axis and spec.num_slices > 1
+
+
+@pytest.mark.parametrize("name", SYMBOLIC)
+def test_a_number_written_as_the_length_of_the_cut_input_is_the_slice_s(branch, name, monkeypatch):
+    """The chain reads the input the length is taken from: a slice's graph writes its own number, or none is planned."""
+    inputs, params, ops, axis, symbols = SYMBOLIC[name]
+    net = _Net(dict(beside=R(1), **inputs), params, ops, "float16", symbols=symbols)
+    host = _side(branch).module("core.module.operation_split_host")
+    _cut_along(axis, branch, monkeypatch)
+    spec = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(spec, host.HostStagedSpec) and spec.sliced_input_tids == ["input::x"], spec
+    assert spec.split_axis == axis and spec.op_uids == net.chain
+
+
+def test_a_number_no_length_gives_is_refused_by_its_symbol(branch, monkeypatch):
+    net = _Net(G2, {}, [_op("aten::constant_pad_nd", "x", [0, 0, 0, _of_rows("sub", 16)], 1.0)], "float16",
+               symbols={"rows": ("x", 2)})
+    net.symbols["rows"]["source"] = "input::gone::dim_2"
+    assert "reads the symbol rows" in _refused(branch, net, (2, 1), monkeypatch)
+    net.ops[net.chain[0]]["attributes"]["args"][1]["value"][3] = {"type": "sub", "left": True, "right": 16}
+    assert "not a number" in _refused(branch, net, (2, 1), monkeypatch)
+
+
+@pytest.mark.parametrize("ops, params, n", [
+    (_conv([_op("aten::view", "x", [2, 4, 16, 6], out="seen")], "seen", "w", [1, 1], [1, 1], [1, 1]), dict(w=R(6, 4, 3, 3)), 2),
+    ([_op("aten::view", "x", [2, 4, 96], out="seen"), _op("aten::softmax", "seen", 2, None)], {}, 2)],
+    ids=["convolution", "softmax"])
+def test_views_alone_are_never_what_a_plan_cuts(branch, ops, params, n):
+    """A view before an op that reads past its share: the plan holds both, or names the one it cannot cut."""
+    net = _Net(dict(x=R(2, 4, 16, 6)), params, ops, "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    plan, held = net.planner(net.dag(), branch), []
+    for budget in (*range(16, 4096, 64), 1 << 30):
+        said = plan(budget)
+        if isinstance(said, host.HostStagedSpec):
+            assert len(said.op_uids) == n, (budget, said.op_uids)
+            held.append(said)
+        else:
+            assert "ZERO FALLBACK" in said.message()
+    assert held and any(s.num_slices > 1 for s in held)
+
+
+CONV1 = _op("aten::conv1d", "x", "w", None, [1], [1], [1], 1, out="made")
+C1 = (dict(x=R(2, 4, 24)), dict(w=R(6, 4, 3)))
+STOPS = {                                        # what ends a chain of windows: inputs, the op that is left to the next
+    "softmax_of_the_axis": ({}, [_op("aten::softmax", "made", 2, None)]),
+    "sum_of_the_axis": ({}, [_op("aten::sum", "made", [2], True)]),
+    "a_value_of_its_own": (dict(y=R(2, 6, 24)), [_op("aten::mul", "y", 2.0)]),
+    "one_entry_expanded": (dict(y=R(2, 6, 1)), [_op("aten::expand", "y", [2, 6, 24])])}
+
+
+@pytest.mark.parametrize("name", STOPS)
+def test_a_chain_of_windows_ends_before_an_op_its_slices_do_not_place(branch, name, monkeypatch):
+    more, after = STOPS[name]
+    net = _Net({**C1[0], **more}, C1[1], [CONV1, *after], "float16", outputs=("made",))
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "windows"
+    assert net.chain[-1] not in spec.op_uids and spec.op_uids[0] == net.chain[0]
+
+
+def test_a_chain_of_windows_ends_before_a_causal_attention_on_its_rows(branch, monkeypatch):
+    """Its mask is counted from the first row of a slice, which a window does not start at."""
+    net = _Net(dict(x=R(2, 4, 24, 6), k=R(2, 6, 5, 6)), dict(w=R(6, 4, 3, 3)), [
+        _op("aten::conv2d", "x", "w", None, [1, 1], [1, 1], [1, 1], 1, out="made"),
+        _op("aten::scaled_dot_product_attention", "made", "k", "k", None, 0.0, True, attrs=KNOWN)], "float16",
+        outputs=("made",))
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_uids == net.chain[:1]
+
+
+def test_a_causal_attention_on_its_rows_is_kept_where_a_window_reads_it(branch, monkeypatch):
+    """A chain of windows ends before it: the longer chain that holds it is the plan, without the convolution."""
+    net = _Net(dict(x=R(2, 6, 11, 6), k=R(2, 6, 11, 6)), dict(w=R(4, 6, 3, 3)), [
+        _op("aten::mul", "x", 2.0, out="kept"),
+        _op("aten::scaled_dot_product_attention", "kept", "k", "k", None, 0.0, True, out="seen", attrs=KNOWN),
+        *_conv(None, "seen", "w", [1, 1], [1, 1], [1, 1])], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_uids == net.chain[:2], spec
+
+
+@pytest.mark.parametrize("room", [1700, 1200, 700])
+def test_the_peak_of_an_upsample_a_convolution_reads_counts_the_upsampled_window(branch, room, monkeypatch):
+    """The value between the two is twice as long as what comes in and what goes out: it is what fills the card."""
+    net = _Net(dict(x=R(1, 2, 16, 4)), dict(w=R(2, 2, 3, 3)), _conv(
+        [_op("aten::upsample_nearest2d", "x", [32, 8], None, None, out="up")], "up", "w", [2, 2], [1, 1], [1, 1]), "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    weights = net.params["w"].size * 2
+    spec = net.planner(net.dag(), branch)(room + weights)
+    assert isinstance(spec, host.HostStagedSpec) and len(spec.op_uids) == 2 and spec.total_extent == 16
+    most = 0
+    for lo in range(0, 16, spec.slice_len):
+        hi = min(16, lo + spec.slice_len)
+        first, last = max(0, 2 * lo - 2), 2 * hi   # from an entry its own first step starts at
+        read, up = (last + 1) // 2 - first // 2, last - first
+        held = 16 * read + 32 * up               # 2 channels of 4, then of 8, in fp16
+        most = max(most, held + (16 + 24) * up, held + 16 * (up // 2))      # the rows gathered and their places; the output
+    assert spec.peak_device_bytes == most <= room
+
+
+def test_the_part_an_op_reads_of_a_wider_value_is_priced(branch, monkeypatch):
+    """The sum reads its own rows of two values held with the rows around them: a copy of each, beside them."""
+    net = _Net(dict(x=R(1, 2, 32, 4)), dict(w=R(2, 2, 3, 3)), [
+        *_conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), _op("aten::add", "last", "x", kw=dict(alpha=1))], "float16")
+    _only(branch, (2, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(600 + net.params["w"].size * 2)
+    assert len(spec.op_uids) == 2 and spec.num_slices > 2
+    wide, rows = spec.slice_len + 2, spec.slice_len
+    assert spec.peak_device_bytes == 16 * (2 * wide + rows + 2 * rows) <= 600
+
+
+@pytest.mark.parametrize("n, made", [(100, 73), (64, 27), (40, 59), (171, 168), (161, 79)])
+def test_no_slice_of_a_plan_is_over_its_budget(branch, n, made, monkeypatch):
+    """The windows of a resampling are not all as wide: the plan holds the widest, wherever it falls."""
+    net = _Net(dict(x=R(1, 2, n)), {}, [_op("aten::upsample_nearest1d", "x", [made], None)], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    plan, held = net.planner(net.dag(), branch), 0
+    for budget in range(40, 1600, 4):
+        spec = plan(budget)
+        if isinstance(spec, host.HostStagedSpec):
+            held += 1
+            assert spec.peak_device_bytes <= budget, (budget, spec.num_slices)
+    assert held
+
+
+def _steps_of(branch, ops, params, symbols, monkeypatch):
+    """(the module, the steps of a plan along the rows of `x`, the names of `x` and of what the last one makes)"""
+    net = _Net(dict(x=R(2, 4, 13, 6)), params, ops, "float16", symbols=symbols)
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "windows", spec
+    return host, spec.windows, net.names["x"], next(iter(spec.windows[-1]["made"]))
+
+
+def test_an_upsample_of_a_scale_alone_follows_the_length_it_is_fed(branch, monkeypatch):
+    host, steps, x, out = _steps_of(branch, [_op("aten::upsample_nearest2d", "x", None, [2.5, 2.0])], {}, {}, monkeypatch)
+    for n in (13, 20, 7):
+        assert host._extents(steps, {x: n})[out] == int(n * 2.5)
+
+
+def test_sizes_read_from_a_length_are_refused_at_another(branch, monkeypatch):
+    host, steps, x, out = _steps_of(branch, [_op("aten::constant_pad_nd", "x", [0, 0, 0, _of_rows("sub", 5)], 1.0)], {},
+                                   {"rows": ("x", 2)}, monkeypatch)
+    assert host._extents(steps, {x: 13})[out] == 21
+    with pytest.raises(RuntimeError, match="was planned on 13 entries"):
+        host._extents(steps, {x: 14})
+
+
+def test_inputs_of_two_lengths_are_refused_where_they_meet(branch, monkeypatch):
+    ops = [_op("aten::constant_pad_nd", "x", [0, 0, 1, 1], 1.0, out="padded"), _op("aten::mul", "padded", 2.0)]
+    host, steps, x, out = _steps_of(branch, ops, {}, {}, monkeypatch)
+    last = {**steps[-1], "reads": {**steps[-1]["reads"], "beside": 1}}
+    assert host._extents([*steps[:-1], last], {x: 13, "beside": 15})[out] == 15
+    with pytest.raises(RuntimeError, match="differ on the cut axis"):
+        host._extents([*steps[:-1], last], {x: 13, "beside": 16})
+
+
+def test_a_chain_of_windows_does_not_start_at_an_op_none_of_whose_inputs_is_cut(branch, monkeypatch):
+    net = _Net(dict(x=R(2, 4, 1)), dict(w=R(6, 4, 3)), [
+        _op("aten::expand", "x", [2, 4, 24], out="wide"), *_conv(None, "wide", "w", [1], [1], [1])], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    _only(branch, (2, 1), monkeypatch)
+    said = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(said, host.HostStagedRefusal) or net.chain[-1] not in said.op_uids
+
+
+def test_an_output_with_fewer_entries_than_slices_is_whole(place, monkeypatch):
+    """Some slices write none of it, and its op still runs in each."""
+    net = _Net(dict(x=R(2, 4, 24, 6)), dict(w=R(4, 4, 3, 3), v=R(6, 4, 3, 3)), [
+        _op("aten::convolution", "x", "w", None, [12, 1], [1, 1], [1, 1], False, [0], 1, out="few"),
+        _op("aten::mul", "few", 2.0, out="fewer"),
+        _op("aten::convolution", "x", "v", None, [1, 1], [1, 1], [1, 1], False, [0], 1, out="wide")], place[2],
+        outputs=("fewer", "wide"))
+    _cut_along(2, place[0], monkeypatch)
+    spec = _staged_as_whole(net, place, monkeypatch)
+    assert spec.num_slices > net.want["fewer"].shape[2] == 2
+
+
+def test_a_slice_that_writes_none_of_an_output_reads_near_its_own_rows(branch, monkeypatch):
+    """Row 12 makes the second entry of the short output: a slice past it reads nothing before its own window."""
+    net = _Net(dict(x=R(2, 4, 24, 6)), dict(v=R(6, 4, 3, 3)), [
+        _op("aten::upsample_nearest2d", "x", [2, 6], None, None, out="few"),
+        _op("aten::convolution", "x", "v", None, [1, 1], [1, 1], [1, 1], False, [0], 1, out="wide")], "float16",
+        outputs=("few", "wide"))
+    _only(branch, (2, 1), monkeypatch)
+    host, plan = _side(branch).module("core.module.operation_split_host"), net.planner(net.dag(), branch)
+    spec = next(s for s in map(plan, range(256, 1 << 14, 64)) if isinstance(s, host.HostStagedSpec) and len(s.op_uids) == 2)
+    assert spec.num_slices > 3
+    rows = sum(min(24, lo + spec.slice_len + 1) - (0 if lo < 12 else min(12, lo - 1)) for lo in range(0, 24, spec.slice_len))
+    assert spec.h2d_bytes == rows * 2 * 4 * 6 * 2
+
+
+def _a_splitter(branch, net, cut, budget, monkeypatch):
+    """(the module, a plan of the net, a splitter of it whose executors only count)"""
+    host, dag = _side(branch).module("core.module.operation_split_host"), net.dag()
+    _only(branch, cut, monkeypatch)
+    spec = net.planner(dag, branch)(budget)
+    assert isinstance(spec, host.HostStagedSpec), spec
+    return host, spec, host.HostStagedSplitter(
+        dag, spec, lambda graph, _lender: SimpleNamespace(graph=graph, unload_weights=lambda **_: None))
+
+
+def test_a_slice_graph_is_written_again_where_the_slices_read_otherwise(branch, monkeypatch):
+    """Whole, the sum reads all the convolution holds; in slices, less: the graph of the first run lacks that."""
+    inputs, params, ops, axis = WINDOWS["conv_beside_what_it_read"]
+    net = _Net(inputs, params, ops, "float16")
+    weights = params["w"].size * 2
+    whole = _a_splitter(branch, net, (axis, 1), 1 << 30, monkeypatch)[1].peak_device_bytes
+    _, spec, splitter = _a_splitter(branch, net, (axis, 1), whole * 2 // 3 + weights, monkeypatch)
+    x, rows = spec.sliced_input_tids[0], net.values[net.names["x"]].shape[axis]
+    assert 1 < spec.slice_len < rows
+
+    def ran(n):
+        shape = list(net.values[net.names["x"]].shape)
+        shape[axis] = n
+        return splitter._executor(splitter._parts_of({x: np.zeros(shape)})[1])
+    short, long = ran(spec.slice_len), ran(rows)
+    assert long is not short and long is ran(rows)
+
+
+def test_a_slice_of_another_length_than_planned_is_never_written(branch, monkeypatch):
+    net = _Net(G2, dict(w=R(4, 4, 3, 3)), _conv(None, "x", "w", [1, 1], [1, 1], [1, 1]), "float16")
+    host, spec, splitter = _a_splitter(branch, net, (2, 1), 1 << 30, monkeypatch)
+    out, shape = splitter.outputs[0], list(net.values[splitter.outputs[0]].shape)
+    shape[2] -= 1
+    part = host._Part({out: (0, shape[2] + 1)}, {}, {out: (0, shape[2] + 1)})
+    made = {host.output_key(net.dag()["tensors"][out], out): np.zeros(shape)}
+    with pytest.raises(RuntimeError, match=f"made {shape[2]} entries of .* not {shape[2] + 1}"):
+        splitter._write({}, made, {out: shape[2] + 1}, part)
+
+
+HALOS = [*(dict(kind="reach", stride=s, pad=p, reach=r) for s in (1, 2, 3) for p in (0, 1, 3) for r in (0, 1, 2, 4)),
+         *(dict(kind="pad", left=a, right=b, mode=m) for a in (0, 1, 3) for b in (0, 1, 3)
+           for m in ("constant", "replicate", "reflect"))]
+
+
+@pytest.mark.parametrize("step", HALOS, ids=lambda s: "-".join(map(str, s.values())))
+def test_every_window_of_a_halo_gives_the_whole_axis_entries(branch, step):
+    """Every window of short axes: the op run on the part it reads makes there what it makes on the whole."""
+    host = _side(branch).module("core.module.operation_split_host")
+
+    def run(x):
+        if step["kind"] == "pad":
+            return _ref_pad(x, [step["left"], step["right"]], step["mode"], 7.0)
+        return _ref_conv(x, np.arange(1.0, step["reach"] + 2).reshape(1, 1, -1), None, [step["stride"]], [step["pad"]])
+    thin = max(step["left"], step["right"]) if step.get("mode") == "reflect" else 0
+    for n in range(max(4, step.get("reach", 0) + 1), 9):
+        x = np.arange(1.0, n + 1).reshape(1, 1, -1) ** 2
+        whole = run(x)
+        made = whole.shape[-1]
+        assert host._extent_made(step, n) == made
+        for lo in range(made):
+            for hi in range(lo + 1, made + 1):
+                (start, stop), (first, last) = host._read_window(step, (lo, hi), n, made)
+                assert 0 <= start < stop <= n and stop - start > thin and first <= lo and hi <= last, (n, lo, hi)
+                part = run(x[..., start:stop])
+                assert part.shape[-1] == last - first
+                np.testing.assert_array_equal(part[..., lo - first:hi - first], whole[..., lo:hi], err_msg=str((n, lo, hi)))
+
+
+def test_the_two_passes_of_a_softmax_are_priced(branch, monkeypatch):
+    net = _Net(dict(x=R(12, 5)), {}, [_op("aten::softmax", "x", 0, None)], "float16")
+    _only(branch, (0, 1), monkeypatch)
+    spec = net.planner(net.dag(), branch)(500)
+    assert spec.op_class == "two_pass" and spec.num_slices > 1 and spec.h2d_bytes == 2 * 12 * 5 * 2
+    assert spec.peak_device_bytes == 6 * 4 * 5 + (2 * 2 * 5 + 3 * 4 * 5) * spec.slice_len
+
+
+def _cut_along(axis, mode, monkeypatch):
+    """The planner tries this axis alone, whatever the op it starts a chain at."""
+    host = _side(mode).module("core.module.operation_split_host")
+    was = host._axes_of
+    monkeypatch.setattr(host, "_axes_of", lambda *a: [c for c in was(*a) if c[0] == axis])
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_a_window_reads_what_its_kernel_reaches(place, name, monkeypatch):
+    inputs, params, ops, axis = WINDOWS[name]
+    _cut_along(axis, place[0], monkeypatch)
+    spec = _staged_as_whole(_Net(inputs, params, ops, place[2]), place, monkeypatch)
+    assert spec.split_axis == axis and spec.num_slices > 1
+
+
+# -- two passes, and values joined or parted --------------------------------------------------------------------------
+def test_a_reduction_over_the_cut_axis_is_priced_and_runs_its_op_once(branch, monkeypatch):
+    net = _Net(dict(x=R(12, 5)), {}, [_op("aten::sum", "x", [0], False)], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    monkeypatch.setattr(host, "_axes_of", lambda *a: [])
+    dag = net.dag()
+    spec = net.planner(dag, branch)(200)
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "two_pass" and spec.num_slices > 1
+    assert spec.peak_device_bytes == 5 * 2 * spec.slice_len + 3 * 8 * 5 <= 200      # its rows; three sums
+    parts = host.HostStagedSplitter(dag, spec, lambda *a: None)._parts_of({spec.sliced_input_tids[0]: np.zeros((12, 5))})[1]
+    assert len(parts) == 1
+
+
+def test_a_reduction_of_a_whole_stored_tensor_is_refused_by_its_name(branch, monkeypatch):
+    net = _Net(dict(x=R(3)), dict(w=R(12, 5)), [_op("aten::sum", "w", [0, 1], False)], "float16")
+    host = _side(branch).module("core.module.operation_split_host")
+    no = net.planner(net.dag(), branch)(1 << 30)
+    assert isinstance(no, host.HostStagedRefusal) and "it reads param::w, a stored tensor" in no.reason, no
+
+
+def _group_norm(x, w="w", b="b", groups=2, eps=1e-5):
+    n, c, *rest = x.shape
+    return [_op("aten::native_group_norm", "x", w, b, n, c, int(np.prod(rest)), groups, eps)]
+
+
+GX, GW = R(5, 4, 11, 6), dict(w=R(4), b=R(4))
+TWO_PASS = {
+    "native_group_norm_batch": (dict(x=GX), GW, _group_norm(GX), 0, "one_pass"),
+    "native_group_norm_rows": (dict(x=GX), GW, _group_norm(GX), 2, "two_pass"),
+    "native_group_norm_columns": (dict(x=GX), GW, _group_norm(GX), 3, "two_pass"),
+    "native_group_norm_no_weight": (dict(x=GX), {}, _group_norm(GX, None, None), 2, "two_pass"),
+    "native_group_norm_bias_alone": (dict(x=GX), dict(b=R(4)), _group_norm(GX, None, "b"), 2, "two_pass"),
+    "native_group_norm_eps": (dict(x=GX), GW, _group_norm(GX, eps=0.5), 2, "two_pass"),
+    "group_norm_eps": (dict(x=GX), GW, [_op("aten::group_norm", "x", 2, "w", "b", 0.5, True)], 2, "two_pass"),
+    "group_norm_batch": (dict(x=GX), GW, [_op("aten::group_norm", "x", 2, "w", "b", 1e-5, True)], 0, "one_pass"),
+    "group_norm_rows": (dict(x=GX), GW, [_op("aten::group_norm", "x", 2, "w", "b", 1e-5, True)], 2, "two_pass"),
+    "group_norm_then_silu": (dict(x=GX), GW, [*_group_norm(GX), _op("aten::silu", "last")], 2, "two_pass"),
+    "group_norm_silu_conv": (dict(x=GX), dict(GW, v=R(6, 4, 3, 3)), [
+        *_group_norm(GX), _op("aten::silu", "last", out="mid"),
+        *_conv(None, "mid", "v", [1, 1], [1, 1], [1, 1])], 2, "two_pass"),
+    "softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::softmax", "x", -1, None)], 0, "one_pass"),
+    "_softmax_beside": (dict(x=R(11, 7)), {}, [_op("aten::_softmax", "x", 1, False)], 0, "one_pass"),
+    "softmax_along": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", -1, None)], 1, "two_pass"),
+    "_softmax_along": (dict(x=R(41, 3)), {}, [_op("aten::_softmax", "x", 0, False)], 0, "two_pass"),
+    "softmax_then_silu": (dict(x=R(3, 41)), {}, [_op("aten::softmax", "x", 1, None), _op("aten::silu", "last")], 1, "two_pass"),
+    **{f"{said}_beside_{'kept' if keep else 'dropped'}": (
+        dict(x=R(11, 7, 3)), {}, [_op(f"aten::{said}", "x", [1], keep)], 0, "one_pass")
+       for said in ("sum", "mean", "amax", "amin") for keep in (True, False)},
+    "sum_of_an_axis_before": (dict(x=R(7, 11, 3)), {}, [_op("aten::sum", "x", [0], False)], 0, "one_pass")}
+
+
+@pytest.mark.parametrize("name", TWO_PASS)
+def test_a_statistic_of_every_slice_makes_the_whole_answer(place, name, monkeypatch):
+    inputs, params, ops, axis, kind = TWO_PASS[name]
+    _host_statistics(place, monkeypatch)
+    _cut_along(axis, place[0], monkeypatch)
+    net = _Net(inputs, params, ops, place[2])
+    spec = _staged_as_whole(net, place, monkeypatch)
+    assert spec.op_class == kind and spec.num_slices > 1
+
+
+@pytest.mark.parametrize("axis", [0, 2])
+def test_the_three_outputs_of_a_group_norm_are_made(place, axis, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    _cut_along(axis, place[0], monkeypatch)
+    net = _Net(dict(x=GX), GW, _group_norm(GX), place[2])
+    outs = net.ops[net.chain[0]]["output_tensor_ids"]
+    for i, name in ((1, "mean"), (2, "rstd")):
+        net.outputs[name], net.want[name] = outs[i], net.values[outs[i]]
+        net.tensors[outs[i]]["output_name"] = name
+    spec = _staged_as_whole(net, place, monkeypatch)
+    assert spec.num_slices > 1
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["kept", "dropped"])
+@pytest.mark.parametrize("said", ["sum", "mean", "amax", "amin"])
+def test_a_reduction_of_the_cut_axis_is_put_together_from_its_slices(place, said, keep, monkeypatch):
+    _host_statistics(place, monkeypatch)
+    net = _Net(dict(x=R(41, 6)), {}, [_op(f"aten::{said}", "x", [0], keep)], place[2])
+    _runs_here(net, place)
+    base = net.executor(place)
+    dag = _cut(base)
+    host = _side(place[0]).module("core.module.operation_split_host")
+    monkeypatch.setattr(host, "_axes_of", lambda *a: [])
+    plan = net.planner(dag, place[0])
+    spec = plan(41 * 6 * WIDTH[place[2]])
+    assert isinstance(spec, host.HostStagedSpec) and spec.op_class == "two_pass", spec
+    for got in _in_slices(net, place, spec, base, dag):
+        np.testing.assert_allclose(got["end"], net.want["end"], rtol=2e-3 if place[2] == "float16" else 1e-5,
+                                   atol=1e-2 if place[2] == "float16" else 1e-5)
+
+
+A, B_, C = R(11, 4, 3), R(11, 2, 3), R(11, 4, 3)
+JOINED = {
+    "cat": (dict(a=A, b=B_), [_op("aten::cat", ("a", "b"), 1)], 0),
+    "cat_with_an_empty_one": (dict(a=A, e=np.zeros(0, np.float32), b=B_), [_op("aten::cat", ("a", "e", "b"), 1)], 0),
+    "cat_of_one_twice": (dict(a=A), [_op("aten::cat", ("a", "a"), -1)], 0),
+    "stack": (dict(a=A, b=C), [_op("aten::stack", ("a", "b"), 1)], 0),
+    "stack_before": (dict(a=A, b=C), [_op("aten::stack", ("a", "b"), 0)], 1),
+    "split": (dict(a=A), [_op("aten::split", "a", 3, 1)], 0),
+    "split_with_sizes": (dict(a=A), [_op("aten::split_with_sizes", "a", [1, 3], 1)], 0),
+    "chunk": (dict(a=A), [_op("aten::chunk", "a", 2, 1)], 0),
+    "cat_then_silu": (dict(a=A, b=B_), [_op("aten::cat", ("a", "b"), 1), _op("aten::silu", "last")], 0)}
+
+
+@pytest.mark.parametrize("name", JOINED)
+def test_values_joined_beside_the_cut_axis_are_joined_a_slice_at_a_time(place, name, monkeypatch):
+    inputs, ops, axis = JOINED[name]
+    _cut_along(axis, place[0], monkeypatch)
+    spec = _staged_as_whole(_Net(inputs, {}, ops, place[2]), place, monkeypatch, exact="silu" not in name)
+    assert spec.op_class == "one_pass" and spec.num_slices > 1
+
+
 def test_no_long_dash_in_the_files_of_this_brick():
     root = Path(__file__).resolve().parents[3]
-    files = [ENGINE / b / "core" / "module" / "operation_split_host.py" for b in ("triton", "pytorch")]
+    files = [ENGINE / b / "core" / "module" / f"operation_split_{name}.py" for b in ("triton", "pytorch")
+             for name in ("host", "host_rules")]
     read = [f for f in (*files, root / "tests/unit/module" / Path(__file__).name) if f.exists()]
     assert len(read) >= 2 and not [f for f in read if chr(0x2014) in f.read_text(encoding="utf-8")]
 
