@@ -667,7 +667,8 @@ def test_a_value_waits_in_page_locked_memory_unless_told_otherwise(branch, asked
     """What `value_parking.to_host` asks of an NVIDIA card's value, the card doubled."""
     to_host = _side(branch).module("strategies.value_parking").to_host
     if branch == "triton":
-        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), to_host=lambda *, pinned: ("host", pinned))
+        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), is_contiguous=lambda: True,
+                                to_host=lambda *, pinned: ("host", pinned))
         assert to_host(value, **asked) == ("host", locked)
         return
     import torch
@@ -685,8 +686,59 @@ def test_a_value_waits_in_page_locked_memory_unless_told_otherwise(branch, asked
     monkeypatch.setattr(torch, "empty_like", empty_like)
     plain = torch.arange(6.0).view(2, 3).t()
     held = to_host(plain.as_subclass(OnCard), **asked)
-    assert asked_for == ([True] if locked else []) and torch.equal(held.as_subclass(torch.Tensor), plain)
-    assert held.is_contiguous() or not locked, "a transposed value waits dense"
+    assert asked_for == [locked] and torch.equal(held.as_subclass(torch.Tensor), plain)
+    assert held.is_contiguous(), "a transposed value waits dense"
+
+
+class _Place:
+    """A host tensor that notes the bytes of every strided source it is handed: what the card packs to send it."""
+
+    def __init__(self, tensor, packed):
+        self.tensor, self.packed = tensor, packed
+
+    def narrow(self, *window):
+        return _Place(self.tensor.narrow(*window), self.packed)
+
+    def copy_(self, source):
+        self.packed.append(0 if source.is_contiguous() else source.numel() * source.element_size())
+        self.tensor.copy_(source)
+
+
+@pytest.mark.parametrize("view, packs", [
+    (lambda t: t.narrow(2, 5, 7), 0), (lambda t: t.transpose(1, 2), 64), (lambda t: t.narrow(3, 1, 3), 64),
+    (lambda t: t.narrow(1, 0, 1).expand(1, 6, 21, 4), 64), (lambda t: t, 0), (lambda t: t.narrow(2, 0, 0), 0)],
+    ids=["split", "transposed", "inner", "expanded", "dense", "empty"])
+def test_a_strided_value_leaves_the_card_without_being_packed_there_whole(branch, view, packs, monkeypatch):
+    """A split of a decoder's map is a view of it: Sana 4K's asked a card of 4 GB for 1 GB more to send 1 GB away."""
+    parking = _side(branch).module("strategies.value_parking")
+    monkeypatch.setattr(parking, "_PACKED_BYTES", 64)
+    put = _side(branch).put
+    value = view(put(np.arange(6 * 21 * 4).reshape(1, 6, 21, 4), "float32", "cpu"))
+    packed, held = [], put(np.zeros(tuple(value.shape)), "float32", "cpu")
+    parking._cross_in_runs(value, _Place(held, packed))
+    seen = [np.asarray(t.contiguous().numpy()) for t in (value, held)]
+    assert np.array_equal(*seen) and max(packed) <= packs, packed
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_the_door_to_the_host_sends_a_strided_value_in_runs(branch, pinned, monkeypatch):
+    parking, sent = _side(branch).module("strategies.value_parking"), []
+    monkeypatch.setattr(parking, "_cross_in_runs", lambda value, place: sent.append(place) or place)
+    if branch == "triton":
+        from nbxtensor import Tensor
+        monkeypatch.setattr(Tensor, "empty_host", staticmethod(lambda shape, dt, pinned: (shape, dt, pinned)))
+        value = SimpleNamespace(device=SimpleNamespace(kind="cuda"), is_contiguous=lambda: False, shape=(3, 2),
+                                nbx_dtype="float16", to_host=None)
+        assert parking.to_host(value, pinned=pinned) == ((3, 2), "float16", pinned) and len(sent) == 1
+        return
+    import torch
+    real = torch.empty_like
+    monkeypatch.setattr(torch, "empty_like", lambda v, *, pin_memory, **kw: (pin_memory, real(v, **kw)))
+
+    class OnCard(torch.Tensor):
+        device = SimpleNamespace(type="cuda")
+    locked, held = parking.to_host(torch.arange(6.0).view(2, 3).t().as_subclass(OnCard), pinned=pinned)
+    assert locked is pinned and held.is_contiguous() and len(sent) == 1
 
 
 # -- what is refused ---------------------------------------------------------------------------------
