@@ -233,7 +233,9 @@ class _TransferStream:
             return None
 
     def load(self, fn: Callable[[], None], after: Any) -> Any:
-        """Issue `fn` (a piece's load) on the transfer stream after `after` completes, and return its ready Event."""
+        """Issue `fn` (a piece's load) ordered after `after`, chaining default-stream copies into `self._stream`
+        before recording the ready Event so compute_waits orders all weight transfers."""
+        from nbxtensor.memory import Stream as NBXStream
         if after is not None:
             try:
                 self._stream.after(after)
@@ -242,6 +244,7 @@ class _TransferStream:
                 if callable(close_fn):
                     close_fn()
         fn()
+        self._stream.after(NBXStream(self._device_idx, handle=0))
         return self._stream.mark()
 
     def compute_waits(self, ready: Any) -> None:
@@ -1050,6 +1053,8 @@ class LayerStreamingStrategy(TritonStrategy):
             dev = str(getattr(seg_exec, "device", "cpu"))
             if is_pinned and dev.split(":", 1)[0] != "cpu":
                 self.synchronize_device(dev)
+            setattr(seg_exec, "host_held", None)
+            transient.host = None
             ring.release(slot_key)
         return True
 

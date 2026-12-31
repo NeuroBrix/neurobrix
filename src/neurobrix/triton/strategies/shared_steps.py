@@ -126,8 +126,19 @@ class _PhaseCascadeMixin:
             return True
         return sum(int(sp.nbytes) for sp in spans) <= int(ram_mb * 1024 * 1024)
 
+    def _cascade_eligible(self, component_name: str, executor: Any) -> bool:
+        """Return False for components managed by zero3, expert_store, layer_streaming or _expert_files."""
+        alloc = (getattr(self.context, "allocations", None) or {}).get(component_name)
+        if isinstance(alloc, dict) and alloc.get("strategy") in ("zero3", "expert_store", "layer_streaming"):
+            return False
+        if component_name in (getattr(self.context, "layer_segments", None) or {}):
+            return False
+        if executor is not None and bool(getattr(executor, "_expert_files", False)):
+            return False
+        return True
+
     def _prefetch_next_component(self, current_component: str, *, device: Optional[str] = None) -> bool:
-        """Schedule SSD->RAM readahead for the next unloaded component in execution order during current compute."""
+        """Schedule SSD->RAM readahead for the next unloaded eligible component in execution order."""
         order = self._execution_order()
         if current_component not in order:
             return False
@@ -138,6 +149,8 @@ class _PhaseCascadeMixin:
             if nxt in loaded_set:
                 continue
             ex = executors.get(nxt)
+            if not self._cascade_eligible(nxt, ex):
+                continue
             if ex is not None and bool(getattr(ex, "_weights_loaded", False)):
                 continue
             spans = self._component_shard_spans(nxt)
@@ -158,12 +171,13 @@ class _PhaseCascadeMixin:
         try:
             executor.load_weights(nbx_path, component_name, host_held=transient)
         except TypeError:
-            ring.release(component_name)
             return False
         finally:
             dev = self._cascade_device_for(component_name, fallback=device)
             if is_pinned and dev.split(":", 1)[0] != "cpu":
                 self.synchronize_device(dev)
+            setattr(executor, "host_held", None)
+            transient.host = None
             ring.release(component_name)
         cb = getattr(executor, "user_lora_on_load", None)
         if cb is not None:
@@ -177,7 +191,7 @@ class _PhaseCascadeMixin:
         if ring is None or component_name not in ring:
             return False
         executor = (getattr(self.context, "component_executors", None) or {}).get(component_name)
-        if executor is None:
+        if executor is None or not self._cascade_eligible(component_name, executor):
             ring.release(component_name)
             return False
         if bool(getattr(executor, "_weights_loaded", False)) or bool(getattr(executor, "_weights", None)):

@@ -32,8 +32,12 @@ class SingleGPUStrategy(SingleGPUSteps, TritonStrategy):
         self._loaded_components: Set[str] = set()
 
     def _keeps(self, component_name: str) -> bool:
-        """True when this component stays resident once loaded."""
-        return self._eager and component_name not in self._transient and not self._should_demote_after_phase(component_name)
+        """True when this component stays resident once loaded (plain single_gpu eager keeps all)."""
+        if not self._eager or component_name in self._transient:
+            return False
+        if self.strategy_name == "single_gpu_lifecycle" and self._should_demote_after_phase(component_name):
+            return False
+        return True
 
     def execute_component(
         self,

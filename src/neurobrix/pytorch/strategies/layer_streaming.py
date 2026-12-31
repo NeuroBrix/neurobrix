@@ -1192,8 +1192,23 @@ class LayerStreamingStrategy(ExecutionStrategy):
         cache[component_name] = out
         return out
 
+    @staticmethod
+    def _align_ring_dtypes(tensors: Dict[str, Any], seg_exec: Any) -> Dict[str, Any]:
+        """Align floating host tensors to `seg_exec`'s placement torch dtype (MOTEUR.md 5: compiled_weight_dtype)."""
+        fn = getattr(seg_exec, "_placement_torch_dtype", None)
+        target_dt = fn() if callable(fn) else getattr(seg_exec, "dtype", None)
+        if isinstance(target_dt, str):
+            from neurobrix.pytorch.torch_dtypes import from_name
+            target_dt = getattr(torch, from_name(target_dt))
+        if not isinstance(target_dt, torch.dtype):
+            return tensors
+        return {
+            k: (t.to(dtype=target_dt) if (getattr(t, "is_floating_point", lambda: False)() and t.dtype != target_dt) else t)
+            for k, t in tensors.items()
+        }
+
     def _load_from_ssd_ring(self, ring: Any, slot_key: tuple, component_name: str, seg_exec, nbx_path: str) -> bool:
-        """Load `seg_exec` from a prefetched `SSDReadaheadRing` slot when complete; release slot on exit."""
+        """Load `seg_exec` from a prefetched `SSDReadaheadRing` slot when complete; release slot and host_held on exit."""
         tensors = ring.acquire(slot_key)
         q_mode = str(getattr(seg_exec, "quantize_weights", "none") or "none").strip().lower()
         fn = getattr(seg_exec, "consumed_weight_names", None)
@@ -1201,14 +1216,17 @@ class LayerStreamingStrategy(ExecutionStrategy):
         if not (tensors and q_mode == "none" and needed and needed.issubset(tensors.keys())):
             ring.release(slot_key)
             return False
-        is_pinned = any(bool(getattr(t, "is_pinned", lambda: False)()) for t in tensors.values())
-        transient = type("_RingHeldPiece", (), {"host": tensors, "pinned": is_pinned})()
+        aligned = self._align_ring_dtypes(tensors, seg_exec)
+        is_pinned = any(bool(getattr(t, "is_pinned", lambda: False)()) for t in aligned.values())
+        transient = type("_RingHeldPiece", (), {"host": aligned, "pinned": is_pinned})()
         try:
             seg_exec.load_weights(nbx_path, component_name, host_held=transient)
         finally:
             dev = str(getattr(seg_exec, "device", "cpu"))
             if is_pinned and dev.split(":", 1)[0] != "cpu":
                 self.synchronize_device(dev)
+            setattr(seg_exec, "host_held", None)
+            transient.host = None
             ring.release(slot_key)
         return True
 

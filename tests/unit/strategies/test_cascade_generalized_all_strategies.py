@@ -658,3 +658,225 @@ def test_stream_linear_chunks_ssd_readahead_ring_bit_identical_and_bounded(branc
         assert prefetched_rows == [3, 6, 9], f"expected sequential next-chunk prefetch, got {prefetched_rows}"
         assert max_slots_seen <= 2
         assert final_len and all(n == 0 for n in final_len), f"all chunk slots must be released before close: {final_len}"
+
+
+# =========================================================================
+# 4. QA R1 regression guards (Fix 1..4)
+# =========================================================================
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_single_gpu_eager_with_iterative_topology_keeps_everything(branch):
+    """Plain single_gpu eager must NEVER demote components even when topology is iterative_process (MOTEUR.md 17)."""
+    if branch == "pytorch" and not _HAS_TORCH:
+        pytest.skip("torch not installed")
+    if branch == "triton" and not _HAS_NBX:
+        pytest.skip("nbxtensor not installed")
+
+    if branch == "pytorch":
+        from neurobrix.pytorch.strategies.base import StrategyContext
+        from neurobrix.pytorch.strategies.single_gpu import SingleGPUStrategy
+    else:
+        from neurobrix.triton.strategies.base import StrategyContext
+        from neurobrix.triton.strategies.single_gpu import SingleGPUStrategy
+
+    topo = {
+        "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}, "post_loop": ["vae"]},
+        "components": {"text_encoder": {"role": "text_encoder"}, "transformer": {"role": "transformer"}, "vae": {"role": "vae"}},
+    }
+    execs = {c: _FakeExecutor("cuda:0", ["norm.weight"]) for c in ("text_encoder", "transformer", "vae")}
+    for e in execs.values():
+        e._weights = {"norm.weight": object()}
+        e._weights_loaded = True
+    ctx = StrategyContext(
+        strategy_name="single_gpu",
+        allocations={c: ("cuda:0", {}) for c in execs},
+        component_executors=execs,
+        loading_mode="eager",
+        transient_components=frozenset(),
+        topology=topo,
+    )
+    s = SingleGPUStrategy(ctx, "single_gpu")
+    for c in execs:
+        assert s._keeps(c), f"plain single_gpu eager must keep {c} even with iterative topology"
+        s.unload_weights(c)
+        assert execs[c].unload_calls == 0
+
+
+@pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed")
+def test_pytorch_ssd_ring_aligns_bf16_to_placement_dtype(tmp_path):
+    """BF16 weights loaded from SSDReadaheadRing must align to placement torch dtype (F32 CPU / F16 V100), keeping I64."""
+    import torch
+    from neurobrix.pytorch.strategies.base import StrategyContext
+    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+    from neurobrix.pytorch.strategies.lazy_sequential import LazySequentialStrategy
+
+    bf16_raw = torch.tensor([[1.5, -2.0], [0.25, 4.0]], dtype=torch.bfloat16).view(torch.uint16).numpy()
+    idx_raw = np.array([0, 1, 2], dtype=np.int32)
+    _write_safetensors(
+        tmp_path / "components" / "model" / "weights" / "model.safetensors",
+        {"block.0.attn.weight": bf16_raw, "block.0.pos_idx": idx_raw},
+    )
+
+    class _DtypePiece(_FakePiece):
+        def __init__(self, target_dt):
+            super().__init__(0, "cpu", ["block.0.attn.weight", "block.0.pos_idx"])
+            self._target_dt = target_dt
+            self.seen_dtypes: Dict[str, Any] = {}
+            self.host_held = None
+
+        def _placement_torch_dtype(self):
+            return self._target_dt
+
+        def load_weights(self, nbx_path: str, component: str, host_held: Any = None) -> None:
+            self.host_held = host_held  # mimics GraphExecutor.load_weights
+            if host_held is not None and host_held.host is not None:
+                self.seen_dtypes = {k: v.dtype for k, v in host_held.host.items()}
+            self._weights_loaded = True
+
+    for expected_dt in (torch.float32, torch.float16):
+        ctx = StrategyContext(
+            strategy_name="layer_streaming",
+            allocations={"model": ("cpu", {})},
+            runtime_package=SimpleNamespace(root_path=str(tmp_path)),
+            cpu_ram_mb=256,
+        )
+        strat = LayerStreamingStrategy(ctx, "layer_streaming")
+        piece = _DtypePiece(expected_dt)
+        ring = strat._ssd_ring_for("model", "cpu")
+        spans = strat._piece_ssd_spans("model", [piece], str(tmp_path))[0]
+        ring.prefetch(("model", 0), spans)
+        strat._load_piece("model", 0, piece, str(tmp_path))
+        assert piece.seen_dtypes["block.0.attn.weight"] == expected_dt
+        assert piece.seen_dtypes["block.0.pos_idx"] == torch.int32
+        assert piece.host_held is None, "transient host_held must be cleared to avoid RAM leak"
+        strat.release_host_tier("model")
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_transient_host_held_cleared_after_load_no_ram_leak(branch, tmp_path):
+    """After _apply_ring_host_load, executor.host_held is None and transient.host is None (no host RAM leak)."""
+    if branch == "pytorch" and not _HAS_TORCH:
+        pytest.skip("torch not installed")
+    if branch == "triton" and not _HAS_NBX:
+        pytest.skip("nbxtensor not installed")
+
+    if branch == "pytorch":
+        from neurobrix.pytorch.strategies.base import StrategyContext
+        from neurobrix.pytorch.strategies.cpu_execution import CPUExecutionStrategy
+    else:
+        from neurobrix.triton.strategies.base import StrategyContext
+        from neurobrix.triton.strategies.cpu_execution import CPUExecutionStrategy
+
+    for c in ("c1", "c2"):
+        _write_safetensors(
+            tmp_path / "components" / c / "weights" / "model.safetensors",
+            {"norm.weight": np.ones((2, 2), dtype=np.float32)},
+        )
+
+    captured_transient: List[Any] = []
+
+    class _LeakyExec(_FakeExecutor):
+        def __init__(self):
+            super().__init__("cpu", ["norm.weight"])
+            self.host_held = None
+
+        def load_weights(self, nbx_path: str, component: str, shard_map: Any = None, host_held: Any = None) -> None:
+            self.host_held = host_held  # mimics GraphExecutor.load_weights saving self.host_held
+            if host_held is not None:
+                captured_transient.append(host_held)
+            super().load_weights(nbx_path, component, shard_map=shard_map, host_held=host_held)
+
+    execs = {"c1": _LeakyExec(), "c2": _LeakyExec()}
+    ctx = StrategyContext(
+        strategy_name="cpu_execution",
+        allocations={"c1": ("cpu", {}), "c2": ("cpu", {})},
+        component_executors=execs,
+        runtime_package=SimpleNamespace(root_path=str(tmp_path)),
+        loading_mode="lazy",
+        cpu_ram_mb=256,
+    )
+    strat = CPUExecutionStrategy(ctx, "cpu_execution")
+    try:
+        strat.execute_component("c1", "pre_loop", {"x": 1})
+        strat.execute_component("c2", "loop", {"x": 2})
+        assert captured_transient, "c2 must have loaded via transient host_held"
+        assert execs["c2"].host_held is None, "executor.host_held must be cleared in finally"
+        assert captured_transient[0].host is None, "transient.host must be cleared in finally"
+    finally:
+        strat.cleanup()
+
+
+@pytest.mark.skipif(not _HAS_NBX, reason="nbxtensor not installed")
+def test_triton_transfer_stream_chains_default_stream_before_mark(monkeypatch):
+    """Triton _TransferStream.load must chain default stream (handle=0) into self._stream before mark()."""
+    import nbxtensor.memory as nbx_mem
+    from neurobrix.triton.strategies.layer_streaming import _TransferStream
+
+    trace: List[str] = []
+
+    class _MockStream:
+        def __init__(self, dev_idx, handle=None):
+            self.dev_idx = dev_idx
+            self.handle = handle if handle is not None else 42
+
+        def after(self, other):
+            h = getattr(other, "handle", other)
+            trace.append(f"s{self.handle}.after({h})")
+
+        def mark(self):
+            trace.append(f"s{self.handle}.mark")
+            return "ev_ready"
+
+        def close(self):
+            trace.append(f"s{self.handle}.close")
+
+    monkeypatch.setattr(nbx_mem, "Stream", _MockStream)
+    ts = _TransferStream(0, _MockStream(0, handle=7))
+    ev = ts.load(lambda: trace.append("fn"), after="ev_prev")
+    assert ev == "ev_ready"
+    assert trace == ["s7.after(ev_prev)", "fn", "s7.after(0)", "s7.mark"], f"unexpected order: {trace}"
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_phase_cascade_excludes_zero3_expert_store_layer_streaming_and_expert_files(branch, tmp_path):
+    """_PhaseCascadeMixin must not prefetch or host_held-load zero3, expert_store, layer_streaming or _expert_files."""
+    if branch == "pytorch" and not _HAS_TORCH:
+        pytest.skip("torch not installed")
+    if branch == "triton" and not _HAS_NBX:
+        pytest.skip("nbxtensor not installed")
+
+    if branch == "pytorch":
+        from neurobrix.pytorch.strategies.base import StrategyContext
+        from neurobrix.pytorch.strategies.lazy_sequential import LazySequentialStrategy
+    else:
+        from neurobrix.triton.strategies.base import StrategyContext
+        from neurobrix.triton.strategies.lazy_sequential import LazySequentialStrategy
+
+    comps = ("c0", "c_zero3", "c_exp", "c_ls", "c_ef")
+    for c in comps:
+        _write_safetensors(
+            tmp_path / "components" / c / "weights" / "model.safetensors",
+            {"norm.weight": np.ones((2, 2), dtype=np.float32)},
+        )
+    execs = {c: _FakeExecutor("cuda:0", ["norm.weight"]) for c in comps}
+    execs["c_ef"]._expert_files = True
+    allocs = {
+        "c0": {"device": "cuda:0", "strategy": "single_gpu"},
+        "c_zero3": {"device": "cuda:0", "strategy": "zero3"},
+        "c_exp": {"device": "cuda:0", "strategy": "expert_store"},
+        "c_ls": {"device": "cuda:0", "strategy": "single_gpu"},
+        "c_ef": {"device": "cuda:0", "strategy": "single_gpu"},
+    }
+    ctx = StrategyContext(
+        strategy_name="lazy_sequential",
+        allocations=allocs,
+        component_executors=execs,
+        runtime_package=SimpleNamespace(root_path=str(tmp_path)),
+        layer_segments={"c_ls": [["op0", "op1"]]},
+        cpu_ram_mb=256,
+    )
+    strat = LazySequentialStrategy(ctx, "lazy_sequential")
+    assert strat._prefetch_next_component("c0") is False
+    for blocked in ("c_zero3", "c_exp", "c_ls", "c_ef"):
+        assert strat._cascade_eligible(blocked, execs[blocked]) is False

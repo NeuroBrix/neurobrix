@@ -125,8 +125,19 @@ class _PhaseCascadeMixin:
             return True
         return sum(int(sp.nbytes) for sp in spans) <= int(ram_mb * 1024 * 1024)
 
+    def _cascade_eligible(self, component_name: str, executor: Any) -> bool:
+        """Return False for components managed by zero3, expert_store, layer_streaming or _expert_files."""
+        alloc = (getattr(self.context, "allocations", None) or {}).get(component_name)
+        if isinstance(alloc, dict) and alloc.get("strategy") in ("zero3", "expert_store", "layer_streaming"):
+            return False
+        if component_name in (getattr(self.context, "layer_segments", None) or {}):
+            return False
+        if executor is not None and bool(getattr(executor, "_expert_files", False)):
+            return False
+        return True
+
     def _prefetch_next_component(self, current_component: str, *, device: Optional[str] = None) -> bool:
-        """Schedule SSD->RAM readahead for the next unloaded component in execution order during current compute."""
+        """Schedule SSD->RAM readahead for the next unloaded eligible component in execution order."""
         order = self._execution_order()
         if current_component not in order:
             return False
@@ -137,6 +148,8 @@ class _PhaseCascadeMixin:
             if nxt in loaded_set:
                 continue
             ex = executors.get(nxt)
+            if not self._cascade_eligible(nxt, ex):
+                continue
             if ex is not None and bool(getattr(ex, "_weights_loaded", False)):
                 continue
             spans = self._component_shard_spans(nxt)
@@ -148,20 +161,38 @@ class _PhaseCascadeMixin:
             return ring.prefetch(nxt, spans)
         return False
 
+    @staticmethod
+    def _align_ring_dtypes(tensors: Dict[str, Any], executor: Any) -> Dict[str, Any]:
+        """Align floating host tensors to `executor`'s placement torch dtype (MOTEUR.md 5: compiled_weight_dtype)."""
+        import torch
+        fn = getattr(executor, "_placement_torch_dtype", None)
+        target_dt = fn() if callable(fn) else getattr(executor, "dtype", None)
+        if isinstance(target_dt, str):
+            from neurobrix.pytorch.torch_dtypes import from_name
+            target_dt = getattr(torch, from_name(target_dt))
+        if not isinstance(target_dt, torch.dtype):
+            return tensors
+        return {
+            k: (t.to(dtype=target_dt) if (getattr(t, "is_floating_point", lambda: False)() and t.dtype != target_dt) else t)
+            for k, t in tensors.items()
+        }
+
     def _apply_ring_host_load(self, ring: Any, executor: Any, component_name: str, tensors: Dict[str, Any], device: Optional[str]) -> bool:
-        """Upload `tensors` from `ring` into `executor` via `host_held`, syncing pinned DMA before releasing the slot."""
+        """Upload `tensors` from `ring` into `executor` via `host_held`, syncing pinned DMA and clearing host_held."""
         nbx_path = self.resolve_artifact_path(component_name)
-        is_pinned = any(bool(getattr(t, "is_pinned", lambda: False)()) for t in tensors.values())
-        transient = type("_RingHeldPiece", (), {"host": tensors, "pinned": is_pinned})()
+        aligned = self._align_ring_dtypes(tensors, executor)
+        is_pinned = any(bool(getattr(t, "is_pinned", lambda: False)()) for t in aligned.values())
+        transient = type("_RingHeldPiece", (), {"host": aligned, "pinned": is_pinned})()
         try:
             executor.load_weights(nbx_path, component_name, host_held=transient)
         except TypeError:
-            ring.release(component_name)
             return False
         finally:
             dev = self._cascade_device_for(component_name, fallback=device)
             if is_pinned and dev.split(":", 1)[0] != "cpu":
                 self.synchronize_device(dev)
+            setattr(executor, "host_held", None)
+            transient.host = None
             ring.release(component_name)
         cb = getattr(executor, "user_lora_on_load", None)
         if cb is not None:
@@ -175,7 +206,7 @@ class _PhaseCascadeMixin:
         if ring is None or component_name not in ring:
             return False
         executor = (getattr(self.context, "component_executors", None) or {}).get(component_name)
-        if executor is None:
+        if executor is None or not self._cascade_eligible(component_name, executor):
             ring.release(component_name)
             return False
         if bool(getattr(executor, "_weights_loaded", False)) or bool(getattr(executor, "_weights", None)):
