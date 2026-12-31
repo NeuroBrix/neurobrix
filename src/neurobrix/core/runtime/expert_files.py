@@ -39,6 +39,7 @@ from __future__ import annotations
 import math
 import mmap
 import os
+import weakref
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from neurobrix.core.runtime.expert_residency import (
@@ -300,6 +301,29 @@ def is_served_from_files(stored, compute, dtype_reader: DtypeReader) -> bool:
     return is_stored_in_held_dtype(stored, compute, dtype_reader) or (
         dtype_reader.parse(stored) == dtype_reader.parse("BF16")
         and held_dtype(stored, compute, dtype_reader) == dtype_reader.parse("F16"))
+
+
+def _close_all(descriptors: Dict[str, int]) -> None:
+    while descriptors:
+        os.close(descriptors.popitem()[1])
+
+
+def read_ahead_of(span_of: Dict[int, ExpertFileSpan], maps) -> Callable[[object], None]:
+    """The call that asks the kernel to bring the stored bytes of one file view into its page cache, given the span of
+    each view by `id`; a view with no span is a KeyError. Each shard is opened here, once, and closed with `maps` (the
+    shard maps the views are built over). Nothing is opened nor asked where the platform has no `posix_fadvise` (the
+    read itself brings the bytes). Called by the thread that reads them next: the request may wait."""
+    descriptors: Dict[str, int] = {}
+    weakref.finalize(maps, _close_all, descriptors)
+    if hasattr(os, "posix_fadvise"):
+        for shard in {span.shard for span in span_of.values()}:
+            descriptors[shard] = os.open(shard, os.O_RDONLY)
+
+    def ask(view) -> None:
+        span = span_of[id(view)]
+        if descriptors:
+            os.posix_fadvise(descriptors[span.shard], span.offset, span.nbytes, os.POSIX_FADV_WILLNEED)
+    return ask
 
 
 def bind_views(spans: Dict[str, ExpertFileSpan], held_as: Callable[[str], str],

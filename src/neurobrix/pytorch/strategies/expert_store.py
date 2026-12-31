@@ -157,7 +157,7 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
     store.residency.last_routed.clear()
     store.bytes_in = 0
     if recycled:
-        pool.ram_hits = pool.ssd_reads = pool.evictions = pool.file_serves = 0
+        pool.reset_counts()
     return n_file
 
 
@@ -237,20 +237,22 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
                 t = snap_fn(executor, {0: {"weight_tensor_ids": [g[e], u[e], d[e]]}})
                 slots[(key, e)] = (t[g[e]], t[u[e]], t[d[e]])
 
+    import torch
+    from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
     from neurobrix.pytorch.core.runtime.graph.invariant_tensors import address
+    from neurobrix.pytorch.prism.cpu_config import compute_beside_the_engine
 
     def held(stored):
         return held_torch_dtype(stored, compute)
 
     def fill(slot, views):
-        from neurobrix.pytorch.core.dtype.converter import safe_dtype_convert
-        for dst, src in zip(slot, views):
-            safe_dtype_convert(src, dst.dtype, out=dst)
+        with torch.inference_mode():    # a mode of each thread, and the only one that may write the loader's weights
+            for dst, src in zip(slot, views):
+                safe_dtype_convert(src, dst.dtype, out=dst)
 
     def serve(views):
         """The views themselves where the store copies them as stored (bf16 converts in its fp16 slot), else a copy in
         the held dtype that lasts as long as the read."""
-        import torch
         as_stored = {(torch.bfloat16, torch.float16)}
         return tuple(t if held(t.dtype) == t.dtype or (t.dtype, held(t.dtype)) in as_stored
                      else held_host_copy(t, compute) for t in views)
@@ -260,7 +262,10 @@ def _build_host_ram_pool(snap_fn, executor: Any, layers: Dict[str, Any], host_ho
         held_geometry=lambda trip: tuple((tuple(t.shape), held(t.dtype)) for t in trip),
         fill=fill, serve=serve,
         release_pages=lambda trip: [executor.release_mapped_expert_pages(t) for t in trip],
-        address=lambda trip: [address(t) for t in trip])
+        address=lambda trip: [address(t) for t in trip],
+        read_ahead=lambda trip: [executor.read_ahead_expert_pages(t) for t in trip],
+        # The engine thread computes the experts that are not on the card on these same cores (`run_host_expert`).
+        reader_setup=compute_beside_the_engine)
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):

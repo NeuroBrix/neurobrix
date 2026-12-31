@@ -1742,7 +1742,7 @@ class GraphExecutor(_GraphReloadMixin):
         also gets the views of every routed expert, the pinned ones included, as `_expert_file_hosts` {(layer key,
         expert): (gate, up, down)}: what `HostRamPool` refills the pinned places from."""
         from neurobrix.core.runtime.expert_files import (
-            build_expert_file_views, experts_brought_into_ram, pooled_expert_keys)
+            build_expert_file_views, experts_brought_into_ram, pooled_expert_keys, read_ahead_of)
         view_builder_fn, held_host_copy = _branch_door.names(
             "strategies", "expert_store", "expert_file_view_builder", "held_host_copy", mode=self.mode)
         view_builder, note_pages = view_builder_fn(compute_dtype)
@@ -1758,6 +1758,7 @@ class GraphExecutor(_GraphReloadMixin):
             note_pages=note_pages, dag=dag, binding=binding, converted=of_pool - set(keys))
         self._expert_maps, self._expert_view_ids = maps, view_ids
         self._expert_file_hosts = {key: tuple(views[k] for k in trip) for key, trip in pooled.items()}
+        self.read_ahead_expert_pages = read_ahead_of({id(views[k]): spans[k] for k in of_pool}, maps)
         left = [spans[k].nbytes for k in asked - pinned if len(spans[k].shape) == 2]
         views = {k: views[k] for k in asked}
         for name in pinned:

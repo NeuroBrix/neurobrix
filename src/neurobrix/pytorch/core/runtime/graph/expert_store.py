@@ -27,14 +27,14 @@ from typing import Optional, Callable, Dict, List, Tuple
 
 import torch
 
-from neurobrix.core.runtime.expert_residency import ExpertResidency, HostRamPool, experts_in_files, is_ssd_backed
+from neurobrix.core.runtime.expert_residency import (
+    ExpertResidency, HostRamPool, HostToCardChain, experts_in_files, is_ssd_backed)
 import logging
 
 Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 
-class TorchExpertStore:
-    ram_pool = None
+class TorchExpertStore(HostToCardChain):
     lookahead_record = None
     lookahead_index = None
     def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None, *,
@@ -137,12 +137,6 @@ class TorchExpertStore:
                     events[e] = ev
         return {e: self.slots[s] for e, s in slots.items()}, events
 
-    @property
-    def recycles_host(self) -> bool:
-        """True when the pinned host experts are recycled places (`HostRamPool`): a weight name no longer says which
-        expert its bytes are, so every host read goes through `host_expert`."""
-        return self.ram_pool is not None and self.ram_pool.capacity > 0
-
     def host_expert(self, layer, e: int, host: Callable[[int], Triple], protect=()) -> Triple:
         """The host weights of expert `e` of `layer`: from the recycled pinned places and the files behind them when
         the plan mixes the two, else `host(e)`. The reader calls `host_read` once its read is under way."""
@@ -194,7 +188,7 @@ class TorchExpertStore:
         if self._stream is None:
             return 0
         protect = {(layer, int(e)) for e in routed}
-        total = 0
+        total = self.drain_ahead(protect, reached=layer)
         gate = getattr(self.residency, "gate", None)
         for target_layer, predicted in predictions:
             if target_layer not in self.hosts or not predicted:
@@ -207,11 +201,13 @@ class TorchExpertStore:
             experts = self.residency.plan_lookahead(target_layer, predicted, protect)
             if not experts:
                 continue
-            n = self.prefetch(target_layer, experts, self.hosts[target_layer], protect)
+            n = self.send_ahead(target_layer, experts, protect)
             total += n
             protect |= {(target_layer, int(e)) for e in experts}
         return total
 
+    def _copy_now(self, layer, experts, protect) -> int:
+        return self.prefetch(layer, experts, self.hosts[layer], protect)
 
     def run_sequence_lookahead(self, dag, tid_to_slot, arena, layer, routed, output) -> int:
         """Evaluate L+1/L+2 routers (indexed once via NeuroTax `weight_residency_tier`) and issue gated prefetch."""
@@ -232,28 +228,29 @@ class TorchExpertStore:
             pred_ids = _predict_torch_lookahead(tid_to_slot, arena, tgt, output)
             if pred_ids:
                 preds.append((tgt.target_layer, pred_ids))
-        return self.prefetch_lookahead(layer, routed, preds) if preds else 0
+        return self.prefetch_lookahead(layer, routed, preds)
 
     def prefetch_next(self, layer, routed) -> int:
         """Copy ahead, on the side stream, the predicted experts for the next layer (active by default;
         filtered by `residency.gate` when calibrated). Never evicts `routed`."""
         if self._stream is None:
             return 0
+        protect = {(layer, int(e)) for e in routed}
+        drained = self.drain_ahead(protect, reached=layer)
         nxt = self.residency.next_layer(layer)
         if nxt is None or nxt not in self.hosts:
-            return 0
-        protect = {(layer, int(e)) for e in routed}
+            return drained
         gate = getattr(self.residency, "gate", None)
         pred = self.residency.predicted(nxt)
         if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=is_ssd_backed(self.host_homes, self.ram_pool, nxt, pred)):
             self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
-            return 0
+            return drained
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
-            return 0
+            return drained
         if gate is not None and pred:
             gate.record_prediction(nxt, pred)
-        return self.prefetch(nxt, experts, self.hosts[nxt], protect)
+        return drained + self.send_ahead(nxt, experts, protect)
 
     def prefetch(self, layer, experts, host: Callable[[int], Triple], protect) -> int:
         slots = self.residency.reserve(layer, experts, protect)
@@ -320,6 +317,7 @@ class TorchExpertStore:
         if self.recycles_host:
             if self._stream is not None:
                 self._stream.synchronize()
+            self.forget_ahead()
             self.ram_pool.restore()     # the executor's weights name their own experts again
         self.slots = []
         self._inflight.clear()
