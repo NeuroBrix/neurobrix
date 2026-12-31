@@ -1672,7 +1672,7 @@ def _fuse_one_stacked_layer(dag, ops, execution_order, tensors,
 def _insert_softmax(ops, tensors, sm_uid, sm_out, logits_tid, lsh, consumer_uid, device):
     """Add the softmax of the logits over their last axis, and its output tensor, read by `consumer_uid`. A softmax
     keeps its input's extents: the output declares the logits' symbols, so a graph cut between the two ops hands the
-    scores of any length over, not only the traced one."""
+    scores of any length over, not only the built one."""
     logits = tensors.get(logits_tid, {})
     ldt = logits.get("dtype", "bfloat16")
     ops[sm_uid] = {
