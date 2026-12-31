@@ -364,10 +364,24 @@ def test_resolve_prefetch_depth_and_zero3_ratchet_integration(monkeypatch):
         strat._uninstall("lm")
         return {"cached_after_b0": cached_after_b0, "transfers": list(transfer_log)}
 
-    # Case A: residency_plan absent -> defaults safely to prefetch_depth=0 (sync, no lookahead)
-    res_none = _run_zero3_with_plan(None, depth_expected=0)
-    assert res_none["cached_after_b0"] == [0]
-    assert {t[0] for t in res_none["transfers"]} == {"to_device_sync"}
+    # Case A0: explicit prefetch_depth=0 -> sync, no lookahead
+    rp_sync = ResidencyPlan(
+        residency_tier="host_pinned",
+        vram_budget_mb=16384.0,
+        host_pinned_budget_mb=65536.0,
+        peer_spill_allowed=False,
+        interconnect_bandwidth_gbps=0.0,
+        prefetch_depth=0,
+        reason="explicit synchronous mode",
+    )
+    res_sync = _run_zero3_with_plan(rp_sync, depth_expected=0)
+    assert res_sync["cached_after_b0"] == [0]
+    assert {t[0] for t in res_sync["transfers"]} == {"to_device_sync"}
+
+    # Case A1: residency_plan absent -> prefetch_depth=1 active by default (2-block GPU window)
+    res_none = _run_zero3_with_plan(None, depth_expected=1)
+    assert res_none["cached_after_b0"] == [0, 1]
+    assert all(t[0] == "to_device_async" for t in res_none["transfers"])
 
     # Case B: residency_plan.prefetch_depth == 2 -> capped to 1 block ahead in Zero3Strategy
     # (2-block GPU window priced by zero3_window_mb: current block 0 + prefetched block 1).

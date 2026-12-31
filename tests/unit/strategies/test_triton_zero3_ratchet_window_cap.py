@@ -158,7 +158,6 @@ def test_triton_zero3_ratchet_caps_prefetch_depth_to_one_block_ahead(patched_upl
         interconnect_bandwidth_gbps=15.0,
         prefetch_depth=0,
     ),
-    None,
 ])
 def test_triton_zero3_ratchet_keeps_zero_prefetch_depth_synchronous(patched_upload, plan):
     _, executor = _make_blocks_and_executor(n_blocks=5)

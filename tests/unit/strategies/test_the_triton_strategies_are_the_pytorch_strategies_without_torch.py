@@ -27,7 +27,7 @@ TORCH_SIDE, TRITON_SIDE = SRC / "pytorch" / "strategies", SRC / "triton" / "stra
 #: the PyTorch modules with no Triton twin: the PyTorch engine's own
 NO_TWIN = {"pinned_block.py", "utils/__init__.py", "utils/axis_slices.py", "utils/block_detector.py"}
 #: Triton-only strategy helper modules with no PyTorch counterpart
-TRITON_ONLY_MODULES = {"async_prefetch.py"}
+TRITON_ONLY_MODULES: set[str] = set()
 #: what only a PyTorch module holds, and why
 PYTORCH_ONLY = {
     "expert_store.py": {"held_torch_dtype"},       # the torch dtype of a held weight; Triton's is its weight loader's

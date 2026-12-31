@@ -1504,7 +1504,6 @@ def _read_key(canonical_key: str) -> Tuple[List[str], Optional[int], WeightResid
         is_shared_expert=is_shared_expert, is_norm=is_norm, demote_after_phase=False)
 
 
-# CALLER PENDING: 4255 2026-12-31
 def weight_residency_tier(canonical_key: str, *, component_role: Optional[str] = None,
                           single_phase: bool = False) -> WeightResidencyInfo:
     """The residency tier and the role of one weight, read from its canonical key alone.
@@ -1561,7 +1560,6 @@ def _first_read_rank(key: str) -> Tuple[int, ...]:
     return 2 if part is None else part, 1, rank, -1 if info.block_idx is None else info.block_idx, info.tier
 
 
-# CALLER PENDING: 4256 2026-12-31
 def order_keys_for_first_read(canonical_keys: Iterable[str]) -> List[str]:
     """The weights of one component in the order a forward pass first reads them, from their canonical keys alone.
 

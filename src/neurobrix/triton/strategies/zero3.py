@@ -92,11 +92,15 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from pathlib import Path
+
 from neurobrix.core.device_utils import device_empty_cache
 from neurobrix.core.runtime.streamed_weights import say_streamed
+from neurobrix.triton.neurotax import weight_residency_tier
 
 from .async_prefetch import AsyncLayerPrefetcher, resolve_prefetch_depth
 from .base import StrategyContext, TritonStrategy
+from .ssd_readahead import SSDReadaheadRing, ShardSpan, scan_shard_spans
 
 logger = logging.getLogger(__name__)
 
@@ -117,15 +121,68 @@ def _refuse_the_other_branch(is_triton: bool, what: str) -> None:
                            f"(the PyTorch engine's is pytorch/strategies/zero3.py)")
 
 
+def _strip_weight_prefix(tid: str) -> str:
+    """Strip `param::` or `buffer::` prefix before querying NeuroTax."""
+    if tid.startswith("param::"):
+        return tid[7:]
+    if tid.startswith("buffer::"):
+        return tid[8:]
+    return tid
+
+
+def _classify_weight_tiers(
+    tids,
+    component_role: Optional[str],
+    single_phase: bool,
+) -> Dict[str, int]:
+    """Index NeuroTax `weight_residency_tier` once per unique key for a component."""
+    tiers: Dict[str, int] = {}
+    for tid in tids:
+        if tid in tiers:
+            continue
+        bare = _strip_weight_prefix(tid)
+        try:
+            tiers[tid] = int(
+                weight_residency_tier(
+                    bare, component_role=component_role, single_phase=single_phase
+                ).tier
+            )
+        except ValueError:
+            tiers[tid] = 2
+    return tiers
+
+
+def _empty_cpu_placeholder():
+    """Zero-byte 1-D CPU tensor used to release GPU arena slots for SSD-streamed weights."""
+    import numpy as np
+    import nbxtensor
+    return nbxtensor.from_numpy(np.empty((0,), dtype=np.float32), device="cpu")
+
+
 def _two_largest_streamed_bytes(real_blocks: Dict[int, Dict[str, Any]], resident: Set[int],
-                                cpu_originals: Dict[str, Any]) -> int:
+                                cpu_originals: Dict[str, Any],
+                                resident_weight_tids: Set[str] = frozenset(),
+                                ssd_spans_by_block: Optional[Dict[int, List[ShardSpan]]] = None) -> int:
     """The bytes the 2-block window holds at most: the two largest blocks that are streamed."""
-    return int(sum(sorted((
-        sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
-                else getattr(cpu_originals[t], "nbytes", 0))
-            for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
-        for b in real_blocks if b not in resident
-    ), reverse=True)[:2]))
+    ssd_map = ssd_spans_by_block or {}
+    totals: List[int] = []
+    for b in real_blocks:
+        if b in resident:
+            continue
+        b_total = 0
+        seen: Set[str] = set()
+        for t in real_blocks[b].get('weight_tensor_ids', ()):
+            if t in seen or t in resident_weight_tids:
+                continue
+            seen.add(t)
+            if t in cpu_originals:
+                w = cpu_originals[t]
+                b_total += int(w.nbytes() if callable(getattr(w, "nbytes", None)) else getattr(w, "nbytes", 0))
+        for sp in ssd_map.get(b, ()):
+            if sp.key not in seen or sp.key not in cpu_originals:
+                b_total += int(sp.nbytes)
+        totals.append(b_total)
+    return int(sum(sorted(totals, reverse=True)[:2]))
 
 
 class Zero3Strategy(TritonStrategy):
@@ -418,15 +475,21 @@ class Zero3Strategy(TritonStrategy):
         return runs
 
     def _weight_slot_ids_for_block(
-        self, seq: Any, bidx: int, blocks: Dict[int, Dict[str, Any]]
+        self,
+        seq: Any,
+        bidx: int,
+        blocks: Dict[int, Dict[str, Any]],
+        exclude: Set[str] = frozenset(),
     ) -> List[int]:
-        """Translate block weight tensor_ids into arena slot indices."""
+        """Translate block weight tensor_ids into arena slot indices, skipping `exclude`."""
         entry = blocks.get(bidx)
         if entry is None:
             return []
         tid_to_slot = getattr(seq, '_tid_to_slot', {})
         slots: List[int] = []
         for tid in entry['weight_tensor_ids']:
+            if tid in exclude:
+                continue
             slot = tid_to_slot.get(tid)
             if slot is not None:
                 slots.append(slot)
@@ -435,27 +498,25 @@ class Zero3Strategy(TritonStrategy):
     def _prefetch_block(
         self, state: Dict[str, Any], bidx: int, is_triton: bool
     ) -> None:
-        """Async H2D for block `bidx` on the transfer stream.
-
-        Populates state['gpu_cache'][bidx] with freshly allocated GPU
-        tensors and records a readiness event. The default stream must
-        call stream_wait_event on that event before consuming any of
-        these tensors.
-        """
+        """Async H2D for block `bidx` on the transfer stream."""
         if bidx in state['gpu_cache']:
             return
         entry = state['blocks'].get(bidx)
         if entry is None:
             return
         dev_idx = state['exec_dev_idx']
+        resident_tids = state.get('resident_weight_tids') or ()
         host = {tid: state['cpu_originals'][tid] for tid in entry['weight_tensor_ids']
-                if state['cpu_originals'].get(tid) is not None}
+                if tid not in resident_tids and state['cpu_originals'].get(tid) is not None}
+        ssd_spans = (state.get('ssd_spans_by_block') or {}).get(bidx)
+        ssd_ring = state.get('ssd_ring')
+        if ssd_spans and ssd_ring is not None:
+            host.update(ssd_ring.acquire(bidx, ssd_spans))
         _refuse_the_other_branch(is_triton, "prefetch")
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
             state['gpu_cache'][bidx] = prefetcher.prefetch(bidx, host, device=self.exec_device)
             return
-        # Legacy fallback when state was built without an AsyncLayerPrefetcher.
         from nbxtensor.memory import block_upload
         state['gpu_cache'][bidx], ev = block_upload.upload_block(host, dev_idx, state['transfer_stream'])
         if ev is not None:
@@ -475,57 +536,47 @@ class Zero3Strategy(TritonStrategy):
     def _wait_for_block(
         self, state: Dict[str, Any], bidx: int, is_triton: bool
     ) -> None:
-        """Make the compute stream wait until block bidx is fully H2D'd.
-
-        Drains the readiness event so subsequent ops on the default
-        stream see committed data. Fast-path no-op if the event never
-        got recorded (synchronous prefetch path).
-        """
+        """Make the compute stream wait until block bidx is fully H2D'd."""
+        _refuse_the_other_branch(is_triton, "wait")
         prefetcher = state.get('prefetcher')
         if prefetcher is not None:
-            _refuse_the_other_branch(is_triton, "wait")
             prefetcher.await_layer(bidx, compute_stream=state.get('compute_stream'))
-            return
-        ev = state['block_events'].pop(bidx, None)
-        if ev is None:
-            return
-        _refuse_the_other_branch(is_triton, "wait")
-        from nbxtensor.memory import block_upload
-        block_upload.wait_for_upload(ev)
+        else:
+            ev = state['block_events'].pop(bidx, None)
+            if ev is not None:
+                from nbxtensor.memory import block_upload
+                block_upload.wait_for_upload(ev)
+        ssd_ring = state.get('ssd_ring')
+        if ssd_ring is not None and bidx in (state.get('ssd_spans_by_block') or ()):
+            ssd_ring.release(bidx)
 
     def _evict_block(
         self, state: Dict[str, Any], bidx: int, is_triton: bool
     ) -> None:
-        """Release GPU memory of block bidx and restore CPU bindings.
-
-        Order matters:
-          1. Materialize any arena slot that aliases a block-bidx
-             weight (rare - should be 0 on clean graphs, see
-             moe_fusion.py Pass 2 comment).
-          2. Rebind arena slots to the CPU originals. Subsequent
-             fast-path reads on those slots see CPU tensors which
-             route through the slow path automatically.
-          3. Drop the Python refs in gpu_cache. NBXTensor.__del__
-             calls into the allocator to free the GPU memory.
-          4. Sync the device so outstanding reads on the freed
-             tensors finish before we return.
-        """
+        """Release GPU memory of block bidx and restore CPU bindings."""
         if bidx not in state['gpu_cache']:
             return
         seq = state['seq']
         blocks = state['blocks']
-        weight_slot_ids = self._weight_slot_ids_for_block(seq, bidx, blocks)
+        resident_tids = state.get('resident_weight_tids') or frozenset()
+        entry = blocks.get(bidx, {})
+        weight_slot_ids = self._weight_slot_ids_for_block(seq, bidx, blocks, exclude=resident_tids)
 
         # Step 1: break aliases
         seq.materialize_slots_depending_on(weight_slot_ids)
 
         # Step 2: restore CPU bindings
         restore_map: Dict[str, Any] = {}
-        entry = blocks.get(bidx, {})
+        ssd_tids = state.get('ssd_weight_tids') or ()
+        placeholder = state.get('ssd_placeholder')
         for tid in entry.get('weight_tensor_ids', []):
+            if tid in resident_tids:
+                continue
             cpu_t = state['cpu_originals'].get(tid)
             if cpu_t is not None:
                 restore_map[tid] = cpu_t
+            elif tid in ssd_tids and placeholder is not None:
+                restore_map[tid] = placeholder
         if restore_map:
             modified = seq.rebind_partial(restore_map)
             seq.recompute_op_devices_for_slots(modified)
@@ -574,6 +625,9 @@ class Zero3Strategy(TritonStrategy):
         else:
             from nbxtensor.memory import block_upload
             block_upload.drop_upload_events(state['block_events'].values())
+        ssd_ring = state.get('ssd_ring')
+        if ssd_ring is not None:
+            ssd_ring.clear()
         state['block_events'].clear()
         state['current_block'] = -1
         state['fresh_pass'] = True
@@ -664,7 +718,7 @@ class Zero3Strategy(TritonStrategy):
         # (1 active block + at most 1 prefetched block ahead), matching pytorch/strategies/zero3.py.
         # ResidencyPlan.prefetch_depth is sized from host RAM headroom and can exceed 1;
         # cap it to 1 here so the ratchet never holds more than 2 streamed blocks in VRAM.
-        prefetch_depth = min(resolve_prefetch_depth(getattr(self.context, "residency_plan", None), default=0), 1)
+        prefetch_depth = min(resolve_prefetch_depth(getattr(self.context, "residency_plan", None), default=1), 1)
         prefetcher = AsyncLayerPrefetcher(prefetch_depth=prefetch_depth, device=self.exec_device)
         transfer_stream = prefetcher.copy_stream_handle
 
@@ -673,8 +727,14 @@ class Zero3Strategy(TritonStrategy):
             cpu_originals.update(self._snapshot_cpu_originals(executor, {-1: nonblock}))
         extra_on_card = self._unlisted_card_bytes(executor, real_blocks, nonblock, cpu_originals)
         budget = int(self._resident_budget_mb(component_name) * 1024 * 1024)
-        resident, resident_bytes = self._resident_blocks(
-            nonblock, real_blocks, cpu_originals, budget, extra_on_card=extra_on_card
+        comp_role = self._component(component_name)
+        is_single_phase = bool(isinstance(alloc, dict) and alloc.get("single_phase", False))
+        resident, resident_weight_tids, resident_bytes = self._select_resident_weights(
+            nonblock, real_blocks, cpu_originals, budget, extra_on_card=extra_on_card,
+            component_role=comp_role, single_phase=is_single_phase,
+        )
+        ssd_ring, ssd_spans_by_block, ssd_weight_tids = self._configure_ssd_ring(
+            component_name, executor, real_blocks, resident, resident_weight_tids, cpu_originals
         )
         state_blocks = {**real_blocks, **({-1: nonblock} if -1 in resident else {})}
 
@@ -686,6 +746,8 @@ class Zero3Strategy(TritonStrategy):
             'op_to_block': op_to_block,
             'cpu_originals': cpu_originals,
             'gpu_cache': {},
+            'resident_weight_tids': resident_weight_tids,
+            'resident_weight_gpu_cache': {},
             'block_events': {},
             'current_block': -1,
             'transfer_stream': transfer_stream,
@@ -693,22 +755,173 @@ class Zero3Strategy(TritonStrategy):
             'prefetcher': prefetcher,
             'prefetch_depth': prefetch_depth,
             'compute_stream': None,
+            'ssd_ring': ssd_ring,
+            'ssd_spans_by_block': ssd_spans_by_block,
+            'ssd_weight_tids': ssd_weight_tids,
+            'ssd_placeholder': _empty_cpu_placeholder() if ssd_weight_tids else None,
             'primed': False,
             'executor': executor,
             'resident': resident,
             'resident_bytes': int(resident_bytes),
-            'window_bytes': _two_largest_streamed_bytes(real_blocks, resident, cpu_originals),
-            'streamed': [b for b in sorted(real_blocks) if b not in resident], 'streamed_runs': self._build_streamed_runs(op_to_block, resident), 'fresh_pass': False,
+            'window_bytes': _two_largest_streamed_bytes(
+                real_blocks, resident, cpu_originals, resident_weight_tids, ssd_spans_by_block
+            ),
+            'streamed': [b for b in sorted(real_blocks) if b not in resident],
+            'streamed_runs': self._build_streamed_runs(op_to_block, resident),
+            'fresh_pass': False,
         }
         self._ratchet[component_name] = say_streamed(state, real_blocks)
         if -1 in resident:
-            # Bound before the priming sweep, so the ops reading them are not flipped to the
-            # per-op host transfer that sweep gives a weight left on the host.
             self._prefetch_block(state, -1, is_triton)
             self._wait_for_block(state, -1, is_triton)
             self._install_block_on_arena(state, -1)
+        if resident_weight_tids:
+            self._install_resident_weights(state)
         self._say_ratchet_built(component_name, state, len(real_blocks))
         return state
+
+    def _install_resident_weights(self, state: Dict[str, Any]) -> None:
+        """Upload partial-block NeuroTax Tier 0/1 resident weights once and bind them on the arena."""
+        resident_tids = state.get('resident_weight_tids')
+        if not resident_tids:
+            return
+        cache = state['resident_weight_gpu_cache']
+        if not cache:
+            dev_idx = state['exec_dev_idx']
+            for tid in resident_tids:
+                cpu_t = state['cpu_originals'].get(tid)
+                if cpu_t is not None and getattr(getattr(cpu_t, 'device', None), 'kind', None) == 'cpu':
+                    if hasattr(cpu_t, 'to_device'):
+                        cache[tid] = cpu_t.to_device(dev_idx)
+                    elif hasattr(cpu_t, 'to'):
+                        cache[tid] = cpu_t.to(self.exec_device)
+        if cache:
+            seq = state['seq']
+            modified = seq.rebind_partial(cache)
+            seq.recompute_op_devices_for_slots(modified)
+
+    def _resolve_shard_paths(self, component_name: str, executor: Any) -> List[str]:
+        """Locate `.safetensors` shard paths for `component_name` (alloc override, executor, or container)."""
+        comp = self._component(component_name)
+        alloc = self.context.allocations.get(comp)
+        if isinstance(alloc, dict) and alloc.get("shard_paths"):
+            return [str(p) for p in alloc["shard_paths"]]
+        exec_shards = getattr(executor, "_shard_paths", None)
+        if exec_shards:
+            return [str(p) for p in exec_shards]
+        try:
+            nbx_path = self.resolve_artifact_path(comp)
+        except Exception:
+            return []
+        wdir = Path(nbx_path) / "components" / comp / "weights"
+        if not wdir.is_dir():
+            return []
+        return [str(p) for p in sorted(wdir.glob("*.safetensors"))]
+
+    def _configure_ssd_ring(
+        self,
+        component_name: str,
+        executor: Any,
+        real_blocks: Dict[int, Dict[str, Any]],
+        resident: Set[int],
+        resident_weight_tids: Set[str],
+        cpu_originals: Dict[str, Any],
+    ) -> Tuple[Optional[SSDReadaheadRing], Dict[int, List[ShardSpan]], Set[str]]:
+        """Configure the bounded SSD -> RAM readahead ring when streamed weights overflow host RAM or ring is requested."""
+        comp = self._component(component_name)
+        alloc = self.context.allocations.get(comp)
+        if not isinstance(alloc, dict):
+            return None, {}, set()
+        ssd_ring_slots = int(alloc.get("ssd_ring_slots", 0) or 0)
+        host_budget_mb = alloc.get("host_weight_budget_mb")
+        host_budget_bytes = None if host_budget_mb is None else int(float(host_budget_mb) * 1024 * 1024)
+        if ssd_ring_slots <= 0 and host_budget_bytes is None:
+            return None, {}, set()
+
+        streamed_blocks = [b for b in sorted(real_blocks) if b not in resident]
+        if not streamed_blocks:
+            return None, {}, set()
+
+        all_streamed_tids: List[str] = []
+        seen_tids: Set[str] = set()
+        for b in streamed_blocks:
+            for tid in real_blocks[b].get("weight_tensor_ids", ()):
+                if tid not in resident_weight_tids and tid not in seen_tids:
+                    seen_tids.add(tid)
+                    all_streamed_tids.append(tid)
+        if not all_streamed_tids:
+            return None, {}, set()
+
+        tiers = _classify_weight_tiers(all_streamed_tids, comp, bool(alloc.get("single_phase", False)))
+        spill_tids: Set[str] = set()
+        if host_budget_bytes is not None:
+            ordered = sorted(all_streamed_tids, key=lambda t: (tiers[t], all_streamed_tids.index(t)))
+            used = 0
+            for tid in ordered:
+                w = cpu_originals.get(tid)
+                nbytes_fn = getattr(w, "nbytes", None)
+                wbytes = int(nbytes_fn()) if callable(nbytes_fn) else int(nbytes_fn or 0)
+                if used + wbytes <= host_budget_bytes:
+                    used += wbytes
+                else:
+                    spill_tids.add(tid)
+        else:
+            spill_tids = set(all_streamed_tids)
+
+        if not spill_tids:
+            return None, {}, set()
+        shard_paths = self._resolve_shard_paths(component_name, executor)
+        if not shard_paths:
+            return None, {}, set()
+
+        target_dtypes: Dict[str, Any] = {}
+        for tid in spill_tids:
+            w = cpu_originals.get(tid)
+            if w is not None and getattr(w, "dtype", None) is not None:
+                target_dtypes[tid] = w.dtype
+        spans_map = scan_shard_spans(
+            shard_paths,
+            keys=spill_tids,
+            target_dtypes=target_dtypes,
+            order_by_neurotax=True,
+        )
+        if not spans_map:
+            return None, {}, set()
+
+        ssd_spans_by_block: Dict[int, List[ShardSpan]] = {}
+        active_ssd_tids: Set[str] = set()
+        for b in streamed_blocks:
+            b_spans: List[ShardSpan] = []
+            for tid in dict.fromkeys(real_blocks[b].get("weight_tensor_ids", ())):
+                sp = spans_map.get(tid)
+                if sp is not None:
+                    b_spans.append(sp)
+                    active_ssd_tids.add(tid)
+            if b_spans:
+                ssd_spans_by_block[b] = b_spans
+
+        if not ssd_spans_by_block:
+            return None, {}, set()
+
+        for tid in active_ssd_tids:
+            cpu_originals.pop(tid, None)
+
+        pinned_cap_mb = float(alloc.get("ssd_pinned_cap_mb", 0.0) or 0.0)
+        if pinned_cap_mb <= 0.0:
+            rp = getattr(self.context, "residency_plan", None)
+            if rp is not None:
+                pinned_cap_mb = float(
+                    rp.get("host_pinned_budget_mb", 0.0)
+                    if isinstance(rp, dict)
+                    else getattr(rp, "host_pinned_budget_mb", 0.0)
+                )
+        ring = SSDReadaheadRing(
+            max_slots=max(2, ssd_ring_slots or 2),
+            pinned_cap_mb=max(0.0, pinned_cap_mb),
+            device=self.exec_device,
+            no_cache=True,
+        )
+        return ring, ssd_spans_by_block, active_ssd_tids
 
     @staticmethod
     def _open_expert_copy_stream(component_name: str, dev_idx: int) -> int:
@@ -731,28 +944,78 @@ class Zero3Strategy(TritonStrategy):
         return 0.0
 
     @classmethod
+    def _select_resident_weights(
+        cls,
+        nonblock: Optional[Dict[str, Any]],
+        real_blocks: Dict[int, Dict[str, Any]],
+        cpu_originals: Dict[str, Any],
+        budget: int,
+        extra_on_card: int = 0,
+        component_role: Optional[str] = None,
+        single_phase: bool = False,
+    ) -> Tuple[Set[int], Set[str], int]:
+        """Select resident weights under `budget` using NeuroTax `weight_residency_tier` priority:
+        non-block weights first, then Tier 0 (norms, routers, modulations), then Tier 1
+        (attention, recurrent state, shared experts) across all blocks, before Tier 2 dense FFN.
+
+        Returns `(whole_resident_blocks, partial_resident_weight_tids, spent_bytes)` with
+        `spent_bytes <= budget` whenever host weights are added (Sana budget invariant).
+        """
+        spent = (cls._host_bytes(nonblock, cpu_originals, on_card=True) if nonblock is not None else 0) + int(extra_on_card)
+        resident: Set[int] = set()
+        if nonblock is not None:
+            nb_bytes = cls._host_bytes(nonblock, cpu_originals)
+            if nb_bytes and spent + nb_bytes <= budget:
+                resident.add(-1)
+                spent += nb_bytes
+
+        block_host_tids: Dict[int, List[str]] = {}
+        all_tids: List[str] = []
+        for bidx in sorted(real_blocks):
+            tids = []
+            for tid in dict.fromkeys(real_blocks[bidx].get('weight_tensor_ids', ())):
+                t = cpu_originals.get(tid)
+                if t is not None and getattr(getattr(t, 'device', None), 'kind', None) == 'cpu':
+                    tids.append(tid)
+                    all_tids.append(tid)
+            block_host_tids[bidx] = tids
+
+        tiers = _classify_weight_tiers(all_tids, component_role, single_phase)
+        candidates: List[Tuple[int, int, int, str, int]] = []
+        seen_tids: Set[str] = set()
+        for bidx in sorted(real_blocks):
+            for order_idx, tid in enumerate(block_host_tids[bidx]):
+                if tid in seen_tids:
+                    continue
+                seen_tids.add(tid)
+                t = cpu_originals[tid]
+                nbytes = int(t.nbytes()) if callable(getattr(t, 'nbytes', None)) else int(getattr(t, 'nbytes', 0))
+                candidates.append((tiers[tid], bidx, order_idx, tid, nbytes))
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        chosen_tids: Set[str] = set()
+        for _, _, _, tid, nbytes in candidates:
+            if nbytes and spent + nbytes <= budget:
+                chosen_tids.add(tid)
+                spent += nbytes
+
+        for bidx in sorted(real_blocks):
+            tids = block_host_tids[bidx]
+            if tids and all(tid in chosen_tids for tid in tids):
+                resident.add(bidx)
+                for tid in tids:
+                    chosen_tids.discard(tid)
+
+        return resident, chosen_tids, spent
+
+    @classmethod
     def _resident_blocks(cls, nonblock: Optional[Dict[str, Any]], real_blocks: Dict[int, Dict[str, Any]],
                          cpu_originals: Dict[str, Any], budget: int,
                          extra_on_card: int = 0) -> Tuple[Set[int], int]:
-        """The blocks the plan keeps RESIDENT across passes (`resident_weight_mb`, the room its plan leaves on
-        the card beside everything it holds with this component), and the bytes they spend: the non-block
-        weights first - every pass reads them, op by op - then the blocks in execution order, each whole,
-        while its bytes fit. Only the rest streams through the window.
-
-        Non-block weights the loader already placed on the card (the Triton loader keeps them there,
-        `triton/weight_loader.py`) spend the grant all the same: the plan priced every weight of the
-        component against it. Before, the grant went to blocks alone and the non-block weights sat beside
-        it unpriced - Qwen2.5-Coder-14B --triton on one V100-16GB: 9 blocks resident on top of them, out of
-        memory at the second pass, short by 38 MB (2026-11-12 23:08)."""
-        spent = (cls._host_bytes(nonblock, cpu_originals, on_card=True) if nonblock is not None else 0) + int(extra_on_card)
-        resident: Set[int] = set()
-        for bidx in ([-1] if nonblock is not None else []) + sorted(real_blocks):
-            nbytes = cls._host_bytes(nonblock if bidx == -1 else real_blocks[bidx], cpu_originals)
-            if nbytes and spent + nbytes <= budget:
-                resident.add(bidx)
-                spent += nbytes
-            elif bidx != -1:
-                break
+        """Whole blocks kept resident across passes under `budget` (delegates to NeuroTax tier selection)."""
+        resident, _, spent = cls._select_resident_weights(
+            nonblock, real_blocks, cpu_originals, budget, extra_on_card=extra_on_card
+        )
         return resident, spent
 
     @staticmethod
@@ -848,14 +1111,11 @@ class Zero3Strategy(TritonStrategy):
         prefetch/evict/rebind as needed.
         """
         if state['fresh_pass']:
-            # Both engines re-bind every weight slot from the executor's
-            # host weights at the start of a run (`bind_weights`), so the
-            # resident non-block weights are bound again here, before the
-            # pass's first op reads them. The blocks are re-bound at their
-            # transitions below, resident or streamed.
             state['fresh_pass'] = False
             if -1 in state['resident']:
                 self._install_block_on_arena(state, -1)
+            if state.get('resident_weight_tids'):
+                self._install_resident_weights(state)
         bidx = state['op_to_block'].get(op_idx)
         if bidx is None:
             # Op belongs to a non-block weight group (embed, head, norm).
@@ -896,17 +1156,36 @@ class Zero3Strategy(TritonStrategy):
             else:
                 nxt = next((b for oidx, b in streamed_runs if oidx > op_idx), None)
                 upcoming = [nxt] if nxt is not None else []
-            for next_bidx in upcoming:
-                if next_bidx not in state['gpu_cache']:
-                    self._prefetch_block(state, next_bidx, is_triton)
         elif prefetcher is not None:
-            for next_bidx in prefetcher.next_keys(state['streamed'], bidx):
-                if next_bidx not in state['gpu_cache']:
-                    self._prefetch_block(state, next_bidx, is_triton)
+            upcoming = prefetcher.next_keys(state['streamed'], bidx)
         else:
-            next_bidx = next((b for b in state['streamed'] if b > bidx), None)
-            if next_bidx is not None and next_bidx not in state['gpu_cache']:
+            nxt = next((b for b in state['streamed'] if b > bidx), None)
+            upcoming = [nxt] if nxt is not None else []
+
+        for next_bidx in upcoming:
+            if next_bidx not in state['gpu_cache']:
                 self._prefetch_block(state, next_bidx, is_triton)
+
+        ssd_ring = state.get('ssd_ring')
+        ssd_spans_by_block = state.get('ssd_spans_by_block')
+        if ssd_ring is not None and ssd_ring.active and ssd_spans_by_block:
+            future_order: List[int] = []
+            if streamed_runs is not None:
+                for oidx, cand in streamed_runs:
+                    if oidx > op_idx and cand not in future_order:
+                        future_order.append(cand)
+            else:
+                future_order = [b for b in state['streamed'] if b > bidx]
+            queued = 0
+            for lookahead_bidx in future_order:
+                if lookahead_bidx in state['gpu_cache'] or lookahead_bidx in upcoming:
+                    continue
+                spans = ssd_spans_by_block.get(lookahead_bidx)
+                if spans:
+                    ssd_ring.prefetch(lookahead_bidx, spans)
+                    queued += 1
+                    if queued >= ssd_ring.max_slots:
+                        break
 
         state['current_block'] = bidx
 
@@ -1000,6 +1279,18 @@ class Zero3Strategy(TritonStrategy):
             say_streamed(state, None)
             for bidx in list(state['gpu_cache'].keys()):
                 self._evict_block(state, bidx, is_triton)
+            res_cache = state.get('resident_weight_gpu_cache')
+            if res_cache:
+                restore_map = {
+                    tid: state['cpu_originals'][tid]
+                    for tid in list(res_cache)
+                    if tid in state['cpu_originals']
+                }
+                if restore_map:
+                    seq = state['seq']
+                    modified = seq.rebind_partial(restore_map)
+                    seq.recompute_op_devices_for_slots(modified)
+                res_cache.clear()
             if state.get('expert_store') is not None:
                 from .expert_store import release_expert_store
                 release_expert_store(state)
@@ -1009,6 +1300,9 @@ class Zero3Strategy(TritonStrategy):
             else:
                 from nbxtensor.memory import block_upload
                 block_upload.close_copy_stream(state.get('transfer_stream') or 0, state['block_events'].values())
+            ssd_ring = state.get('ssd_ring')
+            if ssd_ring is not None:
+                ssd_ring.close()
 
     # ------------------------------------------------------------------
     # Strategy entry points
