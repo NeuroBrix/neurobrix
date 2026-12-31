@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+__all__ = ["OperationSplitPlan"]
+
 
 class OperationSplitPlan:
     """Compact spec emitted by Prism describing which ops in which
@@ -21,7 +23,8 @@ class OperationSplitPlan:
     """
 
     __slots__ = ("component_name", "fusion_pairs", "tiled_ops",
-                 "inplace_adds", "inplace_unary", "residual_chains", "conv3d_chunks")
+                 "inplace_adds", "inplace_unary", "residual_chains", "conv3d_chunks",
+                 "host_staged_chains")
 
     def __init__(self, component_name: str):
         self.component_name = component_name
@@ -58,6 +61,8 @@ class OperationSplitPlan:
         # budget (the branch's `operation_split_sizes.conv3d_need`): it streams its temporal output
         # in chunks. A PLAN decision.
         self.conv3d_chunks: List[str] = []
+        # Host-staged slice chains (rung 3): each entry is a HostStagedSpec dict.
+        self.host_staged_chains: List[Dict[str, Any]] = []
 
     def add_upsample_conv_fusion(self, upsample_uid: str, conv_uid: str,
                                   tile_factor: int) -> None:
@@ -87,25 +92,42 @@ class OperationSplitPlan:
         budgeted per slice (`solver`, after the spatial-cut coherence)."""
         uids = set(uids)
         before = (len(self.fusion_pairs) + len(self.tiled_ops) + len(self.residual_chains)
-                  + len(self.conv3d_chunks))
+                  + len(self.conv3d_chunks) + len(self.host_staged_chains))
         self.fusion_pairs = [e for e in self.fusion_pairs if e[0] not in uids and e[1] not in uids]
         self.tiled_ops = [e for e in self.tiled_ops if e[0] not in uids]
         self.residual_chains = [
             sp for sp in self.residual_chains
             if not ({sp["fork_uid"], sp["merge_uid"], *sp.get("chain_uids", ())} & uids)]
         self.conv3d_chunks = [u for u in self.conv3d_chunks if u not in uids]
+        self.host_staged_chains = [
+            sp for sp in self.host_staged_chains
+            if not (set(sp.get("op_uids") or ()) & uids)]
         return before - (len(self.fusion_pairs) + len(self.tiled_ops) + len(self.residual_chains)
-                         + len(self.conv3d_chunks))
+                         + len(self.conv3d_chunks) + len(self.host_staged_chains))
 
     def is_empty(self) -> bool:
         return (not self.fusion_pairs and not self.tiled_ops
                 and not self.inplace_adds and not self.inplace_unary
-                and not self.residual_chains and not self.conv3d_chunks)
+                and not self.residual_chains and not self.conv3d_chunks
+                and not self.host_staged_chains)
+
+    @staticmethod
+    def refuse_host_staged_whole(plan: Any) -> None:
+        """A component run whole cannot run a stretch staged from the host: a `plan` that holds one is refused by name,
+        never run unsplit."""
+        staged = getattr(plan, "host_staged_chains", ())
+        if not staged:
+            return
+        raise RuntimeError(
+            f"ZERO FALLBACK: [OperationSplitter] '{plan.component_name}': {len(staged)} "
+            f"stretch(es) staged from the host reach a component run whole - only LayerStreamingStrategy runs "
+            f"them, each as a piece of its own (`layer_stream_host_staged`)")
 
     def __repr__(self) -> str:
         return (
             f"OperationSplitPlan(comp={self.component_name}, "
             f"fusion_pairs={len(self.fusion_pairs)}, "
             f"tiled_ops={len(self.tiled_ops)}, "
-            f"residual_chains={len(self.residual_chains)})"
+            f"residual_chains={len(self.residual_chains)}, "
+            f"host_staged_chains={len(self.host_staged_chains)})"
         )

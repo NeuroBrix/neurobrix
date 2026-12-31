@@ -700,6 +700,7 @@ class OperationSplitter:
         place when CompiledSequence is compiled.
         """
         from nbxtensor.nn.functional import make_upsample_proxy_interceptor
+        OperationSplitPlan.refuse_host_staged_whole(self.plan)
 
         # The in-place residual adds are Prism's decision, taken at the
         # REQUEST it priced (`_identify_inplace_add_candidates_static` under
@@ -765,8 +766,7 @@ class OperationSplitter:
         # ≥3 web_search done with citations, ≥5 diagnostic
         # iterations, but the wrapper-correctness fix at smaller
         # spatial scales requires its own investigation budget.
-        for op_uid in getattr(self.plan, "conv3d_chunks", ()):
-            interceptors[op_uid] = conv3d_chunked
+        interceptors.update(dict.fromkeys(getattr(self.plan, "conv3d_chunks", ()), conv3d_chunked))
         for op_uid, op_type, tile_factor in self.plan.tiled_ops:
             cl = op_type.split("::")[-1]
             if cl in ("convolution", "conv2d", "_convolution"):

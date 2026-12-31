@@ -17,11 +17,11 @@ def _refuse_foreign(value: Any) -> Any:
     return value
 
 
-def to_host(value: Any) -> Any:
+def to_host(value: Any, *, pinned: bool = True) -> Any:
     """`value` on the host (itself when it already is, or is no tensor)."""
     if hasattr(value, "to_host") and hasattr(value, "device"):          # nbxtensor.Tensor
         on_device = value.device.kind != "cpu"
-        return value.to_host(pinned=True) if on_device else value
+        return value.to_host(pinned=bool(pinned)) if on_device else value
     return _refuse_foreign(value)
 
 

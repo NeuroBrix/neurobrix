@@ -9,14 +9,19 @@ from __future__ import annotations
 from typing import Any, Optional
 
 
-def to_host(value: Any) -> Any:
-    """`value` on the host (itself when it already is, or is no tensor)."""
+def to_host(value: Any, *, pinned: bool = True) -> Any:
+    """`value` on the host (itself when it already is, or is no tensor), dense and in page-locked memory when `pinned`
+    and the card is an NVIDIA one."""
     # torch.Tensor on ANY accelerator: `is_cuda` is False on MPS, and a value "parked" by it stayed in Metal's pool -
     # mochi-1-preview's VAE at an 8 GB rung held three whole 2 981 MB maps on the device the plan had put on the host
     # (Apple silicon, 2026-10-27 12:06)
     dev = getattr(value, "device", None)
     kind = getattr(dev, "type", None) or str(dev or "cpu").split(":", 1)[0]
     if hasattr(value, "to") and dev is not None and kind != "cpu":
+        import torch
+        if pinned and kind == "cuda" and isinstance(value, torch.Tensor):
+            host = torch.empty_like(value, device="cpu", pin_memory=True, memory_format=torch.contiguous_format)
+            return host.copy_(value)
         return value.to("cpu")
     return value
 
