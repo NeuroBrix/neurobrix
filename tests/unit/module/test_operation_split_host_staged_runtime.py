@@ -1681,20 +1681,18 @@ def test_the_three_outputs_of_a_layer_norm_are_made(place, monkeypatch):
     assert len(spec.host_output_tids) == 3 and spec.num_slices > 2
 
 
-def _statistics_at_the_trace(outputs=()):
+def _statistics_at_the_trace(outputs=(), dtype="float16"):
     """A layer norm whose mean and inverse deviation a container records at the traced length, 5 rows for the 11 asked."""
     net = _Net(dict(x=R(2, 11, 8)), dict(w=R(8), b=R(8)), [_op("aten::native_layer_norm", "x", [8], "w", "b", 1e-5)],
-               "float16", outputs=outputs)
+               dtype, outputs=outputs)
     for n in (1, 2):
         net.tensors[f"aten.native_layer_norm::0::out_{n}"].update(
             shape=[2, 5, 1], symbolic_shape={"dims": [2, 5, 1], "concrete": [2, 5, 1]})
     return net
 
 
-def test_the_statistics_no_op_reads_do_not_refuse_a_layer_norm(branch, monkeypatch):
-    _only(branch, (1, 1), monkeypatch)
-    net = _statistics_at_the_trace()
-    spec = net.planner(net.dag(), branch)(16 * 2 + 2 * 3 * 2 * 16)
+def test_the_statistics_no_op_reads_do_not_refuse_a_layer_norm(place, monkeypatch):
+    spec = _staged_as_whole(_statistics_at_the_trace(dtype=place[2]), place, monkeypatch, cut=(1, 1))
     assert spec.split_axis == 1 and spec.num_slices > 2
     assert not [t for t in spec.cuts if t.endswith(("out_1", "out_2"))]
 
