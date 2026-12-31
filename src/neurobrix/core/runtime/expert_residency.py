@@ -551,7 +551,7 @@ class HostRamPool:
     `async_ssd_reads` counts the reads of the reader thread, `sync_ssd_reads` those the engine thread did itself.
     Every `get` is one of three: a `ram_hits`, a `sync_ssd_reads`, or a `waited_on_prefetch` when the engine thread had
     to wait for the read ahead of that very expert to end. `waited_on_slot` counts the waits of a `sync_ssd_reads` for a
-    slot another expert was being read into.
+    slot another expert was being read into. `overtaken` counts the reads the reader thread never began (`overtake`).
 
     The tensor work is the branch's, passed as callables (this module holds no tensor library):
     `geometry(payload)` is the class of a slot, `held_geometry(views)` the class the views are held in once converted,
@@ -580,6 +580,7 @@ class HostRamPool:
         self._from_file: List[Tuple[Any, Any, Callable[[], bool]]] = []   # (views, weights) a copy may still read
         self._served: Dict[Tuple[Hashable, int], Tuple[Any, Any]] = {}    # handed out, no copy recorded yet
         self._fills: Dict[Tuple[Hashable, int], Tuple[Future, int]] = {}  # read under way, or failed and not yet told
+        self._overtaken: set = set()       # asked of the reader, and the call they were for has routed other experts
         self._reader: Optional[ThreadPoolExecutor] = None
         self._lock: Any = nullcontext()
         self.reset_counts()
@@ -611,6 +612,7 @@ class HostRamPool:
         """Start the counters over (no read ahead is under way)."""
         self.ram_hits = self.evictions = self.file_serves = 0
         self.async_ssd_reads = self.sync_ssd_reads = self.waited_on_prefetch = self.waited_on_slot = 0
+        self.overtaken = 0
 
     def __len__(self) -> int:
         return len(self._owner)
@@ -636,7 +638,9 @@ class HostRamPool:
             protect: Iterable[Tuple[Hashable, int]] = ()) -> Any:
         """The host weights of `(layer, expert)`: its slot, or its files (into a slot when one can be taken)."""
         key = (layer, int(expert))
-        fill = self._fills.get(key)
+        with self._lock:
+            fill = self._fills.get(key)
+            self._overtaken.discard(key)        # a call waits for this read: the reader makes it
         waited = fill is not None and self._wait_for(key, fill[0])
         index = self._owner.get(key)
         if index is not None:
@@ -668,8 +672,12 @@ class HostRamPool:
         if not self._slots:
             return False
         key = (layer, int(expert))
-        if key in self._fills or key in self._owner:        # in this order: a read that ends leaves the first for the second
-            return True
+        with self._lock:
+            if key in self._overtaken:      # still in the queue, and predicted again: the reader makes this read
+                self._overtaken.discard(key)
+                self._slots[self._fills[key][1]].promised = True
+            if key in self._fills or key in self._owner:
+                return True
         views = self._views_of(key)
         self.reap()
         index = self._pick(self._held_geometry(views), score_fn, set(protect))
@@ -697,9 +705,28 @@ class HostRamPool:
             if index is not None and key in (self._slots[index].filling, self._slots[index].owner):
                 self._slots[index].promised = False
 
+    def overtake(self, layer: Hashable, expert: int) -> None:
+        """The call this read ahead was for has routed other experts: a read the reader thread has not begun is not made
+        and its slot is free. One under way goes on, and a `get` of the expert has the read made."""
+        self.let_go(layer, expert)
+        key = (layer, int(expert))
+        with self._lock:
+            if key in self._fills and self._slots[self._fills[key][1]].filling == key:      # else it failed, and is told
+                self._overtaken.add(key)
+
     def _read_into(self, key: Tuple[Hashable, int], index: int, views: Any, future: Future) -> None:
         """The reader thread's work: the views' bytes converted into the slot, then the expert published."""
         slot = self._slots[index]
+        with self._lock:
+            overtaken = key in self._overtaken
+            if overtaken:
+                self._overtaken.discard(key)
+                slot.filling = None
+                del self._fills[key]
+                self.overtaken += 1
+        if overtaken:
+            future.set_result(None)
+            return
         try:
             if self._read_ahead is not None:
                 self._read_ahead(views)
@@ -707,10 +734,12 @@ class HostRamPool:
             self._release_pages(views)
         except BaseException as error:
             with self._lock:
+                self._overtaken.discard(key)
                 slot.filling, slot.promised = None, False
             future.set_exception(error)
             return
         with self._lock:
+            self._overtaken.discard(key)
             slot.owner, slot.filling = key, None
             self._owner[key] = index
             self.async_ssd_reads += 1
@@ -879,14 +908,17 @@ class HostToCardChain:
 
     def drain_ahead(self, protect, reached: Optional[Hashable] = None) -> int:
         """Start the copy to the card of every pending expert whose read is over, never evicting `protect`; the experts
-        of the layer `reached` are the call's own from now on. The number of copies started."""
+        of the layer `reached` are the call's own from now on: `protect` holds those it routed, and the read ahead of
+        any other is not made if it has not begun. The number of copies started."""
         if not self._pending_h2d:
             return 0
         pool, protect = self.ram_pool, set(protect)
         waiting: List[Tuple[Hashable, int]] = []
         ready: Dict[Hashable, List[int]] = {}
         for key in self._pending_h2d:
-            if key[0] == reached or self.residency.slot_of(*key) is not None:
+            if key[0] == reached and key not in protect:
+                pool.overtake(*key)
+            elif key[0] == reached or self.residency.slot_of(*key) is not None:
                 pool.let_go(*key)
             elif not pool.filling(*key) and pool.holds(*key):   # in this order: a read that ends goes from one to the other
                 ready.setdefault(key[0], []).append(key[1])

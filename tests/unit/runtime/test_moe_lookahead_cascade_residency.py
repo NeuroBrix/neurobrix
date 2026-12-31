@@ -7,8 +7,10 @@ Pure CPU, zero Torch at import time: runs in both `nbx_t214` and `nbx_notorch` (
 from __future__ import annotations
 
 import dataclasses
+import gc
 import importlib
 import importlib.util
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -1031,9 +1033,10 @@ def test_a_pool_without_a_place_has_no_thread_and_no_lock():
     assert not _readers() and pool._reader is None and not isinstance(pool._lock, type(threading.Lock()))
     pool.close()
     for branch, mod in _pool_builders():
-        unified, homes, *_ = _built(branch, mod, 3 * 36, unified=True)
-        assert unified.capacity == 0 and not unified.prefetch_to_ram("L0", 0, score_fn=lambda k: 0.0), branch
-        assert not _readers()
+        for pinned, unified in ((3 * 36, True), (None, False), (8 * 36, False), (0, False)):    # Metal, all in RAM twice, K == 0
+            idle = _built(branch, mod, pinned, unified=unified)[0]
+            assert idle.capacity == 0 and not idle.prefetch_to_ram("L0", 0, score_fn=lambda k: 0.0), branch
+            assert not _readers() and idle._reader is None and not isinstance(idle._lock, type(threading.Lock()))
 
 
 def test_restore_waits_for_the_reads_under_way_and_ends_the_thread(held_host):
@@ -1149,6 +1152,99 @@ def _chain(monkeypatch, held_host, layers, k, **kw):
         yield branch, h, s, copied
 
 
+def _begun(h, n):
+    """The reader thread has begun its `n`-th read."""
+    over = time.monotonic() + 20
+    while sum(reader for reader, _v in h.by) < n:
+        assert time.monotonic() < over
+        time.sleep(0.001)
+
+
+def test_a_read_no_call_wants_any_more_is_not_made_and_its_place_comes_back(held_host):
+    h = held_host({"L0": 6}, 3)
+    x, y, z = _filed(h)
+    h.ahead(x)
+    _begun(h, 1)
+    h.ahead(y)
+    h.ahead(z)
+    for key in (x, y):
+        h.pool.overtake(*key)                                   # x is being read, y is still in the queue
+    h.go.set()
+    _reads_over(h.pool)
+    assert h.pool.holds(*x) and h.pool.holds(*z) and not h.pool.holds(*y) and not h.pool.filling(*y)
+    assert h.by == [(True, h.files[x][0]), (True, h.files[z][0])]
+    assert [v for _t, v in h.kernel] == [h.files[x][0], h.files[z][0]]                  # nor is the kernel asked
+    assert (h.pool.overtaken, h.pool.async_ssd_reads, h.pool._overtaken) == (1, 2, set())
+    free = [slot for slot in h.pool._slots if slot.owner is None]
+    assert len(free) == 1 and free[0].filling is None and not free[0].promised
+    assert h.get(*y) == h.files[y] and h.pool.sync_ssd_reads == 1 and h.pool.evictions == 3     # takes the free place
+    h.pool.restore()
+    assert h.slots == {key: h.files[key] for key in h.slots}
+
+
+def test_restore_refills_the_place_of_a_read_that_was_not_made(held_host):
+    h = held_host({"L0": 4}, 2)
+    x, y = _filed(h)
+    h.ahead(x)
+    _begun(h, 1)
+    h.ahead(y)
+    h.pool.overtake(*y)
+    timer = threading.Timer(0.05, h.go.set)
+    timer.start()
+    h.pool.restore()
+    timer.join()
+    assert h.pool.overtaken == 1 and h.pool._fills == {} and not _readers()
+    assert h.slots == {key: h.files[key] for key in h.slots} and all(h.pool.holds(*key) for key in h.slots)
+
+
+def test_a_read_a_call_waits_for_or_that_is_predicted_again_is_always_made(held_host):
+    h = held_host({"L0": 6}, 3)
+    x, y, z = _filed(h)
+    h.ahead(x)
+    _begun(h, 1)
+    h.ahead(y)
+    h.ahead(z)
+    h.pool.overtake(*y)
+    h.pool.overtake(*z)
+    assert h.ahead(z) and h.pool._slots[h.pool._fills[z][1]].promised                   # predicted again
+    timer = threading.Timer(0.05, h.go.set)
+    timer.start()
+    assert h.get(*y) == h.files[y]                              # a call wants it after all
+    timer.join()
+    _reads_over(h.pool)
+    assert h.pool.holds(*z) and h.engine_reads == [] and h.pool.overtaken == 0
+    assert (h.pool.waited_on_prefetch, h.pool.async_ssd_reads, h.pool.sync_ssd_reads) == (1, 3, 0)
+
+
+def test_a_failed_read_is_still_told_when_its_call_routed_other_experts(held_host):
+    h = held_host({"L0": 4}, 2)
+    x = _filed(h)[0]
+
+    def broken(views):
+        raise OSError("read")
+    h.pool._read_ahead = broken
+    h.ahead(x)
+    _reads_over(h.pool)
+    h.pool.overtake(*x)
+    assert h.pool._overtaken == set()
+    with pytest.raises(OSError, match="read"):
+        h.pool.restore()
+
+
+def test_a_reached_layer_drops_the_reads_of_the_experts_it_did_not_route(monkeypatch, held_host):
+    for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 6, "L1": 6}, 6):
+        x, y, z = [key for key in _filed(h) if key[0] == "L1"][:3]
+        assert s.send_ahead("L1", [x[1], y[1], z[1]], set()) == 0
+        _begun(h, 1)
+        if branch == "triton":
+            s.on_routed("L1", [z[1]], None)
+        else:
+            s.prefetch_lookahead("L1", [z[1]], [])
+        h.go.set()
+        assert h.get(*z) == h.files[z], branch
+        assert h.pool.overtaken == 1 and not h.pool.holds(*y) and h.pool.holds(*x) and h.engine_reads == []
+
+
 def test_a_predicted_expert_goes_from_the_files_to_the_card_without_the_engine_thread(monkeypatch, held_host):
     for branch, h, s, copied in _chain(monkeypatch, held_host, {"L0": 4, "L1": 4, "L2": 4}, 4):
         in_ram = ("L1", 0)
@@ -1257,6 +1353,22 @@ def test_each_branch_converts_on_the_reader_thread_into_the_pinned_place():
         assert not _readers()
 
 
+def test_a_fill_imports_nothing(monkeypatch):
+    """An import inside it would take the interpreter from the engine thread once for each expert."""
+    import builtins
+    for branch, mod in _pool_builders():
+        pool, homes, value, held, freed = _built(branch, mod, 3 * 36)
+        x = next(key for key in value if homes[key[0]][key[1]] == FILE)
+        slot, views = pool._slots[0].payload, pool._views_of(x)
+        pool._fill(slot, views)                                 # what the library itself loads at its first call
+        asked, real = [], builtins.__import__
+        with monkeypatch.context() as m:
+            m.setattr(builtins, "__import__", lambda name, scope=None, *a, **k: (
+                asked.append(name) if (scope or {}).get("__name__") == mod.__name__ else None, real(name, scope, *a, **k))[1])
+            pool._fill(slot, views)
+        assert asked == [], branch
+
+
 def test_the_reader_thread_writes_places_loaded_in_inference_mode():
     """The loader's weights are inference tensors: a thread outside that mode is refused by torch."""
     if not _has_torch_branch():
@@ -1315,19 +1427,34 @@ def test_the_engine_thread_keeps_running_while_an_expert_is_converted_behind_it(
 
 def test_the_kernel_is_asked_for_exactly_the_bytes_of_the_span(tmp_path, monkeypatch):
     from neurobrix.core.runtime import expert_files
-    shard = tmp_path / "shard"
-    shard.write_bytes(bytes(64))
-    span = expert_files.ExpertFileSpan(**{**{f.name: None for f in dataclasses.fields(expert_files.ExpertFileSpan)},
-                                          "shard": str(shard), "offset": 16, "nbytes": 24})
-    asked = []
-    monkeypatch.setattr(expert_files.os, "posix_fadvise", lambda fd, *a: asked.append(a), raising=False)
+
+    class Maps:
+        pass
+    spans = []
+    for name in ("a", "b"):
+        shard = tmp_path / name
+        shard.write_bytes(bytes(64))
+        spans += [expert_files.ExpertFileSpan(str(shard), offset, 24, "BF16", (3, 4)) for offset in (16, 40)]
+    asked, opened, closed = [], [], []
+    real_open, real_close = os.open, os.close
+    monkeypatch.setattr(expert_files.os, "posix_fadvise", lambda fd, *a: asked.append((fd, *a)), raising=False)
     monkeypatch.setattr(expert_files.os, "POSIX_FADV_WILLNEED", 3, raising=False)
-    view = object()
-    ask = expert_files.read_ahead_of({id(view): span})
-    ask(view)
+    monkeypatch.setattr(expert_files.os, "open", lambda path, *a: opened.append((path, real_open(path, *a))) or opened[-1][1])
+    monkeypatch.setattr(expert_files.os, "close", lambda fd: closed.append(fd) or real_close(fd))
+    views, maps = [object() for _ in spans], Maps()
+    ask = expert_files.read_ahead_of({id(v): s for v, s in zip(views, spans)}, maps)
+    for _again in range(2):
+        for view in views:
+            ask(view)
     with pytest.raises(KeyError):
         ask(object())
-    assert asked == [(16, 24, 3)]
+    fds = dict(opened)
+    assert len(opened) == 2 and closed == []                    # one descriptor for each shard, whatever is asked
+    assert asked == 2 * [(fds[s.shard], s.offset, 24, 3) for s in spans]
+    del maps
+    gc.collect()
+    assert sorted(closed) == sorted(fds.values())               # closed with the shard maps
     monkeypatch.delattr(expert_files.os, "posix_fadvise")
-    expert_files.read_ahead(span)                               # macOS and Windows have none: nothing is asked
-    assert asked == [(16, 24, 3)]
+    maps = Maps()
+    expert_files.read_ahead_of({id(views[0]): spans[0]}, maps)(views[0])     # macOS and Windows have none
+    assert len(opened) == 2 and len(asked) == 8

@@ -32,6 +32,8 @@ from __future__ import annotations
 import os
 from typing import Optional, Any, Dict, Iterable, Set
 
+import numpy as np
+
 from neurobrix.core.runtime.expert_residency import (
     HostRamPool, file_expert_dtypes,
     LookaheadGate,
@@ -158,7 +160,6 @@ def held_host_copy(view, compute_dtype):
 
 def _host_bytes_of(t):
     """The bytes of the contiguous host tensor `t`, as a uint8 array over its own memory."""
-    import numpy as np
     return t.bits().host_view().reshape(-1).view(np.uint8)
 
 
