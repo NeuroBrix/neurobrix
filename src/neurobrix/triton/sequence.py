@@ -1109,7 +1109,7 @@ class TritonSequence(SequenceSteps):
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the same string the compiled and triton-sequential dispatchers pass.
         _layer_key = gate_weight_ids[0]
-        _seq = self
+        _seq, _tid_slots = self, self._tid_to_slot
 
         import os as _os_md
         _moe_slot_diag = bool(_os_md.environ.get("NBX_MOE_DIAG"))
@@ -1164,7 +1164,7 @@ class TritonSequence(SequenceSteps):
                 topk_indices=None if _ti_slot is None else arena[_ti_slot],
                 topk_weights=None if _tw_slot is None else arena[_tw_slot],
                 weights_per_call=_per_call, expert_store=_store, expert_layer=_layer_key,
-                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation,
+                choice_routing=_choice_routing, choice_bias=None if _cb_slot is None else arena[_cb_slot], activation=_activation, lookahead_ctx=(_seq.dag, _tid_slots, arena),
             )
 
         # Output slots

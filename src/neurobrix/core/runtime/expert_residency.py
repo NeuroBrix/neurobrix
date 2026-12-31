@@ -16,15 +16,12 @@ there are slots is refused by name (`assign`), never served by a partial set.
 Prior art: Eliseev & Mazur, "Fast Inference of Mixture-of-Experts Language Models with
 Offloading" (arXiv:2312.17238) - an LRU expert cache per layer on the card, with a speculative
 prefetch of the next layer's experts; MoE-Infinity (arXiv:2401.14361) - an activation-aware cache.
-Ours is global LRU, demand-fetched, plus the PREFETCH of step 3 (2026-10-18): while layer L's
-experts compute, the experts the PREVIOUS token routed to at layer L+1 are copied ahead (temporal
-locality of MoE routing: the prediction is the last routing seen at that layer, nothing learned
-elsewhere), into slots the current call does not hold (`protect`); the real call at L+1 finds them
-resident and waits only for their copies' events. The layer order is the order the calls arrive in
-(`note`), never a name; a prefetch is planned only when the next layer's predicted set and the
-current call both fit in the slots (`plan_prefetch`), else none, the reason kept for the summary.
-`NBX_EXPERT_PREFETCH=0` keeps the demand-fetched path - the oracle a prefetching run is judged
-against (byte identity: the same bytes land in the slots, the experts compute in the same order).
+Ours is global multi-scale utility + LRU residency with lookahead router prefetch (L+1 and L+2)
+filtered by a hardware-calibrated online profitability gate (`LookaheadGate`) and backed by a
+dynamic host RAM tier (`HostRamPool`: SSD <-> pinned/pageable RAM <-> VRAM slots, zero double copy
+on unified memory). Every prefetched expert is placed into slots the current call does not hold
+(`protect`), never ahead of a synchronous demand read, and byte identity with demand-only execution
+is preserved.
 """
 from __future__ import annotations
 
@@ -63,7 +60,7 @@ def fused_op_transient_bytes(op: Dict[str, Any], shape_of, width: int, live_set)
 class ExpertResidency:
     """One LRU of `n_slots` device slots keyed by (layer, expert)."""
 
-    def __init__(self, n_slots: int):
+    def __init__(self, n_slots: int, gate: Optional["LookaheadGate"] = None):
         if int(n_slots) <= 0:
             raise RuntimeError(f"ZERO FALLBACK: an expert store needs at least one slot, got {n_slots}")
         self.n_slots = int(n_slots)
@@ -79,6 +76,12 @@ class ExpertResidency:
         self.prefetch_used = 0       # ... that the next call found resident
         self.prefetch_wasted = 0     # ... evicted or unrouted before any call used them
         self.prefetch_skipped: Dict[str, int] = {}
+        # Multi-scale exponential decay utility (fast + slow timescales) and predicted L+1/L+2 demand boost.
+        self._tick: int = 0
+        self._fast: Dict[Tuple[Hashable, int], Tuple[float, int]] = {}
+        self._slow: Dict[Tuple[Hashable, int], Tuple[float, int]] = {}
+        self._predicted_demand: Dict[Tuple[Hashable, int], float] = {}
+        self.gate: Optional["LookaheadGate"] = gate
 
     def __len__(self) -> int:
         return len(self._lru)
@@ -89,6 +92,10 @@ class ExpertResidency:
         self._lru.clear()
         self._free = list(range(self.n_slots - 1, -1, -1))
         self._prefetched.clear()
+        self._fast.clear()
+        self._slow.clear()
+        self._predicted_demand.clear()
+        self._tick = 0
         self.last_routed = {}
 
     def resident(self) -> List[Tuple[Tuple[Hashable, int], int]]:
@@ -121,34 +128,79 @@ class ExpertResidency:
                     self.prefetch_used += 1
         self.hits += len(experts) - len(missed)
         self.misses += len(missed)
+        self.clear_predicted_demand(layer)
+        if self.gate is not None:
+            self.gate.record_actual(layer, experts)
         return slots, missed
+
+    def _touch(self, key: Tuple[Hashable, int]) -> None:
+        self._tick += 1
+        t = self._tick
+        fv, ft = self._fast.get(key, (0.0, t))
+        sv, st = self._slow.get(key, (0.0, t))
+        self._fast[key] = (fv * (0.5 ** (t - ft)) + 1.0, t)
+        self._slow[key] = (sv * (0.9 ** (t - st)) + 1.0, t)
+
+    def utility_score(self, key: Tuple[Hashable, int]) -> float:
+        """Unified multi-scale decay utility + active L+1/L+2 predicted demand boost for `key`."""
+        t = self._tick
+        fv, ft = self._fast.get(key, (0.0, t))
+        sv, st = self._slow.get(key, (0.0, t))
+        score = fv * (0.5 ** (t - ft)) + sv * (0.9 ** (t - st))
+        return score + self._predicted_demand.get(key, 0.0)
+
+    def set_predicted_demand(self, layer: Hashable, experts: Iterable[int], boost: float = 2.0) -> None:
+        """Mark `experts` at `layer` as predicted by L+1/L+2 lookahead so eviction protects them."""
+        for e in experts:
+            self._predicted_demand[(layer, int(e))] = float(boost)
+
+    def clear_predicted_demand(self, layer: Hashable) -> None:
+        """Clear lookahead demand boosts for `layer` once its real routing arrives."""
+        for k in [k for k in self._predicted_demand if k[0] == layer]:
+            self._predicted_demand.pop(k, None)
+
+    def _pick_victim(self, candidates: Iterable[Tuple[Hashable, int]], keep: set) -> Optional[Tuple[Hashable, int]]:
+        best_key = None
+        best_rank = None
+        for idx, k in enumerate(candidates):
+            if k in keep:
+                continue
+            rank = (self.utility_score(k), idx)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_key = k
+        return best_key
 
     def _place(self, layer: Hashable, experts: List[int], protect) -> Tuple[Dict[int, int], List[int]]:
         """Slots for `experts` at `layer`: hits moved to the recent end, misses given a free slot or the
-        least recent slot outside this set and outside `protect` (keys another call still reads)."""
+        lowest-utility slot outside this set and outside `protect` (keys another call still reads)."""
         call = {(layer, e) for e in experts}
         keep = call | set(protect)
         slots: Dict[int, int] = {}
         missed: List[int] = []
         for e in experts:
-            slot = self._lru.get((layer, e))
+            key = (layer, e)
+            slot = self._lru.get(key)
             if slot is not None:
-                self._lru.move_to_end((layer, e))
+                self._lru.move_to_end(key)
+                self._touch(key)
                 slots[e] = slot
         for e in experts:
             if e in slots:
                 continue
+            key = (layer, e)
             if self._free:
                 slot = self._free.pop()
             else:
-                victim = next((k for k in self._lru if k not in keep), None)
+                victim = self._pick_victim(self._lru, keep)
                 if victim is None:
                     raise RuntimeError(f"ZERO FALLBACK: expert store found no evictable slot for {layer!r}")
                 if victim in self._prefetched:
                     self._prefetched.discard(victim)
                     self.prefetch_wasted += 1
                 slot = self._lru.pop(victim)
-            self._lru[(layer, e)] = slot
+            self._lru[key] = slot
+            self._touch(key)
             slots[e] = slot
             missed.append(e)
         return slots, missed
@@ -184,6 +236,23 @@ class ExpertResidency:
             return []
         return [e for e in predicted if self._lru.get((layer, e)) is None]
 
+    def plan_lookahead(self, layer: Hashable, predicted: Iterable[int],
+                       protect: Iterable[Tuple[Hashable, int]]) -> List[int]:
+        """Plan prefetch for explicitly predicted experts (from GPU lookahead router L+1/L+2) when
+        they fit beside `protect`; returns non-resident expert indices, or [] with skip reason counted."""
+        protect = set(protect)
+        pred_list = sorted({int(e) for e in predicted})
+        if not pred_list:
+            self.prefetch_skipped["no prediction yet"] = self.prefetch_skipped.get("no prediction yet", 0) + 1
+            return []
+        if len(pred_list) + len(protect) > self.n_slots:
+            self.prefetch_skipped["slots"] = self.prefetch_skipped.get("slots", 0) + 1
+            return []
+        self.set_predicted_demand(layer, pred_list)
+        if self.gate is not None:
+            self.gate.record_prediction(layer, pred_list)
+        return [e for e in pred_list if self._lru.get((layer, e)) is None]
+
     def reserve(self, layer: Hashable, experts: Iterable[int], protect: Iterable[Tuple[Hashable, int]]
                 ) -> Dict[int, int]:
         """Slots for a prefetch of `experts` at `layer` (all misses by construction of `plan_prefetch`),
@@ -205,6 +274,10 @@ class ExpertResidency:
         self._lru.clear()
         self._free = list(range(self.n_slots - 1, -1, -1))
         self._prefetched.clear()
+        self._fast.clear()
+        self._slow.clear()
+        self._predicted_demand.clear()
+        self._tick = 0
 
 
 #: Where an expert not in a card slot is read from: a pinned host copy, or a view of the container's file.
@@ -345,3 +418,349 @@ def stacked_layers(dag: Dict[str, Any]) -> Dict[str, StackedSlabs]:
             raise RuntimeError(f"ZERO FALLBACK: fused MoE op {uid} reads the slabs of {key!r} in another layout than the "
                                "op before it: one expert name would hold two matrices")
     return out
+
+
+
+class LookaheadGate:
+    """Online profitability gate for L+1/L+2 MoE lookahead prefetch, calibrated from measured hardware bandwidths.
+
+    Never invents bandwidths: `h2d_gbps` and `host_memory_gbps` (and `storage_read_gbps` when backing is SSD) must be
+    measured/declared positive floats from the hardware profile (ZERO FALLBACK). Compares predicted experts against the
+    real router's choices at each layer and only emits async prefetch copies when expected saved stall time exceeds the
+    bandwidth cost of wasted copies.
+    """
+
+    def __init__(self, h2d_gbps: float, host_memory_gbps: float,
+                 storage_read_gbps: Optional[float] = None, *, min_samples: int = 4):
+        if h2d_gbps is None or float(h2d_gbps) <= 0:
+            raise ValueError(f"ZERO FALLBACK: LookaheadGate requires positive h2d_gbps, got {h2d_gbps!r}")
+        if host_memory_gbps is None or float(host_memory_gbps) <= 0:
+            raise ValueError(
+                f"ZERO FALLBACK: LookaheadGate requires positive host_memory_gbps, got {host_memory_gbps!r}")
+        if storage_read_gbps is not None and float(storage_read_gbps) <= 0:
+            raise ValueError(
+                f"ZERO FALLBACK: LookaheadGate requires positive storage_read_gbps, got {storage_read_gbps!r}")
+        self.h2d_gbps = float(h2d_gbps)
+        self.host_memory_gbps = float(host_memory_gbps)
+        self.storage_read_gbps = float(storage_read_gbps) if storage_read_gbps is not None else None
+        self.min_samples = max(1, int(min_samples))
+        self._pending: Dict[Hashable, List[int]] = {}
+        self._hits_by_layer: Dict[Hashable, int] = {}
+        self._wasted_by_layer: Dict[Hashable, int] = {}
+        self.total_hits: int = 0
+        self.total_wasted: int = 0
+
+    def record_prediction(self, layer: Hashable, predicted: Iterable[int]) -> None:
+        self._pending[layer] = sorted({int(e) for e in predicted})
+
+    def record_actual(self, layer: Hashable, actual: Iterable[int]) -> Tuple[int, int]:
+        pred = self._pending.pop(layer, None)
+        if not pred:
+            return 0, 0
+        act = {int(e) for e in actual}
+        used = sum(1 for e in pred if e in act)
+        wasted = len(pred) - used
+        self._hits_by_layer[layer] = self._hits_by_layer.get(layer, 0) + used
+        self._wasted_by_layer[layer] = self._wasted_by_layer.get(layer, 0) + wasted
+        self.total_hits += used
+        self.total_wasted += wasted
+        return used, wasted
+
+    def should_prefetch(self, layer: Hashable, *, from_ssd: bool = False) -> bool:
+        """True during the short online warmup window or while expected latency saved > bandwidth cost of waste."""
+        hits = self._hits_by_layer.get(layer, 0)
+        wasted = self._wasted_by_layer.get(layer, 0)
+        total = hits + wasted
+        if total < self.min_samples:
+            return True
+        if hits <= 0:
+            return False
+        hit_rate = hits / total
+        waste_rate = wasted / total
+        t_h2d = 1.0 / self.h2d_gbps
+        t_host = 1.0 / self.host_memory_gbps
+        if from_ssd:
+            if self.storage_read_gbps is None:
+                raise ValueError(
+                    "ZERO FALLBACK: LookaheadGate needs storage_read_gbps from the hardware profile for SSD-backed "
+                    "experts")
+            t_ssd = 1.0 / self.storage_read_gbps
+            t_save = t_ssd + t_h2d
+            t_waste = t_ssd + t_host + t_h2d
+        else:
+            t_save = t_h2d
+            t_waste = t_h2d + t_host
+        return (hit_rate * t_save) > (waste_rate * t_waste)
+
+    def stats(self) -> Optional[Dict[str, Any]]:
+        """Observed lookahead hit/waste rates for routing_reuse persistence (None if no prediction was evaluated)."""
+        total = self.total_hits + self.total_wasted
+        if total <= 0:
+            return None
+        by_layer: Dict[str, Dict[str, Any]] = {}
+        for layer in sorted({*self._hits_by_layer, *self._wasted_by_layer}, key=str):
+            h = self._hits_by_layer.get(layer, 0)
+            w = self._wasted_by_layer.get(layer, 0)
+            t = h + w
+            by_layer[str(layer)] = {
+                "hits": h,
+                "wasted": w,
+                "hit_rate": round(h / t, 4) if t else 0.0,
+                "waste_rate": round(w / t, 4) if t else 0.0,
+            }
+        return {
+            "lookahead_hit_rate": round(self.total_hits / total, 4),
+            "lookahead_waste_rate": round(self.total_wasted / total, 4),
+            "lookahead_hits": self.total_hits,
+            "lookahead_wasted": self.total_wasted,
+            "by_layer": by_layer,
+        }
+
+
+class HostRamPool:
+    """Bounded dynamic host RAM tier between SSD (`FILE`) and VRAM slots (pinned cap + optional pageable cap).
+
+    Pure Python, zero tensor library: stores opaque host expert payloads (torch triples or nbxtensor triples).
+    On unified memory (Apple Metal `unified=True`), capacity is 0: no host copy is ever stored (zero double copy).
+    Eviction uses the same unified multi-scale utility + predicted-demand score as `ExpertResidency`.
+    """
+
+    def __init__(self, pinned_cap: int = 0, pageable_cap: int = 0, *, unified: bool = False):
+        self.unified = bool(unified)
+        self.pinned_cap = 0 if self.unified else max(0, int(pinned_cap))
+        self.pageable_cap = 0 if self.unified else max(0, int(pageable_cap))
+        self._pinned: "OrderedDict[Tuple[Hashable, int], Any]" = OrderedDict()
+        self._pageable: "OrderedDict[Tuple[Hashable, int], Any]" = OrderedDict()
+        self.ram_hits: int = 0
+        self.ssd_reads: int = 0
+        self.evictions: int = 0
+
+    @property
+    def capacity(self) -> int:
+        return self.pinned_cap + self.pageable_cap
+
+    def __len__(self) -> int:
+        return len(self._pinned) + len(self._pageable)
+
+    def tier_of(self, layer: Hashable, expert: int) -> Optional[str]:
+        key = (layer, int(expert))
+        if key in self._pinned:
+            return "pinned"
+        if key in self._pageable:
+            return "pageable"
+        return None
+
+    def get(self, layer: Hashable, expert: int) -> Optional[Any]:
+        if self.unified or self.capacity <= 0:
+            return None
+        key = (layer, int(expert))
+        if key in self._pinned:
+            self._pinned.move_to_end(key)
+            self.ram_hits += 1
+            return self._pinned[key]
+        if key in self._pageable:
+            self._pageable.move_to_end(key)
+            self.ram_hits += 1
+            return self._pageable[key]
+        return None
+
+    def _pick_victim(self, pool: "OrderedDict[Tuple[Hashable, int], Any]",
+                     score_fn, protect: set) -> Optional[Tuple[Hashable, int]]:
+        best_key = None
+        best_rank = None
+        for idx, k in enumerate(pool):
+            if k in protect:
+                continue
+            rank = (float(score_fn(k)) if score_fn is not None else 0.0, idx)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_key = k
+        return best_key
+
+    def _put_pageable(self, key: Tuple[Hashable, int], payload: Any, score_fn, protect_set: set) -> bool:
+        if self.pageable_cap <= 0:
+            return False
+        if len(self._pageable) >= self.pageable_cap:
+            pv = self._pick_victim(self._pageable, score_fn, protect_set)
+            if pv is not None:
+                self._pageable.pop(pv)
+                self.evictions += 1
+        if len(self._pageable) >= self.pageable_cap:
+            return False
+        self._pageable[key] = payload
+        return True
+
+    def _evict_one_pinned(self, score_fn, protect_set: set) -> None:
+        victim = self._pick_victim(self._pinned, score_fn, protect_set)
+        if victim is None:
+            return
+        v_payload = self._pinned.pop(victim)
+        if not self._put_pageable(victim, v_payload, score_fn, protect_set):
+            self.evictions += 1
+
+    def put(self, layer: Hashable, expert: int, payload: Any, *, prefer_pinned: bool = True,
+            score_fn=None, protect: Iterable[Tuple[Hashable, int]] = ()) -> Optional[str]:
+        """Insert a freshly SSD-read expert payload into the dynamic RAM pool. Returns 'pinned', 'pageable', or None."""
+        if self.unified or self.capacity <= 0:
+            return None
+        key = (layer, int(expert))
+        if key in self._pinned:
+            self._pinned[key] = payload
+            self._pinned.move_to_end(key)
+            return "pinned"
+        if key in self._pageable:
+            self._pageable[key] = payload
+            self._pageable.move_to_end(key)
+            return "pageable"
+        protect_set = set(protect) | {key}
+        if prefer_pinned and self.pinned_cap > 0:
+            if len(self._pinned) >= self.pinned_cap:
+                self._evict_one_pinned(score_fn, protect_set)
+            if len(self._pinned) < self.pinned_cap:
+                self._pinned[key] = payload
+                return "pinned"
+        return "pageable" if self._put_pageable(key, payload, score_fn, protect_set) else None
+
+    def clear(self) -> None:
+        self._pinned.clear()
+        self._pageable.clear()
+
+
+@dataclass(frozen=True)
+class LookaheadTarget:
+    """One L+1 or L+2 router lookahead target indexed once at load/compile time via NeuroTax `weight_residency_tier`."""
+    source_layer: str
+    target_layer: str
+    offset: int
+    router_tid: str
+    bias_tid: Optional[str]
+    norm_tid: Optional[str]
+    top_k: int
+    choice_routing: Optional[Dict[str, Any]]
+    residual_tid: Optional[str]
+
+
+def _stack_prefix_of(canonical_key: str, block_idx: Optional[int]) -> str:
+    """Prefix before `<block_idx>` in a canonical NeuroTax key so distinct stacks never collide on block_idx."""
+    if block_idx is None:
+        return ""
+    toks = canonical_key.split(".")
+    bstr = str(block_idx)
+    for i in range(1, len(toks)):
+        if toks[i] == bstr:
+            return ".".join(toks[:i])
+    return ""
+
+
+def _index_block_roles(tensors: Dict[str, Any], weight_tier_fn):
+    """Index NeuroTax `weight_residency_tier` once per parameter tensor into routers, norms, and tier cache."""
+    routers_by_block: Dict[Tuple[str, int], List[Tuple[str, str]]] = {}
+    norms_by_block: Dict[Tuple[str, int], List[Tuple[str, Tuple[int, ...]]]] = {}
+    tier_cache: Dict[str, Any] = {}
+    for tid, meta in tensors.items():
+        if not isinstance(tid, str) or not tid.startswith("param::"):
+            continue
+        key = weight_name(tid)
+        try:
+            info = weight_tier_fn(key)
+        except ValueError:
+            tier_cache[tid] = None
+            continue
+        tier_cache[tid] = info
+        if info.block_idx is None or info.tier != 0:
+            continue
+        bkey = (_stack_prefix_of(key, info.block_idx), info.block_idx)
+        if info.is_router:
+            routers_by_block.setdefault(bkey, []).append((tid, key))
+        elif info.is_norm:
+            shape = tuple(int(d) for d in (meta.get("shape") or ()) if isinstance(d, (int, float)))
+            norms_by_block.setdefault(bkey, []).append((tid, shape))
+    return routers_by_block, norms_by_block, tier_cache
+
+
+def _residual_siblings(ops: Dict[str, Any]) -> Dict[str, str]:
+    """Map an op output tensor ID to its non-parameter sibling in an immediate `aten::add` residual op."""
+    out: Dict[str, str] = {}
+    for op in ops.values():
+        if str(op.get("op_type") or "") not in ("aten::add", "aten::add.Tensor"):
+            continue
+        inps = [x for x in (op.get("inputs") or []) if isinstance(x, str)]
+        if len(inps) >= 2 and not inps[0].startswith("param::") and not inps[1].startswith("param::"):
+            out.setdefault(inps[0], inps[1])
+            out.setdefault(inps[1], inps[0])
+    return out
+
+
+def _collect_moe_blocks(ops: Dict[str, Any], tensors: Dict[str, Any], tier_cache: Dict[str, Any],
+                        weight_tier_fn, residual_of_out: Dict[str, str]):
+    moe_by_block: Dict[Tuple[str, int], Tuple[str, int, Optional[Dict[str, Any]], Optional[int]]] = {}
+    entries: List[Tuple[str, Tuple[str, int], Optional[str]]] = []
+    for op in ops.values():
+        if op.get("op_type") != FUSED_OP:
+            continue
+        attrs = op.get("attributes") or {}
+        gates = attrs.get("expert_gate_weight_ids") or []
+        layer_key = gates[0] if gates else (attrs.get("stacked_experts") or {}).get("input_linear_tid")
+        top_k = int(attrs.get("top_k", 0) or 0)
+        if not layer_key or top_k < 1:
+            continue
+        info = tier_cache[layer_key] if layer_key in tier_cache else None
+        if layer_key not in tier_cache:
+            try:
+                info = weight_tier_fn(weight_name(layer_key))
+            except ValueError:
+                info = None
+        if info is None or info.block_idx is None:
+            continue
+        bkey = (_stack_prefix_of(weight_name(layer_key), info.block_idx), info.block_idx)
+        outs = op.get("outputs") or []
+        res_tid = residual_of_out.get(outs[0]) if outs else None
+        hs_shape = (tensors.get(attrs.get("hidden_states_tid") or "") or {}).get("shape")
+        hidden_dim = int(hs_shape[-1]) if hs_shape and isinstance(hs_shape[-1], (int, float)) else None
+        moe_by_block[bkey] = (layer_key, top_k, attrs.get("choice_routing"), hidden_dim)
+        entries.append((layer_key, bkey, res_tid))
+    return moe_by_block, entries
+
+
+def _router_and_norm_for(tbkey: Tuple[str, int], hidden_dim: Optional[int],
+                         routers_by_block: Dict[Tuple[str, int], List[Tuple[str, str]]],
+                         norms_by_block: Dict[Tuple[str, int], List[Tuple[str, Tuple[int, ...]]]]):
+    router_tid = bias_tid = norm_tid = None
+    for rtid, rkey in routers_by_block.get(tbkey) or ():
+        if "e_score_correction_bias" in rkey or rkey.endswith(".bias"):
+            bias_tid = bias_tid or rtid
+        elif rkey.endswith(".weight"):
+            router_tid = router_tid or rtid
+    for ntid, nshape in reversed(norms_by_block.get(tbkey) or ()):
+        if len(nshape) == 1 and (hidden_dim is None or nshape[0] == hidden_dim):
+            norm_tid = ntid
+            break
+    return router_tid, bias_tid, norm_tid
+
+
+def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, List[LookaheadTarget]]:
+    """Index L+1 and L+2 lookahead router targets for every `custom::moe_fused` layer in `dag`, calling
+    `weight_tier_fn` (NeuroTax `weight_residency_tier`) ONCE per weight key at load/compile time."""
+    if not dag:
+        return {}
+    tensors, ops = dag.get("tensors") or {}, dag.get("ops") or {}
+    routers_by_block, norms_by_block, tier_cache = _index_block_roles(tensors, weight_tier_fn)
+    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn, _residual_siblings(ops))
+    result: Dict[str, List[LookaheadTarget]] = {}
+    for src_layer, (prefix, bidx), res_tid in entries:
+        targets: List[LookaheadTarget] = []
+        for offset in (1, 2):
+            tbkey = (prefix, bidx + offset)
+            if tbkey not in moe_by_block:
+                continue
+            tgt_layer, top_k, choice, hidden_dim = moe_by_block[tbkey]
+            router_tid, bias_tid, norm_tid = _router_and_norm_for(tbkey, hidden_dim, routers_by_block, norms_by_block)
+            if router_tid is None:
+                continue
+            targets.append(LookaheadTarget(
+                src_layer, tgt_layer, offset, router_tid, bias_tid, norm_tid, top_k,
+                dict(choice) if isinstance(choice, dict) else None, res_tid,
+            ))
+        if targets:
+            result[src_layer] = targets
+    return result

@@ -234,6 +234,7 @@ def execute_moe_fused(
     choice_bias=None,
     *,
     activation: str,
+    lookahead_ctx=None,
 ):
     """One fused MoE op of the Triton engine (`nbxtensor.nn.functional.fused_moe`, whose arguments these are), with
     the engine's switches read and its diagnostics attached. `cache_key` names the call in the diagnostics;
@@ -251,21 +252,25 @@ def execute_moe_fused(
             gate_scores, top_k=top_k, norm_topk_prob=norm_topk_prob,
             choice_routing=choice_routing, choice_bias=choice_bias,
         )
-        return fused_moe(
+        _res = fused_moe(
             None, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
             activation=activation,
             norm_topk_prob=False, topk_indices=topk_indices, topk_weights=topk_weights,
             weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
             int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
             dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
-    eff_norm = False if (gate_scores is None and topk_indices is not None and topk_weights is not None) else norm_topk_prob
-    return fused_moe(
-        gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
-        activation=activation,
-        norm_topk_prob=eff_norm, topk_indices=topk_indices, topk_weights=topk_weights,
-        weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
-        int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
-        dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    else:
+        eff_norm = False if (gate_scores is None and topk_indices is not None and topk_weights is not None) else norm_topk_prob
+        _res = fused_moe(
+            gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k, num_experts,
+            activation=activation,
+            norm_topk_prob=eff_norm, topk_indices=topk_indices, topk_weights=topk_weights,
+            weights_per_call=weights_per_call, store=expert_store, layer=expert_layer,
+            int4_band=_INT4_BAND, split_down=_SPLIT_DOWN,
+            dump=_dump_for(cache_key), label=cache_key, log_memory=_LOG_MEMORY)
+    if lookahead_ctx is not None and expert_store is not None and expert_layer is not None:
+        _run_triton_lookahead(lookahead_ctx, expert_store, expert_layer, hidden_states, _res)
+    return _res
 
 
 def _gpu_dev_index(t):
@@ -323,3 +328,69 @@ def run_moe_held_on_card(
     _nbx_dev.select(restore)
     _nbx_dev.select_for_launch(restore)
     return out_home
+
+
+
+def _predict_triton_lookahead(tid_to_slot, arena, target, hidden_states, output) -> list:
+    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm) on GPU via public nbxtensor API (zero Torch)."""
+    from nbxtensor.nn import functional as _F
+
+    r_slot = tid_to_slot.get(target.router_tid)
+    router_w = arena[r_slot] if r_slot is not None else None
+    if not isinstance(router_w, Tensor) or router_w.device.kind == "cpu":
+        return []
+    if not isinstance(output, Tensor) or output.device.kind == "cpu":
+        return []
+    res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
+    res_t = arena[res_slot] if res_slot is not None else None
+    if isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape == output.shape:
+        x = res_t + output
+    elif isinstance(hidden_states, Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
+        x = hidden_states + output
+    else:
+        x = output
+    if x.ndim > 2:
+        x = x.reshape((-1, x.shape[-1]))
+    if x.device != router_w.device:
+        x = x.to_device(router_w.device.index)
+    if x.nbx_dtype != router_w.nbx_dtype:
+        x = x.to_dtype(router_w.nbx_dtype)
+    if target.norm_tid:
+        n_slot = tid_to_slot.get(target.norm_tid)
+        norm_w = arena[n_slot] if n_slot is not None else None
+        if isinstance(norm_w, Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
+            x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=1e-6)
+    logits_np = np.asarray(host_values(_F.linear(x, router_w)), dtype=np.float32)
+    if logits_np.ndim > 2:
+        logits_np = logits_np.reshape(-1, logits_np.shape[-1])
+    if target.bias_tid:
+        b_slot = tid_to_slot.get(target.bias_tid)
+        bias_w = arena[b_slot] if b_slot is not None else None
+        if isinstance(bias_w, Tensor) and bias_w.ndim == 1 and bias_w.shape[0] == logits_np.shape[-1]:
+            logits_np = logits_np + np.asarray(host_values(bias_w), dtype=np.float32)
+    k = min(int(target.top_k), int(logits_np.shape[-1]))
+    return sorted({int(e) for e in np.argsort(-logits_np, axis=-1, kind="stable")[:, :k].reshape(-1).tolist()}) if k > 0 else []
+
+
+def _run_triton_lookahead(lookahead_ctx, store, layer_key, hidden_states, output) -> int:
+    """Index L+1/L+2 targets once via NeuroTax `weight_residency_tier` and issue gated Triton lookahead prefetch."""
+    if store.in_place or getattr(store, "device_decode", False):
+        return 0
+    dag, tid_to_slot, arena = lookahead_ctx
+    if store.lookahead_index is None:
+        from neurobrix.core.runtime.expert_residency import index_lookahead_routers
+        from neurobrix.triton.neurotax import weight_residency_tier
+        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+    targets = store.lookahead_index.get(layer_key) or ()
+    if not targets:
+        return 0
+    store.lookahead_driven = True
+    routed = store.residency.last_routed.get(layer_key) or []
+    protect = {(layer_key, int(e)) for e in routed}
+    preds = []
+    for tgt in targets:
+        if store.should_lookahead(tgt.target_layer, protect):
+            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, hidden_states, output)
+            if pred_ids:
+                preds.append((tgt.target_layer, pred_ids))
+    return store.prefetch_lookahead(layer_key, routed, preds) if preds else 0

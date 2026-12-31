@@ -1427,7 +1427,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         # The layer's name for an expert store (`expert_residency.routed_layers`): its first gate
         # weight id, the string the triton and triton-sequential dispatchers pass too.
         _layer_key = gate_weight_ids[0]
-        _seq = self
+        _seq, _tid_slots = self, self._tid_to_slot
 
         def moe_fused_dispatch(arena):
             """
@@ -1645,7 +1645,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             if _store is not None:
                 # step 3: the compute of this layer is enqueued - copy ahead, beside it, the experts the
                 # previous token routed to at the next layer (core/runtime/expert_residency.py)
-                _store.prefetch_next(_layer_key, _routed)
+                _store.run_sequence_lookahead(_seq.dag, _tid_slots, arena, _layer_key, _routed, hidden_states, output)
             _dnat("result_final", output)
             if _home is not None:
                 output = to_card(output, _home)

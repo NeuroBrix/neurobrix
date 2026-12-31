@@ -73,7 +73,8 @@ def test_the_routing_is_noted_before_the_slots_are_acquired(monkeypatch):
     assert calls[2][1][3](1) == LIKE and len(calls) == 3
 
 
-def test_the_copy_ahead_is_opt_in_and_plans_through_the_residency(monkeypatch):
+def test_the_copy_ahead_is_active_by_default_and_gated_by_residency(monkeypatch):
+    from neurobrix.core.runtime.expert_residency import LookaheadGate
     r = ExpertResidency(4)
     r.assign("L0", [0, 1])
     r.assign("L1", [5])
@@ -82,13 +83,16 @@ def test_the_copy_ahead_is_opt_in_and_plans_through_the_residency(monkeypatch):
     r.last_routed = {"L1": [5]}
     s, calls = _store(monkeypatch, r)
     s.hosts = {"L1": lambda e: LIKE}
-    monkeypatch.delenv("NBX_EXPERT_PREFETCH", raising=False)
-    assert s.on_enqueued("L0", [0, 1]) == 0 and not [c for c in calls if c[0] == "prefetch"]
-    monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     assert s.on_enqueued("L0", [0, 1]) == 1
     _, (layer, experts, read, protect) = calls[-1]
     assert (layer, experts, protect) == ("L1", [5], {("L0", 0), ("L0", 1)}) and read(5) == LIKE
     assert s.on_enqueued("L1", [5]) == 0                # the last layer: nothing follows
+    # Unprofitable calibrated gate stops copy-ahead without any env var
+    gate = LookaheadGate(h2d_gbps=10.0, host_memory_gbps=40.0, min_samples=2)
+    gate.record_prediction("L1", [0, 1])
+    gate.record_actual("L1", [5, 6])
+    r.gate = gate
+    assert s.on_enqueued("L0", [0, 1]) == 0
 
 
 def test_the_record_is_written_before_the_slots_are_released(monkeypatch):

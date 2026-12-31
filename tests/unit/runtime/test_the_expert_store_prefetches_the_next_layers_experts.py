@@ -5,12 +5,12 @@ The policy (`core/runtime/expert_residency.py`, no card): the layer order is the
 prediction is the last routing seen at a layer; a prefetch never evicts the protected call, is planned only when both
 fit the slots, and is counted (prefetched / used / wasted). The stores (card required): a prefetched expert is served
 with the host's bytes after the compiled store waits its event; the Triton fused MoE with a two-layer prefetch is
-byte for byte the resident computation. The prefetch is OPT-IN (`NBX_EXPERT_PREFETCH=1`) since 2026-10-19; the default is the demand path.
+byte for byte the resident computation. Prefetch is active by default behind the hardware-calibrated LookaheadGate (NBX_EXPERT_PREFETCH removed).
 
 What these tests would do if the code were wrong: a prefetch that evicts the current call's expert hands out wrong
 bytes (red at the byte check); a plan beyond the slots raises in `_place` (red); an order learned from names instead
-of calls, or a prediction other than the last routing, fails the policy assertions; an engine ignoring the switch keeps
-prefetching under NBX_EXPERT_PREFETCH=0 (red at the counter).
+of calls, or a prediction other than the last routing, fails the policy assertions; an engine ignoring a closed LookaheadGate keeps
+prefetching when the gate rejects (red at the counter).
 """
 from __future__ import annotations
 
@@ -83,7 +83,6 @@ def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monk
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("the compiled store copies on CUDA streams from page-locked memory: needs a CUDA card")
-    monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     gen = torch.Generator().manual_seed(7)
     host = {L: {e: tuple(torch.randn(s, generator=gen).half().pin_memory() for s in ((F, H), (F, H), (H, F)))
@@ -106,7 +105,10 @@ def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monk
                 torch.cuda.current_stream().wait_event(events[e])
             for dev_t, host_t in zip(trip, host["L1"][e]):
                 assert torch.equal(dev_t.cpu(), host_t), f"L1 expert {e}: wrong bytes"
-        monkeypatch.delenv("NBX_EXPERT_PREFETCH", raising=False)          # the default: no prefetch (opt-in)
+        from neurobrix.core.runtime.expert_residency import LookaheadGate
+        gate = LookaheadGate(h2d_gbps=10.0, host_memory_gbps=40.0, min_samples=2)
+        gate.record_prediction("L1", [0, 1]); gate.record_actual("L1", [6, 7])
+        store.residency.gate = gate
         before = store.residency.prefetched
         assert store.prefetch_next("L0", [0, 1]) == 0 and store.residency.prefetched == before
     finally:
@@ -115,7 +117,6 @@ def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monk
 
 def test_the_triton_store_with_a_two_layer_prefetch_is_byte_for_byte_the_resident_moe(monkeypatch):
     _card()
-    monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     from tests.unit.runtime.test_the_expert_store_serves_routed_experts import _host, _problem, TOP_K
     from tests.unit.runtime.test_the_expert_store_serves_routed_experts import E as TE, F as TF, H as TH
     from nbxtensor import Tensor
@@ -148,10 +149,9 @@ def test_the_triton_store_with_a_two_layer_prefetch_is_byte_for_byte_the_residen
 def test_the_triton_store_serves_a_prefetched_expert_with_the_hosts_bytes(monkeypatch):
     """The store alone (no MoE call), four slots: L0 {0,1}, L1 {6,7}, then L0 {2,3} evicts L0's 0,1 and L0 {4,5}
     evicts L1's 6,7 (the least recent); the prefetch after that call copies L1's prediction {6,7} ahead, and the
-    call at L1 finds them resident with the host's bytes. `NBX_EXPERT_PREFETCH=0` copies nothing ahead."""
+    call at L1 finds them resident with the host's bytes. A closed LookaheadGate copies nothing ahead."""
     import gc
     _card()
-    monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     from tests.unit.runtime.test_the_expert_store_serves_routed_experts import _host, F as TF, H as TH
     from neurobrix.triton.expert_store import NBXExpertStore
     rng = np.random.default_rng(3)
@@ -175,7 +175,10 @@ def test_the_triton_store_serves_a_prefetched_expert_with_the_hosts_bytes(monkey
             for dev_t, host_t in zip((g[e], u[e], d[e]), host["L1"][e]):
                 assert np.array_equal(np.asarray(dev_t.numpy()), np.asarray(host_t.numpy())), f"L1 expert {e}: wrong bytes"
         del g, u, d
-        monkeypatch.setenv("NBX_EXPERT_PREFETCH", "0")
+        from neurobrix.core.runtime.expert_residency import LookaheadGate
+        gate = LookaheadGate(h2d_gbps=10.0, host_memory_gbps=40.0, min_samples=2)
+        gate.record_prediction("L1", [0, 1]); gate.record_actual("L1", [6, 7])
+        store.residency.gate = gate
         store.acquire("L0", [0, 1], 8, host["L0"].__getitem__)          # evicts L0's 2, 3; L1's 6, 7 stay
         store.acquire("L0", [2, 3], 8, host["L0"].__getitem__)          # evicts L1's 6, 7
         assert store.on_enqueued("L0", [2, 3]) == 0 and store.residency.prefetched == 2

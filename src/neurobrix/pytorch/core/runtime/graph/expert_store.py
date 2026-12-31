@@ -23,12 +23,11 @@ closure waits only on the events it is given.
 """
 from __future__ import annotations
 
-import os
 from typing import Optional, Callable, Dict, List, Tuple
 
 import torch
 
-from neurobrix.core.runtime.expert_residency import ExpertResidency
+from neurobrix.core.runtime.expert_residency import ExpertResidency, FILE, HostRamPool
 import logging
 
 Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
@@ -36,7 +35,8 @@ Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 class TorchExpertStore:
     def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None, *,
-                 host_compute_max_tokens: int):
+                 host_compute_max_tokens: int, ram_pool: Optional[HostRamPool] = None,
+                 lookahead_record: Optional[Tuple[str, str]] = None):
         self.residency = residency
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
         # A unified device (no CUDA streams): a missed expert is copied through ONE host staging
@@ -56,6 +56,9 @@ class TorchExpertStore:
         # orders a slot's copy after the work that read its former expert (module docstring).
         self._stream = torch.cuda.Stream(device=self.device) if self.device.type == "cuda" else None
         self.bytes_in = 0
+        self.ram_pool: Optional[HostRamPool] = ram_pool
+        self.lookahead_index = None
+        self.lookahead_record: Optional[Tuple[str, str]] = lookahead_record
         # A dispatch of at most this many tokens (decode) computes its experts NOT in a slot on the host, from their
         # pinned host weights; a larger one uploads them (compiled_sequence.moe_fused_dispatch). The strategy hands the
         # policy value (`experts.host_compute_max_tokens`, config/system.yml; 0 = never: required, never defaulted).
@@ -114,37 +117,139 @@ class TorchExpertStore:
             ev = self._inflight.pop((layer, e), None)
             if ev is not None and e not in missed:
                 events[e] = ev
+        protect_now = {(layer, int(e)) for e in slots}
         if missed and self._stream is None:
             for e in missed:
-                self._copy(layer, e, self.slots[slots[e]], host(e))
+                self._copy(layer, e, self.slots[slots[e]], self._fetch_host(layer, e, host, protect_now))
         elif missed:
             self._stream.wait_stream(torch.cuda.current_stream(self.device))
             with torch.cuda.stream(self._stream):
                 for e in missed:
-                    self._copy(layer, e, self.slots[slots[e]], host(e))
+                    self._copy(layer, e, self.slots[slots[e]], self._fetch_host(layer, e, host, protect_now))
                     ev = torch.cuda.Event()
                     ev.record(self._stream)
                     events[e] = ev
         return {e: self.slots[s] for e, s in slots.items()}, events
 
-    # ── step 3: the prefetch of the next layer's predicted experts ─────────────────────────────────
-    def prefetch_next(self, layer, routed) -> int:
-        """Copy ahead, on the side stream, the experts the previous token routed to at the layer that
-        follows `layer` - into slots the call at `layer` (`routed`) does not hold. Called once the
-        call's compute is enqueued, so the copies run beside it. Returns how many were issued;
-        0 unless NBX_EXPERT_PREFETCH=1 asks for it - OPT-IN since 2026-10-19: at token-by-token decode the
-        prediction (the last routing seen at the layer) was right 21 % of the time on Ming and the copies it wasted
-        cost 23 % on the Triton engine (78 GB moved for 48) - or when the order or the prediction is unknown, the
-        slots too few, the next layer's host experts unregistered."""
-        if os.environ.get("NBX_EXPERT_PREFETCH") != "1" or self._stream is None:
+    def _fetch_host(self, layer, e: int, host: Callable[[int], Triple], protect=()) -> Triple:
+        """Read expert `e` of `layer`, promoting SSD-backed (`FILE`) experts through the dynamic HostRamPool on
+        discrete devices (zero double copy on unified memory where `self._stream is None` or `ram_pool.unified`)."""
+        if (self._stream is None or self.ram_pool is None or self.ram_pool.capacity <= 0
+                or self.host_homes.get(layer, {}).get(int(e)) != FILE):
+            return host(e)
+        cached = self.ram_pool.get(layer, e)
+        if cached is not None:
+            return cached
+        raw = host(e)
+        self.ram_pool.ssd_reads += 1
+        use_pin = self.ram_pool.pinned_cap > 0 and self.device.type == "cuda"
+        copied = tuple(
+            torch.empty(t.shape, dtype=t.dtype, pin_memory=use_pin).copy_(t)
+            for t in raw
+        )
+        self.ram_pool.put(
+            layer, e, copied, prefer_pinned=use_pin,
+            score_fn=self.residency.utility_score, protect=protect,
+        )
+        if self._release is not None:
+            for t in raw:
+                self._release(t)
+        return copied
+
+    # ── step 3: L+1 / L+2 lookahead prefetch behind the calibrated profitability gate ──────────────
+    def _is_ssd_backed(self, layer, experts) -> bool:
+        homes = self.host_homes.get(layer) or {}
+        for e in experts:
+            if homes.get(int(e)) == FILE:
+                if self.ram_pool is None or self.ram_pool.tier_of(layer, int(e)) is None:
+                    return True
+        return False
+
+    def should_lookahead(self, target_layer, protect) -> bool:
+        """True when evaluating the lookahead router for `target_layer` can issue a profitable async copy."""
+        if self._stream is None or target_layer not in self.hosts:
+            return False
+        if len(protect) >= self.residency.n_slots:
+            return False
+        gate = self.residency.gate
+        if gate is not None:
+            homes = self.host_homes.get(target_layer) or {}
+            from_ssd = any(h == FILE for h in homes.values()) and (self.ram_pool is None or self.ram_pool.capacity <= 0)
+            if not gate.should_prefetch(target_layer, from_ssd=from_ssd):
+                self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
+                return False
+        return True
+
+    def prefetch_lookahead(self, layer, routed, predictions) -> int:
+        """Copy ahead on the side stream the experts predicted by L+1/L+2 lookahead routers.
+
+        Active by default within Prism's budgets; filtered by `residency.gate` (calibrated on hardware bandwidths).
+        Never issued ahead of a synchronous demand read for `layer` and never evicting `routed` (`protect`).
+        """
+        if self._stream is None:
+            return 0
+        protect = {(layer, int(e)) for e in routed}
+        total = 0
+        gate = self.residency.gate
+        for target_layer, predicted in predictions:
+            if target_layer not in self.hosts or not predicted:
+                continue
+            if gate is not None and not gate.should_prefetch(
+                target_layer, from_ssd=self._is_ssd_backed(target_layer, predicted)
+            ):
+                self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
+                continue
+            experts = self.residency.plan_lookahead(target_layer, predicted, protect)
+            if not experts:
+                continue
+            n = self.prefetch(target_layer, experts, self.hosts[target_layer], protect)
+            total += n
+            protect |= {(target_layer, int(e)) for e in experts}
+        return total
+
+
+    def run_sequence_lookahead(self, dag, tid_to_slot, arena, layer, routed, hidden_states, output) -> int:
+        """Evaluate L+1/L+2 routers (indexed once via NeuroTax `weight_residency_tier`) and issue gated prefetch."""
+        if self._stream is None:
+            return 0
+        if self.lookahead_index is None:
+            from neurobrix.core.runtime.expert_residency import index_lookahead_routers
+            from neurobrix.pytorch.neurotax import weight_residency_tier
+            self.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+        targets = self.lookahead_index.get(layer) or ()
+        if not targets:
+            return self.prefetch_next(layer, routed)
+        protect = {(layer, int(e)) for e in routed}
+        preds = []
+        for tgt in targets:
+            if not self.should_lookahead(tgt.target_layer, protect):
+                continue
+            pred_ids = _predict_torch_lookahead(tid_to_slot, arena, tgt, hidden_states, output)
+            if pred_ids:
+                preds.append((tgt.target_layer, pred_ids))
+        return self.prefetch_lookahead(layer, routed, preds) if preds else 0
+
+    def prefetch_next(self, layer, routed, predicted=None) -> int:
+        """Copy ahead, on the side stream, the predicted experts for the next layer (active by default;
+        filtered by `residency.gate` when calibrated). Never evicts `routed`."""
+        if self._stream is None:
             return 0
         nxt = self.residency.next_layer(layer)
         if nxt is None or nxt not in self.hosts:
             return 0
+        if predicted is not None:
+            return self.prefetch_lookahead(layer, routed, [(nxt, predicted)])
         protect = {(layer, int(e)) for e in routed}
+        gate = self.residency.gate
+        pred = self.residency.predicted(nxt)
+        if gate is not None and pred and not gate.should_prefetch(nxt, from_ssd=self._is_ssd_backed(nxt, pred)):
+            self.residency.prefetch_skipped["gate"] = self.residency.prefetch_skipped.get("gate", 0) + 1
+            return 0
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
             return 0
+        if gate is not None and pred:
+            gate.record_prediction(nxt, pred)
         return self.prefetch(nxt, experts, self.hosts[nxt], protect)
 
     def prefetch(self, layer, experts, host: Callable[[int], Triple], protect) -> int:
@@ -154,7 +259,7 @@ class TorchExpertStore:
         self._stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(self._stream):
             for e, s in slots.items():
-                self._copy(layer, e, self.slots[s], host(e))
+                self._copy(layer, e, self.slots[s], self._fetch_host(layer, e, host, protect))
                 ev = torch.cuda.Event()
                 ev.record(self._stream)
                 self._inflight[(layer, e)] = ev
@@ -187,13 +292,20 @@ class TorchExpertStore:
             self.bytes_in += s.numel() * s.element_size()
 
     def release(self) -> None:
+        la_stats = self.residency.gate.stats() if self.residency.gate is not None else None
+        src_note = f"recorded by the compiled expert store's decode ({self.residency.summary()})"
         if self.trace is not None:
-            self.trace.write(f"recorded by the compiled expert store's decode ({self.residency.summary()})")
+            self.trace.write(src_note, lookahead=la_stats) if la_stats is not None else self.trace.write(src_note)
             self.trace = None
+        elif la_stats and self.lookahead_record is not None:
+            from neurobrix.core.runtime.routing_reuse import record_lookahead
+            record_lookahead(self.lookahead_record[0], self.lookahead_record[1], "pytorch", la_stats, src_note)
         if self._stream is not None:
             torch.cuda.current_stream(self.device).wait_stream(self._stream)
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
+        if self.ram_pool is not None:
+            self.ram_pool.clear()
         self.slots = []
         self._inflight.clear()
         self.residency.clear()
@@ -251,3 +363,36 @@ def apply_moe_activation(x, activation: str):
     if activation == "gelu_tanh":
         return torch.nn.functional.gelu(x, approximate="tanh")
     raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
+
+
+def _predict_torch_lookahead(tid_to_slot, arena, target, hidden_states, output) -> List[int]:
+    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm) on GPU from block L's residual output."""
+    r_slot = tid_to_slot.get(target.router_tid)
+    router_w = arena[r_slot] if r_slot is not None else None
+    if not isinstance(router_w, torch.Tensor) or router_w.device.type == "cpu":
+        return []
+    res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
+    res_t = arena[res_slot] if res_slot is not None else None
+    if isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.shape == output.shape:
+        x = res_t + output
+    elif isinstance(hidden_states, torch.Tensor) and hidden_states.device == output.device and hidden_states.shape == output.shape:
+        x = hidden_states + output
+    else:
+        x = output
+    if x.ndim > 2:
+        x = x.reshape(-1, x.shape[-1])
+    if x.device != router_w.device or x.dtype != router_w.dtype:
+        x = x.to(device=router_w.device, dtype=router_w.dtype)
+    if target.norm_tid:
+        n_slot = tid_to_slot.get(target.norm_tid)
+        norm_w = arena[n_slot] if n_slot is not None else None
+        if isinstance(norm_w, torch.Tensor) and norm_w.device == x.device and norm_w.ndim == 1 and norm_w.shape[0] == x.shape[-1]:
+            x = x * torch.rsqrt(x.float().pow(2).mean(dim=-1, keepdim=True) + 1e-6).to(x.dtype) * norm_w.to(x.dtype)
+    logits = torch.nn.functional.linear(x, router_w)
+    if target.bias_tid:
+        b_slot = tid_to_slot.get(target.bias_tid)
+        bias_w = arena[b_slot] if b_slot is not None else None
+        if isinstance(bias_w, torch.Tensor) and bias_w.device == logits.device and bias_w.ndim == 1 and bias_w.shape[0] == logits.shape[-1]:
+            logits = logits + bias_w.to(logits.dtype)
+    k = min(int(target.top_k), int(logits.shape[-1]))
+    return sorted({int(e) for e in torch.topk(logits, k, dim=-1).indices.reshape(-1).tolist()}) if k > 0 else []

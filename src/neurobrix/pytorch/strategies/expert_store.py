@@ -32,6 +32,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Set
 
 from neurobrix.core.runtime.expert_residency import (
+    HostRamPool,
+    LookaheadGate,
     FILE, FUSED_OP, PINNED, ExpertResidency, routed_layers, stacked_layers)
 from neurobrix.core.workspace import expert_host_compute_max_tokens
 import logging
@@ -154,9 +156,59 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
 def _attach_routing_record(component_name: str, executor: Any, store: Any, layers: Dict[str, Any], top_k: int) -> None:
     from neurobrix.core.runtime import routing_reuse as _rr
     _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
-    if _model and _rr.load(_model, component_name, "pytorch") is None:      # this branch's own curve
-        _n_exp = max(len(ids[0]) for ids in layers.values())
-        store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
+    if _model:
+        store.lookahead_record = (_model, component_name)
+        _existing = _rr.load(_model, component_name, "pytorch")
+        if _existing is None or not _existing.get("curve"):      # this branch's own curve
+            _n_exp = max(len(ids[0]) for ids in layers.values())
+            store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
+
+
+def _build_lookahead_gate(dev_idx: int) -> Optional[LookaheadGate]:
+    """Calibrate `LookaheadGate` from the active hardware profile's measured bandwidths (zero invented defaults)."""
+    from neurobrix.pytorch.prism import autodetect as _auto
+    from neurobrix.pytorch.prism import loader as _loader
+    from neurobrix.pytorch.prism import time_estimate as _te
+    hw_id = getattr(_auto, "ACTIVE_HARDWARE_ID", None)
+    if not hw_id:
+        return None
+    try:
+        profile = _loader.load_profile(hw_id)
+    except Exception:
+        return None
+    devices = getattr(profile, "devices", None) or []
+    if not devices:
+        return None
+    dev = devices[min(int(dev_idx), len(devices) - 1)]
+    try:
+        df = _te.device_facts(
+            getattr(dev, "measured", None), f"cuda:{dev_idx}",
+            declared_memory_gbps=getattr(dev, "memory_bandwidth_gbps", None),
+        )
+        hf = _te.host_facts(
+            getattr(profile, "host_measured", None),
+            declared_memory_gbps=getattr(profile, "host_memory_bandwidth_gbps", None),
+        )
+    except _te.MissingFact:
+        return None
+    if not df.h2d_bps or not hf.memory_bps:
+        return None
+    storage_gbps = (hf.storage_bps / 1e9) if hf.storage_bps else None
+    return LookaheadGate(df.h2d_bps / 1e9, hf.memory_bps / 1e9, storage_gbps)
+
+
+def _build_host_ram_pool(allocations: Any, component_name: str, slot_bytes: int, unified: bool) -> HostRamPool:
+    """Bounded dynamic host RAM pool from Prism's allocation budgets (unified/Metal -> 0 capacity, zero double copy)."""
+    if unified or slot_bytes <= 0:
+        return HostRamPool(0, 0, unified=unified)
+    alloc = (allocations or {}).get(component_name) or {}
+    pinned_mb = float(alloc.get("expert_ram_pinned_mb") or alloc.get("host_pinned_ram_mb") or 0.0)
+    pageable_mb = float(alloc.get("expert_ram_pageable_mb") or alloc.get("host_pageable_ram_mb") or 0.0)
+    return HostRamPool(
+        pinned_cap=int(pinned_mb * _MIB // slot_bytes) if pinned_mb > 0 else 0,
+        pageable_cap=int(pageable_mb * _MIB // slot_bytes) if pageable_mb > 0 else 0,
+        unified=False,
+    )
 
 
 def _expert_geometry(snap, executor: Any, layers: Dict[str, Any], held_dtype_of):
@@ -224,7 +276,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
             f"{slot_bytes / _MIB:.2f} MB, below the top_k={top_k} experts one token reads - Prism "
             f"selects expert_store only when the routed working set fits")
 
-    residency = ExpertResidency(n_slots)
+    residency = ExpertResidency(n_slots, gate=_build_lookahead_gate(dev_idx))
     if is_triton:
         raise RuntimeError(f"ZERO FALLBACK: {component_name}: the Triton branch's strategies are "
                            f"neurobrix.triton.strategies (this is the PyTorch engine's expert store)")
@@ -234,7 +286,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
            else (getattr(executor, "release_mapped_expert_pages", None)
                  if getattr(executor, "_expert_file_keys", None) else None))
     store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel,
-                             host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
+                             host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens(), ram_pool=_build_host_ram_pool(z3.context.allocations, component_name, slot_bytes, unified))
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
     _n_file = _setup_host_and_cache(snap, z3.context.allocations, component_name, executor, store, layers, n_slots, rel, getattr(seq, '_expert_cards', None) or ())
     seq._expert_store = executor._expert_store = store
