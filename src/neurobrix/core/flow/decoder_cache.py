@@ -86,7 +86,9 @@ def _make_compiled_wrapper(ctx, executor, plan: dict, dec_name: str, kv, kv_plan
         k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
         max_cache_len=ceiling, dtype=dtype_name, initial_cache_len=initial,
         ceiling_is_window=ceiling_is_window, page_tokens=page_tokens, async_release=async_release,
-        kv_quant=kv_quant)
+        kv_quant=kv_quant,
+        layer_k_dims=tuple(getattr(kv, "layer_k_dims", ()) or ()),
+        layer_v_dims=tuple(getattr(kv, "layer_v_dims", ()) or ()))
     return KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
                                    masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
 

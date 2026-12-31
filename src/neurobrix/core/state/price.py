@@ -58,12 +58,56 @@ def kv_row_bytes(width: int, dtype: str, kv_quant: str, itemsize: Callable[[str]
     raise ValueError(f"ZERO FALLBACK: unsupported kv_quant mode {kv_quant!r}; allowed={ALLOWED_KV_QUANT_MODES}")
 
 
+def kv_layer_dims(entry: Mapping[str, Any]) -> Tuple[Tuple[int, ...], Tuple[int, ...]]:
+    """(k_dims, v_dims) declared for each layer of a KV cache state entry.
+
+    When `per_layer` is present, validates that it has exactly `layers` entries, each with positive `k_dim` and `v_dim`
+    not exceeding `entry["k_dim"]` / `entry["v_dim"]`. When `per_layer` is absent, every layer uses the declared
+    `entry["k_dim"]` / `entry["v_dim"]`."""
+    for field in ("layers", "k_dim", "v_dim"):
+        val = entry.get(field)
+        if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+            raise StateUndeclared(f"ZERO FALLBACK: KV state declares invalid {field!r}={val!r}")
+    layers, max_k, max_v = int(entry["layers"]), int(entry["k_dim"]), int(entry["v_dim"])
+    per_layer = entry.get("per_layer")
+    if per_layer is None:
+        return (max_k,) * layers, (max_v,) * layers
+    if not isinstance(per_layer, (list, tuple)):
+        raise StateUndeclared(f"ZERO FALLBACK: KV state 'per_layer' must be a list of {layers} dicts, got {type(per_layer).__name__}")
+    if len(per_layer) != layers:
+        raise StateUndeclared(
+            f"ZERO FALLBACK: KV state 'per_layer' has {len(per_layer)} entries, expected 'layers'={layers}"
+        )
+    k_dims: List[int] = []
+    v_dims: List[int] = []
+    for i, layer in enumerate(per_layer):
+        if not isinstance(layer, Mapping):
+            raise StateUndeclared(f"ZERO FALLBACK: KV state 'per_layer[{i}]' must be a mapping with k_dim/v_dim")
+        for key, bound in (("k_dim", max_k), ("v_dim", max_v)):
+            val = layer.get(key)
+            if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+                raise StateUndeclared(
+                    f"ZERO FALLBACK: KV state 'per_layer[{i}].{key}' missing or invalid ({val!r})"
+                )
+            if val > bound:
+                raise StateUndeclared(
+                    f"ZERO FALLBACK: KV state 'per_layer[{i}].{key}' ({val}) exceeds declared '{key}' ({bound})"
+                )
+        k_dims.append(int(layer["k_dim"]))
+        v_dims.append(int(layer["v_dim"]))
+    return tuple(k_dims), tuple(v_dims)
+
+
 def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int, itemsize: Callable[[str], int],
                    kv_quant: str = "none") -> int:
     """Bytes one cached position costs across the `sequences` the cache holds at once:
-    layers x key-value heads x (a K row + a V row, `kv_row_bytes` at the cache's format) x sequences."""
-    row = sum(kv_row_bytes(entry[d], dtype, kv_quant, itemsize) for d in ("k_dim", "v_dim"))
-    return int(entry["layers"]) * int(entry["kv_heads"]) * row * int(sequences)
+    sum over layers of key-value heads x (a K row + a V row, `kv_row_bytes` at the cache's format) x sequences."""
+    k_dims, v_dims = kv_layer_dims(entry)
+    per_head = sum(
+        kv_row_bytes(kd, dtype, kv_quant, itemsize) + kv_row_bytes(vd, dtype, kv_quant, itemsize)
+        for kd, vd in zip(k_dims, v_dims)
+    )
+    return int(entry["kv_heads"]) * per_head * int(sequences)
 
 
 #: the prompt positions a cache is sized for beside the generated tokens when the package declares no `prompt_margin`

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 
 def chosen_kv_quant(solver) -> str:
@@ -27,10 +27,19 @@ def cut_beside_the_cache(cut, room_bytes: int, wanted_bytes: int):
 
 def fgp_per_card_weights_bytes(
     parse_blocks_fn, container, comp_name: str, mem, shard_map: Dict[str, str],
+    layer_weights: Optional[Sequence[int]] = None,
+    *, lm_name: Optional[str] = None, kv_declared_fn=None,
 ) -> Tuple[Dict[str, int], Dict[str, int]]:
-    """Per-card compute-dtype weight bytes and KV cache layers (its blocks' self-attentions) for a block-sharded (`fgp:`) component."""
+    """Per-card compute-dtype weight bytes and KV cache share weight (sum of `k_dim + v_dim` of each card's blocks
+    when `layer_weights` or LM KV declaration is provided, else layer counts) for a block-sharded (`fgp:`) component."""
     if container is None or not shard_map:
         return {}, {}
+    if layer_weights is None and kv_declared_fn is not None and comp_name == lm_name:
+        declared = kv_declared_fn(container)
+        if declared is not None and declared[1].get("per_layer") is not None:
+            from neurobrix.core.state.price import kv_layer_dims
+            kd, vd = kv_layer_dims(declared[1])
+            layer_weights = [k + v for k, v in zip(kd, vd)]
     blocks = parse_blocks_fn(container, comp_name)
     block_sizes = blocks.get("block_sizes") or {}
     block_keys_map = blocks.get("blocks") or {}
@@ -43,11 +52,21 @@ def fgp_per_card_weights_bytes(
     weights_by_card: Dict[str, float] = {}
     layers_by_card: Dict[str, int] = {}
     kv_layers = blocks["kv_layers"]
+    block_dev: Dict[Any, str] = {}
     for b_num, keys in block_keys_map.items():
         dev = next((shard_map.get(k) for k in keys if k in shard_map), None)
         if dev is not None:
+            block_dev[b_num] = dev
             weights_by_card[dev] = weights_by_card.get(dev, 0.0) + float(block_sizes.get(b_num, 0.0)) * 1024 * 1024 * scale
-            layers_by_card[dev] = layers_by_card.get(dev, 0) + kv_layers.get(b_num, 0)
+    use_weights = layer_weights is not None and len(layer_weights) == sum(int(c) for c in kv_layers.values())
+    cursor = 0
+    for b_num, count in kv_layers.items():
+        cnt = int(count)
+        dev = block_dev.get(b_num)
+        if dev is not None and cnt > 0:
+            w = sum(int(x) for x in layer_weights[cursor:cursor + cnt]) if use_weights else cnt
+            layers_by_card[dev] = layers_by_card.get(dev, 0) + w
+        cursor += cnt
     _add_non_block_weights(weights_by_card, non_block_mb, non_block_keys, shard_map, scale)
     return {d: int(b) for d, b in weights_by_card.items()}, layers_by_card
 
@@ -319,6 +338,8 @@ def kv_plan_record(kv) -> Dict[str, Any]:
             "kv_quant": getattr(kv, "kv_quant", "none"),
             "num_layers": getattr(kv, "num_layers", None), "num_kv_heads": getattr(kv, "num_kv_heads", None),
             "k_head_dim": getattr(kv, "k_head_dim", None), "v_head_dim": getattr(kv, "v_head_dim", None),
+            "layer_k_dims": list(getattr(kv, "layer_k_dims", ()) or ()),
+            "layer_v_dims": list(getattr(kv, "layer_v_dims", ()) or ()),
             "session_reach": getattr(kv, "session_reach", None),
             "prefill_chunk": getattr(kv, "prefill_chunk", None), "served": bool(getattr(kv, "served", False)),
             "prefill_chunk_reason": getattr(kv, "prefill_chunk_reason", ""),

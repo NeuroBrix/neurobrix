@@ -64,6 +64,8 @@ class KVCacheConfig:
     page_tokens: int = 0             # positions per state page (core/state/price.paged_cache_params); the paged cache
     async_release: bool = False      # the vendor file's memory.async_release (read with page_tokens, never assumed)
     kv_quant: str = "none"           # KV cache quantization mode (none|int8|fp8|int4_asymmetric)
+    layer_k_dims: Tuple[int, ...] = ()  # per-layer K head widths declared in topology.json (empty = uniform k_head_dim)
+    layer_v_dims: Tuple[int, ...] = ()  # per-layer V head widths declared in topology.json (empty = uniform v_head_dim)
 
     @property
     def head_dim(self) -> int:
