@@ -151,7 +151,7 @@ def test_the_calibrated_path_is_untouched():
 
 
 def test_a_non_gemm_fp32_op_still_upcasts_and_makes_contiguous():
-    # `div` shares the conservative branch: its operands keep today's contiguous fp32 copies (host
+    # `div` shares the conservative branch: each operand gets its contiguous fp32 copy, in one step (host
     # tensors computed for real: the copy path is device-blind, and a torch built without CUDA runs it)
     fn = _engine().compile_op("aten::div", aten.div, {})
     a = torch.randn(8, 4).half().t()
@@ -160,7 +160,7 @@ def test_a_non_gemm_fp32_op_still_upcasts_and_makes_contiguous():
         out = fn(a, b)
     assert out.dtype == torch.float32 and out.is_contiguous()
     torch.testing.assert_close(out, a.float() / b.float())
-    assert aten._to_copy.default in calls.ops and aten.clone.default in calls.ops
+    assert calls.ops.count(aten._to_copy.default) == 2 and aten.clone.default not in calls.ops   # one copy per operand
 
 
 # ---- CUDA cells: the numbers (skip without a card) ------------------------------------------------
