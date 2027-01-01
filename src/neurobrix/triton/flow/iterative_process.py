@@ -964,9 +964,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def _to_numpy_f32(t):
         return t.float().numpy()
 
-    @staticmethod
-    def _checkpoint_image_as_numpy(image):
-        return _checkpoint_image_as_numpy(image)
+    _checkpoint_image_as_numpy = staticmethod(_checkpoint_image_as_numpy)
 
     def _release_flow_memory(self) -> None:
         dev = getattr(self.ctx, "primary_device", None)
