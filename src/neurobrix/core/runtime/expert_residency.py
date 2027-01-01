@@ -1124,19 +1124,16 @@ class _ConstFoldResolver:
             return True
         return tid in self.fold_producers
 
-    def resolve_param(self, param_tid: str, role: str) -> Tuple[Optional[str], bool, Optional[str]]:
+    def resolve_param(self, param_tid: str, role: str) -> Tuple[Optional[str], Optional[str]]:
         """Follow `param_tid` forward through closed-list `const_fold` ops to its `frontier_tid`."""
         if param_tid not in self.fold_consumers:
-            return param_tid, False, None
-        cur = param_tid
-        transposed = False
-        seen = {cur}
+            return param_tid, None
+        cur, seen = param_tid, {param_tid}
         while cur not in self.frontier_set:
             fops = self.fold_consumers.get(cur) or ()
             if not fops:
-                return None, False, f"{role}_folded_through:dead_end"
-            chosen = None
-            first_bad = None
+                return None, f"{role}_folded_through:dead_end"
+            chosen = first_bad = None
             for fop in fops:
                 op_type = str(fop.get("op_type") or "")
                 t_in = [t for t in fop.get("input_tensor_ids") or () if isinstance(t, str)]
@@ -1146,39 +1143,33 @@ class _ConstFoldResolver:
                 if first_bad is None:
                     first_bad = op_type or "unknown"
             if chosen is None:
-                return None, False, f"{role}_folded_through:{first_bad}"
-            if _is_2d_transpose_01(chosen, self.tensors):
-                transposed = not transposed
+                return None, f"{role}_folded_through:{first_bad}"
             outs = chosen.get("output_tensor_ids") or ()
             if not outs or outs[0] in seen:
-                return None, False, f"{role}_folded_through:{chosen.get('op_type') or 'unknown'}"
+                return None, f"{role}_folded_through:{chosen.get('op_type') or 'unknown'}"
             cur = outs[0]
             seen.add(cur)
-        return cur, transposed, None
+        return cur, None
 
-    def resolve_operand(self, tid: str, role: str) -> Tuple[Optional[str], bool, Optional[str]]:
+    def resolve_operand(self, tid: str, role: str) -> Tuple[Optional[str], Optional[str]]:
         """Resolve an operand read by a hot op: forward if `param::`, or validate backward if a `const_fold` frontier."""
         if tid in self.fold_consumers and (tid.startswith("param::") or (self.tensors.get(tid) or {}).get("is_parameter")):
             return self.resolve_param(tid, role)
         if tid not in self.fold_producers:
-            return tid, False, None
-        cur = tid
-        transposed = False
-        seen = {cur}
+            return tid, None
+        cur, seen = tid, {tid}
         while cur in self.fold_producers:
             fop = self.fold_producers[cur]
             op_type = str(fop.get("op_type") or "")
             t_in = [t for t in fop.get("input_tensor_ids") or () if isinstance(t, str)]
             if len(t_in) != 1 or not (op_type in _CONST_FOLD_COPY_OPS or _is_2d_transpose_01(fop, self.tensors)):
-                return None, False, f"{role}_folded_through:{op_type or 'unknown'}"
-            if _is_2d_transpose_01(fop, self.tensors):
-                transposed = not transposed
+                return None, f"{role}_folded_through:{op_type or 'unknown'}"
             nxt = t_in[0]
             if nxt in seen:
-                return None, False, f"{role}_folded_through:{op_type or 'unknown'}"
+                return None, f"{role}_folded_through:{op_type or 'unknown'}"
             cur = nxt
             seen.add(cur)
-        return tid, transposed, None
+        return tid, None
 
 
 def _consumers_of(ops: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
@@ -1298,7 +1289,7 @@ def _match_downstream_unfused_rms_norm(
     if w_pair is not None and str(w_pair[0].get("op_type") or "") in _MULS:
         w_ins = [t for t in w_pair[0].get("input_tensor_ids") or () if isinstance(t, str) and t != next_tid]
         if len(w_ins) == 1 and fold_resolver.is_param_like(w_ins[0]) and _is_1d_scale_shape(w_ins[0], tensors, hidden_dim):
-            res_w, _, ref = fold_resolver.resolve_operand(w_ins[0], "post_norm")
+            res_w, ref = fold_resolver.resolve_operand(w_ins[0], "post_norm")
             if ref is not None:
                 return None, None, ref
             resolved_w, next_tid = res_w, w_pair[1]
@@ -1361,7 +1352,7 @@ def _match_upstream_unfused_rms_norm(
         unw = _match_unweighted_upstream_rms_norm(act_op, producers, tensors) if act_op is not None else None
         if unw is None:
             continue
-        res_w, _, ref = fold_resolver.resolve_operand(w_tid, "norm")
+        res_w, ref = fold_resolver.resolve_operand(w_tid, "norm")
         if ref is not None:
             return None, None, None, None, ref
         o_outs = op.get("output_tensor_ids") or ()
@@ -1396,7 +1387,7 @@ def _step_post_op(
         if not others and factor is not None:
             return PostStep("scale_scalar", scalar=factor, out_dtype=out_dt), next_tid, False, None
         if len(others) == 1 and fold_resolver.is_param_like(others[0]) and _is_1d_scale_shape(others[0], tensors, hidden_dim):
-            res_p, _, ref = fold_resolver.resolve_operand(others[0], "post_scale")
+            res_p, ref = fold_resolver.resolve_operand(others[0], "post_scale")
             return (None, None, True, ref) if ref else (PostStep("scale_param", tensor_tid=res_p, out_dtype=out_dt), next_tid, False, None)
         return None, None, True, f"no_residual:{kind}"
     if kind == "custom::rms_norm":
@@ -1404,7 +1395,7 @@ def _step_post_op(
         w_cands = [t for t in inputs if t != cur]
         res_w = None
         if w_cands:
-            res_w, _, ref = fold_resolver.resolve_operand(w_cands[0], "post_norm")
+            res_w, ref = fold_resolver.resolve_operand(w_cands[0], "post_norm")
             if ref:
                 return None, None, True, ref
         return PostStep("rms_norm", tensor_tid=res_w, scalar=eps, compute_dtype="float32", out_dtype=out_dt), next_tid, False, None
@@ -1534,7 +1525,7 @@ def _walk_router_activation_upstream(
             state["norm_eps"] = float(stated_argument(op.get("attributes") or {}, "epsilon", kind))
             w_cands = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str) and fold_resolver.is_param_like(t)]
             if w_cands:
-                res_n, _, ref = fold_resolver.resolve_operand(w_cands[-1], "norm")
+                res_n, ref = fold_resolver.resolve_operand(w_cands[-1], "norm")
                 if ref is not None:
                     return None, ref
                 state["norm_tid"] = res_n
@@ -1555,7 +1546,7 @@ def _walk_router_activation_upstream(
             a_cands = [t for t in ins if t not in p_cands]
             if len(p_cands) != 1 or len(a_cands) != 1 or state["router_scale_tid"] is not None:
                 return None, f"router_input_unrecognized:{kind}"
-            res_s, _, ref = fold_resolver.resolve_operand(p_cands[0], "scale")
+            res_s, ref = fold_resolver.resolve_operand(p_cands[0], "scale")
             if ref is not None:
                 return None, ref
             state["router_scale_tid"], pending_cast, nxt = res_s, None, a_cands[0]
@@ -1660,7 +1651,7 @@ def _resolve_target_router(
     if raw_router_tid is None:
         res: Tuple[Optional[Dict[str, Any]], Optional[str]] = (None, "router_missing")
     else:
-        resolved_router_tid, _, ref = fold_resolver.resolve_param(raw_router_tid, "router")
+        resolved_router_tid, ref = fold_resolver.resolve_param(raw_router_tid, "router")
         if ref is not None or resolved_router_tid is None:
             res = (None, ref or "router_missing")
         else:
@@ -1671,8 +1662,8 @@ def _resolve_target_router(
                 res = (None, upstream_ref or "router_input_unrecognized:unknown")
             else:
                 bias_src = raw_bias_tid or upstream.get("proj_bias_tid")
-                resolved_bias_tid, _, bref = (
-                    fold_resolver.resolve_operand(bias_src, "bias") if bias_src is not None else (None, False, None)
+                resolved_bias_tid, bref = (
+                    fold_resolver.resolve_operand(bias_src, "bias") if bias_src is not None else (None, None)
                 )
                 if bref is not None:
                     res = (None, bref)

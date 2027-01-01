@@ -2237,3 +2237,221 @@ def test_prefetch_next_records_only_emitted_non_resident_experts_both_branches()
     expected_emitted = [e for e in [1, 2] if res.slot_of("L1", e) is None]
     assert s.prefetch_next("L0", [0]) == len(expected_emitted)
     assert gate._pending["L1"] == expected_emitted
+
+
+def test_bf16_graph_on_fp16_arena_predicts_without_dtype_mismatch_both_branches(monkeypatch):
+    """QA BLOQUANT 1 (M11): DAG declares bfloat16 while V100 arena holds float16 weights & activations."""
+    import numpy as np
+    from neurobrix.core.runtime.expert_residency import PostStep
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    H, E = 4, 6
+    tensors = {
+        "act::b0_res": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b0_hs": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b0_out": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b0_n_fp32": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n_sq": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n_mean": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n_eps": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n_inv": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n_mul": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n_bf16": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b0_sum": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b0_xout": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b1_norm": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b1_scaled": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b1_logits": {"shape": [1, E], "dtype": "bfloat16"},
+        "act::b1_out": {"shape": [1, H], "dtype": "bfloat16"},
+        "act::b1_xout": {"shape": [1, H], "dtype": "bfloat16"},
+        "param::block.0.layer_scale": {"shape": [1], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.pre_ffn_norm.weight": {"shape": [H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.router.scale": {"shape": [H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.ffn.router.weight": {"shape": [E, H], "dtype": "bfloat16", "is_parameter": True},
+    }
+    for b in (0, 1):
+        for e in range(E):
+            tensors[f"param::block.{b}.ffn.expert.{e}.up.weight"] = {"shape": [8, H], "dtype": "bfloat16", "is_parameter": True}
+
+    def op(kind, ins, out, **attrs):
+        return {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out], "attributes": attrs}
+
+    ops = {
+        "moe_0": op(FUSED_OP, ["act::b0_hs"], "act::b0_out", top_k=2, num_experts=E, hidden_states_tid="act::b0_hs",
+                    expert_gate_weight_ids=[f"param::block.0.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "n_cast": op("aten::_to_copy", ["act::b0_out"], "act::b0_n_fp32"),
+        "n_sq": op("aten::pow", ["act::b0_n_fp32"], "act::b0_n_sq", args=[{"type": "tensor"}, {"type": "scalar", "value": 2.0}]),
+        "n_mean": op("aten::mean", ["act::b0_n_sq"], "act::b0_n_mean"),
+        "n_eps": op("aten::add", ["act::b0_n_mean"], "act::b0_n_eps", args=[{"type": "tensor"}, {"type": "scalar", "value": 1e-6}]),
+        "n_inv": op("aten::rsqrt", ["act::b0_n_eps"], "act::b0_n_inv"),
+        "n_mul": op("aten::mul", ["act::b0_n_fp32", "act::b0_n_inv"], "act::b0_n_mul"),
+        "n_bf16": op("aten::_to_copy", ["act::b0_n_mul"], "act::b0_n_bf16"),
+        "add_0": op("aten::add", ["act::b0_res", "act::b0_n_bf16"], "act::b0_sum"),
+        "lscale_0": op("aten::mul", ["act::b0_sum", "param::block.0.layer_scale"], "act::b0_xout"),
+        "norm_1": op("custom::rms_norm", ["act::b0_xout", "param::block.1.pre_ffn_norm.weight"], "act::b1_norm", epsilon=1e-6),
+        "rscale_1": op("aten::mul", ["act::b1_norm", "param::block.1.router.scale"], "act::b1_scaled"),
+        "router_1": op("aten::linear", ["act::b1_scaled", "param::block.1.ffn.router.weight"], "act::b1_logits"),
+        "moe_1": op(FUSED_OP, ["act::b1_norm"], "act::b1_out", top_k=2, num_experts=E, hidden_states_tid="act::b1_norm",
+                    expert_gate_weight_ids=[f"param::block.1.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_1": op("aten::add", ["act::b0_xout", "act::b1_out"], "act::b1_xout"),
+    }
+    dag = {"tensors": tensors, "ops": ops, "execution_order": list(ops.keys())}
+    idx = index_lookahead_routers(dag, weight_residency_tier, skips={})
+    tgt = idx["param::block.0.ffn.expert.0.up.weight"][0]
+    assert tgt.router_dtype == "bfloat16"
+
+    # Arena holds ALL tensors in float16 (V100 FP16 plan over BF16 container) with |y_moe| ~ 500
+    y_moe = np.array([[500.0, -450.0, 520.0, -480.0]], dtype=np.float16)
+    res_np = np.array([[0.5, -0.25, 1.0, 0.25]], dtype=np.float16)
+    lscale = np.array([0.9], dtype=np.float16)
+    norm_w = np.array([1.0, 1.2, 0.8, 1.1], dtype=np.float16)
+    rscale = np.array([0.5, 2.0, 1.5, 0.4], dtype=np.float16)
+    W_r = np.array([
+        [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0], [0.5, 0.0, 0.5, 0.0], [0.0, -1.0, 1.0, 0.5],
+    ], dtype=np.float16)
+
+    def ref_rms(x16, w16=None):
+        x32 = x16.astype(np.float32)
+        y32 = x32 / np.sqrt(np.mean(x32 * x32, axis=-1, keepdims=True) + 1e-6)
+        if w16 is not None:
+            y32 = y32 * w16.astype(np.float32)
+        return y32.astype(np.float16)
+
+    ref_xout = ((res_np + ref_rms(y_moe)).astype(np.float16) * lscale).astype(np.float16)
+    ref_in = (ref_rms(ref_xout, norm_w) * rscale).astype(np.float16)
+    expected = sorted(int(e) for e in np.argsort(-(ref_in.astype(np.float32) @ W_r.astype(np.float32).T), axis=-1)[0, :2].tolist())
+
+    slots = {
+        "act::b0_res": 0, "param::block.0.layer_scale": 1,
+        "param::block.1.pre_ffn_norm.weight": 2, "param::block.1.router.scale": 3,
+        "param::block.1.ffn.router.weight": 4,
+    }
+    # Triton branch (all arena tensors float16, never cast to bfloat16)
+    casts = []
+    FakeT = _triton_fake_tensor_cls(casts_log=casts)
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    t_arena = [FakeT(res_np, "float16"), FakeT(lscale, "float16"), FakeT(norm_w, "float16"),
+               FakeT(rscale, "float16"), FakeT(W_r, "float16")]
+    t_xout = t_moe._apply_triton_post_steps(slots, t_arena, tgt.post_steps, FakeT(y_moe, "float16"))
+    assert t_xout is not None and t_xout.nbx_dtype == "float16" and np.all(np.isfinite(t_xout.arr))
+    assert t_moe._predict_triton_lookahead(slots, t_arena, tgt, FakeT(y_moe, "float16")) == expected
+    assert "bfloat16" not in casts
+
+    # Unknown dtype in PostStep -> named skip step_dtype_unknown:bogus_dt (no silent fallback)
+    bad_skips = []
+    assert t_moe._apply_triton_post_steps(slots, t_arena, (PostStep("cast", out_dtype="bogus_dt"),),
+                                          FakeT(y_moe, "float16"), on_skip=bad_skips.append) is None
+    assert bad_skips == ["step_dtype_unknown:bogus_dt"]
+
+    # PyTorch branch (all arena tensors torch.float16, zero c10::BFloat16 != c10::Half RuntimeError)
+    if _has_torch_branch():
+        import torch
+        from neurobrix.pytorch.core.runtime.graph.expert_store import _apply_torch_post_steps, _predict_torch_lookahead
+        on_card = _card_tensor(torch)
+        p_arena = [on_card(res_np), on_card(lscale), on_card(norm_w), on_card(rscale), on_card(W_r)]
+        p_xout = _apply_torch_post_steps(slots, p_arena, tgt.post_steps, on_card(y_moe))
+        assert p_xout is not None and p_xout.dtype == torch.float16 and torch.isfinite(p_xout).all()
+        assert _predict_torch_lookahead(slots, p_arena, tgt, on_card(y_moe)) == expected
+        p_skips = []
+        assert _apply_torch_post_steps(slots, p_arena, (PostStep("cast", out_dtype="bogus_dt"),),
+                                       on_card(y_moe), on_skip=p_skips.append) is None
+        assert p_skips == ["step_dtype_unknown:bogus_dt"]
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_request_units_resets_closed_lookahead_gate_on_both_branches(branch, monkeypatch):
+    """QA BLOQUANT 2 (M12/M13): real RuntimeExecutor._request_units reopens a closed LookaheadGate."""
+    if branch == "pytorch" and not _has_torch_branch():
+        pytest.skip("the PyTorch branch is not installed")
+    if branch == "pytorch":
+        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
+    else:
+        from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+
+    gate = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0, min_samples=2)
+    gate.record_prediction("L1", [2, 3])
+    gate.record_actual("L1", [0, 1])
+    assert gate.should_prefetch("L1") is False
+
+    class _StopAfterSetup(Exception):
+        pass
+
+    ex = object.__new__(RuntimeExecutor)
+    ex.mode = branch
+    ex._binned_request = None
+    ex.executors = {"model": SimpleNamespace(_expert_store=SimpleNamespace(residency=ExpertResidency(4, gate=gate)))}
+    ex._prepare_defaults = lambda inputs: {}
+    ex._init_variable_resolver = lambda inputs, defaults: None
+    ex._set_runtime_resolution_on_executors = lambda defaults: None
+    ex._init_helpers = lambda: (_ for _ in ()).throw(_StopAfterSetup())
+    ex._container_identity = lambda: "unit-test-model"
+
+    monkeypatch.setattr("neurobrix.core.runtime.resolution.variable_resolver.to_engine_container", lambda x, m: x)
+    with pytest.raises(_StopAfterSetup):
+        gen = ex._request_units(None, {}, None, None) if branch == "pytorch" else ex._request_units(None, {}, None, None, {})
+        next(gen)
+
+    assert gate.should_prefetch("L1") is True
+    assert gate.stats() is None
+
+
+def test_hot_transpose_between_weight_and_mm_with_square_e_eq_h(monkeypatch):
+    """QA M6: hot aten::t between [E, H] weight and aten::mm with E == H flips router_transposed to False."""
+    import numpy as np
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    H = E = 4
+    tensors = {
+        "act::b0_res": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_hs": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_out": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_xout": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_w_t": {"shape": [H, E], "dtype": "float32"},
+        "act::b1_logits": {"shape": [1, E], "dtype": "float32"},
+        "act::b1_out": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_xout": {"shape": [1, H], "dtype": "float32"},
+        "param::block.1.ffn.router.weight": {"shape": [E, H], "dtype": "float32", "is_parameter": True},
+    }
+    for b in (0, 1):
+        for e in range(E):
+            tensors[f"param::block.{b}.ffn.expert.{e}.up.weight"] = {"shape": [8, H], "dtype": "float32", "is_parameter": True}
+
+    def op(kind, ins, out, **attrs):
+        return {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out], "attributes": attrs}
+
+    ops = {
+        "moe_0": op(FUSED_OP, ["act::b0_hs"], "act::b0_out", top_k=1, num_experts=E, hidden_states_tid="act::b0_hs",
+                    expert_gate_weight_ids=[f"param::block.0.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_0": op("aten::add", ["act::b0_res", "act::b0_out"], "act::b0_xout"),
+        "hot_t_1": op("aten::t", ["param::block.1.ffn.router.weight"], "act::b1_w_t"),
+        "router_1": op("aten::mm", ["act::b0_xout", "act::b1_w_t"], "act::b1_logits"),
+        "moe_1": op(FUSED_OP, ["act::b0_xout"], "act::b1_out", top_k=1, num_experts=E, hidden_states_tid="act::b0_xout",
+                    expert_gate_weight_ids=[f"param::block.1.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_1": op("aten::add", ["act::b0_xout", "act::b1_out"], "act::b1_xout"),
+    }
+    dag = {"tensors": tensors, "ops": ops, "execution_order": list(ops.keys())}
+    tgt = index_lookahead_routers(dag, weight_residency_tier, skips={})["param::block.0.ffn.expert.0.up.weight"][0]
+    assert tgt.router_transposed is False  # mm (True) ^ hot aten::t (True) == False
+
+    # Asymmetric 4x4 weight W [E, H]: x @ W.T selects expert 2, while x @ W selects expert 1!
+    W = np.array([
+        [0.0, 5.0, 0.0, 0.0],
+        [0.0, 0.0, 4.0, 0.0],
+        [5.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 4.0],
+    ], dtype=np.float32)
+    res_np = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+    out_np = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+    slots = {"act::b0_res": 0, "param::block.1.ffn.router.weight": 1}
+
+    FakeT = _triton_fake_tensor_cls()
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    assert t_moe._predict_triton_lookahead(slots, [FakeT(res_np), FakeT(W)], tgt, FakeT(out_np)) == [2]
+    if _has_torch_branch():
+        import torch
+        from neurobrix.pytorch.core.runtime.graph.expert_store import _predict_torch_lookahead
+        on_card = _card_tensor(torch)
+        assert _predict_torch_lookahead(slots, [on_card(res_np), on_card(W)], tgt, on_card(out_np)) == [2]

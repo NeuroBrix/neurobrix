@@ -394,14 +394,24 @@ _TORCH_LOOKAHEAD_DTYPES = {
     "bfloat16": torch.bfloat16, "bf16": torch.bfloat16, "torch.bfloat16": torch.bfloat16,
     "float64": torch.float64, "fp64": torch.float64, "torch.float64": torch.float64,
 }
+_TORCH_HALF_DTYPES = (torch.float16, torch.bfloat16)
 
 
-def _parse_torch_dtype(name: Optional[str]) -> Optional[torch.dtype]:
+def _resolve_torch_step_dtype(
+    name: Optional[str], held_half: Optional[torch.dtype], default: torch.dtype, on_skip,
+) -> Optional[torch.dtype]:
+    """Map a graph dtype name onto the card's held dtype (keeping fp32/fp64 upcasts, remapping half to `held_half`)."""
     if name is None:
-        return None
+        return default
     if isinstance(name, torch.dtype):
-        return name
-    return _TORCH_LOOKAHEAD_DTYPES.get(str(name).lower())
+        dt = name
+    else:
+        dt = _TORCH_LOOKAHEAD_DTYPES.get(str(name).lower())
+        if dt is None:
+            if on_skip is not None:
+                on_skip(f"step_dtype_unknown:{name}")
+            return None
+    return held_half if (dt in _TORCH_HALF_DTYPES and held_half is not None) else dt
 
 
 def _torch_match(t: torch.Tensor, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
@@ -416,9 +426,15 @@ def _torch_rms_norm(
     eps: float,
     compute_dtype: Optional[str],
     out_dtype: Optional[str],
-) -> torch.Tensor:
-    c_dt = _parse_torch_dtype(compute_dtype) or torch.float32
-    o_dt = _parse_torch_dtype(out_dtype) or x.dtype
+    held_half: Optional[torch.dtype],
+    on_skip,
+) -> Optional[torch.Tensor]:
+    c_dt = _resolve_torch_step_dtype(compute_dtype, held_half, torch.float32, on_skip)
+    if c_dt is None:
+        return None
+    o_dt = _resolve_torch_step_dtype(out_dtype, held_half, weight.dtype if weight is not None else x.dtype, on_skip)
+    if o_dt is None:
+        return None
     xc = x.to(dtype=c_dt) if x.dtype != c_dt else x
     y = xc * torch.rsqrt(xc.pow(2).mean(dim=-1, keepdim=True) + eps)
     if weight is not None:
@@ -440,22 +456,26 @@ def _fetch_torch_card_tensor(tid_to_slot, arena, tid: Optional[str], missing_key
     return t
 
 
-def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) -> Optional[torch.Tensor]:
+def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, held_half: Optional[torch.dtype], on_skip) -> Optional[torch.Tensor]:
     kind = step.kind
-    o_dt = _parse_torch_dtype(step.out_dtype)
     if kind == "cast":
-        return x.to(dtype=o_dt) if (o_dt is not None and x.dtype != o_dt) else x
+        o_dt = _resolve_torch_step_dtype(step.out_dtype, held_half, x.dtype, on_skip)
+        return None if o_dt is None else (x.to(dtype=o_dt) if x.dtype != o_dt else x)
     if kind == "scale_scalar":
+        o_dt = _resolve_torch_step_dtype(step.out_dtype, held_half, x.dtype, on_skip)
+        if o_dt is None:
+            return None
         y = x * float(step.scalar)
-        return y.to(dtype=o_dt) if (o_dt is not None and y.dtype != o_dt) else y
+        return y.to(dtype=o_dt) if y.dtype != o_dt else y
     if kind == "scale_param":
         p_t = _fetch_torch_card_tensor(tid_to_slot, arena, step.tensor_tid, "step_tensor_missing", "step_tensor_not_on_card", on_skip)
         if p_t is None:
             return None
-        tgt_dt = o_dt or x.dtype
+        tgt_dt = _resolve_torch_step_dtype(step.out_dtype, held_half or (p_t.dtype if p_t.dtype in _TORCH_HALF_DTYPES else None), p_t.dtype, on_skip)
+        if tgt_dt is None:
+            return None
         xc = x.to(dtype=tgt_dt) if x.dtype != tgt_dt else x
-        pc = _torch_match(p_t, xc.device, tgt_dt)
-        return xc * pc
+        return xc * _torch_match(p_t, xc.device, tgt_dt)
     if kind == "rms_norm":
         w_t = None
         if step.tensor_tid is not None:
@@ -466,7 +486,7 @@ def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) ->
                 if on_skip is not None:
                     on_skip("step_tensor_shape")
                 return None
-        return _torch_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype)
+        return _torch_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype, held_half, on_skip)
     if kind == "add_ready":
         other_t = _fetch_torch_card_tensor(tid_to_slot, arena, step.tensor_tid, "step_tensor_missing", "step_tensor_not_on_card", on_skip)
         if other_t is None:
@@ -475,10 +495,11 @@ def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) ->
             if on_skip is not None:
                 on_skip("step_tensor_shape")
             return None
-        tgt_dt = o_dt or x.dtype
+        tgt_dt = _resolve_torch_step_dtype(step.out_dtype, held_half or (other_t.dtype if other_t.dtype in _TORCH_HALF_DTYPES else None), other_t.dtype, on_skip)
+        if tgt_dt is None:
+            return None
         xc = x.to(dtype=tgt_dt) if x.dtype != tgt_dt else x
-        oc = _torch_match(other_t, xc.device, tgt_dt)
-        return oc.reshape(xc.shape) + xc
+        return _torch_match(other_t, xc.device, tgt_dt).reshape(xc.shape) + xc
     if on_skip is not None:
         on_skip(f"step_unknown:{kind}")
     return None
@@ -486,15 +507,17 @@ def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) ->
 
 def _apply_torch_post_steps(tid_to_slot, arena, post_steps, output: torch.Tensor, on_skip=None) -> Optional[torch.Tensor]:
     """Execute graph-typed `post_steps` from `custom::moe_fused`'s output to block output `x_out`."""
+    held_half = output.dtype if output.dtype in _TORCH_HALF_DTYPES else None
     x: Optional[torch.Tensor] = output
     for step in post_steps:
-        x = _apply_torch_one_step(tid_to_slot, arena, step, x, on_skip)
+        x = _apply_torch_one_step(tid_to_slot, arena, step, x, held_half, on_skip)
         if x is None:
             return None
     return x
 
 
 def _torch_prepare_router_input(tid_to_slot, arena, target, x: torch.Tensor, router_w: torch.Tensor, on_skip) -> Optional[torch.Tensor]:
+    held_half = x.dtype if x.dtype in _TORCH_HALF_DTYPES else (router_w.dtype if router_w.dtype in _TORCH_HALF_DTYPES else None)
     if x.ndim > 2:
         x = x.reshape(-1, x.shape[-1])
     if x.device != router_w.device:
@@ -510,7 +533,10 @@ def _torch_prepare_router_input(tid_to_slot, arena, target, x: torch.Tensor, rou
                 if on_skip is not None:
                     on_skip("norm_shape")
                 return None
-        x = _torch_rms_norm(x, norm_w, float(norm_eps), getattr(target, "norm_compute_dtype", None), getattr(target, "norm_out_dtype", None))
+        x = _torch_rms_norm(x, norm_w, float(norm_eps), getattr(target, "norm_compute_dtype", None),
+                            getattr(target, "norm_out_dtype", None), held_half, on_skip)
+        if x is None:
+            return None
     scale_tid = getattr(target, "router_scale_tid", None)
     if scale_tid is not None:
         scale_w = _fetch_torch_card_tensor(tid_to_slot, arena, scale_tid, "scale_missing", "scale_not_on_card", on_skip)
@@ -520,13 +546,11 @@ def _torch_prepare_router_input(tid_to_slot, arena, target, x: torch.Tensor, rou
             if on_skip is not None:
                 on_skip("scale_shape")
             return None
-        scale_w = _torch_match(scale_w, x.device, x.dtype)
-        x = x * scale_w
+        x = x * _torch_match(scale_w, x.device, x.dtype)
     in_scalar = float(getattr(target, "router_input_scalar", 1.0))
     if in_scalar != 1.0:
         x = x * in_scalar
-    r_dt = _parse_torch_dtype(getattr(target, "router_dtype", None)) or router_w.dtype
-    return x.to(dtype=r_dt) if x.dtype != r_dt else x
+    return x.to(dtype=router_w.dtype) if x.dtype != router_w.dtype else x
 
 
 def _predict_torch_lookahead(tid_to_slot, arena, target, output, on_skip=None) -> List[int]:
@@ -572,6 +596,6 @@ def _predict_torch_lookahead(tid_to_slot, arena, target, output, on_skip=None) -
         _, chosen = choice_route_torch(logits, k, False, target.choice_routing, bias_w)
     else:
         if bias_w is not None:
-            logits = logits + (bias_w if bias_w.device == logits.device else bias_w.to(logits.device)).to(logits.dtype)
+            logits = logits + _torch_match(bias_w, logits.device, logits.dtype)
         chosen = torch.topk(logits, k, dim=-1).indices
     return sorted({int(e) for e in chosen.reshape(-1).tolist()})

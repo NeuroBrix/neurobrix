@@ -348,24 +348,36 @@ def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
     store.lookahead_driven = True       # `_run_triton_lookahead` also relays the layers no router looks ahead of
 
 
-def _parse_triton_dtype(name):
+_TRITON_HALF_NAMES = frozenset({"float16", "bfloat16"})
+
+
+def _dtype_name(dt) -> str:
+    return getattr(dt, "name", str(dt)).replace("DType.", "")
+
+
+def _is_triton_half(dt) -> bool:
+    return dt is not None and _dtype_name(dt) in _TRITON_HALF_NAMES
+
+
+def _resolve_triton_step_dtype(name, held_half, default, on_skip):
+    """Map a graph dtype name onto the card's held dtype (keeping fp32/fp64 upcasts, remapping half to `held_half`)."""
     if name is None:
-        return None
+        return default
     if isinstance(name, DType):
-        return name
-    from nbxtensor.dtype import parse_dtype
-    try:
-        return parse_dtype(str(name))
-    except (ValueError, KeyError):
-        return None
+        dt = name
+    else:
+        from nbxtensor.dtype import parse_dtype
+        try:
+            dt = parse_dtype(str(name))
+        except (ValueError, KeyError):
+            if on_skip is not None:
+                on_skip(f"step_dtype_unknown:{name}")
+            return None
+    return held_half if (_is_triton_half(dt) and held_half is not None) else dt
 
 
 def _same_triton_dtype(a, b) -> bool:
-    if a == b:
-        return True
-    an = getattr(a, "name", str(a)).replace("DType.", "")
-    bn = getattr(b, "name", str(b)).replace("DType.", "")
-    return an == bn
+    return a == b or _dtype_name(a) == _dtype_name(b)
 
 
 def _cast_triton(x, target_dt):
@@ -374,11 +386,15 @@ def _cast_triton(x, target_dt):
     return x.to(dtype=target_dt)
 
 
-def _triton_rms_norm(x, weight, eps: float, compute_dtype, out_dtype):
+def _triton_rms_norm(x, weight, eps: float, compute_dtype, out_dtype, held_half, on_skip):
     from nbxtensor.nn import functional as _F
 
-    c_dt = _parse_triton_dtype(compute_dtype) or _parse_triton_dtype("float32")
-    o_dt = _parse_triton_dtype(out_dtype) or x.nbx_dtype
+    c_dt = _resolve_triton_step_dtype(compute_dtype, held_half, DType.float32, on_skip)
+    if c_dt is None:
+        return None
+    o_dt = _resolve_triton_step_dtype(out_dtype, held_half, weight.nbx_dtype if weight is not None else x.nbx_dtype, on_skip)
+    if o_dt is None:
+        return None
     xc = _cast_triton(x, c_dt)
     wc = None
     if weight is not None:
@@ -402,21 +418,22 @@ def _fetch_triton_card_tensor(tid_to_slot, arena, tid, missing_key: str, cpu_key
     return t
 
 
-def _apply_triton_one_step(tid_to_slot, arena, step, x, on_skip):
+def _apply_triton_one_step(tid_to_slot, arena, step, x, held_half, on_skip):
     kind = step.kind
-    o_dt = _parse_triton_dtype(step.out_dtype)
     if kind == "cast":
-        return _cast_triton(x, o_dt)
+        o_dt = _resolve_triton_step_dtype(step.out_dtype, held_half, x.nbx_dtype, on_skip)
+        return None if o_dt is None else _cast_triton(x, o_dt)
     if kind == "scale_scalar":
-        return _cast_triton(x * float(step.scalar), o_dt)
+        o_dt = _resolve_triton_step_dtype(step.out_dtype, held_half, x.nbx_dtype, on_skip)
+        return None if o_dt is None else _cast_triton(x * float(step.scalar), o_dt)
     if kind == "scale_param":
         p_t = _fetch_triton_card_tensor(tid_to_slot, arena, step.tensor_tid, "step_tensor_missing", "step_tensor_not_on_card", on_skip)
         if p_t is None:
             return None
         if p_t.device != x.device:
             p_t = p_t.to_device(x.device.index)
-        tgt_dt = o_dt or x.nbx_dtype
-        return _cast_triton(x, tgt_dt) * _cast_triton(p_t, tgt_dt)
+        tgt_dt = _resolve_triton_step_dtype(step.out_dtype, held_half or (p_t.nbx_dtype if _is_triton_half(p_t.nbx_dtype) else None), p_t.nbx_dtype, on_skip)
+        return None if tgt_dt is None else (_cast_triton(x, tgt_dt) * _cast_triton(p_t, tgt_dt))
     if kind == "rms_norm":
         w_t = None
         if step.tensor_tid is not None:
@@ -427,7 +444,7 @@ def _apply_triton_one_step(tid_to_slot, arena, step, x, on_skip):
                 if on_skip is not None:
                     on_skip("step_tensor_shape")
                 return None
-        return _triton_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype)
+        return _triton_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype, held_half, on_skip)
     if kind == "add_ready":
         other_t = _fetch_triton_card_tensor(tid_to_slot, arena, step.tensor_tid, "step_tensor_missing", "step_tensor_not_on_card", on_skip)
         if other_t is None:
@@ -438,8 +455,8 @@ def _apply_triton_one_step(tid_to_slot, arena, step, x, on_skip):
             return None
         if other_t.device != x.device:
             other_t = other_t.to_device(x.device.index)
-        tgt_dt = o_dt or x.nbx_dtype
-        return _cast_triton(other_t.reshape(tuple(x.shape)), tgt_dt) + _cast_triton(x, tgt_dt)
+        tgt_dt = _resolve_triton_step_dtype(step.out_dtype, held_half or (other_t.nbx_dtype if _is_triton_half(other_t.nbx_dtype) else None), other_t.nbx_dtype, on_skip)
+        return None if tgt_dt is None else (_cast_triton(other_t.reshape(tuple(x.shape)), tgt_dt) + _cast_triton(x, tgt_dt))
     if on_skip is not None:
         on_skip(f"step_unknown:{kind}")
     return None
@@ -447,15 +464,17 @@ def _apply_triton_one_step(tid_to_slot, arena, step, x, on_skip):
 
 def _apply_triton_post_steps(tid_to_slot, arena, post_steps, output, on_skip=None):
     """Execute graph-typed `post_steps` from `custom::moe_fused`'s output to block output `x_out` (zero Torch)."""
+    held_half = output.nbx_dtype if _is_triton_half(output.nbx_dtype) else None
     x = output
     for step in post_steps:
-        x = _apply_triton_one_step(tid_to_slot, arena, step, x, on_skip)
+        x = _apply_triton_one_step(tid_to_slot, arena, step, x, held_half, on_skip)
         if x is None:
             return None
     return x
 
 
 def _triton_prepare_router_input(tid_to_slot, arena, target, x, router_w, on_skip):
+    held_half = x.nbx_dtype if _is_triton_half(x.nbx_dtype) else (router_w.nbx_dtype if _is_triton_half(router_w.nbx_dtype) else None)
     if x.ndim > 2:
         x = x.reshape((-1, x.shape[-1]))
     if x.device != router_w.device:
@@ -471,7 +490,10 @@ def _triton_prepare_router_input(tid_to_slot, arena, target, x, router_w, on_ski
                 if on_skip is not None:
                     on_skip("norm_shape")
                 return None
-        x = _triton_rms_norm(x, norm_w, float(norm_eps), getattr(target, "norm_compute_dtype", None), getattr(target, "norm_out_dtype", None))
+        x = _triton_rms_norm(x, norm_w, float(norm_eps), getattr(target, "norm_compute_dtype", None),
+                             getattr(target, "norm_out_dtype", None), held_half, on_skip)
+        if x is None:
+            return None
     scale_tid = getattr(target, "router_scale_tid", None)
     if scale_tid is not None:
         scale_w = _fetch_triton_card_tensor(tid_to_slot, arena, scale_tid, "scale_missing", "scale_not_on_card", on_skip)
@@ -487,8 +509,7 @@ def _triton_prepare_router_input(tid_to_slot, arena, target, x, router_w, on_ski
     in_scalar = float(getattr(target, "router_input_scalar", 1.0))
     if in_scalar != 1.0:
         x = x * in_scalar
-    r_dt = _parse_triton_dtype(getattr(target, "router_dtype", None)) or router_w.nbx_dtype
-    return _cast_triton(x, r_dt)
+    return _cast_triton(x, router_w.nbx_dtype)
 
 
 def _predict_triton_lookahead(tid_to_slot, arena, target, output, on_skip=None) -> list:
