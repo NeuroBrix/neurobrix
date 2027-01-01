@@ -905,9 +905,10 @@ class LayerStreamingStrategy(ExecutionStrategy):
     def _keep_failed(self, component_name: str, base, pieces, seg_exec, sub) -> None:
         """Record the piece that failed while it still holds its weights: what is live at a refusal less these is what it ran."""
         on_card = [base, *(p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False))]
+        dev = getattr(seg_exec, "device", None)
         self.failed_pieces[component_name] = {
-            **_stretch_ran(base, seg_exec, sub), "weight_bytes": tensor_bytes_on(
-                [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], seg_exec.device)}
+            **_stretch_ran(base, seg_exec, sub), "weight_bytes": (tensor_bytes_on(
+                [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], dev) if dev is not None else 0)}
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
         """The component is released (`RuntimeExecutor._unload_component_weights`): its held pieces
