@@ -222,7 +222,9 @@ class TorchExpertStore(HostToCardChain):
         if self.lookahead_index is None:
             from neurobrix.core.runtime.expert_residency import index_lookahead_routers
             from neurobrix.pytorch.neurotax import weight_residency_tier
-            self.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+            self.lookahead_index = index_lookahead_routers(
+                dag, weight_residency_tier, skips=self.residency.prefetch_skipped,
+            )
         targets = self.lookahead_index.get(layer) or ()
         if not targets:
             return self.prefetch_next(layer, routed)
@@ -231,7 +233,9 @@ class TorchExpertStore(HostToCardChain):
         for tgt in targets:
             if not self.should_lookahead(tgt.target_layer, protect):
                 continue
-            pred_ids = _predict_torch_lookahead(tid_to_slot, arena, tgt, output)
+            pred_ids = _predict_torch_lookahead(
+                tid_to_slot, arena, tgt, output, on_skip=self.residency.note_lookahead_skip,
+            )
             if pred_ids:
                 preds.append((tgt.target_layer, pred_ids))
         return self.prefetch_lookahead(layer, routed, preds)
@@ -254,8 +258,8 @@ class TorchExpertStore(HostToCardChain):
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
             return drained
-        if gate is not None and pred:
-            gate.record_prediction(nxt, pred)
+        if gate is not None:
+            gate.record_prediction(nxt, experts)
         return drained + self.send_ahead(nxt, experts, protect)
 
     def prefetch(self, layer, experts, host: Callable[[int], Triple], protect) -> int:
@@ -384,42 +388,212 @@ def apply_moe_activation(x, activation: str):
     raise ValueError(f"ZERO FALLBACK: unsupported MoE activation {activation!r}")
 
 
-def _predict_torch_lookahead(tid_to_slot, arena, target, output) -> List[int]:
-    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm) on GPU from block L's residual output."""
+_TORCH_LOOKAHEAD_DTYPES = {
+    "float32": torch.float32, "fp32": torch.float32, "torch.float32": torch.float32,
+    "float16": torch.float16, "fp16": torch.float16, "torch.float16": torch.float16,
+    "bfloat16": torch.bfloat16, "bf16": torch.bfloat16, "torch.bfloat16": torch.bfloat16,
+    "float64": torch.float64, "fp64": torch.float64, "torch.float64": torch.float64,
+}
+
+
+def _parse_torch_dtype(name: Optional[str]) -> Optional[torch.dtype]:
+    if name is None:
+        return None
+    if isinstance(name, torch.dtype):
+        return name
+    return _TORCH_LOOKAHEAD_DTYPES.get(str(name).lower())
+
+
+def _torch_rms_norm(
+    x: torch.Tensor,
+    weight: Optional[torch.Tensor],
+    eps: float,
+    compute_dtype: Optional[str],
+    out_dtype: Optional[str],
+) -> torch.Tensor:
+    c_dt = _parse_torch_dtype(compute_dtype) or torch.float32
+    o_dt = _parse_torch_dtype(out_dtype) or x.dtype
+    xc = x.to(dtype=c_dt) if x.dtype != c_dt else x
+    y = xc * torch.rsqrt(xc.pow(2).mean(dim=-1, keepdim=True) + eps)
+    if weight is not None:
+        wc = weight if (weight.device == y.device and weight.dtype == c_dt) else weight.to(device=y.device, dtype=c_dt)
+        y = y * wc
+    return y.to(dtype=o_dt) if y.dtype != o_dt else y
+
+
+def _apply_torch_post_steps(tid_to_slot, arena, post_steps, output: torch.Tensor, on_skip=None) -> Optional[torch.Tensor]:
+    """Execute graph-typed `post_steps` from `custom::moe_fused`'s output to block output `x_out`."""
+    def _fail(reason: str):
+        if on_skip is not None:
+            on_skip(reason)
+        return None
+
+    x = output
+    for step in post_steps:
+        kind = step.kind
+        if kind == "cast":
+            o_dt = _parse_torch_dtype(step.out_dtype)
+            if o_dt is not None and x.dtype != o_dt:
+                x = x.to(dtype=o_dt)
+        elif kind == "scale_scalar":
+            x = x * float(step.scalar)
+            o_dt = _parse_torch_dtype(step.out_dtype)
+            if o_dt is not None and x.dtype != o_dt:
+                x = x.to(dtype=o_dt)
+        elif kind == "scale_param":
+            slot = tid_to_slot.get(step.tensor_tid)
+            p_t = arena[slot] if slot is not None else None
+            if not isinstance(p_t, torch.Tensor):
+                return _fail("step_tensor_missing")
+            if p_t.device.type == "cpu":
+                return _fail("step_tensor_not_on_card")
+            if p_t.device != x.device:
+                p_t = p_t.to(device=x.device)
+            o_dt = _parse_torch_dtype(step.out_dtype)
+            if o_dt is not None:
+                if x.dtype != o_dt:
+                    x = x.to(dtype=o_dt)
+                if p_t.dtype != o_dt:
+                    p_t = p_t.to(dtype=o_dt)
+            elif p_t.dtype != x.dtype:
+                p_t = p_t.to(dtype=x.dtype)
+            x = x * p_t
+        elif kind == "rms_norm":
+            w_t = None
+            if step.tensor_tid is not None:
+                slot = tid_to_slot.get(step.tensor_tid)
+                w_t = arena[slot] if slot is not None else None
+                if not isinstance(w_t, torch.Tensor):
+                    return _fail("step_tensor_missing")
+                if w_t.device.type == "cpu":
+                    return _fail("step_tensor_not_on_card")
+                if tuple(w_t.shape) != (x.shape[-1],):
+                    return _fail("step_tensor_shape")
+            x = _torch_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype)
+        elif kind == "add_ready":
+            slot = tid_to_slot.get(step.tensor_tid)
+            other_t = arena[slot] if slot is not None else None
+            if not isinstance(other_t, torch.Tensor):
+                return _fail("step_tensor_missing")
+            if other_t.device.type == "cpu":
+                return _fail("step_tensor_not_on_card")
+            if other_t.numel() != x.numel() or other_t.shape[-1] != x.shape[-1]:
+                return _fail("step_tensor_shape")
+            if other_t.device != x.device:
+                other_t = other_t.to(device=x.device)
+            other_view = other_t.reshape(x.shape)
+            o_dt = _parse_torch_dtype(step.out_dtype)
+            if o_dt is not None:
+                if x.dtype != o_dt:
+                    x = x.to(dtype=o_dt)
+                if other_view.dtype != o_dt:
+                    other_view = other_view.to(dtype=o_dt)
+            elif other_view.dtype != x.dtype:
+                other_view = other_view.to(dtype=x.dtype)
+            x = other_view + x
+        else:
+            return _fail(f"step_unknown:{kind}")
+    return x
+
+
+def _predict_torch_lookahead(tid_to_slot, arena, target, output, on_skip=None) -> List[int]:
+    """Evaluate resident L+1/L+2 router (post_steps + upstream norm/scale/projection) on GPU."""
+    from neurobrix.core.runtime.expert_residency import PostStep
+
+    def _abort(reason: str) -> List[int]:
+        if on_skip is not None:
+            on_skip(reason)
+        return []
+
     r_slot = tid_to_slot.get(target.router_tid)
     router_w = arena[r_slot] if r_slot is not None else None
-    if not isinstance(router_w, torch.Tensor) or router_w.device.type == "cpu":
+    if not isinstance(router_w, torch.Tensor):
+        return _abort("router_missing")
+    if router_w.device.type == "cpu":
+        return _abort("router_not_on_card")
+    if not isinstance(output, torch.Tensor) or output.device.type == "cpu":
+        return _abort("output_not_on_card")
+
+    post_steps = getattr(target, "post_steps", ()) or ()
+    if not post_steps and getattr(target, "residual_tid", None):
+        scale = float(getattr(target, "residual_scale", 1.0))
+        post_steps = ((PostStep("scale_scalar", scalar=scale),) if scale != 1.0 else ()) + (
+            PostStep("add_ready", tensor_tid=target.residual_tid),
+        )
+    if not post_steps:
+        return _abort("step_tensor_missing")
+
+    x = _apply_torch_post_steps(tid_to_slot, arena, post_steps, output, on_skip=on_skip)
+    if x is None:
         return []
-    res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
-    res_t = arena[res_slot] if res_slot is not None else None
-    if not (isinstance(res_t, torch.Tensor) and res_t.device == output.device and res_t.numel() == output.numel()
-            and res_t.shape[-1] == output.shape[-1]):
-        return []                                           # the next router's input is not known without it
-    x = res_t.reshape(output.shape) + output * target.residual_scale    # the graph reshapes the output before its sum
+
     if x.ndim > 2:
         x = x.reshape(-1, x.shape[-1])
-    if x.device != router_w.device or x.dtype != router_w.dtype:
-        x = x.to(device=router_w.device, dtype=router_w.dtype)
-    if target.norm_tid:
-        n_slot = tid_to_slot.get(target.norm_tid)
-        norm_w = arena[n_slot] if n_slot is not None else None
-        if not (isinstance(norm_w, torch.Tensor) and norm_w.device == x.device and tuple(norm_w.shape) == (x.shape[-1],)):
-            return []
-        x = x * torch.rsqrt(x.float().pow(2).mean(dim=-1, keepdim=True) + target.norm_eps).to(x.dtype) * norm_w.to(x.dtype)
+    if x.device != router_w.device:
+        x = x.to(device=router_w.device)
+
+    norm_tid = getattr(target, "norm_tid", None)
+    norm_eps = getattr(target, "norm_eps", None)
+    if norm_tid is not None or norm_eps is not None:
+        norm_w = None
+        if norm_tid is not None:
+            n_slot = tid_to_slot.get(norm_tid)
+            norm_w = arena[n_slot] if n_slot is not None else None
+            if not isinstance(norm_w, torch.Tensor):
+                return _abort("norm_missing")
+            if norm_w.device.type == "cpu":
+                return _abort("norm_not_on_card")
+            if tuple(norm_w.shape) != (x.shape[-1],):
+                return _abort("norm_shape")
+        x = _torch_rms_norm(
+            x, norm_w, float(norm_eps),
+            getattr(target, "norm_compute_dtype", None),
+            getattr(target, "norm_out_dtype", None),
+        )
+
+    scale_tid = getattr(target, "router_scale_tid", None)
+    if scale_tid is not None:
+        s_slot = tid_to_slot.get(scale_tid)
+        scale_w = arena[s_slot] if s_slot is not None else None
+        if not isinstance(scale_w, torch.Tensor):
+            return _abort("scale_missing")
+        if scale_w.device.type == "cpu":
+            return _abort("scale_not_on_card")
+        if tuple(scale_w.shape) not in ((), (1,), (x.shape[-1],)):
+            return _abort("scale_shape")
+        if scale_w.device != x.device or scale_w.dtype != x.dtype:
+            scale_w = scale_w.to(device=x.device, dtype=x.dtype)
+        x = x * scale_w
+
+    in_scalar = float(getattr(target, "router_input_scalar", 1.0))
+    if in_scalar != 1.0:
+        x = x * in_scalar
+
+    r_dt = _parse_torch_dtype(getattr(target, "router_dtype", None)) or router_w.dtype
+    if x.dtype != r_dt:
+        x = x.to(dtype=r_dt)
     if router_w.ndim != 2:
-        return []
-    if router_w.shape[1] == x.shape[-1]:
-        logits = torch.nn.functional.linear(x, router_w)
-    elif router_w.shape[0] == x.shape[-1]:
+        return _abort("router_shape")
+    if bool(getattr(target, "router_transposed", False)):
+        if router_w.shape[0] != x.shape[-1]:
+            return _abort("router_shape")
         logits = torch.matmul(x, router_w)
     else:
-        return []
+        if router_w.shape[1] != x.shape[-1]:
+            return _abort("router_shape")
+        logits = torch.nn.functional.linear(x, router_w)
+
     bias_w = None
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
-        if not (isinstance(bias_w, torch.Tensor) and tuple(bias_w.shape) == (logits.shape[-1],)):
-            return []
+        if not isinstance(bias_w, torch.Tensor):
+            return _abort("bias_missing")
+        if bias_w.device.type == "cpu":
+            return _abort("bias_not_on_card")
+        if tuple(bias_w.shape) != (logits.shape[-1],):
+            return _abort("bias_shape")
+
     k = min(int(target.top_k), int(logits.shape[-1]))
     if target.choice_routing:       # the target's own routing: score, bias, groups
         from neurobrix.pytorch.core.runtime.graph.moe_choice_routing import choice_route_torch

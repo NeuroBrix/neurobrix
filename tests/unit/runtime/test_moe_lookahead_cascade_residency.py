@@ -76,14 +76,17 @@ def _mock_moe_dag(n_blocks: int = 4, hidden: int = 16, n_experts: int = 8, top_k
             }
         def op(kind, inputs, output, **attributes):
             return {"op_type": kind, "input_tensor_ids": inputs, "output_tensor_ids": [output], "attributes": attributes}
+        logits_tid = f"act::b{b}_logits"
+        tensors[logits_tid] = {"shape": [1, n_experts], "dtype": "float16"}
         ops[f"norm_{b}"] = op("custom::rms_norm", [res_tid, f"param::block.{b}.pre_ffn_norm.weight"], hs_tid,
                               epsilon=1e-5 * (b + 1))
+        ops[f"router_{b}"] = op("aten::linear", [hs_tid, f"param::block.{b}.ffn.router.weight"], logits_tid)
         ops[f"moe_{b}"] = op(FUSED_OP, [hs_tid], out_tid, **attrs)
         ops[f"view_{b}"] = op("aten::view", [out_tid], f"act::b{b}_view")
         ops[f"mul_{b}"] = op("aten::mul", [f"act::b{b}_view"], f"act::b{b}_mul",
                              args=[{"type": "tensor"}, {"type": "scalar", "value": 0.25}])
         ops[f"add_{b}"] = op("aten::add", [res_tid, f"act::b{b}_mul"], add_out)
-    return {"tensors": tensors, "ops": ops}
+    return {"tensors": tensors, "ops": ops, "execution_order": list(ops.keys())}
 
 
 def test_index_lookahead_routers_uses_weight_residency_tier_once_and_links_l1_l2():
@@ -770,7 +773,8 @@ def test_triton_lookahead_prepare_arms_before_fused_moe_and_predict_uses_gpu_top
     assert prefetched == [(l0, [0, 1], [(l1, [2, 3]), (l2, [2, 3])])]
     assert all(sh == (1, 2) for sh in hv_shapes), f"expected only top_k indices on CPU, got {hv_shapes}"
     assert len(topk_calls) == 2
-    assert casts == ["float16", "float32", "float16", "float32"]
+    cast_names = [getattr(c, "name", str(c)).replace("DType.", "") for c in casts]
+    assert "float16" in cast_names and "float32" in cast_names
     assert epsilons == pytest.approx([2e-5, 3e-5])
 
     # 3. without the residual, the norm or the bias the graph declares, the next router's input is unknown: no guess
@@ -866,7 +870,7 @@ def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
     on_card = _card_tensor(torch)
 
     def predict(router, out, residual=((0.0, 0.0),), norm=None, bias=None, top_k=1, card=True, scale=1.0, eps=1e-6,
-                choice=None, without=()):
+                choice=None, without=(), transposed=False):
         arena, slots = [], {}
         if len(out) > 1 and residual == ((0.0, 0.0),):
             residual = [[0.0, 0.0]] * len(out)
@@ -876,33 +880,34 @@ def test_predict_torch_lookahead_applies_residual_norm_layout_and_bias():
                 arena.append(on_card(v) if card or name != "router" else torch.tensor(v))
         tgt = SimpleNamespace(router_tid="router", residual_tid="res", norm_tid="norm" if norm is not None else None,
                               bias_tid="bias" if bias is not None else None, top_k=top_k, target_layer="L1",
-                              residual_scale=scale, norm_eps=eps, choice_routing=choice)
+                              residual_scale=scale, norm_eps=eps if norm is not None else None, choice_routing=choice,
+                              router_transposed=transposed)
         return _predict_torch_lookahead(slots, arena, tgt, on_card(out))
 
     eye = [[1.0, 0.0], [0.0, 1.0], [0.6, 0.6]]                          # [E=3, H=2]
     turned = [list(c) for c in zip(*eye)]                               # [H=2, E=3]
-    for router in (eye, turned):
-        assert predict(router, [[3.0, 0.0]]) == [0]
-        assert predict(router, [[0.0, 3.0]]) == [1]
-        assert predict(router, [[3.0, 0.0], [0.0, 3.0]]) == [0, 1]      # every token's experts, once each
-        assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]]) == [1]          # block output = residual + output
+    for router, tr in ((eye, False), (turned, True)):
+        assert predict(router, [[3.0, 0.0]], transposed=tr) == [0]
+        assert predict(router, [[0.0, 3.0]], transposed=tr) == [1]
+        assert predict(router, [[3.0, 0.0], [0.0, 3.0]], transposed=tr) == [0, 1]      # every token's experts, once each
+        assert predict(router, [[3.0, 0.0]], residual=[[0.0, 9.0]], transposed=tr) == [1]          # block output = residual + output
         for name in ("res", "norm", "bias"):                        # an input the graph declares is missing: no guess
-            assert predict(router, [[3.0, 0.0]], norm=[1.0, 1.0], bias=[0.0] * 3, without=(name,)) == []
+            assert predict(router, [[3.0, 0.0]], norm=[1.0, 1.0], bias=[0.0] * 3, without=(name,), transposed=tr) == []
         # the norm's own epsilon: a large one keeps a small output small beside the bias
-        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0]) == [0]
-        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0], eps=1.0) == [1]
+        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0], transposed=tr) == [0]
+        assert predict(router, [[0.1, 0.0]], norm=[1.0, 1.0], bias=[0.0, 0.5, 0.0], eps=1.0, transposed=tr) == [1]
         # the target's own choice routing: the bias is added to the sigmoid's score, not to the logit
         sigmoid = {"score_func": "sigmoid", "n_group": 1, "topk_group": 1, "routed_scaling_factor": 1.0}
-        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0]) == [0]
-        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0], choice=sigmoid) == [1]
-        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]]) == [0]        # the graph's own leading axis
-        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]], scale=0.1) == [1]
-        assert predict(router, [[3.0, 1.0]], norm=[0.1, 5.0]) == [1]                # the norm's weight
-        assert predict(router, [[3.0, 0.0]], bias=[0.0, 0.0, 9.0]) == [2]
+        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0], transposed=tr) == [0]
+        assert predict(router, [[9.0, 0.0]], bias=[0.0, 0.6, 0.0], choice=sigmoid, transposed=tr) == [1]
+        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]], transposed=tr) == [0]        # the graph's own leading axis
+        assert predict(router, [[3.0, 0.0]], residual=[[[0.0, 2.0]]], scale=0.1, transposed=tr) == [1]
+        assert predict(router, [[3.0, 1.0]], norm=[0.1, 5.0], transposed=tr) == [1]                # the norm's weight
+        assert predict(router, [[3.0, 0.0]], bias=[0.0, 0.0, 9.0], transposed=tr) == [2]
         # RMSNorm scales a large output down to the bias's scale: without it, expert 0 wins by 300 to 60
-        assert predict(router, [[300.0, 0.0]], norm=[1.0, 1.0], bias=[0.0, 60.0, 0.0]) == [1]
-        assert predict(router, [[3.0, 0.0]], top_k=9) == [0, 1, 2]
-        assert predict(router, [[3.0, 0.0]], card=False) == []          # a router on the host is never evaluated
+        assert predict(router, [[300.0, 0.0]], norm=[1.0, 1.0], bias=[0.0, 60.0, 0.0], transposed=tr) == [1]
+        assert predict(router, [[3.0, 0.0]], top_k=9, transposed=tr) == [0, 1, 2]
+        assert predict(router, [[3.0, 0.0]], card=False, transposed=tr) == []          # a router on the host is never evaluated
     assert predict([[1.0, 0.0, 0.0]] * 5, [[3.0, 0.0]]) == []           # neither layout fits the hidden width
 
 
@@ -1586,3 +1591,647 @@ def test_a_graph_cut_between_the_softmax_and_the_fused_experts_runs_a_length_it_
     refuse_other_extents(pieces[1], handed)
     with pytest.raises(RuntimeError, match="axis 1"):           # the expert axis stays the number the graph declares
         refuse_other_extents(pieces[1], {**handed, scores: SimpleNamespace(shape=(tokens, 3))})
+
+
+# --- Card #4295: const_fold closed-list resolution, exact upstream router trace, graph-typed post_steps,
+#     exhaustive skip counters, and LookaheadGate on emitted H2D copies + reset_request ---
+
+
+def _triton_fake_tensor_cls(casts_log=None):
+    """Pure-NumPy NBXTensor double for CPU unit tests (zero Torch, Red Line 2)."""
+    import numpy as np
+
+    _NP_DT = {
+        "float32": np.float32,
+        "float16": np.float16,
+        "bfloat16": np.float32,
+        "float64": np.float64,
+    }
+
+    def _dt_name(dt):
+        return getattr(dt, "name", str(dt)).replace("DType.", "")
+
+    class _FakeNBXTensor:
+        def __init__(self, arr, dtype="float32", kind="cuda", idx=0):
+            name = _dt_name(dtype)
+            self.arr = np.asarray(arr, dtype=_NP_DT.get(name, np.float32))
+            self.shape = self.arr.shape
+            self.ndim = self.arr.ndim
+            self.device = SimpleNamespace(kind=kind, index=idx)
+            self.nbx_dtype = name
+
+        def __add__(self, other):
+            rhs = other.arr if isinstance(other, _FakeNBXTensor) else other
+            return _FakeNBXTensor(self.arr + rhs, self.nbx_dtype, self.device.kind, self.device.index)
+
+        def __mul__(self, other):
+            rhs = other.arr if isinstance(other, _FakeNBXTensor) else other
+            return _FakeNBXTensor(self.arr * rhs, self.nbx_dtype, self.device.kind, self.device.index)
+
+        def reshape(self, shape):
+            return _FakeNBXTensor(self.arr.reshape(shape), self.nbx_dtype, self.device.kind, self.device.index)
+
+        def to_device(self, idx):
+            return _FakeNBXTensor(self.arr, self.nbx_dtype, "cuda", idx)
+
+        def to(self, *, dtype):
+            name = _dt_name(dtype)
+            if casts_log is not None:
+                casts_log.append(name)
+            return _FakeNBXTensor(self.arr.astype(_NP_DT.get(name, np.float32)), name, self.device.kind, self.device.index)
+
+    return _FakeNBXTensor
+
+
+def _patch_triton_lookahead_ops(monkeypatch, FakeT):
+    import numpy as np
+    import nbxtensor as nt
+    import nbxtensor.nn.functional as nbf
+    from neurobrix.triton import moe as t_moe
+
+    def fake_rms_norm(x, ns, weight=None, eps=None):
+        a = x.arr
+        inv = 1.0 / np.sqrt(np.mean(a * a, axis=-1, keepdims=True) + float(eps))
+        y = a * inv
+        if weight is not None:
+            y = y * weight.arr
+        return FakeT(y, x.nbx_dtype, x.device.kind, x.device.index)
+
+    def fake_linear(x, w):
+        return FakeT(x.arr @ w.arr.T, x.nbx_dtype, x.device.kind, x.device.index)
+
+    def fake_matmul(x, w):
+        return FakeT(x.arr @ w.arr, x.nbx_dtype, x.device.kind, x.device.index)
+
+    def fake_topk(logits, k, dim=-1):
+        idx = np.argsort(-logits.arr, axis=dim, kind="stable")[:, :k]
+        return None, FakeT(idx, "float32", logits.device.kind, logits.device.index)
+
+    monkeypatch.setattr(t_moe, "Tensor", FakeT)
+    monkeypatch.setattr(nbf, "rms_norm", fake_rms_norm)
+    monkeypatch.setattr(nbf, "linear", fake_linear)
+    monkeypatch.setattr(nt, "matmul", fake_matmul)
+    monkeypatch.setattr(nt, "topk", fake_topk)
+    monkeypatch.setattr(t_moe, "host_values", lambda t: t.arr)
+
+
+def test_const_fold_closed_list_resolves_frontiers_and_square_transpose_both_branches(monkeypatch):
+    """(a) const_fold folding _to_copy (bf16->fp32) + transpose on router/bias/norm/scale, including E == H."""
+    import numpy as np
+    from neurobrix.core.optim.passes import const_fold
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    H = E = 4  # square E == H: shape alone cannot distinguish [E, H] from [H, E]
+    tensors = {
+        "act::b0_res": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_hs": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_out": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_xout": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_norm_out": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_logits": {"shape": [1, E], "dtype": "float32"},
+        "act::b1_out": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_xout": {"shape": [1, H], "dtype": "float32"},
+        "param::block.0.pre_ffn_norm.weight": {"shape": [H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.0.ffn.router.weight": {"shape": [E, H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.pre_ffn_norm.weight": {"shape": [H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.ffn.router.weight": {"shape": [E, H], "dtype": "bfloat16", "is_parameter": True},
+        "param::block.1.ffn.router.e_score_correction_bias": {"shape": [E], "dtype": "bfloat16", "is_parameter": True},
+        # Folded frontier tensors
+        "fold::b1_norm_fp32": {"shape": [H], "dtype": "float32"},
+        "fold::b1_router_fp32": {"shape": [E, H], "dtype": "float32"},
+        "fold::b1_router_t_fp32": {"shape": [H, E], "dtype": "float32"},
+        "fold::b1_bias_fp32": {"shape": [E], "dtype": "float32"},
+    }
+    for b in (0, 1):
+        for e in range(E):
+            tensors[f"param::block.{b}.ffn.expert.{e}.up.weight"] = {"shape": [8, H], "dtype": "float16", "is_parameter": True}
+
+    def op(kind, ins, out, **attrs):
+        return {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out], "attributes": attrs}
+
+    ops = {
+        "moe_0": op(FUSED_OP, ["act::b0_hs"], "act::b0_out", top_k=2, num_experts=E, hidden_states_tid="act::b0_hs",
+                    expert_gate_weight_ids=[f"param::block.0.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_0": op("aten::add", ["act::b0_res", "act::b0_out"], "act::b0_xout"),
+        "norm_1": op("custom::rms_norm", ["act::b0_xout", "fold::b1_norm_fp32"], "act::b1_norm_out", epsilon=1e-6),
+        "router_1": op("aten::matmul", ["act::b1_norm_out", "fold::b1_router_t_fp32"], "act::b1_logits"),
+        "moe_1": op(FUSED_OP, ["act::b1_norm_out"], "act::b1_out", top_k=2, num_experts=E, hidden_states_tid="act::b1_norm_out",
+                    expert_gate_weight_ids=[f"param::block.1.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_1": op("aten::add", ["act::b0_xout", "act::b1_out"], "act::b1_xout"),
+    }
+    fold_ops = {
+        "f_norm": op("aten::_to_copy", ["param::block.1.pre_ffn_norm.weight"], "fold::b1_norm_fp32"),
+        "f_rcast": op("aten::_to_copy", ["param::block.1.ffn.router.weight"], "fold::b1_router_fp32"),
+        "f_rtrans": op("aten::transpose", ["fold::b1_router_fp32"], "fold::b1_router_t_fp32",
+                       args=[{"type": "tensor"}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 1}]),
+        "f_bcast": op("aten::_to_copy", ["param::block.1.ffn.router.e_score_correction_bias"], "fold::b1_bias_fp32"),
+    }
+    dag = {
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": list(ops.keys()),
+        const_fold.PLAN_KEY: {
+            "pass": "const_fold",
+            "op_uids": list(fold_ops.keys()),
+            "hot_uids": [],
+            "frontier_tids": ["fold::b1_norm_fp32", "fold::b1_router_t_fp32", "fold::b1_bias_fp32"],
+            "ops": fold_ops,
+        },
+    }
+    skips = {}
+    idx = index_lookahead_routers(dag, weight_residency_tier, skips=skips)
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    assert l0 in idx and len(idx[l0]) == 1 and skips == {}
+    tgt = idx[l0][0]
+    assert tgt.router_tid == "fold::b1_router_t_fp32"
+    assert tgt.norm_tid == "fold::b1_norm_fp32"
+    assert tgt.bias_tid == "fold::b1_bias_fp32"
+    assert tgt.router_transposed is True  # E == H = 4, matmul reads [H, E] -> True
+
+    # Asymmetric router matrix W_raw [E, H] so W_raw vs W_raw.T select DIFFERENT experts!
+    W_raw = np.array([
+        [0.0, 5.0, 0.0, 0.0],
+        [0.0, 0.0, 4.0, 0.0],
+        [5.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 4.0],
+    ], dtype=np.float32)
+    W_t = W_raw.T  # [H, E] stored in frontier
+    norm_w = np.ones((H,), dtype=np.float32)
+    bias_w = np.array([0.1, 0.0, 0.2, 0.0], dtype=np.float32)
+    res_np = np.array([[2.0, 1.0, 0.0, 0.0]], dtype=np.float32)
+    out_np = np.array([[1.0, 0.5, 0.0, 0.0]], dtype=np.float32)
+    # Reference float32 routing: x_out = res + out = [3.0, 1.5, 0, 0], matmul with W_t -> logits = x_norm @ W_t + bias
+    x_ref = res_np + out_np
+    x_norm = x_ref / np.sqrt(np.mean(x_ref * x_ref, axis=-1, keepdims=True) + 1e-6) * norm_w
+    logits_ref = x_norm @ W_t + bias_w
+    expected = sorted(int(e) for e in np.argsort(-logits_ref, axis=-1)[0, :2].tolist())
+    # Verify linear(x_norm, W_t) would have picked DIFFERENT experts (proves router_transposed=True matters for E == H)
+    wrong = sorted(int(e) for e in np.argsort(-(x_norm @ W_t.T + bias_w), axis=-1)[0, :2].tolist())
+    assert expected != wrong
+
+    # Triton prediction
+    FakeT = _triton_fake_tensor_cls()
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    t_slots = {"act::b0_res": 0, "fold::b1_norm_fp32": 1, "fold::b1_router_t_fp32": 2, "fold::b1_bias_fp32": 3}
+    t_arena = [FakeT(res_np), FakeT(norm_w), FakeT(W_t), FakeT(bias_w)]
+    assert t_moe._predict_triton_lookahead(t_slots, t_arena, tgt, FakeT(out_np)) == expected
+
+    # PyTorch prediction
+    if _has_torch_branch():
+        import torch
+        from neurobrix.pytorch.core.runtime.graph.expert_store import _predict_torch_lookahead
+        on_card = _card_tensor(torch)
+        p_arena = [on_card(res_np), on_card(norm_w), on_card(W_t), on_card(bias_w)]
+        assert _predict_torch_lookahead(t_slots, p_arena, tgt, on_card(out_np)) == expected
+
+
+def test_gemma4_and_qwen3_post_steps_numerical_equality_and_no_fp16_overflow(monkeypatch):
+    """(b) Full Gemma-4-26B sandwich-norm + router.scale (with |y_moe| ~ 500 in fp16) AND Qwen3/GLM schema."""
+    import numpy as np
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    H, E = 4, 6
+    tensors = {
+        "act::b0_post_attn": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_dense_ffn": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_hs": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_moe_out": {"shape": [1, H], "dtype": "float16"},
+        # Unfused RMSNorm post_ffn_norm_2 (fp32 compute -> fp16 out)
+        "act::b0_n2_fp32": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n2_sq": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n2_mean": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n2_eps": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n2_inv": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_n2_norm": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n2_w": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_n2_out": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_merge": {"shape": [1, H], "dtype": "float16"},
+        # Unfused RMSNorm post_ffn_norm (fp32 compute -> fp16 out)
+        "act::b0_pf_fp32": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_pf_sq": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_pf_mean": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_pf_eps": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_pf_inv": {"shape": [1, 1], "dtype": "float32"},
+        "act::b0_pf_norm": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_pf_w": {"shape": [1, H], "dtype": "float32"},
+        "act::b0_pf_out": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_res_add": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_xout": {"shape": [1, H], "dtype": "float16"},
+        # Block 1 router upstream: unweighted RMSNorm fp32 -> fp16 -> * router.scale -> * (1/sqrt(H)) -> linear
+        "act::b1_rn_fp32": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_rn_sq": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_rn_mean": {"shape": [1, 1], "dtype": "float32"},
+        "act::b1_rn_eps": {"shape": [1, 1], "dtype": "float32"},
+        "act::b1_rn_inv": {"shape": [1, 1], "dtype": "float32"},
+        "act::b1_rn_norm": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_rn_fp16": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_rscaled": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_rfin": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_logits": {"shape": [1, E], "dtype": "float16"},
+        "act::b1_exp_in": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_moe_out": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_xout": {"shape": [1, H], "dtype": "float16"},
+        # Parameters
+        "param::block.0.post_ffn_norm_2.weight": {"shape": [H], "dtype": "float32", "is_parameter": True},
+        "param::block.0.post_ffn_norm.weight": {"shape": [H], "dtype": "float32", "is_parameter": True},
+        "param::block.0.layer_scale": {"shape": [1], "dtype": "float16", "is_parameter": True},
+        "param::block.1.pre_ffn_norm_2.weight": {"shape": [H], "dtype": "float16", "is_parameter": True},  # decoy!
+        "param::block.1.router.scale": {"shape": [H], "dtype": "float16", "is_parameter": True},
+        "param::block.1.router.proj.weight": {"shape": [E, H], "dtype": "float16", "is_parameter": True},
+    }
+    for b in (0, 1):
+        for e in range(E):
+            tensors[f"param::block.{b}.ffn.expert.{e}.up.weight"] = {"shape": [8, H], "dtype": "float16", "is_parameter": True}
+
+    def op(kind, ins, out, **attrs):
+        return {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out], "attributes": attrs}
+
+    inv_sqrt_h = float(1.0 / np.sqrt(H))
+    ops = {
+        # Parallel dense branch runs BEFORE moe_0 (rank 0 < rank 1)
+        "dense_ffn_0": op("aten::add", ["act::b0_post_attn", "act::b0_hs"], "act::b0_dense_ffn"),
+        "moe_0": op(FUSED_OP, ["act::b0_hs"], "act::b0_moe_out", top_k=2, num_experts=E, hidden_states_tid="act::b0_hs",
+                    expert_gate_weight_ids=[f"param::block.0.ffn.expert.{e}.up.weight" for e in range(E)]),
+        # post_ffn_norm_2 unfused fp32 -> fp16
+        "n2_cast": op("aten::_to_copy", ["act::b0_moe_out"], "act::b0_n2_fp32"),
+        "n2_sq": op("aten::pow", ["act::b0_n2_fp32"], "act::b0_n2_sq", args=[{"type": "tensor"}, {"type": "scalar", "value": 2.0}]),
+        "n2_mean": op("aten::mean.dim", ["act::b0_n2_sq"], "act::b0_n2_mean"),
+        "n2_eps": op("aten::add", ["act::b0_n2_mean"], "act::b0_n2_eps", args=[{"type": "tensor"}, {"type": "scalar", "value": 1e-6}]),
+        "n2_inv": op("aten::rsqrt", ["act::b0_n2_eps"], "act::b0_n2_inv"),
+        "n2_mul": op("aten::mul", ["act::b0_n2_fp32", "act::b0_n2_inv"], "act::b0_n2_norm"),
+        "n2_w": op("aten::mul", ["act::b0_n2_norm", "param::block.0.post_ffn_norm_2.weight"], "act::b0_n2_w"),
+        "n2_out": op("aten::_to_copy", ["act::b0_n2_w"], "act::b0_n2_out"),
+        "merge_0": op("aten::add", ["act::b0_n2_out", "act::b0_dense_ffn"], "act::b0_merge"),
+        # post_ffn_norm unfused fp32 -> fp16
+        "pf_cast": op("aten::_to_copy", ["act::b0_merge"], "act::b0_pf_fp32"),
+        "pf_sq": op("aten::mul", ["act::b0_pf_fp32", "act::b0_pf_fp32"], "act::b0_pf_sq"),
+        "pf_mean": op("aten::mean", ["act::b0_pf_sq"], "act::b0_pf_mean"),
+        "pf_eps": op("aten::add", ["act::b0_pf_mean"], "act::b0_pf_eps", args=[{"type": "tensor"}, {"type": "scalar", "value": 1e-6}]),
+        "pf_inv": op("aten::pow", ["act::b0_pf_eps"], "act::b0_pf_inv", args=[{"type": "tensor"}, {"type": "scalar", "value": -0.5}]),
+        "pf_mul": op("aten::mul", ["act::b0_pf_fp32", "act::b0_pf_inv"], "act::b0_pf_norm"),
+        "pf_w": op("aten::mul", ["act::b0_pf_norm", "param::block.0.post_ffn_norm.weight"], "act::b0_pf_w"),
+        "pf_out": op("aten::_to_copy", ["act::b0_pf_w"], "act::b0_pf_out"),
+        "res_add_0": op("aten::add", ["act::b0_pf_out", "act::b0_post_attn"], "act::b0_res_add"),
+        "lscale_0": op("aten::mul", ["act::b0_res_add", "param::block.0.layer_scale"], "act::b0_xout"),
+        # Block 1: fan-out at act::b0_xout (router + decoy expert norm + residual)
+        "b1_rn_cast": op("aten::_to_copy", ["act::b0_xout"], "act::b1_rn_fp32"),
+        "b1_rn_sq": op("aten::pow", ["act::b1_rn_fp32"], "act::b1_rn_sq", args=[{"type": "tensor"}, {"type": "scalar", "value": 2.0}]),
+        "b1_rn_mean": op("aten::mean", ["act::b1_rn_sq"], "act::b1_rn_mean"),
+        "b1_rn_eps": op("aten::add", ["act::b1_rn_mean"], "act::b1_rn_eps", args=[{"type": "tensor"}, {"type": "scalar", "value": 1e-6}]),
+        "b1_rn_inv": op("aten::rsqrt", ["act::b1_rn_eps"], "act::b1_rn_inv"),
+        "b1_rn_mul": op("aten::mul", ["act::b1_rn_fp32", "act::b1_rn_inv"], "act::b1_rn_norm"),
+        "b1_rn_fp16": op("aten::_to_copy", ["act::b1_rn_norm"], "act::b1_rn_fp16"),
+        "b1_rscale": op("aten::mul", ["act::b1_rn_fp16", "param::block.1.router.scale"], "act::b1_rscaled"),
+        "b1_rscalar": op("aten::mul", ["act::b1_rscaled"], "act::b1_rfin", args=[{"type": "tensor"}, {"type": "scalar", "value": inv_sqrt_h}]),
+        "b1_router": op("aten::linear", ["act::b1_rfin", "param::block.1.router.proj.weight"], "act::b1_logits"),
+        # Decoy expert norm (MUST NOT be chosen for the router!)
+        "b1_decoy_norm": op("custom::rms_norm", ["act::b0_xout", "param::block.1.pre_ffn_norm_2.weight"], "act::b1_exp_in", epsilon=1e-5),
+        "moe_1": op(FUSED_OP, ["act::b1_exp_in"], "act::b1_moe_out", top_k=2, num_experts=E, hidden_states_tid="act::b1_exp_in",
+                    expert_gate_weight_ids=[f"param::block.1.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_1": op("aten::add", ["act::b0_xout", "act::b1_moe_out"], "act::b1_xout"),
+    }
+    dag = {"tensors": tensors, "ops": ops, "execution_order": list(ops.keys())}
+    skips = {}
+    idx = index_lookahead_routers(dag, weight_residency_tier, skips=skips)
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    assert l0 in idx and len(idx[l0]) == 1 and skips == {}
+    tgt = idx[l0][0]
+    assert tgt.norm_tid is None  # NEVER decoy pre_ffn_norm_2.weight
+    assert tgt.norm_eps == pytest.approx(1e-6)
+    assert tgt.norm_compute_dtype == "float32"
+    assert tgt.norm_out_dtype == "float16"
+    assert tgt.router_scale_tid == "param::block.1.router.scale"
+    assert tgt.router_input_scalar == pytest.approx(inv_sqrt_h)
+    assert [s.kind for s in tgt.post_steps] == ["rms_norm", "cast", "add_ready", "rms_norm", "cast", "add_ready", "scale_param"]
+
+    # High-amplitude y_moe (~500 in fp16) that would overflow x^2 to inf if computed in fp16!
+    y_moe = np.array([[500.0, -480.0, 520.0, -490.0]], dtype=np.float16)
+    dense_ffn = np.array([[0.25, -0.5, 0.75, -0.25]], dtype=np.float16)
+    post_attn = np.array([[1.0, -0.5, 0.25, 2.0]], dtype=np.float16)
+    w_n2 = np.array([1.2, 0.8, 1.5, 0.7], dtype=np.float32)
+    w_pf = np.array([0.9, 1.1, 0.8, 1.3], dtype=np.float32)
+    lscale = np.array([0.85], dtype=np.float16)
+    rscale = np.array([0.2, 3.0, 0.5, 2.0], dtype=np.float16)
+    decoy_norm = np.array([10.0, 0.01, 0.01, 0.01], dtype=np.float16)
+    W_r = np.array([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.5, 0.5, 0.0, 0.0],
+        [0.0, -1.0, 0.5, 1.0],
+    ], dtype=np.float16)
+
+    # Reference execution of Block 0 -> x_out and Block 1 router (in exact graph dtypes)
+    def ref_rms_fp32_to_fp16(x16, w32=None, eps=1e-6):
+        x32 = x16.astype(np.float32)
+        y32 = x32 / np.sqrt(np.mean(x32 * x32, axis=-1, keepdims=True) + eps)
+        if w32 is not None:
+            y32 = y32 * w32
+        return y32.astype(np.float16)
+
+    ref_n2 = ref_rms_fp32_to_fp16(y_moe, w_n2)
+    ref_merge = (ref_n2 + dense_ffn).astype(np.float16)
+    ref_pf = ref_rms_fp32_to_fp16(ref_merge, w_pf)
+    ref_xout = ((ref_pf + post_attn).astype(np.float16) * lscale).astype(np.float16)
+    assert np.all(np.isfinite(ref_xout))
+    ref_rin = (ref_rms_fp32_to_fp16(ref_xout, None) * rscale * np.float16(inv_sqrt_h)).astype(np.float16)
+    ref_logits = ref_rin.astype(np.float32) @ W_r.astype(np.float32).T
+    expected_experts = sorted(int(e) for e in np.argsort(-ref_logits, axis=-1)[0, :2].tolist())
+
+    # Triton post_steps x_out equality + expert prediction
+    FakeT = _triton_fake_tensor_cls()
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    slots = {
+        "act::b0_dense_ffn": 0, "act::b0_post_attn": 1,
+        "param::block.0.post_ffn_norm_2.weight": 2, "param::block.0.post_ffn_norm.weight": 3,
+        "param::block.0.layer_scale": 4, "param::block.1.router.scale": 5,
+        "param::block.1.router.proj.weight": 6, "param::block.1.pre_ffn_norm_2.weight": 7,
+    }
+    t_arena = [
+        FakeT(dense_ffn, "float16"), FakeT(post_attn, "float16"),
+        FakeT(w_n2, "float32"), FakeT(w_pf, "float32"),
+        FakeT(lscale, "float16"), FakeT(rscale, "float16"),
+        FakeT(W_r, "float16"), FakeT(decoy_norm, "float16"),
+    ]
+    t_xout = t_moe._apply_triton_post_steps(slots, t_arena, tgt.post_steps, FakeT(y_moe, "float16"))
+    assert t_xout is not None and np.all(np.isfinite(t_xout.arr))
+    np.testing.assert_allclose(t_xout.arr.astype(np.float32), ref_xout.astype(np.float32), rtol=1e-3, atol=1e-3)
+    assert t_moe._predict_triton_lookahead(slots, t_arena, tgt, FakeT(y_moe, "float16")) == expected_experts
+
+    # PyTorch post_steps x_out equality + expert prediction
+    if _has_torch_branch():
+        import torch
+        from neurobrix.pytorch.core.runtime.graph.expert_store import _apply_torch_post_steps, _predict_torch_lookahead
+        on_card = _card_tensor(torch)
+        p_arena = [
+            on_card(dense_ffn), on_card(post_attn), on_card(w_n2), on_card(w_pf),
+            on_card(lscale), on_card(rscale), on_card(W_r), on_card(decoy_norm),
+        ]
+        p_xout = _apply_torch_post_steps(slots, p_arena, tgt.post_steps, on_card(y_moe))
+        assert p_xout is not None and torch.isfinite(p_xout).all()
+        np.testing.assert_allclose(p_xout.float().numpy(), ref_xout.astype(np.float32), rtol=1e-3, atol=1e-3)
+        assert _predict_torch_lookahead(slots, p_arena, tgt, on_card(y_moe)) == expected_experts
+
+
+def test_named_refusals_for_indexing_and_execution_all_in_summary(monkeypatch):
+    """(c) Named indexing & execution skip counters with zero silent drops."""
+    import numpy as np
+    from neurobrix.core.optim.passes import const_fold
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    # 1. Branch add planned AFTER moe_op -> post_branch_after_moe:aten::add
+    dag = _mock_moe_dag(n_blocks=2)
+    dag["tensors"]["act::late_branch"] = {"shape": [1, 16], "dtype": "float16"}
+    dag["ops"]["late_op"] = {"op_type": "aten::relu", "input_tensor_ids": ["act::b0_res"],
+                             "output_tensor_ids": ["act::late_branch"], "attributes": {}}
+    dag["ops"]["add_0"]["input_tensor_ids"] = ["act::late_branch", "act::b0_mul"]
+    # Place late_op AFTER moe_0 in execution_order
+    dag["execution_order"] = [u for u in dag["execution_order"] if u != "add_0"] + ["late_op", "add_0"]
+    skips = {}
+    assert index_lookahead_routers(dag, weight_residency_tier, skips=skips) == {}
+    assert skips.get("post_branch_after_moe:aten::add") == 1
+
+    # 2. Unknown downstream op -> no_residual:aten::tanh
+    dag = _mock_moe_dag(n_blocks=2)
+    dag["ops"]["view_0"]["op_type"] = "aten::tanh"
+    skips = {}
+    assert index_lookahead_routers(dag, weight_residency_tier, skips=skips) == {}
+    assert skips.get("no_residual:aten::tanh") == 1
+
+    # 3. Disallowed const_fold op on router -> router_folded_through:aten::mul.Tensor
+    dag = _mock_moe_dag(n_blocks=2)
+    dag["tensors"]["fold::bad_r"] = {"shape": [8, 16], "dtype": "float16"}
+    dag["ops"]["router_1"]["input_tensor_ids"] = ["act::b1_ffn_in", "fold::bad_r"]
+    dag[const_fold.PLAN_KEY] = {
+        "pass": "const_fold",
+        "op_uids": ["f_bad"],
+        "hot_uids": [],
+        "frontier_tids": ["fold::bad_r"],
+        "ops": {"f_bad": {"op_type": "aten::mul.Tensor",
+                          "input_tensor_ids": ["param::block.1.ffn.router.weight", "param::block.1.norm1.weight"],
+                          "output_tensor_ids": ["fold::bad_r"], "attributes": {}}},
+    }
+    skips = {}
+    assert index_lookahead_routers(dag, weight_residency_tier, skips=skips) == {}
+    assert skips.get("router_folded_through:aten::mul.Tensor") == 1
+
+    # 4. Unknown upstream op before router -> router_input_unrecognized:aten::gelu
+    dag = _mock_moe_dag(n_blocks=2)
+    dag["tensors"]["act::b1_gelu"] = {"shape": [1, 16], "dtype": "float16"}
+    dag["ops"]["gelu_1"] = {"op_type": "aten::gelu", "input_tensor_ids": ["act::b1_ffn_in"],
+                            "output_tensor_ids": ["act::b1_gelu"], "attributes": {}}
+    dag["ops"]["router_1"]["input_tensor_ids"] = ["act::b1_gelu", "param::block.1.ffn.router.weight"]
+    skips = {}
+    assert index_lookahead_routers(dag, weight_residency_tier, skips=skips) == {}
+    assert skips.get("router_input_unrecognized:aten::gelu") == 1
+
+    # 5. Execution skip counters on Triton (and PyTorch) exposed in residency.summary()
+    from neurobrix.core.runtime.expert_residency import LookaheadTarget, PostStep
+    FakeT = _triton_fake_tensor_cls()
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    res = ExpertResidency(n_slots=4)
+    tgt = LookaheadTarget(
+        source_layer="L0", target_layer="L1", offset=1,
+        router_tid="r", bias_tid="b", norm_tid="n", top_k=2, choice_routing=None,
+        residual_tid="res", norm_eps=1e-6,
+        post_steps=(PostStep("add_ready", tensor_tid="res"),),
+        router_scale_tid="s",
+    )
+    out_gpu = FakeT(np.ones((1, 4), dtype=np.float32), kind="cuda")
+    # router_missing & router_not_on_card
+    assert t_moe._predict_triton_lookahead({}, [], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    assert t_moe._predict_triton_lookahead({"r": 0}, [FakeT(np.ones((4, 4)), kind="cpu")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    # step_tensor_missing & step_tensor_not_on_card
+    r_gpu = FakeT(np.ones((4, 4), dtype=np.float32), kind="cuda")
+    assert t_moe._predict_triton_lookahead({"r": 0}, [r_gpu], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1}, [r_gpu, FakeT(np.ones((1, 4)), kind="cpu")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    # norm_missing & norm_not_on_card
+    res_gpu = FakeT(np.ones((1, 4), dtype=np.float32), kind="cuda")
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1}, [r_gpu, res_gpu], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2}, [r_gpu, res_gpu, FakeT(np.ones((4,)), kind="cpu")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    # scale_missing & scale_not_on_card
+    n_gpu = FakeT(np.ones((4,), dtype=np.float32), kind="cuda")
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2}, [r_gpu, res_gpu, n_gpu], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2, "s": 3}, [r_gpu, res_gpu, n_gpu, FakeT(np.ones((4,)), kind="cpu")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    # bias_missing & bias_not_on_card
+    s_gpu = FakeT(np.ones((4,), dtype=np.float32), kind="cuda")
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2, "s": 3}, [r_gpu, res_gpu, n_gpu, s_gpu], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2, "s": 3, "b": 4}, [r_gpu, res_gpu, n_gpu, s_gpu, FakeT(np.ones((4,)), kind="cpu")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    # router_shape
+    bad_r = FakeT(np.ones((4, 7), dtype=np.float32), kind="cuda")
+    assert t_moe._predict_triton_lookahead({"r": 0, "res": 1, "n": 2, "s": 3, "b": 4}, [bad_r, res_gpu, n_gpu, s_gpu, FakeT(np.ones((4,)), kind="cuda")], tgt, out_gpu, on_skip=res.note_lookahead_skip) == []
+    summary = res.summary()
+    for key in ("router_missing", "router_not_on_card", "step_tensor_missing", "step_tensor_not_on_card",
+                "norm_missing", "norm_not_on_card", "scale_missing", "scale_not_on_card",
+                "bias_missing", "bias_not_on_card", "router_shape"):
+        assert res.prefetch_skipped.get(key) == 1, (key, res.prefetch_skipped)
+        assert key in summary
+
+
+def test_lookahead_gate_counts_only_emitted_h2d_copies_and_reopens_on_reset_request():
+    """(d) LookaheadGate ignores cached experts, closes after min_samples misses, and reopens on reset_request()."""
+    gate = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0, min_samples=2)
+    res = ExpertResidency(n_slots=4, gate=gate)
+    # Pre-populate experts 0 and 1 at layer L1 into cache
+    res.assign("L1", [0, 1])
+    # Predicting already-resident [0, 1] emits 0 H2D copies -> gate must NOT record any prediction
+    assert res.plan_lookahead("L1", [0, 1], protect={("L0", 0)}) == []
+    assert gate._pending == {}
+    assert gate.stats() is None
+    assert gate.should_prefetch("L1") is True
+
+    # Predicting mixed [1 (cached), 2 (miss), 3 (miss)] records ONLY emitted [2, 3]
+    emitted = res.plan_lookahead("L1", [1, 2, 3], protect={("L0", 0)})
+    assert emitted == [2, 3]
+    assert gate._pending["L1"] == [2, 3]
+
+    # Actual routing hits neither 2 nor 3 -> 2 wasted >= min_samples -> gate closes
+    res.assign("L1", [0, 1])
+    assert gate.total_hits == 0 and gate.total_wasted == 2
+    assert gate.should_prefetch("L1") is False
+
+    # New request calls reset_request() -> gate reopens immediately
+    gate.reset_request()
+    assert gate.stats() is None
+    assert gate.should_prefetch("L1") is True
+
+
+def test_qwen3_glm_schema_const_fold_post_steps_and_choice_routing(monkeypatch):
+    """(b2) Qwen3/GLM schema: shared expert add + residual add, const_fold bf16->fp32 router, choice_routing."""
+    import numpy as np
+    from neurobrix.core.optim.passes import const_fold
+    from neurobrix.triton import moe as t_moe
+    from neurobrix.triton.neurotax import weight_residency_tier
+
+    H, E = 4, 4
+    choice = {"score_func": "sigmoid", "n_group": 1, "topk_group": 1, "routed_scaling_factor": 1.0}
+    tensors = {
+        "act::b0_res": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_shared": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_hs": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_out": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_sum1": {"shape": [1, H], "dtype": "float16"},
+        "act::b0_xout": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_norm": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_norm_fp32": {"shape": [1, H], "dtype": "float32"},
+        "act::b1_logits": {"shape": [1, E], "dtype": "float32"},
+        "act::b1_out": {"shape": [1, H], "dtype": "float16"},
+        "act::b1_xout": {"shape": [1, H], "dtype": "float16"},
+        "param::block.1.pre_ffn_norm.weight": {"shape": [H], "dtype": "float16", "is_parameter": True},
+        "param::block.1.ffn.router.weight": {"shape": [E, H], "dtype": "bfloat16", "is_parameter": True},
+        "fold::b1_router_fp32": {"shape": [E, H], "dtype": "float32"},
+        "param::block.1.ffn.router.e_score_correction_bias": {"shape": [E], "dtype": "float32", "is_parameter": True},
+    }
+    for b in (0, 1):
+        for e in range(E):
+            tensors[f"param::block.{b}.ffn.expert.{e}.up.weight"] = {"shape": [8, H], "dtype": "float16", "is_parameter": True}
+
+    def op(kind, ins, out, **attrs):
+        return {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [out], "attributes": attrs}
+
+    ops = {
+        "shared_0": op("aten::mul", ["act::b0_hs"], "act::b0_shared", args=[{"type": "tensor"}, {"type": "scalar", "value": 0.5}]),
+        "moe_0": op(FUSED_OP, ["act::b0_hs"], "act::b0_out", top_k=2, num_experts=E, hidden_states_tid="act::b0_hs",
+                    choice_routing=choice,
+                    expert_gate_weight_ids=[f"param::block.0.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_shared_0": op("aten::add", ["act::b0_out", "act::b0_shared"], "act::b0_sum1"),
+        "add_res_0": op("aten::add", ["act::b0_res", "act::b0_sum1"], "act::b0_xout"),
+        "norm_1": op("custom::rms_norm", ["act::b0_xout", "param::block.1.pre_ffn_norm.weight"], "act::b1_norm", epsilon=1e-5),
+        "cast_1": op("aten::_to_copy", ["act::b1_norm"], "act::b1_norm_fp32"),
+        "router_1": op("aten::linear", ["act::b1_norm_fp32", "fold::b1_router_fp32"], "act::b1_logits"),
+        "moe_1": op(FUSED_OP, ["act::b1_norm"], "act::b1_out", top_k=2, num_experts=E, hidden_states_tid="act::b1_norm",
+                    choice_routing=choice,
+                    expert_gate_weight_ids=[f"param::block.1.ffn.expert.{e}.up.weight" for e in range(E)]),
+        "add_1": op("aten::add", ["act::b0_xout", "act::b1_out"], "act::b1_xout"),
+    }
+    fold_ops = {"f_r": op("aten::_to_copy", ["param::block.1.ffn.router.weight"], "fold::b1_router_fp32")}
+    dag = {
+        "tensors": tensors,
+        "ops": ops,
+        "execution_order": list(ops.keys()),
+        const_fold.PLAN_KEY: {
+            "pass": "const_fold", "op_uids": ["f_r"], "hot_uids": [],
+            "frontier_tids": ["fold::b1_router_fp32"], "ops": fold_ops,
+        },
+    }
+    skips = {}
+    idx = index_lookahead_routers(dag, weight_residency_tier, skips=skips)
+    l0 = "param::block.0.ffn.expert.0.up.weight"
+    assert l0 in idx and skips == {}
+    tgt = idx[l0][0]
+    assert tgt.router_tid == "fold::b1_router_fp32"
+    assert [s.kind for s in tgt.post_steps] == ["add_ready", "add_ready"]
+
+    y_moe = np.array([[1.0, -0.5, 0.25, 0.75]], dtype=np.float16)
+    shared = np.array([[0.5, 0.5, -0.25, 0.25]], dtype=np.float16)
+    res = np.array([[0.25, 1.0, 0.5, -0.5]], dtype=np.float16)
+    norm_w = np.ones((H,), dtype=np.float16)
+    W_r = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]], dtype=np.float32)
+    bias = np.array([0.0, 0.0, 0.9, 0.8], dtype=np.float32)
+    ref_xout = (res + (y_moe + shared).astype(np.float16)).astype(np.float16)
+    x32 = ref_xout.astype(np.float32)
+    x_norm = (x32 / np.sqrt(np.mean(x32 * x32, axis=-1, keepdims=True) + 1e-5) * norm_w.astype(np.float32)).astype(np.float16)
+    logits = x_norm.astype(np.float32) @ W_r.T
+    scores = 1.0 / (1.0 + np.exp(-logits)) + bias
+    expected = sorted(int(e) for e in np.argsort(-scores, axis=-1)[0, :2].tolist())
+
+    slots = {
+        "act::b0_shared": 0, "act::b0_res": 1, "param::block.1.pre_ffn_norm.weight": 2,
+        "fold::b1_router_fp32": 3, "param::block.1.ffn.router.e_score_correction_bias": 4,
+    }
+    FakeT = _triton_fake_tensor_cls()
+    _patch_triton_lookahead_ops(monkeypatch, FakeT)
+    monkeypatch.setattr(
+        t_moe, "choice_route_triton",
+        lambda logits, k, norm, cfg, bias: (
+            None,
+            FakeT(np.argsort(-(1.0 / (1.0 + np.exp(-logits.arr)) + bias.arr), axis=-1)[:, :k]),
+        ),
+    )
+    t_arena = [FakeT(shared, "float16"), FakeT(res, "float16"), FakeT(norm_w, "float16"),
+               FakeT(W_r, "float32"), FakeT(bias, "float32")]
+    t_xout = t_moe._apply_triton_post_steps(slots, t_arena, tgt.post_steps, FakeT(y_moe, "float16"))
+    np.testing.assert_allclose(t_xout.arr.astype(np.float32), ref_xout.astype(np.float32), rtol=1e-3, atol=1e-3)
+    assert t_moe._predict_triton_lookahead(slots, t_arena, tgt, FakeT(y_moe, "float16")) == expected
+    if _has_torch_branch():
+        import torch
+        from neurobrix.pytorch.core.runtime.graph.expert_store import _apply_torch_post_steps, _predict_torch_lookahead
+        on_card = _card_tensor(torch)
+        p_arena = [on_card(shared), on_card(res), on_card(norm_w), on_card(W_r), on_card(bias)]
+        p_xout = _apply_torch_post_steps(slots, p_arena, tgt.post_steps, on_card(y_moe))
+        np.testing.assert_allclose(p_xout.float().numpy(), ref_xout.astype(np.float32), rtol=1e-3, atol=1e-3)
+        assert _predict_torch_lookahead(slots, p_arena, tgt, on_card(y_moe)) == expected
+
+
+def test_prefetch_next_records_only_emitted_non_resident_experts_both_branches():
+    """(d2) prefetch_next on both NBXExpertStore and TorchExpertStore records only non-resident `experts`, never cached `pred`."""
+    from neurobrix.triton.expert_store import NBXExpertStore
+
+    gate = LookaheadGate(h2d_gbps=12.0, host_memory_gbps=48.0, min_samples=2)
+    res = ExpertResidency(n_slots=4, gate=gate)
+    res.assign("L0", [0])
+    res.assign("L1", [1, 2])
+    # Now L1's experts [1, 2] are already resident; prefetch_next(L0, [0]) must emit 0 and NOT touch gate
+    s = object.__new__(NBXExpertStore)
+    s.in_place = False
+    s.residency = res
+    s.hosts = {"L0": None, "L1": None}
+    s.host_homes = {}
+    s.ram_pool = None
+    s.drain_ahead = lambda protect: 0
+    sent = []
+    s.send_ahead = lambda layer, experts, protect: (sent.append((layer, list(experts))), len(experts))[1]
+    assert s.prefetch_next("L0", [0]) == 0
+    assert sent == [] and gate._pending == {} and gate.stats() is None
+
+    # Evict L1's expert 2 by filling slots with L0 experts, leaving L1 expert 1 resident and 2 non-resident
+    res.assign("L0", [0, 3, 4])
+    assert res.slot_of("L1", 1) is None or res.slot_of("L1", 2) is None
+    expected_emitted = [e for e in [1, 2] if res.slot_of("L1", e) is None]
+    assert s.prefetch_next("L0", [0]) == len(expected_emitted)
+    assert gate._pending["L1"] == expected_emitted

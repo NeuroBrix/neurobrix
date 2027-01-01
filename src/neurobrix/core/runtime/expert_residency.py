@@ -32,7 +32,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple, Union
 
-from neurobrix.core.runtime.op_arguments import stated_argument
+from neurobrix.core.optim.passes.const_fold import PLAN_KEY as CONST_FOLD_PLAN_KEY
+from neurobrix.core.runtime.op_arguments import op_argument, stated_argument
 
 #: The fused op the runtime's MoE recogniser emits (`moe_fusion.detect_and_fuse_moe`).
 FUSED_OP = "custom::moe_fused"
@@ -254,9 +255,14 @@ class ExpertResidency:
             self.prefetch_skipped["slots"] = self.prefetch_skipped.get("slots", 0) + 1
             return []
         self.set_predicted_demand(layer, pred_list)
-        if self.gate is not None:
-            self.gate.record_prediction(layer, pred_list)
-        return [e for e in pred_list if self._lru.get((layer, e)) is None]
+        emitted = [e for e in pred_list if self._lru.get((layer, e)) is None]
+        if self.gate is not None and emitted:
+            self.gate.record_prediction(layer, emitted)
+        return emitted
+
+    def note_lookahead_skip(self, reason: str) -> None:
+        """Record a lookahead indexing or execution skip reason in `prefetch_skipped`."""
+        self.prefetch_skipped[reason] = self.prefetch_skipped.get(reason, 0) + 1
 
     def reserve(self, layer: Hashable, experts: Iterable[int], protect: Iterable[Tuple[Hashable, int]]
                 ) -> Dict[int, int]:
@@ -454,6 +460,14 @@ class LookaheadGate:
         self._wasted_by_layer: Dict[Hashable, int] = {}
         self.total_hits: int = 0
         self.total_wasted: int = 0
+
+    def reset_request(self) -> None:
+        """Reopen the gate for a new request by clearing pending and per-layer online hit/waste counters."""
+        self._pending.clear()
+        self._hits_by_layer.clear()
+        self._wasted_by_layer.clear()
+        self.total_hits = 0
+        self.total_wasted = 0
 
     def record_prediction(self, layer: Hashable, predicted: Iterable[int]) -> None:
         """Note the experts copied ahead for `layer`; what L+2 and then L+1 asked for is judged together."""
@@ -951,6 +965,16 @@ class HostToCardChain:
 
 
 @dataclass(frozen=True)
+class PostStep:
+    """One graph-typed op along the single-consumer chain from `custom::moe_fused` to block output `x_out`."""
+    kind: str                               # "cast" | "scale_scalar" | "scale_param" | "rms_norm" | "add_ready"
+    tensor_tid: Optional[str] = None        # resolved param tid ("scale_param", "rms_norm") or ready activation ("add_ready")
+    scalar: Optional[float] = None          # float factor ("scale_scalar") or epsilon ("rms_norm")
+    compute_dtype: Optional[str] = None     # graph dtype for variance/rsqrt in "rms_norm"
+    out_dtype: Optional[str] = None         # graph dtype of this step's output tensor
+
+
+@dataclass(frozen=True)
 class LookaheadTarget:
     """One L+1 or L+2 router lookahead target indexed once at load/compile time via NeuroTax `weight_residency_tier`."""
     source_layer: str
@@ -962,8 +986,15 @@ class LookaheadTarget:
     top_k: int
     choice_routing: Optional[Dict[str, Any]]
     residual_tid: str
-    residual_scale: float = 1.0     # the block's output is `residual + residual_scale * layer output`
-    norm_eps: Optional[float] = None    # what the graph's own norm op states, with `norm_tid`
+    residual_scale: float = 1.0     # the block's output is `residual + residual_scale * layer output` (simple chain)
+    norm_eps: Optional[float] = None    # what the graph's own norm op states (weighted or unweighted RMSNorm)
+    post_steps: Tuple[PostStep, ...] = ()
+    router_transposed: bool = False
+    router_dtype: Optional[str] = None
+    router_scale_tid: Optional[str] = None
+    router_input_scalar: float = 1.0
+    norm_compute_dtype: Optional[str] = None
+    norm_out_dtype: Optional[str] = None
 
 
 def _stack_prefix_of(canonical_key: str, block_idx: Optional[int]) -> str:
@@ -979,9 +1010,8 @@ def _stack_prefix_of(canonical_key: str, block_idx: Optional[int]) -> str:
 
 
 def _index_block_roles(tensors: Dict[str, Any], weight_tier_fn):
-    """Index NeuroTax `weight_residency_tier` once per parameter tensor into routers, norms, and tier cache."""
+    """Index NeuroTax `weight_residency_tier` once per parameter tensor into routers and tier cache."""
     routers_by_block: Dict[Tuple[str, int], List[Tuple[str, str]]] = {}
-    norms_by_block: Dict[Tuple[str, int], List[Tuple[str, Tuple[int, ...]]]] = {}
     tier_cache: Dict[str, Any] = {}
     for tid, meta in tensors.items():
         if not isinstance(tid, str) or not tid.startswith("param::"):
@@ -998,27 +1028,149 @@ def _index_block_roles(tensors: Dict[str, Any], weight_tier_fn):
         bkey = (_stack_prefix_of(key, info.block_idx), info.block_idx)
         if info.is_router:
             routers_by_block.setdefault(bkey, []).append((tid, key))
-        elif info.is_norm:
-            shape = tuple(int(d) for d in (meta.get("shape") or ()) if isinstance(d, (int, float)))
-            norms_by_block.setdefault(bkey, []).append((tid, shape))
-    return routers_by_block, norms_by_block, tier_cache
+    return routers_by_block, tier_cache
 
 
-#: Ops that leave a fused layer's output its values, on its way to the block's residual sum.
+#: Ops that leave a tensor's values intact (or cast dtype), on its way to block output or router projection.
 _RESHAPES = frozenset({"aten::view", "aten::reshape", "aten::_unsafe_view", "aten::unsqueeze", "aten::squeeze",
-                       "aten::_to_copy", "aten::contiguous"})
-_ADDS = frozenset({"aten::add", "aten::add.Tensor", "aten::add_"})
+                       "aten::_to_copy", "aten::to.dtype", "aten::contiguous", "aten::clone"})
+_CAST_OPS = frozenset({"aten::_to_copy", "aten::to.dtype"})
+#: Closed list of pure unary value-preserving ops allowed through `const_fold` for lookahead parameters.
+_CONST_FOLD_COPY_OPS = frozenset({"aten::_to_copy", "aten::to.dtype", "aten::contiguous", "aten::clone"})
+_TRANSPOSE_2D_PAIRS = frozenset({(0, 1), (1, 0), (-2, -1), (-1, -2)})
+_ROUTER_PROJ_OPS = frozenset({"aten::linear", "aten::mm", "aten::matmul"})
+_ADDS = frozenset({"aten::add", "aten::add.Tensor", "aten::add.Scalar", "aten::add_"})
+_MULS = frozenset({"aten::mul", "aten::mul.Tensor", "aten::mul.Scalar"})
+_MEANS = frozenset({"aten::mean", "aten::mean.dim"})
+_POWS = frozenset({"aten::pow", "aten::pow.Tensor_Scalar"})
 #: The sum and the next norm in one op, (residual, branch, weight), as each engine's fusion names it.
 _RESIDUAL_NORMS = frozenset({"custom::residual_rms_norm", "custom::residual_rms_norm_fused"})
 _RMS_NORMS = _RESIDUAL_NORMS | {"custom::rms_norm"}
 
 
-def _norm_epsilon(norm_tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Optional[float]:
-    """The epsilon stated by the RMS norm that reads the weight `norm_tid`; None when no RMS norm op reads it."""
-    for op in consumers.get(norm_tid) or ():
-        if op.get("op_type") in _RMS_NORMS:
-            return float(stated_argument(op.get("attributes") or {}, "epsilon", op["op_type"]))
-    return None
+def _tensor_shape(tid: str, tensors: Dict[str, Any]) -> Tuple[int, ...]:
+    raw = (tensors.get(tid) or {}).get("shape") or ()
+    return tuple(int(d) for d in raw if isinstance(d, (int, float)))
+
+
+def _tensor_dtype(tid: str, tensors: Dict[str, Any]) -> Optional[str]:
+    dt = (tensors.get(tid) or {}).get("dtype")
+    return str(dt) if dt is not None else None
+
+
+def _is_2d_transpose_01(op: Dict[str, Any], tensors: Dict[str, Any]) -> bool:
+    """True when `op` is a 2D transpose inverting axes (0, 1)."""
+    op_type = str(op.get("op_type") or "")
+    if op_type == "aten::t":
+        return True
+    if op_type not in ("aten::transpose", "aten::transpose.int"):
+        return False
+    inputs = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+    if len(inputs) != 1:
+        return False
+    shape = _tensor_shape(inputs[0], tensors)
+    if shape and len(shape) != 2:
+        return False
+    attrs = op.get("attributes") or {}
+    d0 = op_argument(attrs, "dim0", 1, op="aten::transpose", when_none=None)
+    d1 = op_argument(attrs, "dim1", 2, op="aten::transpose", when_none=None)
+    return isinstance(d0, int) and isinstance(d1, int) and (d0, d1) in _TRANSPOSE_2D_PAIRS
+
+
+def _is_1d_scale_shape(tid: str, tensors: Dict[str, Any], hidden_dim: Optional[int]) -> bool:
+    shape = _tensor_shape(tid, tensors)
+    if not shape:
+        return True
+    if len(shape) == 1:
+        return shape[0] == 1 or hidden_dim is None or shape[0] == hidden_dim
+    return False
+
+
+class _ConstFoldResolver:
+    """Closed-list pure unary `const_fold` resolver for lookahead parameters."""
+
+    def __init__(self, dag: Dict[str, Any], tensors: Dict[str, Any]):
+        self.tensors = tensors
+        plan = dag.get(CONST_FOLD_PLAN_KEY)
+        self.folded_away: set = set()
+        self.frontier_set: set = set()
+        self.fold_consumers: Dict[str, List[Dict[str, Any]]] = {}
+        self.fold_producers: Dict[str, Dict[str, Any]] = {}
+        if isinstance(plan, dict) and isinstance(plan.get("ops"), dict):
+            op_uids = list(plan.get("op_uids") or plan["ops"].keys())
+            hot_uids = set(plan.get("hot_uids") or ())
+            self.folded_away = set(op_uids) - hot_uids
+            self.frontier_set = set(plan.get("frontier_tids") or ())
+            for uid in op_uids:
+                op = plan["ops"].get(uid)
+                if not isinstance(op, dict):
+                    continue
+                for tid in dict.fromkeys(t for t in op.get("input_tensor_ids") or () if isinstance(t, str)):
+                    self.fold_consumers.setdefault(tid, []).append(op)
+                for out_tid in op.get("output_tensor_ids") or ():
+                    if isinstance(out_tid, str):
+                        self.fold_producers[out_tid] = op
+
+    def is_param_like(self, tid: str) -> bool:
+        if tid.startswith("param::") or bool((self.tensors.get(tid) or {}).get("is_parameter")):
+            return True
+        return tid in self.fold_producers
+
+    def resolve_param(self, param_tid: str, role: str) -> Tuple[Optional[str], bool, Optional[str]]:
+        """Follow `param_tid` forward through closed-list `const_fold` ops to its `frontier_tid`."""
+        if param_tid not in self.fold_consumers:
+            return param_tid, False, None
+        cur = param_tid
+        transposed = False
+        seen = {cur}
+        while cur not in self.frontier_set:
+            fops = self.fold_consumers.get(cur) or ()
+            if not fops:
+                return None, False, f"{role}_folded_through:dead_end"
+            chosen = None
+            first_bad = None
+            for fop in fops:
+                op_type = str(fop.get("op_type") or "")
+                t_in = [t for t in fop.get("input_tensor_ids") or () if isinstance(t, str)]
+                if len(t_in) == 1 and (op_type in _CONST_FOLD_COPY_OPS or _is_2d_transpose_01(fop, self.tensors)):
+                    chosen = fop
+                    break
+                if first_bad is None:
+                    first_bad = op_type or "unknown"
+            if chosen is None:
+                return None, False, f"{role}_folded_through:{first_bad}"
+            if _is_2d_transpose_01(chosen, self.tensors):
+                transposed = not transposed
+            outs = chosen.get("output_tensor_ids") or ()
+            if not outs or outs[0] in seen:
+                return None, False, f"{role}_folded_through:{chosen.get('op_type') or 'unknown'}"
+            cur = outs[0]
+            seen.add(cur)
+        return cur, transposed, None
+
+    def resolve_operand(self, tid: str, role: str) -> Tuple[Optional[str], bool, Optional[str]]:
+        """Resolve an operand read by a hot op: forward if `param::`, or validate backward if a `const_fold` frontier."""
+        if tid in self.fold_consumers and (tid.startswith("param::") or (self.tensors.get(tid) or {}).get("is_parameter")):
+            return self.resolve_param(tid, role)
+        if tid not in self.fold_producers:
+            return tid, False, None
+        cur = tid
+        transposed = False
+        seen = {cur}
+        while cur in self.fold_producers:
+            fop = self.fold_producers[cur]
+            op_type = str(fop.get("op_type") or "")
+            t_in = [t for t in fop.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(t_in) != 1 or not (op_type in _CONST_FOLD_COPY_OPS or _is_2d_transpose_01(fop, self.tensors)):
+                return None, False, f"{role}_folded_through:{op_type or 'unknown'}"
+            if _is_2d_transpose_01(fop, self.tensors):
+                transposed = not transposed
+            nxt = t_in[0]
+            if nxt in seen:
+                return None, False, f"{role}_folded_through:{op_type or 'unknown'}"
+            cur = nxt
+            seen.add(cur)
+        return tid, transposed, None
 
 
 def _consumers_of(ops: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
@@ -1029,43 +1181,467 @@ def _consumers_of(ops: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
+def _producers_of(ops: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    prod_op: Dict[str, Dict[str, Any]] = {}
+    prod_uid: Dict[str, Any] = {}
+    for uid, op in ops.items():
+        for tid in op.get("output_tensor_ids") or ():
+            if isinstance(tid, str):
+                prod_op[tid] = op
+                prod_uid[tid] = uid
+    return prod_op, prod_uid
+
+
 def _scalar_factor(op: Dict[str, Any]) -> Optional[float]:
-    """The number an `aten::mul` multiplies its one tensor by; None when both factors are tensors."""
-    values = [a.get("value") for a in (op.get("attributes") or {}).get("args") or () if isinstance(a, dict)
+    """The number an `aten::mul`/`aten::add`/`aten::pow` applies to its one tensor; None if not a single scalar."""
+    attrs = op.get("attributes") or {}
+    values = [a.get("value") for a in attrs.get("args") or () if isinstance(a, dict)
               and a.get("type") == "scalar"]
-    return float(values[0]) if len(values) == 1 and isinstance(values[0], (int, float)) else None
+    if len(values) == 1 and isinstance(values[0], (int, float)) and not isinstance(values[0], bool):
+        return float(values[0])
+    for key in ("other", "exponent", "value", "scalar"):
+        val = attrs.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+    return None
+
+
+def _is_square_op(op: Dict[str, Any], x_tid: str) -> bool:
+    kind = str(op.get("op_type") or "")
+    inputs = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+    if kind in _POWS and inputs == [x_tid]:
+        val = _scalar_factor(op)
+        return val is not None and abs(val - 2.0) < 1e-6
+    if kind in _MULS and inputs == [x_tid, x_tid]:
+        return True
+    return False
+
+
+def _is_inv_sqrt_op(op: Dict[str, Any]) -> bool:
+    kind = str(op.get("op_type") or "")
+    if kind == "aten::rsqrt":
+        return True
+    if kind in _POWS:
+        val = _scalar_factor(op)
+        return val is not None and abs(val + 0.5) < 1e-6
+    return False
+
+
+def _match_downstream_unfused_rms_norm(
+    cur: str,
+    consumers: Dict[str, List[Dict[str, Any]]],
+    tensors: Dict[str, Any],
+    fold_resolver: _ConstFoldResolver,
+    hidden_dim: Optional[int],
+) -> Optional[Tuple[Optional[PostStep], Optional[str], Optional[str]]]:
+    """Match unfused ATen RMSNorm starting at `cur`:
+    `[cast ->] x_fp * (mean(x_fp^2) + eps)^(-0.5) [* weight]`.
+    Returns `(PostStep, next_tid, None)` on match, `(None, None, refusal)` on folded weight error, or `None`."""
+    x_fp = cur
+    c_ops = consumers.get(cur) or ()
+    if len(c_ops) == 1 and str(c_ops[0].get("op_type") or "") in _CAST_OPS:
+        outs = c_ops[0].get("output_tensor_ids") or ()
+        if outs:
+            x_fp = outs[0]
+    x_ops = consumers.get(x_fp) or ()
+    if len(x_ops) != 2:
+        return None
+    sq_op = mul_op = None
+    for cand in x_ops:
+        if _is_square_op(cand, x_fp) and sq_op is None:
+            sq_op = cand
+        elif str(cand.get("op_type") or "") in _MULS and mul_op is None:
+            mul_op = cand
+    if sq_op is None or mul_op is None:
+        return None
+    sq_outs = sq_op.get("output_tensor_ids") or ()
+    if not sq_outs or len(consumers.get(sq_outs[0]) or ()) != 1:
+        return None
+    mean_op = consumers[sq_outs[0]][0]
+    if str(mean_op.get("op_type") or "") not in _MEANS:
+        return None
+    mean_outs = mean_op.get("output_tensor_ids") or ()
+    if not mean_outs or len(consumers.get(mean_outs[0]) or ()) != 1:
+        return None
+    add_op = consumers[mean_outs[0]][0]
+    if str(add_op.get("op_type") or "") not in _ADDS:
+        return None
+    eps = _scalar_factor(add_op)
+    if eps is None:
+        return None
+    add_outs = add_op.get("output_tensor_ids") or ()
+    if not add_outs or len(consumers.get(add_outs[0]) or ()) != 1:
+        return None
+    inv_op = consumers[add_outs[0]][0]
+    if not _is_inv_sqrt_op(inv_op):
+        return None
+    inv_outs = inv_op.get("output_tensor_ids") or ()
+    if not inv_outs:
+        return None
+    inv_tid = inv_outs[0]
+    mul_ins = [t for t in mul_op.get("input_tensor_ids") or () if isinstance(t, str)]
+    if set(mul_ins) != {x_fp, inv_tid} or len(mul_ins) != 2:
+        return None
+    mul_outs = mul_op.get("output_tensor_ids") or ()
+    if not mul_outs:
+        return None
+    norm_out = mul_outs[0]
+    compute_dtype = _tensor_dtype(inv_tid, tensors) or _tensor_dtype(mean_outs[0], tensors) or _tensor_dtype(x_fp, tensors) or "float32"
+    next_tid = norm_out
+    resolved_w = None
+    n_cons = consumers.get(norm_out) or ()
+    if len(n_cons) == 1 and str(n_cons[0].get("op_type") or "") in _MULS:
+        w_ins = [t for t in n_cons[0].get("input_tensor_ids") or () if isinstance(t, str) and t != norm_out]
+        if len(w_ins) == 1 and fold_resolver.is_param_like(w_ins[0]) and _is_1d_scale_shape(w_ins[0], tensors, hidden_dim):
+            res_w, _, ref = fold_resolver.resolve_operand(w_ins[0], "post_norm")
+            if ref is not None:
+                return None, None, ref
+            w_outs = n_cons[0].get("output_tensor_ids") or ()
+            if w_outs:
+                resolved_w = res_w
+                next_tid = w_outs[0]
+    out_dtype = _tensor_dtype(next_tid, tensors)
+    step = PostStep("rms_norm", tensor_tid=resolved_w, scalar=float(eps), compute_dtype=compute_dtype, out_dtype=out_dtype)
+    return step, next_tid, None
+
+
+def _match_upstream_unfused_rms_norm(
+    op: Dict[str, Any],
+    producers: Dict[str, Dict[str, Any]],
+    tensors: Dict[str, Any],
+    fold_resolver: _ConstFoldResolver,
+    hidden_dim: Optional[int],
+) -> Optional[Tuple[Optional[str], Optional[float], Optional[str], Optional[str], Optional[str]]]:
+    """Match unfused ATen RMSNorm ending at `op`:
+    `x_fp * (mean(x_fp^2) + eps)^(-0.5) [* weight]`.
+    Returns `(norm_tid, eps, compute_dtype, out_dtype, refusal)` on match, or `None`."""
+    if str(op.get("op_type") or "") not in _MULS:
+        return None
+    inputs = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+    if len(inputs) != 2:
+        return None
+
+    def _match_unweighted(mul_op: Dict[str, Any]):
+        if str(mul_op.get("op_type") or "") not in _MULS:
+            return None
+        mins = [t for t in mul_op.get("input_tensor_ids") or () if isinstance(t, str)]
+        if len(mins) != 2:
+            return None
+        for idx in (0, 1):
+            x_fp, inv_tid = mins[idx], mins[1 - idx]
+            inv_op = producers.get(inv_tid)
+            if inv_op is None or not _is_inv_sqrt_op(inv_op):
+                continue
+            inv_ins = [t for t in inv_op.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(inv_ins) != 1:
+                continue
+            add_op = producers.get(inv_ins[0])
+            if add_op is None or str(add_op.get("op_type") or "") not in _ADDS:
+                continue
+            eps = _scalar_factor(add_op)
+            if eps is None:
+                continue
+            add_ins = [t for t in add_op.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(add_ins) != 1:
+                continue
+            mean_op = producers.get(add_ins[0])
+            if mean_op is None or str(mean_op.get("op_type") or "") not in _MEANS:
+                continue
+            mean_ins = [t for t in mean_op.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(mean_ins) != 1:
+                continue
+            sq_op = producers.get(mean_ins[0])
+            if sq_op is None or not _is_square_op(sq_op, x_fp):
+                continue
+            c_dt = _tensor_dtype(inv_tid, tensors) or _tensor_dtype(add_ins[0], tensors) or _tensor_dtype(x_fp, tensors) or "float32"
+            o_outs = mul_op.get("output_tensor_ids") or ()
+            o_dt = _tensor_dtype(o_outs[0], tensors) if o_outs else None
+            return float(eps), c_dt, o_dt
+        return None
+
+    unw = _match_unweighted(op)
+    if unw is not None:
+        eps, c_dt, o_dt = unw
+        return None, eps, c_dt, o_dt, None
+
+    for idx in (0, 1):
+        w_tid, act_tid = inputs[idx], inputs[1 - idx]
+        if not (fold_resolver.is_param_like(w_tid) and _is_1d_scale_shape(w_tid, tensors, hidden_dim)):
+            continue
+        act_op = producers.get(act_tid)
+        if act_op is None:
+            continue
+        unw = _match_unweighted(act_op)
+        if unw is None:
+            continue
+        eps, c_dt, _ = unw
+        res_w, _, ref = fold_resolver.resolve_operand(w_tid, "norm")
+        if ref is not None:
+            return None, None, None, None, ref
+        o_outs = op.get("output_tensor_ids") or ()
+        o_dt = _tensor_dtype(o_outs[0], tensors) if o_outs else None
+        return res_w, eps, c_dt, o_dt, None
+    return None
+
+
+def _post_steps_of(
+    out_tid: str,
+    moe_uid: Any,
+    consumers: Dict[str, List[Dict[str, Any]]],
+    prod_uid: Dict[str, Any],
+    op_rank: Dict[Any, int],
+    tensors: Dict[str, Any],
+    fold_resolver: _ConstFoldResolver,
+    hidden_dim: Optional[int],
+) -> Tuple[Tuple[PostStep, ...], Optional[str]]:
+    """Build the graph-typed `post_steps` chain from `custom::moe_fused`'s output to block output `x_out`."""
+    steps: List[PostStep] = []
+    cur = out_tid
+    seen = {cur}
+    while True:
+        unfused = _match_downstream_unfused_rms_norm(cur, consumers, tensors, fold_resolver, hidden_dim)
+        if unfused is not None:
+            step, next_tid, ref = unfused
+            if ref is not None:
+                return (), ref
+            assert step is not None and next_tid is not None
+            steps.append(step)
+            if next_tid in seen:
+                return (), "no_residual:cycle"
+            cur = next_tid
+            seen.add(cur)
+            continue
+
+        c_ops = consumers.get(cur) or ()
+        if len(c_ops) != 1:
+            break
+        op = c_ops[0]
+        kind = str(op.get("op_type") or "")
+        inputs = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+        outs = op.get("output_tensor_ids") or ()
+        if not outs:
+            return (), f"no_residual:{kind or 'end'}"
+        next_tid = outs[0]
+        cur_dt = _tensor_dtype(cur, tensors)
+        out_dt = _tensor_dtype(next_tid, tensors)
+
+        if kind in _RESHAPES:
+            if out_dt and cur_dt and out_dt != cur_dt:
+                steps.append(PostStep("cast", out_dtype=out_dt))
+        elif kind in _MULS:
+            others = [t for t in inputs if t != cur]
+            factor = _scalar_factor(op) if not others else None
+            if not others and factor is not None:
+                steps.append(PostStep("scale_scalar", scalar=factor, out_dtype=out_dt))
+            elif len(others) == 1 and fold_resolver.is_param_like(others[0]) and _is_1d_scale_shape(others[0], tensors, hidden_dim):
+                res_p, _, ref = fold_resolver.resolve_operand(others[0], "post_scale")
+                if ref is not None:
+                    return (), ref
+                steps.append(PostStep("scale_param", tensor_tid=res_p, out_dtype=out_dt))
+            else:
+                return (), f"no_residual:{kind}"
+        elif kind == "custom::rms_norm":
+            eps = float(stated_argument(op.get("attributes") or {}, "epsilon", kind))
+            w_cands = [t for t in inputs if t != cur]
+            res_w = None
+            if w_cands:
+                res_w, _, ref = fold_resolver.resolve_operand(w_cands[0], "post_norm")
+                if ref is not None:
+                    return (), ref
+            steps.append(PostStep("rms_norm", tensor_tid=res_w, scalar=eps, compute_dtype="float32", out_dtype=out_dt))
+        elif kind in _ADDS or kind in _RESIDUAL_NORMS:
+            others = [t for t in inputs if t != cur and not fold_resolver.is_param_like(t)]
+            if len(others) != 1:
+                return (), f"no_residual:{kind}"
+            other_tid = others[0]
+            other_prod = prod_uid.get(other_tid)
+            if other_prod is not None and other_prod in op_rank and moe_uid in op_rank and op_rank[other_prod] >= op_rank[moe_uid]:
+                return (), f"post_branch_after_moe:{kind}"
+            sum_dt = _tensor_dtype(outs[1], tensors) if (kind in _RESIDUAL_NORMS and len(outs) > 1) else out_dt
+            steps.append(PostStep("add_ready", tensor_tid=other_tid, out_dtype=sum_dt))
+            if kind in _RESIDUAL_NORMS:
+                break
+        else:
+            return (), f"no_residual:{kind or 'unknown'}"
+
+        if next_tid in seen:
+            return (), "no_residual:cycle"
+        cur = next_tid
+        seen.add(cur)
+
+    if not any(s.kind == "add_ready" for s in steps):
+        return (), "no_residual:end"
+    return tuple(steps), None
 
 
 def _residual_of(tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Tuple[Optional[str], float]:
-    """`(residual, scale)` of the sum a fused layer's output ends in, `residual + scale * output`, followed through its
-    reshapes, its scalar multiplier and the sums before it (a shared expert's); (None, 1.0) when it reaches none."""
+    """`(residual, scale)` of the last sum a fused layer's output ends in (compat wrapper over `_post_steps_of`)."""
+    steps, ref = _post_steps_of(tid, None, consumers, {}, {}, {}, _ConstFoldResolver({}, {}), None)
+    if ref is not None or not steps:
+        return None, 1.0
     residual, scale, found = None, 1.0, 1.0
-    while len(consumers.get(tid) or ()) == 1:       # the block's sum has two readers: the next norm and the next sum
-        op = consumers[tid][0]
-        kind, inputs = op.get("op_type"), [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
-        others = [t for t in inputs if t != tid and not t.startswith("param::")]
-        if kind == "aten::mul" and not others and _scalar_factor(op) is not None:
-            scale *= _scalar_factor(op)
-        elif kind in _ADDS or kind in _RESIDUAL_NORMS:
-            if len(others) != 1:
-                break
-            residual, found = others[0], scale
-            if kind in _RESIDUAL_NORMS:
-                break
-        elif kind not in _RESHAPES:
-            break
-        outputs = op.get("output_tensor_ids") or ()
-        if not outputs:
-            break
-        tid = outputs[0]
+    for st in steps:
+        if st.kind == "scale_scalar" and st.scalar is not None:
+            scale *= st.scalar
+        elif st.kind == "add_ready":
+            residual, found = st.tensor_tid, scale
     return residual, found
 
 
-def _collect_moe_blocks(ops: Dict[str, Any], tensors: Dict[str, Any], tier_cache: Dict[str, Any],
-                        weight_tier_fn, consumers: Dict[str, List[Dict[str, Any]]]):
+def _summarize_residual(steps: Tuple[PostStep, ...]) -> Tuple[str, float]:
+    residual, scale, found = "", 1.0, 1.0
+    for st in steps:
+        if st.kind == "scale_scalar" and st.scalar is not None:
+            scale *= st.scalar
+        elif st.kind == "add_ready" and st.tensor_tid is not None:
+            residual, found = st.tensor_tid, scale
+    return residual, found
+
+
+def _trace_router_upstream(
+    resolved_router_tid: str,
+    consumers: Dict[str, List[Dict[str, Any]]],
+    producers: Dict[str, Dict[str, Any]],
+    tensors: Dict[str, Any],
+    fold_resolver: _ConstFoldResolver,
+    hidden_dim: Optional[int],
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Trace the hot projection op consuming `resolved_router_tid` and walk its activation input upstream."""
+    w_cur = resolved_router_tid
+    hot_w_transposed = False
+    proj_op = None
+    seen_w = {w_cur}
+    while True:
+        c_ops = consumers.get(w_cur) or ()
+        for cand in c_ops:
+            c_type = str(cand.get("op_type") or "")
+            c_ins = [t for t in cand.get("input_tensor_ids") or () if isinstance(t, str)]
+            if c_type in _ROUTER_PROJ_OPS and len(c_ins) >= 2 and c_ins[1] == w_cur:
+                proj_op = cand
+                break
+        if proj_op is not None:
+            break
+        nxt_w = None
+        for cand in c_ops:
+            c_type = str(cand.get("op_type") or "")
+            c_ins = [t for t in cand.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(c_ins) == 1 and (c_type in _CONST_FOLD_COPY_OPS or _is_2d_transpose_01(cand, tensors)):
+                if _is_2d_transpose_01(cand, tensors):
+                    hot_w_transposed = not hot_w_transposed
+                outs = cand.get("output_tensor_ids") or ()
+                if outs and outs[0] not in seen_w:
+                    nxt_w = outs[0]
+                    seen_w.add(nxt_w)
+                    break
+        if nxt_w is None:
+            return None, "router_input_unrecognized:no_proj_op"
+        w_cur = nxt_w
+
+    proj_type = str(proj_op.get("op_type") or "")
+    proj_ins = [t for t in proj_op.get("input_tensor_ids") or () if isinstance(t, str)]
+    op_wants_transposed = proj_type in ("aten::mm", "aten::matmul")
+    router_transposed = bool(op_wants_transposed ^ hot_w_transposed)
+    router_dtype = _tensor_dtype(resolved_router_tid, tensors)
+    proj_bias_tid = proj_ins[2] if (proj_type == "aten::linear" and len(proj_ins) >= 3) else None
+
+    cur = proj_ins[0]
+    router_input_scalar = 1.0
+    router_scale_tid: Optional[str] = None
+    norm_tid: Optional[str] = None
+    norm_eps: Optional[float] = None
+    norm_compute_dtype: Optional[str] = None
+    norm_out_dtype: Optional[str] = None
+    pending_cast_dtype: Optional[str] = None
+    seen = {cur}
+    while True:
+        op = producers.get(cur)
+        if op is None:
+            break
+        kind = str(op.get("op_type") or "")
+        unfused = _match_upstream_unfused_rms_norm(op, producers, tensors, fold_resolver, hidden_dim)
+        if unfused is not None:
+            u_norm_tid, u_eps, u_cdt, u_odt, ref = unfused
+            if ref is not None:
+                return None, ref
+            norm_tid = u_norm_tid
+            norm_eps = u_eps
+            norm_compute_dtype = u_cdt
+            norm_out_dtype = pending_cast_dtype or u_odt
+            break
+        if kind in _RMS_NORMS:
+            norm_eps = float(stated_argument(op.get("attributes") or {}, "epsilon", kind))
+            n_ins = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+            w_cands = [t for t in n_ins if fold_resolver.is_param_like(t)]
+            if w_cands:
+                res_n, _, ref = fold_resolver.resolve_operand(w_cands[-1], "norm")
+                if ref is not None:
+                    return None, ref
+                norm_tid = res_n
+            norm_compute_dtype = "float32"
+            norm_out_dtype = pending_cast_dtype or _tensor_dtype(cur, tensors)
+            break
+        if kind in _RESHAPES:
+            r_ins = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+            if len(r_ins) != 1:
+                return None, f"router_input_unrecognized:{kind}"
+            if kind in _CAST_OPS:
+                pending_cast_dtype = pending_cast_dtype or _tensor_dtype(cur, tensors)
+            nxt = r_ins[0]
+        elif kind in _MULS:
+            m_ins = [t for t in op.get("input_tensor_ids") or () if isinstance(t, str)]
+            factor = _scalar_factor(op) if len(m_ins) == 1 else None
+            if len(m_ins) == 1 and factor is not None:
+                router_input_scalar *= factor
+                nxt = m_ins[0]
+            elif len(m_ins) == 2:
+                p_cands = [t for t in m_ins if fold_resolver.is_param_like(t) and _is_1d_scale_shape(t, tensors, hidden_dim)]
+                a_cands = [t for t in m_ins if t not in p_cands]
+                if len(p_cands) != 1 or len(a_cands) != 1 or router_scale_tid is not None:
+                    return None, f"router_input_unrecognized:{kind}"
+                res_s, _, ref = fold_resolver.resolve_operand(p_cands[0], "scale")
+                if ref is not None:
+                    return None, ref
+                router_scale_tid = res_s
+                pending_cast_dtype = None
+                nxt = a_cands[0]
+            else:
+                return None, f"router_input_unrecognized:{kind}"
+        elif kind in _ADDS:
+            break
+        else:
+            return None, f"router_input_unrecognized:{kind or 'unknown'}"
+
+        if nxt in seen:
+            return None, f"router_input_unrecognized:{kind or 'cycle'}"
+        cur = nxt
+        seen.add(cur)
+
+    return {
+        "router_transposed": router_transposed,
+        "router_dtype": router_dtype,
+        "proj_bias_tid": proj_bias_tid,
+        "router_input_scalar": router_input_scalar,
+        "router_scale_tid": router_scale_tid,
+        "norm_tid": norm_tid,
+        "norm_eps": norm_eps,
+        "norm_compute_dtype": norm_compute_dtype,
+        "norm_out_dtype": norm_out_dtype,
+    }, None
+
+
+def _collect_moe_blocks(
+    ops: Dict[str, Any],
+    tensors: Dict[str, Any],
+    tier_cache: Dict[str, Any],
+    weight_tier_fn,
+    consumers: Dict[str, List[Dict[str, Any]]],
+    prod_uid: Dict[str, Any],
+    op_rank: Dict[Any, int],
+    fold_resolver: _ConstFoldResolver,
+):
     moe_by_block: Dict[Tuple[str, int], Tuple[str, int, Optional[Dict[str, Any]], Optional[int]]] = {}
-    entries: List[Tuple[str, Tuple[str, int], Tuple[Optional[str], float]]] = []
-    for op in ops.values():
+    entries: List[Tuple[str, Tuple[str, int], Tuple[PostStep, ...], Optional[str]]] = []
+    for uid, op in ops.items():
         if op.get("op_type") != FUSED_OP:
             continue
         attrs = op.get("attributes") or {}
@@ -1085,61 +1661,135 @@ def _collect_moe_blocks(ops: Dict[str, Any], tensors: Dict[str, Any], tier_cache
         if info is None or info.block_idx is None:
             continue
         bkey = (_stack_prefix_of(weight_name(weight), info.block_idx), info.block_idx)
-        outs = op.get("output_tensor_ids") or ()
-        residual = _residual_of(outs[0], consumers) if outs else (None, 1.0)
         hs_shape = (tensors.get(attrs.get("hidden_states_tid") or "") or {}).get("shape")
         hidden_dim = int(hs_shape[-1]) if hs_shape and isinstance(hs_shape[-1], (int, float)) else None
+        outs = op.get("output_tensor_ids") or ()
+        if outs:
+            post_steps, post_refusal = _post_steps_of(
+                outs[0], uid, consumers, prod_uid, op_rank, tensors, fold_resolver, hidden_dim,
+            )
+        else:
+            post_steps, post_refusal = (), "no_residual:end"
         moe_by_block[bkey] = (layer_key, top_k, attrs.get("choice_routing"), hidden_dim)
-        entries.append((layer_key, bkey, residual))
+        entries.append((layer_key, bkey, post_steps, post_refusal))
     return moe_by_block, entries
 
 
-def _router_and_norm_for(tbkey: Tuple[str, int], hidden_dim: Optional[int],
-                         routers_by_block: Dict[Tuple[str, int], List[Tuple[str, str]]],
-                         norms_by_block: Dict[Tuple[str, int], List[Tuple[str, Tuple[int, ...]]]]):
-    router_tid = bias_tid = norm_tid = None
+def _router_params_for(tbkey: Tuple[str, int], routers_by_block: Dict[Tuple[str, int], List[Tuple[str, str]]]):
+    router_tid = bias_tid = None
     for rtid, rkey in routers_by_block.get(tbkey) or ():
         if "e_score_correction_bias" in rkey or rkey.endswith(".bias"):
             bias_tid = bias_tid or rtid
         elif rkey.endswith(".weight"):
             router_tid = router_tid or rtid
-    for ntid, nshape in reversed(norms_by_block.get(tbkey) or ()):
-        if len(nshape) == 1 and (hidden_dim is None or nshape[0] == hidden_dim):
-            norm_tid = ntid
-            break
-    return router_tid, bias_tid, norm_tid
+    return router_tid, bias_tid
 
 
-def index_lookahead_routers(dag: Dict[str, Any], weight_tier_fn) -> Dict[str, List[LookaheadTarget]]:
+def index_lookahead_routers(
+    dag: Dict[str, Any],
+    weight_tier_fn,
+    skips: Optional[Dict[str, int]] = None,
+) -> Dict[str, List[LookaheadTarget]]:
     """Index L+1 and L+2 lookahead router targets for every `custom::moe_fused` layer in `dag`, calling
-    `weight_tier_fn` (NeuroTax `weight_residency_tier`) ONCE per weight key at load/compile time. A layer whose output
-    reaches no residual sum, or a router whose norm is no RMS norm op, gives no target: its input is not computable."""
+    `weight_tier_fn` (NeuroTax `weight_residency_tier`) ONCE per weight key at load/compile time.
+
+    Follows closed-list pure unary `const_fold` chains, traces each target router's exact upstream input
+    (norms, scales, scalar factors, projection orientation), and records graph-typed `post_steps` downstream
+    of `custom::moe_fused`. Every refused target increments a named reason in `skips`."""
+    def _note(reason: str) -> None:
+        if skips is not None:
+            skips[reason] = skips.get(reason, 0) + 1
+
     if not dag:
         return {}
     tensors, ops = dag.get("tensors") or {}, dag.get("ops") or {}
-    routers_by_block, norms_by_block, tier_cache = _index_block_roles(tensors, weight_tier_fn)
-    consumers = _consumers_of(ops)
-    moe_by_block, entries = _collect_moe_blocks(ops, tensors, tier_cache, weight_tier_fn, consumers)
+    fold_resolver = _ConstFoldResolver(dag, tensors)
+    hot_ops = {u: op for u, op in ops.items() if u not in fold_resolver.folded_away}
+    order = [u for u in (dag.get("execution_order") or ()) if u in hot_ops]
+    if not order:
+        order = list(hot_ops.keys())
+    op_rank = {u: i for i, u in enumerate(order)}
+    routers_by_block, tier_cache = _index_block_roles(tensors, weight_tier_fn)
+    consumers = _consumers_of(hot_ops)
+    producers, prod_uid = _producers_of(hot_ops)
+    moe_by_block, entries = _collect_moe_blocks(
+        hot_ops, tensors, tier_cache, weight_tier_fn, consumers, prod_uid, op_rank, fold_resolver,
+    )
+    router_cache: Dict[Tuple[str, int], Tuple[Optional[Dict[str, Any]], Optional[str]]] = {}
+
+    def _resolve_target_router(tbkey: Tuple[str, int], hidden_dim: Optional[int]):
+        if tbkey in router_cache:
+            return router_cache[tbkey]
+        raw_router_tid, raw_bias_tid = _router_params_for(tbkey, routers_by_block)
+        if raw_router_tid is None:
+            res = (None, "router_missing")
+            router_cache[tbkey] = res
+            return res
+        resolved_router_tid, _, ref = fold_resolver.resolve_param(raw_router_tid, "router")
+        if ref is not None or resolved_router_tid is None:
+            res = (None, ref or "router_missing")
+            router_cache[tbkey] = res
+            return res
+        trace, trace_ref = _trace_router_upstream(
+            resolved_router_tid, consumers, producers, tensors, fold_resolver, hidden_dim,
+        )
+        if trace_ref is not None or trace is None:
+            res = (None, trace_ref or "router_input_unrecognized:unknown")
+            router_cache[tbkey] = res
+            return res
+        bias_src = raw_bias_tid or trace.get("proj_bias_tid")
+        resolved_bias_tid = None
+        if bias_src is not None:
+            resolved_bias_tid, _, bref = fold_resolver.resolve_operand(bias_src, "bias")
+            if bref is not None:
+                res = (None, bref)
+                router_cache[tbkey] = res
+                return res
+        trace["router_tid"] = resolved_router_tid
+        trace["bias_tid"] = resolved_bias_tid
+        res = (trace, None)
+        router_cache[tbkey] = res
+        return res
+
     result: Dict[str, List[LookaheadTarget]] = {}
-    for src_layer, (prefix, bidx), (res_tid, res_scale) in entries:
+    for src_layer, (prefix, bidx), post_steps, post_refusal in entries:
+        next_blocks = [(offset, (prefix, bidx + offset)) for offset in (1, 2) if (prefix, bidx + offset) in moe_by_block]
+        if not next_blocks:
+            continue
+        if post_refusal is not None or not post_steps:
+            _note(post_refusal or "no_residual:end")
+            continue
+        res_tid, res_scale = _summarize_residual(post_steps)
         targets: List[LookaheadTarget] = []
-        for offset in (1, 2):
-            tbkey = (prefix, bidx + offset)
-            if res_tid is None or tbkey not in moe_by_block:
-                continue
+        for offset, tbkey in next_blocks:
             tgt_layer, top_k, choice, hidden_dim = moe_by_block[tbkey]
-            router_tid, bias_tid, norm_tid = _router_and_norm_for(tbkey, hidden_dim, routers_by_block, norms_by_block)
-            eps = _norm_epsilon(norm_tid, consumers) if norm_tid else None
-            if router_tid is None or (norm_tid and eps is None):
+            info, ref = _resolve_target_router(tbkey, hidden_dim)
+            if ref is not None or info is None:
+                _note(ref or "router_missing")
                 continue
             targets.append(LookaheadTarget(
-                src_layer, tgt_layer, offset, router_tid, bias_tid, norm_tid, top_k,
-                dict(choice) if isinstance(choice, dict) else None, res_tid, res_scale, eps,
+                source_layer=src_layer,
+                target_layer=tgt_layer,
+                offset=offset,
+                router_tid=info["router_tid"],
+                bias_tid=info["bias_tid"],
+                norm_tid=info["norm_tid"],
+                top_k=top_k,
+                choice_routing=dict(choice) if isinstance(choice, dict) else None,
+                residual_tid=res_tid,
+                residual_scale=res_scale,
+                norm_eps=info["norm_eps"],
+                post_steps=post_steps,
+                router_transposed=info["router_transposed"],
+                router_dtype=info["router_dtype"],
+                router_scale_tid=info["router_scale_tid"],
+                router_input_scalar=info["router_input_scalar"],
+                norm_compute_dtype=info["norm_compute_dtype"],
+                norm_out_dtype=info["norm_out_dtype"],
             ))
         if targets:
             result[src_layer] = targets
     return result
-
 
 def is_ssd_backed(host_homes: Optional[Dict[Any, Dict[int, str]]], ram_pool: Optional[HostRamPool],
                   layer: Any, experts: Iterable[int]) -> bool:

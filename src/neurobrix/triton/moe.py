@@ -343,59 +343,224 @@ def _prepare_triton_lookahead(lookahead_ctx, store, layer_key) -> None:
     if store.lookahead_index is None:
         from neurobrix.core.runtime.expert_residency import index_lookahead_routers
         from neurobrix.triton.neurotax import weight_residency_tier
-        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier)
+        skips = getattr(getattr(store, "residency", None), "prefetch_skipped", None)
+        store.lookahead_index = index_lookahead_routers(dag, weight_residency_tier, skips=skips)
     store.lookahead_driven = True       # `_run_triton_lookahead` also relays the layers no router looks ahead of
 
 
-def _predict_triton_lookahead(tid_to_slot, arena, target, output) -> list:
-    """Evaluate resident L+1/L+2 router (+ optional pre-FFN norm, bias, and topk) on GPU via public nbxtensor API."""
+def _parse_triton_dtype(name):
+    if name is None:
+        return None
+    if isinstance(name, DType):
+        return name
+    from nbxtensor.dtype import parse_dtype
+    try:
+        return parse_dtype(str(name))
+    except (ValueError, KeyError):
+        return None
+
+
+def _same_triton_dtype(a, b) -> bool:
+    if a == b:
+        return True
+    an = getattr(a, "name", str(a)).replace("DType.", "")
+    bn = getattr(b, "name", str(b)).replace("DType.", "")
+    return an == bn
+
+
+def _cast_triton(x, target_dt):
+    if target_dt is None or _same_triton_dtype(x.nbx_dtype, target_dt):
+        return x
+    return x.to(dtype=target_dt)
+
+
+def _triton_rms_norm(x, weight, eps: float, compute_dtype, out_dtype):
     from nbxtensor.nn import functional as _F
+
+    c_dt = _parse_triton_dtype(compute_dtype) or _parse_triton_dtype("float32")
+    o_dt = _parse_triton_dtype(out_dtype) or x.nbx_dtype
+    xc = _cast_triton(x, c_dt)
+    wc = None
+    if weight is not None:
+        wc = weight if weight.device == xc.device else weight.to_device(xc.device.index)
+        wc = _cast_triton(wc, xc.nbx_dtype)
+    y = _F.rms_norm(xc, (xc.shape[-1],), weight=wc, eps=eps)
+    return _cast_triton(y, o_dt)
+
+
+def _apply_triton_post_steps(tid_to_slot, arena, post_steps, output, on_skip=None):
+    """Execute graph-typed `post_steps` from `custom::moe_fused`'s output to block output `x_out` (zero Torch)."""
+    def _fail(reason: str):
+        if on_skip is not None:
+            on_skip(reason)
+        return None
+
+    x = output
+    for step in post_steps:
+        kind = step.kind
+        if kind == "cast":
+            x = _cast_triton(x, _parse_triton_dtype(step.out_dtype))
+        elif kind == "scale_scalar":
+            x = x * float(step.scalar)
+            x = _cast_triton(x, _parse_triton_dtype(step.out_dtype))
+        elif kind == "scale_param":
+            slot = tid_to_slot.get(step.tensor_tid)
+            p_t = arena[slot] if slot is not None else None
+            if not isinstance(p_t, Tensor):
+                return _fail("step_tensor_missing")
+            if p_t.device.kind == "cpu":
+                return _fail("step_tensor_not_on_card")
+            if p_t.device != x.device:
+                p_t = p_t.to_device(x.device.index)
+            o_dt = _parse_triton_dtype(step.out_dtype)
+            if o_dt is not None:
+                x = _cast_triton(x, o_dt)
+                p_t = _cast_triton(p_t, o_dt)
+            else:
+                p_t = _cast_triton(p_t, x.nbx_dtype)
+            x = x * p_t
+        elif kind == "rms_norm":
+            w_t = None
+            if step.tensor_tid is not None:
+                slot = tid_to_slot.get(step.tensor_tid)
+                w_t = arena[slot] if slot is not None else None
+                if not isinstance(w_t, Tensor):
+                    return _fail("step_tensor_missing")
+                if w_t.device.kind == "cpu":
+                    return _fail("step_tensor_not_on_card")
+                if tuple(w_t.shape) != (x.shape[-1],):
+                    return _fail("step_tensor_shape")
+            x = _triton_rms_norm(x, w_t, float(step.scalar), step.compute_dtype, step.out_dtype)
+        elif kind == "add_ready":
+            slot = tid_to_slot.get(step.tensor_tid)
+            other_t = arena[slot] if slot is not None else None
+            if not isinstance(other_t, Tensor):
+                return _fail("step_tensor_missing")
+            if other_t.device.kind == "cpu":
+                return _fail("step_tensor_not_on_card")
+            if other_t.shape[-1] != x.shape[-1] or math.prod(other_t.shape) != math.prod(x.shape):
+                return _fail("step_tensor_shape")
+            if other_t.device != x.device:
+                other_t = other_t.to_device(x.device.index)
+            other_view = other_t.reshape(tuple(x.shape))
+            o_dt = _parse_triton_dtype(step.out_dtype)
+            if o_dt is not None:
+                x = _cast_triton(x, o_dt)
+                other_view = _cast_triton(other_view, o_dt)
+            else:
+                other_view = _cast_triton(other_view, x.nbx_dtype)
+            x = other_view + x
+        else:
+            return _fail(f"step_unknown:{kind}")
+    return x
+
+
+def _predict_triton_lookahead(tid_to_slot, arena, target, output, on_skip=None) -> list:
+    """Evaluate resident L+1/L+2 router (post_steps + upstream norm/scale/projection) on GPU via public nbxtensor API."""
+    from nbxtensor.nn import functional as _F
+    from neurobrix.core.runtime.expert_residency import PostStep
+
+    def _abort(reason: str) -> list:
+        if on_skip is not None:
+            on_skip(reason)
+        return []
 
     r_slot = tid_to_slot.get(target.router_tid)
     router_w = arena[r_slot] if r_slot is not None else None
-    if not isinstance(router_w, Tensor) or router_w.device.kind == "cpu":
-        return []
+    if not isinstance(router_w, Tensor):
+        return _abort("router_missing")
+    if router_w.device.kind == "cpu":
+        return _abort("router_not_on_card")
     if not isinstance(output, Tensor) or output.device.kind == "cpu":
+        return _abort("output_not_on_card")
+
+    post_steps = getattr(target, "post_steps", ()) or ()
+    if not post_steps and getattr(target, "residual_tid", None):
+        scale = float(getattr(target, "residual_scale", 1.0))
+        post_steps = ((PostStep("scale_scalar", scalar=scale),) if scale != 1.0 else ()) + (
+            PostStep("add_ready", tensor_tid=target.residual_tid),
+        )
+    if not post_steps:
+        return _abort("step_tensor_missing")
+
+    x = _apply_triton_post_steps(tid_to_slot, arena, post_steps, output, on_skip=on_skip)
+    if x is None:
         return []
-    res_slot = tid_to_slot.get(target.residual_tid) if target.residual_tid else None
-    res_t = arena[res_slot] if res_slot is not None else None
-    if not (isinstance(res_t, Tensor) and res_t.device == output.device and res_t.shape[-1] == output.shape[-1]
-            and math.prod(res_t.shape) == math.prod(output.shape)):
-        return []                                           # the next router's input is not known without it
-    x = res_t.reshape(tuple(output.shape)) + output * target.residual_scale     # reshaped as the graph does for its sum
+
     if x.ndim > 2:
         x = x.reshape((-1, x.shape[-1]))
     if x.device != router_w.device:
         x = x.to_device(router_w.device.index)
-    if x.nbx_dtype != router_w.nbx_dtype:
-        x = x.to(dtype=router_w.nbx_dtype)
-    if target.norm_tid:
-        n_slot = tid_to_slot.get(target.norm_tid)
-        norm_w = arena[n_slot] if n_slot is not None else None
-        if not (isinstance(norm_w, Tensor) and norm_w.device == x.device and tuple(norm_w.shape) == (x.shape[-1],)):
-            return []
-        x = _F.rms_norm(x, (x.shape[-1],), weight=norm_w, eps=target.norm_eps)
+
+    norm_tid = getattr(target, "norm_tid", None)
+    norm_eps = getattr(target, "norm_eps", None)
+    if norm_tid is not None or norm_eps is not None:
+        norm_w = None
+        if norm_tid is not None:
+            n_slot = tid_to_slot.get(norm_tid)
+            norm_w = arena[n_slot] if n_slot is not None else None
+            if not isinstance(norm_w, Tensor):
+                return _abort("norm_missing")
+            if norm_w.device.kind == "cpu":
+                return _abort("norm_not_on_card")
+            if tuple(norm_w.shape) != (x.shape[-1],):
+                return _abort("norm_shape")
+        x = _triton_rms_norm(
+            x, norm_w, float(norm_eps),
+            getattr(target, "norm_compute_dtype", None),
+            getattr(target, "norm_out_dtype", None),
+        )
+
+    scale_tid = getattr(target, "router_scale_tid", None)
+    if scale_tid is not None:
+        s_slot = tid_to_slot.get(scale_tid)
+        scale_w = arena[s_slot] if s_slot is not None else None
+        if not isinstance(scale_w, Tensor):
+            return _abort("scale_missing")
+        if scale_w.device.kind == "cpu":
+            return _abort("scale_not_on_card")
+        if tuple(scale_w.shape) not in ((), (1,), (x.shape[-1],)):
+            return _abort("scale_shape")
+        if scale_w.device != x.device:
+            scale_w = scale_w.to_device(x.device.index)
+        scale_w = _cast_triton(scale_w, x.nbx_dtype)
+        x = x * scale_w
+
+    in_scalar = float(getattr(target, "router_input_scalar", 1.0))
+    if in_scalar != 1.0:
+        x = x * in_scalar
+
+    r_dt = _parse_triton_dtype(getattr(target, "router_dtype", None)) or router_w.nbx_dtype
+    x = _cast_triton(x, r_dt)
     if router_w.ndim != 2:
-        return []
-    if router_w.shape[1] == x.shape[-1]:
-        logits = _F.linear(x, router_w)
-    elif router_w.shape[0] == x.shape[-1]:
+        return _abort("router_shape")
+    if bool(getattr(target, "router_transposed", False)):
+        if router_w.shape[0] != x.shape[-1]:
+            return _abort("router_shape")
         logits = nt.matmul(x, router_w)
     else:
-        return []
+        if router_w.shape[1] != x.shape[-1]:
+            return _abort("router_shape")
+        logits = _F.linear(x, router_w)
+
     bias_w = None
     if target.bias_tid:
         b_slot = tid_to_slot.get(target.bias_tid)
         bias_w = arena[b_slot] if b_slot is not None else None
-        if not (isinstance(bias_w, Tensor) and tuple(bias_w.shape) == (logits.shape[-1],)):
-            return []
+        if not isinstance(bias_w, Tensor):
+            return _abort("bias_missing")
+        if bias_w.device.kind == "cpu":
+            return _abort("bias_not_on_card")
+        if tuple(bias_w.shape) != (logits.shape[-1],):
+            return _abort("bias_shape")
+
     k = min(int(target.top_k), int(logits.shape[-1]))
     if target.choice_routing:       # the target's own routing: score, bias, groups
         _, top_idx = choice_route_triton(logits, k, False, target.choice_routing, bias_w)
     else:
         if bias_w is not None:
             b_dev = bias_w if bias_w.device == logits.device else bias_w.to_device(logits.device.index)
-            logits = logits + (b_dev if b_dev.nbx_dtype == logits.nbx_dtype else b_dev.to(dtype=logits.nbx_dtype))
+            logits = logits + _cast_triton(b_dev, logits.nbx_dtype)
         _, top_idx = nt.topk(logits, k, dim=-1)
     return sorted({int(e) for e in np.asarray(host_values(top_idx)).reshape(-1).tolist()})
 
@@ -411,10 +576,11 @@ def _run_triton_lookahead(lookahead_ctx, store, layer_key, output) -> int:
     if not targets:
         return store.prefetch_next(layer_key, routed)
     protect = {(layer_key, int(e)) for e in routed}
+    on_skip = getattr(getattr(store, "residency", None), "note_lookahead_skip", None)
     preds = []
     for tgt in targets:
         if store.should_lookahead(tgt.target_layer, protect):
-            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, output)
+            pred_ids = _predict_triton_lookahead(tid_to_slot, arena, tgt, output, on_skip=on_skip)
             if pred_ids:
                 preds.append((tgt.target_layer, pred_ids))
     return store.prefetch_lookahead(layer_key, routed, preds) if preds else 0
