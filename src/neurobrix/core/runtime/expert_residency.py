@@ -1464,20 +1464,6 @@ def _post_steps_of(
     return tuple(steps), None
 
 
-def _residual_of(tid: str, consumers: Dict[str, List[Dict[str, Any]]]) -> Tuple[Optional[str], float]:
-    """`(residual, scale)` of the last sum a fused layer's output ends in (compat wrapper over `_post_steps_of`)."""
-    steps, ref = _post_steps_of(tid, None, consumers, {}, {}, {}, _ConstFoldResolver({}, {}), None)
-    if ref is not None or not steps:
-        return None, 1.0
-    residual, scale, found = None, 1.0, 1.0
-    for st in steps:
-        if st.kind == "scale_scalar" and st.scalar is not None:
-            scale *= st.scalar
-        elif st.kind == "add_ready":
-            residual, found = st.tensor_tid, scale
-    return residual, found
-
-
 def _summarize_residual(steps: Tuple[PostStep, ...]) -> Tuple[str, float]:
     residual, scale, found = "", 1.0, 1.0
     for st in steps:
@@ -1581,7 +1567,7 @@ def _walk_router_activation_upstream(
         seen.add(cur)
 
 
-def _trace_router_upstream(
+def _resolve_router_upstream(
     resolved_router_tid: str,
     consumers: Dict[str, List[Dict[str, Any]]],
     producers: Dict[str, Dict[str, Any]],
@@ -1589,19 +1575,19 @@ def _trace_router_upstream(
     fold_resolver: _ConstFoldResolver,
     hidden_dim: Optional[int],
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Trace the hot projection op consuming `resolved_router_tid` and walk its activation input upstream."""
+    """Resolve the hot projection op consuming `resolved_router_tid` and walk its activation input upstream."""
     proj_op, hot_w_transposed, ref = _find_router_proj_op(resolved_router_tid, consumers, tensors)
     if ref is not None or proj_op is None:
         return None, ref or "router_input_unrecognized:no_proj_op"
     proj_type = str(proj_op.get("op_type") or "")
     proj_ins = [t for t in proj_op.get("input_tensor_ids") or () if isinstance(t, str)]
-    trace, walk_ref = _walk_router_activation_upstream(proj_ins[0], producers, tensors, fold_resolver, hidden_dim)
-    if walk_ref is not None or trace is None:
+    upstream, walk_ref = _walk_router_activation_upstream(proj_ins[0], producers, tensors, fold_resolver, hidden_dim)
+    if walk_ref is not None or upstream is None:
         return None, walk_ref
-    trace["router_transposed"] = bool((proj_type in ("aten::mm", "aten::matmul")) ^ hot_w_transposed)
-    trace["router_dtype"] = _tensor_dtype(resolved_router_tid, tensors)
-    trace["proj_bias_tid"] = proj_ins[2] if (proj_type == "aten::linear" and len(proj_ins) >= 3) else None
-    return trace, None
+    upstream["router_transposed"] = bool((proj_type in ("aten::mm", "aten::matmul")) ^ hot_w_transposed)
+    upstream["router_dtype"] = _tensor_dtype(resolved_router_tid, tensors)
+    upstream["proj_bias_tid"] = proj_ins[2] if (proj_type == "aten::linear" and len(proj_ins) >= 3) else None
+    return upstream, None
 
 
 def _collect_moe_blocks(
@@ -1678,21 +1664,21 @@ def _resolve_target_router(
         if ref is not None or resolved_router_tid is None:
             res = (None, ref or "router_missing")
         else:
-            trace, trace_ref = _trace_router_upstream(
+            upstream, upstream_ref = _resolve_router_upstream(
                 resolved_router_tid, consumers, producers, tensors, fold_resolver, hidden_dim,
             )
-            if trace_ref is not None or trace is None:
-                res = (None, trace_ref or "router_input_unrecognized:unknown")
+            if upstream_ref is not None or upstream is None:
+                res = (None, upstream_ref or "router_input_unrecognized:unknown")
             else:
-                bias_src = raw_bias_tid or trace.get("proj_bias_tid")
+                bias_src = raw_bias_tid or upstream.get("proj_bias_tid")
                 resolved_bias_tid, _, bref = (
                     fold_resolver.resolve_operand(bias_src, "bias") if bias_src is not None else (None, False, None)
                 )
                 if bref is not None:
                     res = (None, bref)
                 else:
-                    trace["router_tid"], trace["bias_tid"] = resolved_router_tid, resolved_bias_tid
-                    res = (trace, None)
+                    upstream["router_tid"], upstream["bias_tid"] = resolved_router_tid, resolved_bias_tid
+                    res = (upstream, None)
     cache[tbkey] = res
     return res
 

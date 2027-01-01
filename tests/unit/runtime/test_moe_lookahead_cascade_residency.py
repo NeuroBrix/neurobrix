@@ -181,7 +181,7 @@ def test_index_lookahead_routers_supports_stacked_experts_with_expert_idx_none()
     ([], None, 1.0),
 ])
 def test_the_residual_of_a_fused_layer_is_the_last_sum_of_its_block(chain, residual, scale):
-    from neurobrix.core.runtime.expert_residency import _consumers_of, _residual_of
+    from neurobrix.core.runtime.expert_residency import _ConstFoldResolver, _consumers_of, _post_steps_of, _summarize_residual
     ops, tid = {}, "out"
     for i, (kind, inputs, factor) in enumerate(chain):
         ops[i] = {"op_type": kind, "input_tensor_ids": [tid if t == "@" else t for t in inputs],
@@ -192,7 +192,9 @@ def test_the_residual_of_a_fused_layer_is_the_last_sum_of_its_block(chain, resid
         ops[i] = {"op_type": "aten::add", "input_tensor_ids": [tid, f"x{i}"], "output_tensor_ids": [f"y{i}"]}
     if not chain:
         ops = {}
-    assert _residual_of("out", _consumers_of(ops)) == (residual, scale)
+    steps, ref = _post_steps_of("out", None, _consumers_of(ops), {}, {}, {}, _ConstFoldResolver({}, {}), None)
+    got = (None, 1.0) if (ref is not None or not steps) else _summarize_residual(steps)
+    assert got == (residual, scale)
 
 
 def test_lookahead_gate_refuses_missing_or_nonpositive_bandwidths():
@@ -1593,7 +1595,7 @@ def test_a_graph_cut_between_the_softmax_and_the_fused_experts_runs_a_length_it_
         refuse_other_extents(pieces[1], {**handed, scores: SimpleNamespace(shape=(tokens, 3))})
 
 
-# --- Card #4295: const_fold closed-list resolution, exact upstream router trace, graph-typed post_steps,
+# --- Card #4295: const_fold closed-list resolution, exact upstream router resolution, graph-typed post_steps,
 #     exhaustive skip counters, and LookaheadGate on emitted H2D copies + reset_request ---
 
 
