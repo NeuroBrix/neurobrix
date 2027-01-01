@@ -64,39 +64,105 @@ def _resolve_serve_mode(args) -> str:
     return mode
 
 
-def _wait_daemon_exit(timeout_s: float, pid, started=None) -> bool:
-    """Poll until the serving daemon has exited or `timeout_s` elapses. Exited means its pid and socket files are gone
-    AND its process `pid` (read before the stop request: the daemon removes the pid file before it exits) is gone: a
-    daemon that has removed its files still holds its device context until its process ends."""
+_STOP_POLL_S = 0.2
+_REAP_REPORT_INTERVAL_S = 5.0
+
+
+def _shutdown_ack_timeout_s(settings: dict) -> float:
+    """Socket timeout for `shutdown`: `server._shutdown` waits at most twice `cancel_ack_timeout_s`
+    (stopping running operations, then closing stores on the worker) plus `drain_timeout_s`."""
+    return 2.0 * float(settings["cancel_ack_timeout_s"]) + float(settings["drain_timeout_s"])
+
+
+def _wait_daemon_files_removed(timeout_s: float, poll_s: float = _STOP_POLL_S) -> bool:
+    """Poll until the daemon has removed its instance files (`not DaemonClient.is_running()`)
+    or `timeout_s` elapses."""
     import time
     from neurobrix.serving.client import DaemonClient
 
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        if not DaemonClient.is_running() and (pid is None or not DaemonClient.process_alive(pid, started)):
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if not DaemonClient.is_running():
             return True
-        time.sleep(0.2)
-    if pid is not None and not DaemonClient.is_running() and DaemonClient.process_alive(pid, started):
-        log.warning(f"Warning: the serving daemon (PID {pid}) removed its files but its process is still alive "
-                    f"after {timeout_s:g} s")
-    return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(poll_s)
 
 
-def _send_socket_shutdown() -> bool:
-    """Request a clean socket shutdown from the running daemon."""
+def _wait_process_reaped(
+    pid,
+    started=None,
+    *,
+    quiet: bool = False,
+    killed: bool = False,
+    poll_s: float = _STOP_POLL_S,
+    report_interval_s: float = _REAP_REPORT_INTERVAL_S,
+) -> bool:
+    """Wait without a fixed cap for process `pid` to exit after the daemon closed its endpoint
+    (or after SIGKILL). Emits periodic status lines while waiting and handles Ctrl-C honestly
+    without ever sending a signal."""
+    import time
     from neurobrix.serving.client import DaemonClient
 
+    if pid is None:
+        return True
+    start = time.monotonic()
+    next_report = start + report_interval_s
     try:
-        client = DaemonClient()
+        while DaemonClient.process_alive(pid, started):
+            now = time.monotonic()
+            if not quiet and now >= next_report:
+                elapsed = now - start
+                if killed:
+                    print(
+                        f"Waiting for the operating system to finish releasing the killed daemon's memory "
+                        f"(PID {pid}, {elapsed:.0f} s)...",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"Waiting for the serving daemon (PID {pid}) to release its memory ({elapsed:.0f} s)...",
+                        flush=True,
+                    )
+                while next_report <= now:
+                    next_report += report_interval_s
+            time.sleep(poll_s)
+    except KeyboardInterrupt:
+        if not quiet:
+            if killed:
+                print(
+                    f"The daemon (PID {pid}) received SIGKILL; the operating system is still releasing its memory.",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"The serving daemon (PID {pid}) has closed its endpoint and is still releasing its memory "
+                    f"in the background.",
+                    flush=True,
+                )
+        return False
+    return True
+
+
+def _send_socket_shutdown(ack_timeout_s: float | None = None) -> bool:
+    """Request a clean socket shutdown from the running daemon."""
+    from neurobrix.serving.client import DaemonClient
+    from neurobrix.serving.operations import serving_settings
+
+    if ack_timeout_s is None:
+        ack_timeout_s = _shutdown_ack_timeout_s(serving_settings())
+    client = DaemonClient()
+    try:
         client.connect()
         sock = getattr(client, "_sock", None)
         if sock is not None:
-            sock.settimeout(3.0)
+            sock.settimeout(ack_timeout_s)
         client.shutdown()
-        client.close()
         return True
     except Exception:
         return False
+    finally:
+        client.close()
 
 
 def query_running_daemon() -> dict:
@@ -238,18 +304,65 @@ def cmd_serve(args):
 
 
 
-def stop_daemon(quiet: bool = False) -> bool:
-    """Stop the running serving daemon with escalation: socket shutdown (the daemon ends by itself)
-    -> SIGTERM -> SIGKILL. Returns True if no daemon is running afterward, False if it could
-    not be stopped."""
+def _finish_acknowledged_stop(pid, started, *, quiet: bool, socket_path, pid_path) -> bool:
+    """Wait without a cap for an acknowledged daemon to release its memory, then clean up."""
+    if not _wait_process_reaped(pid, started, quiet=quiet, killed=False):
+        return False
+    _cleanup_daemon_files(socket_path, pid_path)
+    if not quiet:
+        print("Stopped the serving daemon.")
+    return True
+
+
+def _force_kill_daemon(pid, started, *, quiet: bool, socket_path, pid_path, is_windows: bool) -> bool:
+    """Send SIGKILL (or taskkill /F on Windows) to an unresponsive daemon, clean up its files,
+    and wait for the OS to finish releasing its memory."""
     import os
     import signal
-    import time
+    import subprocess as _sp
     from neurobrix.serving.client import DaemonClient
+
+    if pid is not None and DaemonClient.process_alive(pid, started):
+        if is_windows:
+            log.warning("Warning: the daemon did not answer; sending taskkill /F")
+            try:
+                _sp.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+            except FileNotFoundError:
+                os.kill(pid, signal.SIGTERM)
+        else:
+            log.warning("Warning: the daemon did not answer; sending SIGKILL")
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        _cleanup_daemon_files(socket_path, pid_path)
+        if not _wait_process_reaped(pid, started, quiet=quiet, killed=True):
+            return False
+    else:
+        _cleanup_daemon_files(socket_path, pid_path)
+    if not quiet:
+        print("Stopped the serving daemon.")
+    return True
+
+
+def stop_daemon(quiet: bool = False) -> bool:
+    """Stop the running serving daemon with escalation: socket shutdown (the daemon ends by itself)
+    -> SIGTERM -> SIGKILL. Once the daemon has removed its instance files, never signal it and wait
+    without a fixed cap for its process to release memory. Returns True if no daemon is running
+    afterward, False if interrupted while memory is still being released."""
+    import os
+    import signal
+    from neurobrix.serving.client import DaemonClient
+    from neurobrix.serving.operations import serving_settings
     from neurobrix.serving.protocol import SOCKET_PATH, PID_PATH, IS_WINDOWS, INSTANCE
 
     if not DaemonClient.is_running():
         dead = DaemonClient.get_pid()
+        if dead is not None and DaemonClient.process_alive(dead):
+            return _finish_acknowledged_stop(
+                dead, DaemonClient.process_started(dead),
+                quiet=quiet, socket_path=SOCKET_PATH, pid_path=PID_PATH,
+            )
         if not quiet:
             if dead is not None:
                 from neurobrix.serving.protocol import LOG_PATH
@@ -263,12 +376,11 @@ def stop_daemon(quiet: bool = False) -> bool:
 
     pid = DaemonClient.get_pid()
     started = None if pid is None else DaemonClient.process_started(pid)   # a later process reusing the pid is not it
+    drain_timeout_s = float(serving_settings()["drain_timeout_s"])
     log.debug(f"[Stop] Sending shutdown to daemon (PID {pid})...")
 
-    if _send_socket_shutdown() and _wait_daemon_exit(5.0, pid, started):
-        if not quiet:
-            print("Stopped the serving daemon.")
-        return True
+    if (_send_socket_shutdown() and _wait_daemon_files_removed(drain_timeout_s)) or not DaemonClient.is_running():
+        return _finish_acknowledged_stop(pid, started, quiet=quiet, socket_path=SOCKET_PATH, pid_path=PID_PATH)
 
     if pid is not None:
         log.debug("[Stop] Sending termination signal...")
@@ -279,38 +391,12 @@ def stop_daemon(quiet: bool = False) -> bool:
             if not quiet:
                 print("The serving daemon had already exited.")
             return True
-        if _wait_daemon_exit(3.0, pid, started):
-            if not quiet:
-                print("Stopped the serving daemon.")
-            return True
+        if _wait_daemon_files_removed(drain_timeout_s):
+            return _finish_acknowledged_stop(pid, started, quiet=quiet, socket_path=SOCKET_PATH, pid_path=PID_PATH)
 
-    # Step 3: Force kill (platform-adaptive)
-    if pid is not None and DaemonClient.process_alive(pid, started):
-        import subprocess as _sp
-        log.warning("Warning: the daemon did not answer; it is killed")
-        if IS_WINDOWS:
-            try:
-                _sp.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-            except FileNotFoundError:
-                os.kill(pid, signal.SIGTERM)
-        else:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        time.sleep(0.5)
-
-    _cleanup_daemon_files(SOCKET_PATH, PID_PATH)
-
-    if pid is not None and DaemonClient.process_alive(pid, started):
-        if IS_WINDOWS:
-            log.error(f"Error: the daemon is still alive; kill it by hand: taskkill /F /PID {pid}")
-        else:
-            log.error(f"Error: the daemon is still alive after SIGKILL; kill it by hand: kill -9 {pid}")
-        return False
-    if not quiet:
-        print("Stopped the serving daemon.")
-    return True
+    return _force_kill_daemon(
+        pid, started, quiet=quiet, socket_path=SOCKET_PATH, pid_path=PID_PATH, is_windows=IS_WINDOWS,
+    )
 
 
 def _requested_exec_mode(obj) -> str | None:
