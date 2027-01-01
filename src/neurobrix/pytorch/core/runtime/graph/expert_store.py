@@ -404,6 +404,12 @@ def _parse_torch_dtype(name: Optional[str]) -> Optional[torch.dtype]:
     return _TORCH_LOOKAHEAD_DTYPES.get(str(name).lower())
 
 
+def _torch_match(t: torch.Tensor, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    if t.device != device:
+        t = t.to(device=device)
+    return t.to(dtype=dtype) if t.dtype != dtype else t
+
+
 def _torch_rms_norm(
     x: torch.Tensor,
     weight: Optional[torch.Tensor],
@@ -416,8 +422,7 @@ def _torch_rms_norm(
     xc = x.to(dtype=c_dt) if x.dtype != c_dt else x
     y = xc * torch.rsqrt(xc.pow(2).mean(dim=-1, keepdim=True) + eps)
     if weight is not None:
-        wc = weight if (weight.device == y.device and weight.dtype == c_dt) else weight.to(device=y.device, dtype=c_dt)
-        y = y * wc
+        y = y * _torch_match(weight, y.device, c_dt)
     return y.to(dtype=o_dt) if y.dtype != o_dt else y
 
 
@@ -449,7 +454,7 @@ def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) ->
             return None
         tgt_dt = o_dt or x.dtype
         xc = x.to(dtype=tgt_dt) if x.dtype != tgt_dt else x
-        pc = p_t.to(device=xc.device, dtype=tgt_dt) if (p_t.device != xc.device or p_t.dtype != tgt_dt) else p_t
+        pc = _torch_match(p_t, xc.device, tgt_dt)
         return xc * pc
     if kind == "rms_norm":
         w_t = None
@@ -472,7 +477,7 @@ def _apply_torch_one_step(tid_to_slot, arena, step, x: torch.Tensor, on_skip) ->
             return None
         tgt_dt = o_dt or x.dtype
         xc = x.to(dtype=tgt_dt) if x.dtype != tgt_dt else x
-        oc = other_t.to(device=xc.device, dtype=tgt_dt) if (other_t.device != xc.device or other_t.dtype != tgt_dt) else other_t
+        oc = _torch_match(other_t, xc.device, tgt_dt)
         return oc.reshape(xc.shape) + xc
     if on_skip is not None:
         on_skip(f"step_unknown:{kind}")
@@ -515,8 +520,7 @@ def _torch_prepare_router_input(tid_to_slot, arena, target, x: torch.Tensor, rou
             if on_skip is not None:
                 on_skip("scale_shape")
             return None
-        if scale_w.device != x.device or scale_w.dtype != x.dtype:
-            scale_w = scale_w.to(device=x.device, dtype=x.dtype)
+        scale_w = _torch_match(scale_w, x.device, x.dtype)
         x = x * scale_w
     in_scalar = float(getattr(target, "router_input_scalar", 1.0))
     if in_scalar != 1.0:
