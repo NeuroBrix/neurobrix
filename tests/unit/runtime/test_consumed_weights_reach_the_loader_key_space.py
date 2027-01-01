@@ -23,6 +23,8 @@ stored weight, and nothing found by a suffix.
 
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_consumed_weights_reach_the_loader_key_space.py
 """
+import pytest
+
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 
 filt = GraphExecutor.consumed_in_loader_space
@@ -204,3 +206,320 @@ def test_a_declared_tie_is_loaded_in_a_piece():
     loaded = GraphExecutor.binding_of_the_loaded(consumed, index, graph_params, None, False, ties)
     assert loaded["encoder.token_embed.weight"] == "token_embed.weight"
     assert filt(consumed, index, graph_params, None, False) == {"blocks.0.attn.q.weight"}, "no tie, no suffix"
+
+
+# ─────────── const_fold reload: folded ops keep their weights in consumed_weight_names ───────────
+
+
+def _const_fold_reload_dag():
+    """A DAG with a foldable parameter chain, a hot parameter, and an unconsumed dead block parameter."""
+    def _ref(tid):
+        return {"type": "tensor", "tensor_id": tid}
+
+    def _scalar(v):
+        return {"type": "scalar", "value": v}
+
+    tensors = {
+        "input::x": {"shape": [1, 4], "symbolic_shape": {"dims": [1, 4]}, "dtype": "float32",
+                     "is_input": True, "input_name": "x"},
+        "param::block.0.fold_w.weight": {"shape": [4, 4], "symbolic_shape": {"dims": [4, 4]}, "dtype": "float32",
+                                         "is_parameter": True, "weight_name": "block.0.fold_w.weight"},
+        "param::block.0.hot_w.weight": {"shape": [4], "symbolic_shape": {"dims": [4]}, "dtype": "float32",
+                                        "is_parameter": True, "weight_name": "block.0.hot_w.weight"},
+        "param::block.0.dead_expert.weight": {"shape": [4, 4], "symbolic_shape": {"dims": [4, 4]}, "dtype": "float32",
+                                              "is_parameter": True, "weight_name": "block.0.dead_expert.weight"},
+        "aten.mul::0::out": {"shape": [4, 4], "symbolic_shape": {"dims": [4, 4]}, "dtype": "float32"},
+        "folded": {"shape": [4, 4], "symbolic_shape": {"dims": [4, 4]}, "dtype": "float32"},
+        "hot_scaled": {"shape": [1, 4], "symbolic_shape": {"dims": [1, 4]}, "dtype": "float32"},
+        "out": {"shape": [1, 4], "symbolic_shape": {"dims": [1, 4]}, "dtype": "float32",
+                "is_output": True, "output_name": "out_0"},
+    }
+    ops = {
+        "aten.mul::0": {
+            "op_uid": "aten.mul::0", "op_type": "aten::mul",
+            "attributes": {"args": [_ref("param::block.0.fold_w.weight"), _scalar(2.0)], "kwargs": {}},
+            "input_tensor_ids": ["param::block.0.fold_w.weight"],
+            "output_tensor_ids": ["aten.mul::0::out"],
+        },
+        "aten.add::1": {
+            "op_uid": "aten.add::1", "op_type": "aten::add",
+            "attributes": {"args": [_ref("aten.mul::0::out"), _ref("param::block.0.fold_w.weight")],
+                           "kwargs": {"alpha": _scalar(1)}},
+            "input_tensor_ids": ["aten.mul::0::out", "param::block.0.fold_w.weight"],
+            "output_tensor_ids": ["folded"],
+        },
+        "aten.mul::2": {
+            "op_uid": "aten.mul::2", "op_type": "aten::mul",
+            "attributes": {"args": [_ref("input::x"), _ref("param::block.0.hot_w.weight")], "kwargs": {}},
+            "input_tensor_ids": ["input::x", "param::block.0.hot_w.weight"],
+            "output_tensor_ids": ["hot_scaled"],
+        },
+        "aten.matmul::3": {
+            "op_uid": "aten.matmul::3", "op_type": "aten::matmul",
+            "attributes": {"args": [_ref("hot_scaled"), _ref("folded")], "kwargs": {}},
+            "input_tensor_ids": ["hot_scaled", "folded"],
+            "output_tensor_ids": ["out"],
+        },
+    }
+    return {
+        "format": "tensor_dag", "version": "0.1", "component_name": "toy_const_fold_reload",
+        "torch_dtype": "float32", "input_tensor_ids": ["input::x"], "output_tensor_ids": ["out"],
+        "tensors": tensors, "ops": ops,
+        "execution_order": ["aten.mul::0", "aten.add::1", "aten.mul::2", "aten.matmul::3"],
+        "symbolic_context": {"symbols": {}},
+    }
+
+
+def _triton_host_kernels():
+    import numpy as np
+    from nbxtensor import Tensor
+
+    def host(fn):
+        def kernel(*args, contract_half=None, **kw):
+            plain = [a.numpy() if isinstance(a, Tensor) else a for a in args]
+            return Tensor.from_numpy(np.ascontiguousarray(fn(*plain, **kw)), device="cpu")
+        return kernel
+
+    return {
+        "aten::mul": host(lambda a, b: a * np.float32(b) if np.isscalar(b) else a * b),
+        "aten::add": host(lambda a, b, alpha=1: a + b),
+        "aten::matmul": host(np.matmul),
+    }
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("keep_compiled", [False, True])
+def test_const_fold_reload_keeps_folded_weights_on_both_branches(branch, keep_compiled, monkeypatch):
+    """Load -> compile (_extract_const_fold_partition) -> unload -> consumed_weight_names() ->
+    filtered reload -> second bind_weights/_outside_inputs_of_the_fold succeeds and stays
+    bit-identical on both PyTorch and Triton (including zero-torch Triton)."""
+    import copy
+    import types
+    import numpy as np
+    from neurobrix.core.optim.passes import const_fold
+
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        def to_tensor(arr):
+            return torch.from_numpy(arr.copy())
+
+        def to_numpy(t):
+            return t.detach().cpu().numpy()
+    else:
+        from nbxtensor import Tensor
+        from nbxtensor.dtype import set_compute
+        from neurobrix import branch_door
+        from neurobrix.triton import sequence
+        from neurobrix.triton.core.runtime import graph_executor_triton as door
+        from tests.unit._compute_kept import keep_compute
+
+        kernels = _triton_host_kernels()
+        monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
+        keep_compute(monkeypatch)
+        monkeypatch.setattr(door._nbx_device, "select", lambda _i: None)
+        monkeypatch.setattr(door._nbx_device, "select_for_launch", lambda _i: None)
+        monkeypatch.setattr(sequence, "_kernel_for", lambda op_type, attrs=None: kernels.get(op_type))
+        card = types.SimpleNamespace(brand="nvidia", vendor="nvidia", architecture="volta", index=0)
+        set_compute(hardware_profile=types.SimpleNamespace(devices=[card]), native_bf16=False)
+        def to_tensor(arr):
+            return Tensor.from_numpy(np.ascontiguousarray(arr.copy()), device="cpu")
+
+        def to_numpy(t):
+            return t.numpy()
+
+    dag = _const_fold_reload_dag()
+    rng = np.random.default_rng(42)
+    raw_weights = {
+        "block.0.fold_w.weight": rng.standard_normal((4, 4)).astype(np.float32),
+        "block.0.hot_w.weight": rng.standard_normal((4,)).astype(np.float32),
+        "block.0.dead_expert.weight": rng.standard_normal((4, 4)).astype(np.float32),
+    }
+    raw_x = rng.standard_normal((1, 4)).astype(np.float32)
+    index_keys = sorted(raw_weights.keys())
+    graph_params = set(index_keys)
+
+    ex = GraphExecutor(family="tts", vendor="nvidia", arch="volta", device="cpu", dtype="float32",
+                       mode="compiled" if branch == "pytorch" else "triton")
+    ex.load_graph_from_dict(copy.deepcopy(dag))
+    ex._component_name = "toy_const_fold_reload"
+
+    before = ex.consumed_weight_names()
+    assert before == {"block.0.fold_w.weight", "block.0.hot_w.weight"}, before
+    assert "block.0.dead_expert.weight" not in before
+
+    wanted_first = filt(before, index_keys, graph_params, flow_reads=False)
+    assert wanted_first == before
+    ex._weights = {k: to_tensor(raw_weights[k]) for k in wanted_first}
+    fed1 = {"x": to_tensor(raw_x)}
+    out1 = ex._run_triton(fed1) if branch == "triton" else ex.run(fed1)
+    y1 = to_numpy(out1["out_0"]).copy()
+
+    # Verify _extract_const_fold_partition actually folded and amputated execution_order.
+    plan = ex._dag.get(const_fold.PLAN_KEY)
+    assert isinstance(plan, dict) and set(plan["op_uids"]) == {"aten.mul::0", "aten.add::1"}, plan
+    assert "aten.mul::0" not in ex._dag["execution_order"]
+    assert "aten.add::1" not in ex._dag["execution_order"]
+
+    # Unload weights (cold-serving eviction) and reload using consumed_weight_names() on the folded DAG.
+    ex.unload_weights(keep_compiled=keep_compiled)
+    after = ex.consumed_weight_names()
+    assert after == before, (before, after)
+    assert "block.0.dead_expert.weight" not in after
+
+    wanted_second = filt(after, index_keys, graph_params, flow_reads=False)
+    assert wanted_second == {"block.0.fold_w.weight", "block.0.hot_w.weight"}, wanted_second
+    ex._weights = {k: to_tensor(raw_weights[k]) for k in wanted_second}
+    fed2 = {"x": to_tensor(raw_x)}
+    out2 = ex._run_triton(fed2) if branch == "triton" else ex.run(fed2)
+    y2 = to_numpy(out2["out_0"]).copy()
+
+    assert np.array_equal(y1, y2), (y1, y2)
+
+
+def test_consumed_weight_names_when_entire_graph_is_const_folded():
+    """When 100% of ops are folded (execution_order == []), consumed_weight_names() still returns
+    the weights read by outside_inputs(plan) - neither None nor set()."""
+    from neurobrix.core.optim.passes import const_fold
+
+    ex = GraphExecutor.__new__(GraphExecutor)
+    plan = {
+        "pass": const_fold.PASS_NAME,
+        "op_uids": ["aten.mul::0"],
+        "hot_uids": [],
+        "frontier_tids": ["folded_out"],
+        "ops": {
+            "aten.mul::0": {
+                "op_uid": "aten.mul::0",
+                "op_type": "aten::mul",
+                "input_tensor_ids": ["param::block.0.only_folded.weight"],
+                "output_tensor_ids": ["folded_out"],
+                "attributes": {},
+            }
+        },
+    }
+    ex._dag = {
+        "tensors": {
+            "param::block.0.only_folded.weight": {"is_parameter": True, "weight_name": "block.0.only_folded.weight"},
+            "param::block.0.unused.weight": {"is_parameter": True, "weight_name": "block.0.unused.weight"},
+            "folded_out": {"folded_const": True},
+        },
+        "ops": {},
+        "execution_order": [],
+        const_fold.PLAN_KEY: plan,
+    }
+    assert ex.consumed_weight_names() == {"block.0.only_folded.weight"}
+
+    # Non-list execution_order still returns None ("unknown -> load everything").
+    ex._dag["execution_order"] = None
+    assert ex.consumed_weight_names() is None
+
+    # Empty execution_order with no fold plan still returns None.
+    ex._dag["execution_order"] = []
+    ex._dag[const_fold.PLAN_KEY] = None
+    assert ex.consumed_weight_names() is None
+
+
+def test_consumed_weight_names_returns_none_for_unnamed_param_in_fold_plan():
+    """An unnamed parameter referenced only in const_fold.outside_inputs(plan) falls back to None
+    ("load everything"), matching the safety invariant for execution_order."""
+    from neurobrix.core.optim.passes import const_fold
+
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex._dag = {
+        "tensors": {
+            "param::block.0.hot.weight": {"is_parameter": True, "weight_name": "block.0.hot.weight"},
+            "anon_fold_param": {"is_parameter": True},
+            "folded_out": {"folded_const": True},
+        },
+        "ops": {
+            "aten.add::1": {"input_tensor_ids": ["param::block.0.hot.weight", "folded_out"],
+                            "output_tensor_ids": ["out"], "attributes": {}},
+        },
+        "execution_order": ["aten.add::1"],
+        const_fold.PLAN_KEY: {
+            "pass": const_fold.PASS_NAME,
+            "op_uids": ["aten.mul::0"],
+            "hot_uids": [],
+            "frontier_tids": ["folded_out"],
+            "ops": {
+                "aten.mul::0": {
+                    "op_uid": "aten.mul::0", "op_type": "aten::mul",
+                    "input_tensor_ids": ["anon_fold_param"],
+                    "output_tensor_ids": ["folded_out"],
+                    "attributes": {},
+                }
+            },
+        },
+    }
+    assert ex.consumed_weight_names() is None
+
+
+def test_const_fold_outside_inputs_and_consumed_weights_include_attribute_tensor_ids():
+    """A folded op (e.g. aten::cat) reading parameters via attributes tensor_ids / tensor_id keeps
+    them in outside_inputs(plan) in deterministic order and in consumed_weight_names() before and
+    after folding."""
+    from neurobrix.core.optim.passes import const_fold
+
+    dag = {
+        "tensors": {
+            "input::x": {"shape": [1, 8], "symbolic_shape": {"dims": [1, 8]}, "dtype": "float32", "is_input": True},
+            "param::block.0.cat_b.weight": {"shape": [4], "symbolic_shape": {"dims": [4]}, "dtype": "float32",
+                                            "is_parameter": True, "weight_name": "block.0.cat_b.weight"},
+            "param::block.0.cat_a.weight": {"shape": [4], "symbolic_shape": {"dims": [4]}, "dtype": "float32",
+                                            "is_parameter": True, "weight_name": "block.0.cat_a.weight"},
+            "param::block.0.attr_single.weight": {"shape": [8], "symbolic_shape": {"dims": [8]}, "dtype": "float32",
+                                                  "is_parameter": True, "weight_name": "block.0.attr_single.weight"},
+            "param::block.0.dead.weight": {"shape": [4], "symbolic_shape": {"dims": [4]}, "dtype": "float32",
+                                           "is_parameter": True, "weight_name": "block.0.dead.weight"},
+            "cat_out": {"shape": [8], "symbolic_shape": {"dims": [8]}, "dtype": "float32"},
+            "fold_sum": {"shape": [8], "symbolic_shape": {"dims": [8]}, "dtype": "float32"},
+            "out": {"shape": [1, 8], "symbolic_shape": {"dims": [1, 8]}, "dtype": "float32", "is_output": True},
+        },
+        "ops": {
+            "aten.cat::0": {
+                "op_uid": "aten.cat::0", "op_type": "aten::cat",
+                "input_tensor_ids": [],
+                "output_tensor_ids": ["cat_out"],
+                "attributes": {"args": [{"type": "tensor_list",
+                                         "tensor_ids": ["param::block.0.cat_b.weight",
+                                                        "param::block.0.cat_a.weight"]}]},
+            },
+            "aten.add::1": {
+                "op_uid": "aten.add::1", "op_type": "aten::add",
+                "input_tensor_ids": ["cat_out"],
+                "output_tensor_ids": ["fold_sum"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "cat_out"},
+                                        {"type": "tensor", "tensor_id": "param::block.0.attr_single.weight"}]},
+            },
+            "aten.add::2": {
+                "op_uid": "aten.add::2", "op_type": "aten::add",
+                "input_tensor_ids": ["input::x", "fold_sum"],
+                "output_tensor_ids": ["out"],
+                "attributes": {},
+            },
+        },
+        "execution_order": ["aten.cat::0", "aten.add::1", "aten.add::2"],
+        "output_tensor_ids": ["out"],
+    }
+
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex._dag = dag
+    expected = {"block.0.cat_a.weight", "block.0.cat_b.weight", "block.0.attr_single.weight"}
+    assert ex.consumed_weight_names() == expected
+
+    plan = const_fold.plan_const_fold(dag)
+    assert plan is not None
+    assert plan["op_uids"] == ["aten.cat::0", "aten.add::1"]
+    assert const_fold.outside_inputs(plan) == [
+        "param::block.0.cat_a.weight",
+        "param::block.0.cat_b.weight",
+        "param::block.0.attr_single.weight",
+    ]
+
+    # Simulate _extract_const_fold_partition amputating execution_order.
+    dag[const_fold.PLAN_KEY] = plan
+    folded = set(plan["op_uids"]) - set(plan["hot_uids"])
+    dag["execution_order"] = [u for u in dag["execution_order"] if u not in folded]
+    assert dag["execution_order"] == ["aten.add::2"]
+
+    assert ex.consumed_weight_names() == expected

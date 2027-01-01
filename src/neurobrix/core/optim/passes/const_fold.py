@@ -159,8 +159,12 @@ def keep_requested(plan: dict, tids) -> List[str]:
 def outside_inputs(plan: dict) -> List[str]:
     """The tensors the partition reads and does not compute, in order of first use."""
     produced = {t for op in plan["ops"].values() for t in op.get("output_tensor_ids") or []}
-    return list(dict.fromkeys(t for u in plan["op_uids"] for t in plan["ops"][u].get("input_tensor_ids") or []
-                              if t not in produced))
+    tids: List[str] = []
+    for u in plan["op_uids"]:
+        op = plan["ops"][u]
+        tids.extend(op.get("input_tensor_ids") or [])
+        tids.extend(sorted(attribute_tensor_ids(op.get("attributes", {}))))
+    return list(dict.fromkeys(t for t in tids if t not in produced))
 
 
 def partition_dag(dag: dict, plan: dict) -> dict:
