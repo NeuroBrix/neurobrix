@@ -381,7 +381,7 @@ def test_b2_host_decode_reads_file_held_views_and_releases_pages_safely(tmp_path
     monkeypatch.setattr(MP, "drop_pages", lambda mm, off, n: advised.append((off, n)) or (0, 0))
 
     store = TorchExpertStore(ExpertResidency(1), torch.device("cpu"), fp32_experts[0],
-                             release=ex.release_mapped_expert_pages, host_compute_max_tokens=4)
+                             release=ex.release_mapped_expert_pages, host_compute_max_tokens=4, decode_on_host=True)
     seq = object.__new__(CompiledSequence)
     names = ["scores", "hidden"] + [f"e{e}.{p}" for e in range(E_C) for p in "gud"]
     ids = {n: i for i, n in enumerate(names)}

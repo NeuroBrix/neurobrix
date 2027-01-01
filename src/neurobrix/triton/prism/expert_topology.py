@@ -571,12 +571,22 @@ def file_held_experts(topo: Optional[ExpertTopology], container, alloc) -> set:
     return out
 
 
+def decide_expert_decode_on_host(alloc) -> Tuple[bool, str]:
+    """Triton branch executes fused_moe on device slots only (no host GEMM path)."""
+    reason = "off (Triton branch executes fused_moe on device slots only)"
+    alloc.expert_decode_on_host = False
+    alloc.expert_decode_on_host_reason = reason
+    return False, reason
+
+
 def expert_store_record(alloc) -> dict:
     """Plan record sub-dict for an `expert_store` component."""
     return {"resident_weight_mb": float(alloc.resident_weight_mb),
             "expert_cache_mb": float(alloc.expert_cache_mb),
             "expert_files": bool(getattr(alloc, "expert_files", False)),
-            "expert_host_pinned_mb": getattr(alloc, "expert_host_pinned_mb", None)}
+            "expert_host_pinned_mb": getattr(alloc, "expert_host_pinned_mb", None),
+            "expert_decode_on_host": bool(getattr(alloc, "expert_decode_on_host", False)),
+            "expert_decode_on_host_reason": str(getattr(alloc, "expert_decode_on_host_reason", ""))}
 
 
 def explain_expert_store(alloc) -> List[str]:
@@ -591,6 +601,10 @@ def explain_expert_store(alloc) -> List[str]:
             f"  {'':<20}    host side: {alloc.expert_host_pinned_mb:.0f} MB of experts pinned, the most "
             f"routed first where the routing is recorded, else in layer order; the rest read from "
             f"the container's files")
+    reason = str(getattr(alloc, "expert_decode_on_host_reason", ""))
+    if reason:
+        lines.append(
+            f"  {'':<20}    decode: {'host compute' if getattr(alloc, 'expert_decode_on_host', False) else 'device cache'} ({reason})")
     return lines
 
 

@@ -1058,6 +1058,8 @@ class RuntimeExecutor(RunReplanSteps):
                 'expert_host_homes': getattr(alloc, 'expert_host_homes', None),
                 'expert_frequency': getattr(alloc, 'expert_frequency', None),
                 'expert_cards': {k: dict(v) for k, v in (getattr(alloc, 'expert_cards', None) or {}).items()},
+                'expert_decode_on_host': bool(getattr(alloc, 'expert_decode_on_host', False)),
+                'expert_decode_on_host_reason': str(getattr(alloc, 'expert_decode_on_host_reason', '')),
             }
         is_pair = isinstance(alloc, tuple) and len(alloc) >= 2
         return {
@@ -1067,6 +1069,7 @@ class RuntimeExecutor(RunReplanSteps):
             'strategy': (alloc[3] if len(alloc) > 3 else 'single_gpu') if is_pair else 'single_gpu',
             'resident_weight_mb': 0.0, 'expert_cache_mb': 0.0, 'expert_files': False,
             'expert_host_pinned_mb': None, 'expert_host_homes': None, 'expert_frequency': None, 'expert_cards': {},
+            'expert_decode_on_host': False, 'expert_decode_on_host_reason': '',
         }
 
     def _init_strategy(self) -> None:

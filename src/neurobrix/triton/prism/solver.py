@@ -26,9 +26,8 @@ from neurobrix.triton.prism.host_footprint import engine_of, streamed_loads, tri
 from nbxtensor.io import can_drop_pages
 from neurobrix.triton.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.triton.prism.expert_topology import (
-    can_read_discrete_expert_files, expert_store_budget, expert_store_floor,
-    expert_store_record,
-    explain_expert_store, expert_host_terms, experts_are_file_runs, file_backed_experts, host_held_weight_mb, host_lays_slabs_out, pin_experts_to_host_budget, refuse_unheld_expert_files,
+    can_read_discrete_expert_files, decide_expert_decode_on_host,
+    expert_store_budget, expert_store_floor, expert_store_record, explain_expert_store, expert_host_terms, experts_are_file_runs, file_backed_experts, host_held_weight_mb, host_lays_slabs_out, pin_experts_to_host_budget, refuse_unheld_expert_files,
 )
 from neurobrix.triton.prism.host_ram_ledger import (
     apply_unified_expert_files, discrete_store_can_read_files, place_discrete_stores,
@@ -40,7 +39,7 @@ from neurobrix.core.runtime.lm_facts import kv_mb_by_block
 from neurobrix.core.state.price import UNNAMED_ANSWER_TOKENS
 from neurobrix.core.module.weights.user_lora import component_lora_backup_bytes as _comp_lora_backup, plan_lora_targets as _plan_lora_targets, scale_sizes_for_lora as _scale_lora
 from neurobrix.triton.prism.per_card_kv import (
-    chosen_kv_quant, compute_fgp_drain_costs_mb, compute_kv_floor_bytes, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
+    chosen_kv_quant, compute_fgp_drain_costs_mb, cut_beside_the_cache, crushed_served_cache, served_stage_pad_bytes, served_zero3_residency_bytes, extract_max_context, fgp_per_card_weights_bytes,
     duplex_state_breakdown_for, finalize_rung_kv_room, kv_paged_bytes, kv_plan_page, skip_tied_for_component, kv_card_room_map, kv_plan_lines, kv_plan_record, make_pages_policy_decision, per_card_kv_accounting, plan_beside_the_stage, reserve_beside_a_cut, served_stage_reserve, plan_bounded_cards,
 )
 from neurobrix.triton.prism import candidate_cuts as CC, owed_facts as OF
@@ -79,7 +78,6 @@ class PlanNotComputable(RuntimeError):
 from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weight_factor, plan_dtype
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
-from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
@@ -327,6 +325,10 @@ class ComponentAllocation:
     # there (the hidden state crosses to it and back); the home device (`device`) keeps the dense part and serves the
     # other blocks' experts through `expert_cache_mb`. Empty: one card serves every block, as before.
     expert_cards: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # expert_store only: whether short-decode routed MoE calls run wholly on the host (True)
+    # or wholly through device cache slots (False), decided once deterministically by Prism.
+    expert_decode_on_host: bool = False
+    expert_decode_on_host_reason: str = ""
 
     @property
     def device(self) -> str:
@@ -1502,8 +1504,7 @@ class PrismSolver:
                     f"usable {self._usable_mb(dev):.0f} MB - held {held_mb:.0f} MB = dense "
                     f"{alloc.resident_weight_mb:.0f} MB + expert cache {alloc.expert_cache_mb:.0f} MB")
                 self.__dict__.setdefault("_expert_mult", {})[name] = mult
-                if not unified:
-                    discrete_stores.append((name, alloc, mult))
+                decide_expert_decode_on_host(alloc) if unified else discrete_stores.append((name, alloc, mult))
                 continue
             res = self.__dict__.setdefault("_zero3_residency", {})
             apply_zero3_residency(ops, z3, name, plan, by_name, dev, profile, container, granted, res, lm,
@@ -1655,6 +1656,7 @@ class PrismSolver:
                                    topo=topos.get(name), others_mb_fn=self._host_held_beside(container, devices, profile), engine=engine_of(mode),
                                    can_read_files=can_read)
         self._spread_experts(plan, name, alloc, devices, mult, container)
+        decide_expert_decode_on_host(alloc)
 
     def _attention_budget(self, profile):
         """(vendor memory, the bytes of scores one chunk of an attention may write) on this profile, or None where the

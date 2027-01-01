@@ -569,12 +569,97 @@ def file_held_experts(topo: Optional[ExpertTopology], container, alloc) -> set:
     return out
 
 
+def _read_decode_roofline_facts(alloc, profile, compute_dtype: str, need_storage: bool):
+    """Read fixed host and device measured facts for short-decode roofline; returns (rates_dict, missing_names)."""
+    from neurobrix.pytorch.prism import time_estimate as _te
+    missing: List[str] = []
+    host_m = getattr(profile, "host_measured", None) if profile is not None else None
+    try:
+        host = _te.host_facts(host_m, declared_memory_gbps=getattr(profile, "host_memory_bandwidth_gbps", None) if profile is not None else None)
+    except _te.MissingFact:
+        host = None
+    h_flops = host.matmul_flops if host is not None else None
+    h_mem = host.memory_bps if host is not None else None
+    h_sto = host.storage_bps if host is not None else None
+    if not h_flops or h_flops <= 0:
+        missing.append("host_measured.host_matmul_gflops")
+    if not h_mem or h_mem <= 0:
+        missing.append("host_measured.host_memory_gbps")
+    if need_storage and (not h_sto or h_sto <= 0):
+        missing.append("host_measured.storage_read_gbps")
+    dev_spec = next((d for d in (getattr(profile, "devices", None) or ())
+                     if (d.get_device_string() if callable(getattr(d, "get_device_string", None)) else getattr(d, "device_string", None)) == alloc.device), None)
+    dev_m = getattr(dev_spec, "measured", None) if dev_spec is not None else None
+    df = None
+    if dev_spec is not None:
+        try:
+            df = _te.device_facts(dev_m, alloc.device, declared_memory_gbps=getattr(dev_spec, "memory_bandwidth_gbps", None))
+        except _te.MissingFact:
+            df = None
+    h2d = df.h2d_bps if df is not None else (float(dev_m["h2d_gbps"]) * 1e9 if isinstance(dev_m, Mapping) and dev_m.get("h2d_gbps") is not None else None)
+    if not h2d or h2d <= 0:
+        missing.append("measured.h2d_gbps")
+    mt = dev_m.get("matmul_tflops") if isinstance(dev_m, Mapping) else None
+    c_flops = (float(df.matmul_flops[compute_dtype]) if (df is not None and compute_dtype in df.matmul_flops)
+               else (float(mt[compute_dtype]) * 1e12 if isinstance(mt, Mapping) and mt.get(compute_dtype) is not None else None))
+    if not c_flops or c_flops <= 0:
+        missing.append(f"measured.matmul_tflops.{compute_dtype}")
+    gr = df.gemv_rates if df is not None else (dev_m.get("gemv_gbps") if isinstance(dev_m, Mapping) else None)
+    cr = gr.get("compiled") if isinstance(gr, Mapping) else None
+    c_gemv = float(cr[compute_dtype]) * 1e9 if isinstance(cr, Mapping) and cr.get(compute_dtype) is not None else None
+    if not c_gemv or c_gemv <= 0:
+        missing.append(f"measured.gemv_gbps.compiled.{compute_dtype}")
+    return (h_flops, h_mem, h_sto, h2d, c_flops, c_gemv), missing
+
+
+def decide_expert_decode_on_host(
+    topo: Optional[ExpertTopology], alloc, profile, mult: float = 1.0,
+) -> Tuple[bool, str]:
+    """Deterministically decide all-host vs all-card short decode from fixed facts only (never `routing_reuse`)."""
+    def _set(decision: bool, reason: str) -> Tuple[bool, str]:
+        alloc.expert_decode_on_host, alloc.expert_decode_on_host_reason = bool(decision), reason
+        return bool(decision), reason
+
+    if getattr(alloc, "expert_files", False):
+        return _set(False, "off (unified memory maps experts in place on device)")
+    from neurobrix.core.workspace import expert_host_compute_max_tokens
+    if expert_host_compute_max_tokens() <= 0:
+        return _set(False, "off (experts.host_compute_max_tokens is 0)")
+    held_blocks = {b for spec in (getattr(alloc, "expert_cards", None) or {}).values()
+                   if isinstance(spec, Mapping) and len(spec.get("blocks") or ()) == 2
+                   for b in range(int(spec["blocks"][0]), int(spec["blocks"][1]) + 1)}
+    home_layers = [l for l in (topo.layers if topo is not None else []) if l.block is None or l.block not in held_blocks]
+    if not home_layers:
+        return _set(False, "off (every routed block is held whole in expert_cards)")
+    compute_dtype = str(getattr(alloc, "dtype", None) or "").replace("torch.", "")
+    active_bytes = sum(l.top_k * l.expert_bytes * mult for l in home_layers)
+    total_routed = sum(l.n_experts * l.expert_bytes * mult for l in home_layers)
+    pinned_mb = getattr(alloc, "expert_host_pinned_mb", None)
+    unpinned_frac = (max(0.0, min(1.0, (total_routed - max(0.0, float(pinned_mb) * MB)) / total_routed))
+                     if pinned_mb is not None and total_routed > 0 else 0.0)
+    unpinned_active, pinned_active = active_bytes * unpinned_frac, active_bytes * (1.0 - unpinned_frac)
+    (h_flops, h_mem, h_sto, h2d, c_flops, c_gemv), missing = _read_decode_roofline_facts(
+        alloc, profile, compute_dtype, unpinned_frac > 0)
+    if missing:
+        label = "missing measured fact" if len(missing) == 1 else "missing measured facts"
+        return _set(False, f"off ({label}: {', '.join(missing)})")
+    flops_1tok = 2.0 * (active_bytes / (4 if compute_dtype == "float32" else 2))
+    max_slot = max(l.expert_bytes * mult for l in home_layers)
+    n_slots = int(alloc.expert_cache_mb * MB // max_slot) if max_slot > 0 else 0
+    uniform_hit = min(1.0, n_slots / max(1, sum(l.n_experts for l in home_layers)))
+    t_host = max(flops_1tok / h_flops, pinned_active / h_mem) + (unpinned_active / h_sto if unpinned_active > 0 else 0.0)
+    t_card = (1.0 - uniform_hit) * active_bytes / h2d + max(flops_1tok / c_flops, active_bytes / c_gemv)
+    decision = bool(t_host < t_card)
+    return _set(decision, f"{'on' if decision else 'off'} (host {t_host * 1e3:.3f} ms/tok vs card {t_card * 1e3:.3f} ms/tok)")
+
 def expert_store_record(alloc) -> dict:
     """Plan record sub-dict for an `expert_store` component."""
     return {"resident_weight_mb": float(alloc.resident_weight_mb),
             "expert_cache_mb": float(alloc.expert_cache_mb),
             "expert_files": bool(getattr(alloc, "expert_files", False)),
-            "expert_host_pinned_mb": getattr(alloc, "expert_host_pinned_mb", None)}
+            "expert_host_pinned_mb": getattr(alloc, "expert_host_pinned_mb", None),
+            "expert_decode_on_host": bool(getattr(alloc, "expert_decode_on_host", False)),
+            "expert_decode_on_host_reason": str(getattr(alloc, "expert_decode_on_host_reason", ""))}
 
 
 def explain_expert_store(alloc) -> List[str]:
@@ -589,6 +674,10 @@ def explain_expert_store(alloc) -> List[str]:
             f"  {'':<20}    host side: {alloc.expert_host_pinned_mb:.0f} MB of experts pinned, the most "
             f"routed first where the routing is recorded, else in layer order; the rest read from "
             f"the container's files")
+    reason = str(getattr(alloc, "expert_decode_on_host_reason", ""))
+    if reason:
+        lines.append(
+            f"  {'':<20}    decode: {'host compute' if getattr(alloc, 'expert_decode_on_host', False) else 'device cache'} ({reason})")
     return lines
 
 
