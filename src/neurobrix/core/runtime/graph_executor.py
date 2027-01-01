@@ -1459,36 +1459,19 @@ class GraphExecutor(_GraphReloadMixin):
             # anyone a way to avoid the question.
             return None
         dag = getattr(self, "_dag", None)
-        if not isinstance(dag, dict):
+        if not isinstance(dag, dict) or not isinstance(dag.get("tensors"), dict):
             return None
-        tensors = dag.get("tensors")
-        ops = dag.get("ops")
-        order = dag.get("execution_order")
-        from neurobrix.core.optim.passes import const_fold
-        plan = dag.get(const_fold.PLAN_KEY)
-        has_fold = isinstance(plan, dict) and isinstance(plan.get("ops"), dict) and bool(plan.get("op_uids"))
-        if not isinstance(tensors, dict) or not isinstance(ops, dict) or not isinstance(order, list):
-            return None
-        if not order and not has_fold:
-            return None
-
+        from neurobrix.core.optim.passes.const_fold import consumed_tensor_ids
         from neurobrix.core.runtime.flow_reads import param_weight_name
-        consumed = set()
-        for op_uid in order:
-            op = ops.get(op_uid) or {}
-            op_tids = [*(op.get("input_tensor_ids") or []),
-                       *sorted(const_fold.attribute_tensor_ids(op.get("attributes", {})))]
-            for tid in op_tids:
-                if (name := param_weight_name(tid, tensors.get(tid))) is not None:
-                    if not name:
-                        return None      # a parameter the graph does not name: the loader's keys cannot be joined
-                    consumed.add(name)
-        if has_fold:
-            for tid in const_fold.outside_inputs(plan):
-                if (name := param_weight_name(tid, tensors.get(tid))) is not None:
-                    if not name:
-                        return None      # a parameter the graph does not name: the loader's keys cannot be joined
-                    consumed.add(name)
+        tids = consumed_tensor_ids(dag)
+        if tids is None:
+            return None
+        tensors, consumed = dag["tensors"], set()
+        for tid in tids:
+            if (name := param_weight_name(tid, tensors.get(tid))) is not None:
+                if not name:
+                    return None      # a parameter the graph does not name: the loader's keys cannot be joined
+                consumed.add(name)
         return consumed
 
     @staticmethod
