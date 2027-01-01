@@ -779,7 +779,8 @@ class LayerStreamingStrategy(TritonStrategy):
             **stretch,
             "weight_bytes": _weights_bytes(base) + sum(_weights_bytes(p) for p in on_card),
         }
-        if stretch.get("slice") is None and stretch.get("first_op"):
+        if (stretch.get("slice") is None and stretch.get("first_op") and not stretch.get("priced_bytes")
+                and any(p is not seg_exec and getattr(p, "_weights_loaded", False) for p in pieces)):
             entry["segment_weight_bytes"] = _weights_bytes(seg_exec)
         self.failed_pieces[component_name] = entry
 

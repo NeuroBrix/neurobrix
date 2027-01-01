@@ -912,7 +912,8 @@ class LayerStreamingStrategy(ExecutionStrategy):
             "weight_bytes": (tensor_bytes_on(
                 [t for e in on_card for t in (getattr(e, "_weights", None) or {}).values()], dev) if dev is not None else 0),
         }
-        if stretch.get("slice") is None and stretch.get("first_op"):
+        if (stretch.get("slice") is None and stretch.get("first_op") and not stretch.get("priced_bytes")
+                and any(p is not seg_exec and getattr(p, "_weights_loaded", False) for p in pieces)):
             seg_tensors = list((getattr(seg_exec, "_weights", None) or {}).values())
             entry["segment_weight_bytes"] = (tensor_bytes_on(seg_tensors, dev) if dev is not None else sum(
                 int(getattr(t, "nbytes", 0) or (t.numel() * t.element_size() if hasattr(t, "numel") and hasattr(t, "element_size") else 0))

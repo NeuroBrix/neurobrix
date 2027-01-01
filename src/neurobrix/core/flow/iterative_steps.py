@@ -548,8 +548,11 @@ class IterativeSteps:
                     self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", g_spec["guidance_scale"]))
         self._init_masked_start()
         self._request_has_image = vr.resolved.get("global.image") is not None
-        from neurobrix.core.runtime.render_checkpoint import asked_of
-        self._request_asked = asked_of(vr, self._checkpoint_image_as_numpy)
+        if hasattr(vr, "get"):
+            from neurobrix.core.runtime.render_checkpoint import asked_of
+            self._request_asked = asked_of(vr, self._checkpoint_image_as_numpy)
+        else:
+            self._request_asked = None
 
     def _checkpoint_image_as_numpy(self, image):
         import numpy as np
@@ -558,6 +561,17 @@ class IterativeSteps:
         if hasattr(self, "_to_numpy_f32"):
             return self._to_numpy_f32(image)
         return np.asarray(image)
+
+    def _has_request_image(self) -> bool:
+        if "_request_has_image" in self.__dict__:
+            return bool(self._request_has_image)
+        vr = getattr(self.ctx, "variable_resolver", None)
+        res = getattr(vr, "resolved", None)
+        if res is None:
+            return False
+        if hasattr(res, "has_live"):
+            return res.has_live("global.image") and res["global.image"] is not None
+        return ("global.image" in res) and (res["global.image"] is not None)
 
     def _release_flow_memory(self) -> None:
         return None
@@ -641,7 +655,9 @@ class IterativeSteps:
         remaining_pre_loop: Optional[List[str]] = None,
     ) -> List[str]:
         from neurobrix.core.flow.residency import iterative_live_keys, purge_dead_resolved_tensors
-        vr = self.ctx.variable_resolver
+        vr = getattr(self.ctx, "variable_resolver", None)
+        if vr is None:
+            return []
         text_encoder_vars, cond_comps, told_vars = self._collect_retention_facts()
         live = iterative_live_keys(
             self.ctx.pkg.topology,

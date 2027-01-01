@@ -365,7 +365,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
         from neurobrix.core.flow.video_start import frame_start_spec
         fs = frame_start_spec(self.ctx.pkg.cache_path, self.ctx.pkg.topology)
-        if fs is not None and bool(getattr(self, "_request_has_image", False)):
+        if fs is not None and self._has_request_image():
             vae_lat = self.ctx.variable_resolver.resolved.get(f"{fs.condition_component}.output_0")
             if not isinstance(vae_lat, torch.Tensor):
                 raise RuntimeError(f"ZERO FALLBACK: frame_start requires resolved {fs.condition_component}.output_0 when global.image is provided.")
@@ -803,7 +803,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         try:
             asked = getattr(self, "_request_asked", None)
             if asked is None:
-                asked = asked_of(self.ctx.variable_resolver, self._checkpoint_image_as_numpy)
+                asked = asked_of(self.ctx.variable_resolver, IterativeProcessHandler._checkpoint_image_as_numpy)
             return RenderCheckpoint.from_env(
                 model=self._progress_label(), num_steps=num_steps, extra={
                     **asked,
