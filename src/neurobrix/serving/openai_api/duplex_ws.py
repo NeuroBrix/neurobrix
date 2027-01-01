@@ -130,6 +130,7 @@ class _WsSessionState:
     runner: Any = None
     runner_closed: bool = False
     binary_audio_default: bool = False
+    input_sample_rate: Optional[int] = None
 
 
 def compute_accept_key(ws_key: str) -> str:
@@ -324,28 +325,142 @@ def decode_frames_b64(frames_b64: Sequence[str]) -> list:
     return out
 
 
+def _engine_package(engine: Any) -> Any:
+    for attr in ("package", "pkg", "_pkg"):
+        pkg = getattr(engine, attr, None)
+        if pkg is not None:
+            return pkg
+    return None
+
+
+def _first_present(*candidates: Any) -> Any:
+    for val in candidates:
+        if val is not None:
+            return val
+    return None
+
+
+def _read_preprocessor_audio_block(cache_path: Any) -> Optional[Mapping[str, Any]]:
+    if cache_path is None:
+        return None
+    preproc_path = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
+    if not preproc_path.is_file():
+        return None
+    from neurobrix.core.config.container_contract import read_fact, read_member
+    cfg = read_member(preproc_path)
+    return read_fact(cfg, "audio", where="preprocessor_config.json", kind=dict)
+
+
+def _read_preprocessor_input_sample_rate(cache_path: Any) -> Optional[int]:
+    audio = _read_preprocessor_audio_block(cache_path)
+    if audio is None:
+        return None
+    from neurobrix.core.config.container_contract import read_fact
+    return read_fact(audio, "sample_rate", where="preprocessor_config.json audio", kind=int)
+
+
 def resolve_duplex_sample_rate(runner: Any, engine: Any, result: Any = None) -> Optional[int]:
     """Read output sample rate from result, runner, or container contract (never hardcoded)."""
-    if isinstance(result, Mapping) and result.get("sample_rate") is not None:
-        return int(result["sample_rate"])
-    if result is not None and getattr(result, "sample_rate", None) is not None:
-        return int(getattr(result, "sample_rate"))
+    if isinstance(result, Mapping):
+        for key in ("output_sample_rate", "sample_rate"):
+            if result.get(key) is not None:
+                return int(result[key])
+    if result is not None:
+        for attr in ("output_sample_rate", "sample_rate"):
+            val = getattr(result, attr, None)
+            if val is not None:
+                return int(val)
     for attr in ("output_sample_rate", "sample_rate"):
         val = getattr(runner, attr, None)
         if val is not None:
             return int(val)
     contract = getattr(runner, "contract", None)
-    if contract is not None and getattr(contract, "voice", None) is not None:
-        sr = getattr(contract.voice, "sample_rate", None)
+    if contract is not None:
+        sr = getattr(contract, "output_sample_rate", None)
         if sr is not None:
             return int(sr)
-    pkg = getattr(engine, "package", None)
+        if getattr(contract, "voice", None) is not None:
+            sr = getattr(contract.voice, "sample_rate", None)
+            if sr is not None:
+                return int(sr)
+    pkg = _engine_package(engine)
     topo = getattr(pkg, "topology", None) if pkg is not None else None
     if topo:
         from neurobrix.core.config.duplex_contract import has_duplex_contract, read_duplex_contract
         if has_duplex_contract(topo):
-            return int(read_duplex_contract(topo).voice.sample_rate)
+            return int(read_duplex_contract(topo).output_sample_rate)
     return None
+
+
+def _engine_duplex_contract(pkg: Any) -> Any:
+    topo = getattr(pkg, "topology", None) if pkg is not None else None
+    if not topo:
+        return None
+    from neurobrix.core.config.duplex_contract import has_duplex_contract, read_duplex_contract
+    return read_duplex_contract(topo) if has_duplex_contract(topo) else None
+
+
+def _runner_cache_path(runner: Any, pkg: Any) -> Any:
+    cache_path = getattr(runner, "cache_path", None)
+    if cache_path is None and pkg is not None:
+        cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None)
+    return cache_path
+
+
+def _raw_session_facts(runner: Any, engine: Any, res_map: Mapping[str, Any]) -> Tuple[Tuple[str, Any], ...]:
+    session_opts = getattr(getattr(runner, "_session", None), "options", None)
+    contract = getattr(runner, "contract", None)
+    hearing = getattr(contract, "hearing", None)
+    pkg = _engine_package(engine)
+    topo_contract = _engine_duplex_contract(pkg)
+    topo_hearing = getattr(topo_contract, "hearing", None)
+    raw_in_sr = _first_present(res_map.get("input_sample_rate"), getattr(runner, "input_sample_rate", None))
+    if raw_in_sr is None:
+        raw_in_sr = _read_preprocessor_input_sample_rate(_runner_cache_path(runner, pkg))
+    raw_out_sr = _first_present(
+        res_map.get("output_sample_rate"), res_map.get("sample_rate"),
+        getattr(runner, "output_sample_rate", None), getattr(runner, "sample_rate", None),
+        getattr(contract, "output_sample_rate", None),
+        getattr(getattr(contract, "voice", None), "sample_rate", None),
+        getattr(topo_contract, "output_sample_rate", None),
+    )
+    raw_unit_ms = _first_present(
+        res_map.get("unit_ms"), getattr(session_opts, "unit_ms", None), getattr(runner, "unit_ms", None),
+        getattr(hearing, "unit_ms", None), getattr(topo_hearing, "unit_ms", None),
+    )
+    raw_first_ms = _first_present(
+        res_map.get("first_unit_ms"), getattr(session_opts, "first_unit_ms", None),
+        getattr(runner, "first_unit_ms", None), getattr(hearing, "first_unit_ms", None),
+        getattr(topo_hearing, "first_unit_ms", None),
+    )
+    return (
+        ("input_sample_rate", raw_in_sr),
+        ("output_sample_rate", raw_out_sr),
+        ("unit_ms", raw_unit_ms),
+        ("first_unit_ms", raw_first_ms),
+    )
+
+
+def resolve_duplex_session_facts(
+    runner: Any,
+    engine: Any,
+    prep_res: Any = None,
+) -> Dict[str, int]:
+    """Resolve and validate the four audio/cadence facts for `session.ready`
+    (`input_sample_rate`, `output_sample_rate`, `unit_ms`, `first_unit_ms`) from
+    `prep_res`, `runner` (`_session.options`, `contract`), and the container contract
+    / audio preprocessor. Refuses missing or non-positive values (ZERO FALLBACK).
+    """
+    res_map = prep_res if isinstance(prep_res, Mapping) else {}
+    facts: Dict[str, int] = {}
+    for name, raw in _raw_session_facts(runner, engine, res_map):
+        if raw is None or isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+            raise RuntimeError(
+                f"ZERO FALLBACK (red line 23): duplex session.ready requires positive integer {name!r} "
+                f"from the container contract or runner.prepare(), got {raw!r}."
+            )
+        facts[name] = int(raw)
+    return facts
 
 
 def _spool_b64_audio(b64_str: str, spool_dir: Path, stem: str) -> Any:
@@ -508,6 +623,47 @@ def _send_unit_result(state: _WsSessionState, res: Any, want_binary: bool) -> No
         send_binary(state.sock, state.send_lock, pcm16)
 
 
+def _normalize_ws_audio_rate(
+    state: _WsSessionState,
+    audio_arr: np.ndarray,
+    wav_sr: Optional[int],
+) -> Optional[np.ndarray]:
+    """Ensure a decoded WAV chunk matches `input_sample_rate`: resample via the container
+    resampler (`sound_loading.resampler`, non-ffmpeg) when declared, or refuse with a
+    WebSocket JSON `error` frame (`code: "sample_rate_mismatch"`). Raw PCM16 (`wav_sr is None`)
+    is passed through at the announced `input_sample_rate`.
+    """
+    if wav_sr is None:
+        return audio_arr
+    runner_in_sr = getattr(state.runner, "input_sample_rate", None)
+    if runner_in_sr is None:
+        runner_in_sr = state.input_sample_rate
+    if runner_in_sr is None or int(wav_sr) == int(runner_in_sr):
+        return audio_arr
+
+    cache_path = _runner_cache_path(state.runner, _engine_package(state.engine))
+    audio_block = _read_preprocessor_audio_block(cache_path)
+    if audio_block is not None and "sound_loading" in audio_block and audio_block["sound_loading"] is not None:
+        from neurobrix.core.module.audio.sound_loading import resampled
+        from neurobrix.core.module.audio.vlm_sound import loading_of
+        loading, _ = loading_of(cache_path)
+        if loading.resampler is not None and loading.resampler.get("tool") != "ffmpeg":
+            return np.ascontiguousarray(
+                resampled(audio_arr, int(wav_sr), int(runner_in_sr), loading.resampler, "duplex_ws"),
+                dtype=np.float32,
+            )
+
+    send_json(state.sock, state.send_lock, {
+        "type": "error",
+        "code": "sample_rate_mismatch",
+        "message": (
+            f"WAV input sample rate {int(wav_sr)} Hz does not match model input_sample_rate "
+            f"{int(runner_in_sr)} Hz and no container resampler is declared."
+        ),
+    })
+    return None
+
+
 def _handle_ws_binary(state: _WsSessionState, payload: bytes) -> None:
     if state.runner is None:
         send_json(state.sock, state.send_lock, {
@@ -516,7 +672,10 @@ def _handle_ws_binary(state: _WsSessionState, payload: bytes) -> None:
             "message": "Send session.prepare before pushing binary audio.",
         })
         return
-    audio_arr, _ = decode_audio_payload(payload)
+    audio_arr, wav_sr = decode_audio_payload(payload)
+    audio_arr = _normalize_ws_audio_rate(state, audio_arr, wav_sr)
+    if audio_arr is None:
+        return
     res = _call_worker(state.door, lambda: state.runner.push_unit(audio_waveform=audio_arr), "duplex.push_unit")
     _send_unit_result(state, res, state.binary_audio_default)
 
@@ -531,8 +690,16 @@ def _handle_ws_prepare(state: _WsSessionState, msg: Mapping[str, Any]) -> None:
     )
     state.runner_closed = False
     prep_res = _call_worker(state.door, lambda: state.runner.prepare(**prep_kwargs), "duplex.prepare")
-    sr = resolve_duplex_sample_rate(state.runner, state.engine, prep_res)
-    ready: Dict[str, Any] = {"type": "session.ready", "sample_rate": sr}
+    facts = resolve_duplex_session_facts(state.runner, state.engine, prep_res)
+    state.input_sample_rate = facts["input_sample_rate"]
+    ready: Dict[str, Any] = {
+        "type": "session.ready",
+        "input_sample_rate": facts["input_sample_rate"],
+        "output_sample_rate": facts["output_sample_rate"],
+        "sample_rate": facts["output_sample_rate"],
+        "unit_ms": facts["unit_ms"],
+        "first_unit_ms": facts["first_unit_ms"],
+    }
     if isinstance(prep_res, Mapping):
         for k, v in prep_res.items():
             if k not in ready and isinstance(v, (str, int, float, bool, type(None), list, dict)):
@@ -550,7 +717,10 @@ def _handle_ws_unit_push(state: _WsSessionState, msg: Mapping[str, Any]) -> None
         return
     push_kwargs: Dict[str, Any] = {}
     if msg.get("audio_b64"):
-        audio_arr, _ = decode_audio_payload(decode_base64_bytes(str(msg["audio_b64"])))
+        audio_arr, wav_sr = decode_audio_payload(decode_base64_bytes(str(msg["audio_b64"])))
+        audio_arr = _normalize_ws_audio_rate(state, audio_arr, wav_sr)
+        if audio_arr is None:
+            return
         push_kwargs["audio_waveform"] = audio_arr
     if msg.get("frames_b64"):
         push_kwargs["frame_list"] = decode_frames_b64(msg["frames_b64"])
