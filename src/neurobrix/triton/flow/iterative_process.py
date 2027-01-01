@@ -470,7 +470,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
             res = vr.resolved
             has_live = res.has_live if hasattr(res, "has_live") else (lambda k: k in res)
             was_purged_img = res.is_purged("global.image") if hasattr(res, "is_purged") else False
-            purged_img_stage = res.purged_stage_of("global.image") if hasattr(res, "purged_stage_of") else None
+            _pmap = getattr(res, "_purged_at", None)
+            purged_img_stage = _pmap["global.image"] if (_pmap and "global.image" in _pmap) else None
             prev_img = res["global.image"] if has_live("global.image") else None
             prev_out = res[f"{comp_name}.output_0"] if has_live(f"{comp_name}.output_0") else None
             try:

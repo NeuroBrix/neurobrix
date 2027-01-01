@@ -87,14 +87,12 @@ class PurgeGuardedResolved(dict):
     def is_purged(self, key: Any) -> bool:
         return key in self._purged_at
 
-    def purged_stage_of(self, key: Any) -> Optional[str]:
-        return self._purged_at.get(key)
-
     def has_live(self, key: Any) -> bool:
-        return super().__contains__(key)
+        return dict.__contains__(self, key) and key not in self._purged_at
 
     def pop_temporary(self, key: Any, default: Any = None) -> Any:
-        return super().pop(key, default)
+        self._purged_at.pop(key, None)
+        return dict.pop(self, key, default)
 
     def __getitem__(self, key: Any) -> Any:
         self._guard(key)
@@ -120,9 +118,6 @@ class PurgeGuardedResolved(dict):
     def setdefault(self, key: Any, default: Any = None) -> Any:
         self._purged_at.pop(key, None)
         return super().setdefault(key, default)
-
-    def clear(self) -> None:
-        super().clear()
 
     def to_plain_dict(self) -> Dict[Any, Any]:
         return dict(super().items())
