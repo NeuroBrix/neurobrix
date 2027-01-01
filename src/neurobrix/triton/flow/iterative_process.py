@@ -249,7 +249,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             return self._uninstall_resolved_guard()
         finally:
             self._uninstall_resolved_guard()
-            self._restore_run_overrides()
+            self._reset_request_state()
 
     def _execute_pre_loop(self, pre_loop: List[str], do_cfg: bool) -> None:
         """

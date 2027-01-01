@@ -42,6 +42,8 @@ class _CpuTritonTensor:
         self.device = SimpleNamespace(kind="cpu", index=None)
     def dim(self):
         return self._arr.ndim
+    def is_floating_point(self):
+        return False
     def to(self, *args, **kwargs):
         return _CpuTritonTensor(self._arr.copy())
     def float(self):
@@ -111,6 +113,9 @@ class _FakeDriver:
     def set_timesteps(self, num_steps: int, image_seq_len=None, frames=None):
         self.timesteps = [float(1000 - i * 500) for i in range(num_steps)]
         self.solver._index = 0
+
+    def set_begin_index(self, idx: int = 0):
+        pass
 
     def scale_model_input(self, state, timestep=None):
         return state
@@ -629,3 +634,157 @@ def test_serve_mode_persistent_handler_isolates_consecutive_requests_bit_for_bit
         )
 
     assert len(warm_releases) >= 4
+
+
+# ---------------------------------------------------------------------------
+# 6. QA-1: End-to-end execute() with latent_packing declared AND _masked_start_mode == "reference"
+#    proving _finish_main_loop does NOT wipe _packing_info / _masked_start_mode before post_loop,
+#    while execute() finally (_reset_request_state) DOES reset them at end of request (both branches).
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_execute_end_to_end_preserves_packing_info_and_reference_mode_into_post_loop(branch, tmp_path, monkeypatch):
+    cache, topology = _build_container(tmp_path, style="state_video_mask")
+    # Declare real latent_packing (patch_size=2, packed_rank=3) on transformer (4D image reference mode)
+    prof_path = cache / "components" / "transformer" / "profile.json"
+    prof = json.loads(prof_path.read_text(encoding="utf-8"))
+    prof["config"].pop("i2v_latent_conditioning", None)
+    prof["config"]["latent_packing"] = {
+        "packed": True,
+        "patch_size": 2,
+        "packed_rank": 3,
+        "pos_id_layout": "txt_ids_3ch_zero",
+    }
+    prof_path.write_text(json.dumps(prof), encoding="utf-8")
+    (cache / "components" / "vae_encoder" / "profile.json").write_text(
+        json.dumps({"config": {"scaling_applied_by": "graph", "latent_channels": 4, "scaling_factor": 1.0, "shift_factor": 0.0, "latents_mean": None, "latents_std": None}}),
+        encoding="utf-8",
+    )
+
+    observed: Dict[str, Any] = {}
+    handler = _make_handler(branch, cache, topology, persistent_mode=True, monkeypatch=monkeypatch)
+
+    # Provide CPU-safe pack/unpack on triton shim (pytorch uses its real _pack_latents / _unpack_latents)
+    if branch == "triton":
+        def _tr_pack(latents, p):
+            arr = _to_np("triton", latents)
+            b, c, h, w = arr.shape
+            arr = arr.reshape(b, c, h // p, p, w // p, p).transpose(0, 2, 4, 1, 3, 5).reshape(b, (h // p) * (w // p), c * p * p)
+            return _CpuTritonTensor(arr)
+        def _tr_unpack(latents, h, w, c, p):
+            arr = _to_np("triton", latents)
+            b = arr.shape[0]
+            arr = arr.reshape(b, h // p, w // p, c, p, p).transpose(0, 3, 1, 4, 2, 5).reshape(b, c, h, w)
+            return _CpuTritonTensor(arr)
+        handler._pack_latents = _tr_pack
+        handler._unpack_latents = _tr_unpack
+        import neurobrix.triton.flow.iterative_process as _tr_mod
+        monkeypatch.setattr(_tr_mod, "Tensor", (_tr_mod.Tensor, _CpuTritonTensor))
+
+    orig_run = handler._execute_component
+    def _spy_run(comp_name: str, phase: str = "loop", step: Any = None):
+        if comp_name == "vae_encoder":
+            handler.ctx.variable_resolver.set("vae_encoder.output_0", _make_tensor(branch, np.ones((1, 4, 4, 4), dtype=np.float32)))
+            return
+        if comp_name == "transformer":
+            st = handler.ctx.variable_resolver.resolved["global.latents"]
+            observed["transformer_state_shape"] = tuple(st.shape)
+            observed["transformer_packing_info"] = dict(handler._packing_info) if handler._packing_info else None
+            # Output matches packed 3D shape
+            handler.ctx.variable_resolver.set("transformer.output_0", _make_tensor(branch, np.zeros(st.shape, dtype=np.float32)))
+            return
+        if comp_name == "vae":
+            st = handler.ctx.variable_resolver.resolved["global.latents"]
+            observed["vae_state_shape"] = tuple(st.shape)
+            observed["vae_packing_info"] = dict(handler._packing_info) if handler._packing_info else None
+            observed["vae_masked_start_mode"] = handler._masked_start_mode
+            handler.ctx.variable_resolver.set("vae.output_0", _make_tensor(branch, np.zeros((1, 3, 32, 32), dtype=np.float32)))
+            return
+        return orig_run(comp_name, phase, step)
+
+    handler._execute_component = _spy_run
+    # Simulate reference mode armed in _init_masked_start (without needing PIL disk files)
+    def _arm_ref():
+        handler._masked_start_mode = "reference"
+        handler._masked_start_req_hw = (32, 32)
+        handler._masked_start_mask = None
+    handler._init_masked_start = _arm_ref
+    handler._crop_reference_if_needed = lambda post_loop: observed.setdefault("crop_saw_mode", handler._masked_start_mode)
+
+    vr = handler.ctx.variable_resolver
+    vr.set("global.image", _make_tensor(branch, np.ones((1, 3, 32, 32), dtype=np.float32)))
+    vr.set("global.input_ids", _make_tensor(branch, np.array([[1, 2, 3, 4]], dtype=np.float32)))
+    vr.set("global.num_inference_steps", 1)
+    vr.set("global.strength", 1.0)
+    vr.set("global.latents", _make_tensor(branch, np.ones((1, 4, 4, 4), dtype=np.float32)))
+
+    out = handler.execute()
+    assert "vae.output_0" in out
+
+    # Inside loop: packed 3D [1, (4/2)*(4/2), 4*2*2] = (1, 4, 16)
+    assert observed["transformer_state_shape"] == (1, 4, 16)
+    assert observed["transformer_packing_info"] is not None
+
+    # Inside post_loop (AFTER _finish_main_loop): unpacked back to 4D (1, 4, 4, 4) and reference mode preserved!
+    assert observed["vae_state_shape"] == (1, 4, 4, 4), (
+        f"post_loop received non-unpacked latents {observed['vae_state_shape']} (_packing_info was wiped too early!)"
+    )
+    assert observed["vae_packing_info"] is not None
+    assert observed["vae_masked_start_mode"] == "reference"
+
+    # After execute() returns (finally: _reset_request_state): ALL per-request fields reset for serve mode!
+    assert handler._packing_info is None
+    assert handler._masked_start_mode is None
+    assert handler._masked_start_req_hw is None
+    assert handler._request_has_image is False
+    assert handler._request_asked is None
+    assert handler._i2v_condition is None
+    assert handler._image_latents is None
+
+
+# ---------------------------------------------------------------------------
+# 7. QA-2: Mutant-killing test for _reset_request_state on aborted request in serve mode
+#    (kills mutations removing _request_has_image, _i2v_condition, _image_latents resets)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_serve_mode_reset_request_state_clears_attrs_even_when_request_aborts_before_post_loop(branch, tmp_path, monkeypatch):
+    cache, topology = _build_container(tmp_path, style="state_video_mask")
+    warm = _make_handler(branch, cache, topology, persistent_mode=True, monkeypatch=monkeypatch)
+
+    def _fake_join(components, build_fn):
+        vr = warm.ctx.variable_resolver
+        lat = vr.resolved.get("vae_encoder.output_0")
+        if lat is not None:
+            cond = _make_tensor(branch, _to_np(branch, lat) * 3.0)
+            warm._i2v_condition = cond
+            warm._i2v_channel_dim = 1
+            warm._image_latents = {0: cond}
+            vr.set("global.i2v_condition", cond)
+    warm._join_image_condition = _fake_join
+
+    # Request 1 aborts inside transformer (before post_loop runs _clear_loop_conditioning_attrs!)
+    orig_run = warm._execute_component
+    def _abort_in_loop(comp_name: str, phase: str = "loop", step: Any = None):
+        if comp_name == "transformer":
+            raise RuntimeError("simulated mid-loop abort")
+        return orig_run(comp_name, phase, step)
+    warm._execute_component = _abort_in_loop
+
+    img_a = np.full((1, 3, 4, 32, 32), 0.5, dtype=np.float32)
+    warm.ctx.variable_resolver.set("global.image", _make_tensor(branch, img_a))
+    warm.ctx.variable_resolver.set("global.input_ids", _make_tensor(branch, np.array([[1, 2, 3, 4]], dtype=np.float32)))
+    warm.ctx.variable_resolver.set("global.num_inference_steps", 1)
+    warm.ctx.variable_resolver.set("global.latents", _make_tensor(branch, np.ones((1, 4, 2, 4, 4), dtype=np.float32)))
+
+    with pytest.raises(RuntimeError, match="simulated mid-loop abort"):
+        warm.execute()
+
+    # execute() finally MUST have reset ALL per-request attributes even though post_loop never ran!
+    assert warm._request_has_image is False
+    assert warm._i2v_condition is None
+    assert warm._image_latents is None
+    assert warm._request_asked is None
+    assert warm._packing_info is None
+    assert warm._masked_start_mode is None
+    assert type(warm.ctx.variable_resolver.resolved) is dict

@@ -726,6 +726,13 @@ class IterativeSteps:
         self._style_applied = False
         self._override_do_cfg = None
         self._apg_state = None
+        self._frame_start_clean = None
+
+    def _reset_request_state(self) -> None:
+        """End-of-request cleanup (called ONLY in `execute()` finally, AFTER `_execute_post_loop`) so
+        fields still needed by post_loop (`_packing_info`, `_image_latents`, `_masked_start_mode`, ...)
+        survive `_finish_main_loop` while warm requests stay strictly isolated."""
+        self._restore_run_overrides()
         self._request_has_image = False
         self._request_asked = None
         self._i2v_condition = None
@@ -733,7 +740,6 @@ class IterativeSteps:
         self._clip_facts = None
         self.__dict__.pop("_image_guidance", None)
         self._packing_info = None
-        self._frame_start_clean = None
         self._masked_start_mode = None
         self._masked_start_unguided_state = None
         self._masked_start_mask = None
