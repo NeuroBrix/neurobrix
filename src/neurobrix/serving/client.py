@@ -72,7 +72,7 @@ class DaemonClient:
             pid = int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
             return False
-        return DaemonClient.process_alive(pid)
+        return DaemonClient.process_alive(pid, DaemonClient.get_pid_started())
 
     @staticmethod
     def another_is_running() -> bool:
@@ -183,6 +183,19 @@ class DaemonClient:
         try:
             return int(PID_PATH.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
+            return None
+
+    @staticmethod
+    def get_pid_started() -> Optional[str]:
+        """Get the kernel start time recorded beside `PID_PATH` (`PID_PATH.with_suffix(".started")`),
+        or None when absent (bare PID file or non-procfs platform)."""
+        started_path = PID_PATH.with_suffix(".started")
+        if not started_path.exists():
+            return None
+        try:
+            val = started_path.read_text(encoding="utf-8").strip()
+            return val or None
+        except OSError:
             return None
 
     def connect(self) -> None:
