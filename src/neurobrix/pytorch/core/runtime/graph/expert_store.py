@@ -37,8 +37,11 @@ Triple = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 class TorchExpertStore(HostToCardChain):
     lookahead_record = None
     lookahead_index = None
+    decode_on_host = False
+    host_compute_max_tokens = 0
     def __init__(self, residency: ExpertResidency, device: torch.device, like: Triple, release=None, *,
-                 host_compute_max_tokens: int, ram_pool: Optional[HostRamPool] = None,
+                 host_compute_max_tokens: int, decode_on_host: bool = False,
+                 ram_pool: Optional[HostRamPool] = None,
                  lookahead_record: Optional[Tuple[str, str]] = None):
         self.residency = residency
         self.trace = None     # an ExpertTrace (core/runtime/routing_reuse.py) the store notes each decode call into
@@ -70,6 +73,7 @@ class TorchExpertStore(HostToCardChain):
         # the last call above the threshold loaded. Prism prices every miss of the routing record as an upload (the
         # dearer of the two paths), and the record notes every routed expert (`note_routing`), wherever it computes.
         self.host_compute_max_tokens = int(host_compute_max_tokens)
+        self.decode_on_host = bool(decode_on_host)
         self.cpu_experts = 0
         self._inflight: Dict[Tuple, torch.cuda.Event] = {}   # (layer, expert) -> its prefetch copy's event
         self.hosts: Dict = {}                                 # layer -> host expert reader, registered by its call
@@ -212,6 +216,8 @@ class TorchExpertStore(HostToCardChain):
     def run_sequence_lookahead(self, dag, tid_to_slot, arena, layer, routed, output) -> int:
         """Evaluate L+1/L+2 routers (indexed once via NeuroTax `weight_residency_tier`) and issue gated prefetch."""
         if self._stream is None:
+            return 0
+        if self.decode_on_host and self.host_compute_max_tokens and output.shape[0] <= self.host_compute_max_tokens:
             return 0
         if self.lookahead_index is None:
             from neurobrix.core.runtime.expert_residency import index_lookahead_routers

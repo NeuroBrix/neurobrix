@@ -364,7 +364,7 @@ def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: A
     rel = (executor._release_expert_pages if unified
            else (getattr(executor, "release_mapped_expert_pages", None)
                  if getattr(executor, "_expert_file_keys", None) else None))
-    store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel, host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens())
+    store = TorchExpertStore(residency, torch.device(z3.exec_device), like, release=rel, host_compute_max_tokens=0 if unified else expert_host_compute_max_tokens(), decode_on_host=False if unified else bool((z3.context.allocations.get(component_name) or {}).get("expert_decode_on_host", False)))
     holders = _hold_experts_on_cards(z3, component_name, executor, seq, is_triton, layers)
     _n_file = _equip_store(z3, component_name, executor, seq, is_triton, store, holders, layers, snap, compute, unified,
                            n_slots, top_k, like, widest, rel)

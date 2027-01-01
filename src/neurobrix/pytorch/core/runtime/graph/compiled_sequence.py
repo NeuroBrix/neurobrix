@@ -1564,14 +1564,14 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
                 _routed = [e for e in range(_num_experts)
                            if boundaries_cpu[e] != (boundaries_cpu[e - 1] if e else 0)]
                 _store.note_routing(_layer_key, _routed)    # the FULL routed set, before the split
-                # Off-card experts at decode: a call of at most `host_compute_max_tokens` tokens (the
-                # system policy) computes each routed expert NOT in a slot on the host, from its pinned
-                # host weights, and only the activations cross; slotted experts compute on the device
-                # as before, every expert in ascending order into the same output.
+                # Deterministic short-decode placement fixed once by Prism (`decode_on_host`):
+                # when enabled for calls of at most `host_compute_max_tokens` tokens, 100% of
+                # routed experts compute on the host; when disabled, 100% compute on the card.
+                # Never branches on `slot_of` (avoids mixing host and device rounding paths).
                 _cpu_set = set()
-                if _store.host_compute_max_tokens and hidden_states.shape[0] <= _store.host_compute_max_tokens:
-                    _cpu_set = {e for e in _routed if _store.residency.slot_of(_layer_key, e) is None}
-                    _routed = [e for e in _routed if e not in _cpu_set]
+                if _store.decode_on_host and _store.host_compute_max_tokens and hidden_states.shape[0] <= _store.host_compute_max_tokens:
+                    _cpu_set = set(_routed)
+                    _routed = []
                 _n_slots = _store.residency.n_slots
                 _runs = {r[0]: r for r in (_routed[i:i + _n_slots]
                                            for i in range(0, len(_routed), _n_slots))}

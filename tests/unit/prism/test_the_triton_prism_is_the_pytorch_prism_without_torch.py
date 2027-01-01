@@ -62,7 +62,10 @@ DROPPED = {"facts_probe.py": {"_compiled_loader", "_torch_device", "copies", "ho
             "cpu_config.py": {"side_threads", "compute_beside_the_engine"},
             # the compiled engine alone may run a component on the processor: a plan cut from host memory is weighed
             # against it in seconds; the Triton branch computes on the card in every plan and has nothing to weigh
-            "time_estimate.py": {"cpu_first_when_faster"}}
+            "time_estimate.py": {"cpu_first_when_faster"},
+            # the compiled engine alone has a host GEMM decode path for expert_store; Triton always executes fused_moe
+            # on device slots and does not read host/card roofline facts for decode placement
+            "expert_topology.py": {"_read_decode_roofline_facts"}}
 #: what the PyTorch twin drops: Triton-only helpers that the PyTorch Prism never runs (R34 PR1)
 TRITON_ONLY = {
     "arena_probe.py": {

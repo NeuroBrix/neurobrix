@@ -123,7 +123,8 @@ def _torch_store(ex, seq, n_slots, host_tokens=0, monkeypatch=None):
     z = Zero3Strategy.__new__(Zero3Strategy)
     slot = 3 * F * H * getattr(torch, "float32" if ex._placement_torch_dtype() is torch.float32 else "float16").itemsize
     z.context = SimpleNamespace(allocations={"m": {"strategy": "expert_store", "resident_weight_mb": 1.0,
-                                                   "expert_cache_mb": n_slots * slot / (1 << 20)}})
+                                                   "expert_cache_mb": n_slots * slot / (1 << 20),
+                                                   "expert_decode_on_host": bool(host_tokens)}})
     z.exec_device, z._ratchet = "cpu", {}
     for name in ("_prefetch_block", "_wait_for_block", "_install_block_on_arena"):
         monkeypatch.setattr(z, name, lambda *a: None, raising=False)
