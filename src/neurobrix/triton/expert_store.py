@@ -184,8 +184,8 @@ class NBXExpertStore(HostToCardChain, ExpertSlotStore):
         experts = self.residency.plan_prefetch(nxt, protect)
         if not experts:
             return drained
-        if gate is not None and pred:
-            gate.record_prediction(nxt, pred)
+        if gate is not None:
+            gate.record_prediction(nxt, experts)
         return drained + self.send_ahead(nxt, experts, protect)
 
     def release(self) -> None:
