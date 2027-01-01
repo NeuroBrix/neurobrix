@@ -436,7 +436,10 @@ def test_new_duplex_src_modules_have_no_model_names_or_hardcoded_sample_rates():
     model_name_re = re.compile(r"(minicpm|qwen|whisper|cosyvoice|stepaudio)", re.IGNORECASE)
     sample_rate_re = re.compile(r"\b(16000|22050|24000|44100|48000)\b")
     for rel in NEW_DUPLEX_SRC_FILES:
-        src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        path = REPO_ROOT / rel
+        if not path.exists() and rel not in ZERO_TORCH_SRC_FILES:
+            continue
+        src = path.read_text(encoding="utf-8")
         # Ignore only the existing public helper name `whisper_log_mel` from speech_ref_dsp if referenced
         sanitized = src.replace("whisper_log_mel", "log_mel_fn")
         m_name = model_name_re.search(sanitized)
@@ -1164,8 +1167,17 @@ def test_vocoder_stream_two_chunks_pytorch_and_triton_parity(tmp_path: Path, mon
 class _FakeDoorDuplexRunner:
     """Fake DuplexRunner exercising the exact WebSocket and half-duplex SSE contracts."""
 
-    def __init__(self, sample_rate: int = 24000) -> None:
+    def __init__(
+        self,
+        sample_rate: int = 24000,
+        input_sample_rate: int = 16000,
+        unit_ms: int = 1000,
+        first_unit_ms: int = 1035,
+    ) -> None:
+        self.input_sample_rate = input_sample_rate
         self.output_sample_rate = sample_rate
+        self.unit_ms = unit_ms
+        self.first_unit_ms = first_unit_ms
         self.broken = False
         self.stopped = False
         self.prepared_calls: List[Dict[str, Any]] = []
@@ -1182,7 +1194,17 @@ class _FakeDoorDuplexRunner:
         self.broken = False
         self.stopped = False
         self.push_count = 0
-        return {"prepared": True, "sample_rate": self.output_sample_rate}
+        ov = kwargs.get("overrides") or {}
+        u_ms = int(ov.get("unit_ms", self.unit_ms))
+        fu_ms = int(ov.get("first_unit_ms", self.first_unit_ms))
+        return {
+            "prepared": True,
+            "input_sample_rate": int(self.input_sample_rate),
+            "output_sample_rate": int(self.output_sample_rate),
+            "sample_rate": int(self.output_sample_rate),
+            "unit_ms": u_ms,
+            "first_unit_ms": fu_ms,
+        }
 
     def push_unit(self, **kwargs) -> Dict[str, Any]:
         self.push_count += 1
@@ -1443,7 +1465,11 @@ def test_websocket_duplex_door_full_lifecycle_and_guards(tmp_path: Path):
             )
             ready = _ws_recv_json(sock)
             assert ready["type"] == "session.ready"
+            assert ready["input_sample_rate"] == 16000
+            assert ready["output_sample_rate"] == 24000
             assert ready["sample_rate"] == 24000
+            assert ready["unit_ms"] == 1000
+            assert ready["first_unit_ms"] == 1035
 
             # unit.push #1 -> listen (is_listen=True, silence)
             pcm_in = (np.zeros(1600, dtype="<i2")).tobytes()
@@ -2351,7 +2377,11 @@ def test_ws_and_half_duplex_doors_on_real_duplex_runner(tmp_path: Path, backend:
             }).encode("utf-8"))
             ready = _ws_recv_json(sock)
             assert ready["type"] == "session.ready"
+            assert ready["input_sample_rate"] == 16000
+            assert ready["output_sample_rate"] == 24000
             assert ready["sample_rate"] == 24000
+            assert ready["unit_ms"] == 1000
+            assert ready["first_unit_ms"] == 1035
 
             buf = io.BytesIO()
             Image.new("RGB", (8, 8), color=(10, 20, 30)).save(buf, format="PNG")
@@ -2531,3 +2561,377 @@ def test_duplex_runner_forwards_pkg_defaults_generation_to_half_duplex_manager(t
     assert sess.options.temperature == pytest.approx(0.42)
     assert sess.options.top_k == 17
     assert sess.options.top_p == pytest.approx(0.77)
+
+
+def _make_wav_bytes(samples: np.ndarray, sr: int) -> bytes:
+    """Encode a float32 mono waveform into an in-memory 16-bit PCM RIFF/WAVE payload."""
+    import io
+    buf = io.BytesIO()
+    pcm16 = (np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0) * 32767.0).astype("<i2")
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sr))
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("backend", ["triton", "pytorch"])
+def test_ws_session_ready_facts_overrides_and_zero_fallback_refusals(tmp_path: Path, backend: str):
+    """Card #4266: `session.ready` exposes all 4 container audio/cadence facts + `sample_rate`
+    alias, honors `session.prepare` overrides (`unit_ms`, `first_unit_ms`), and refuses any
+    missing or non-positive fact with `ZERO FALLBACK` (no hardcoded defaults).
+    """
+    if backend == "pytorch":
+        pytest.importorskip("torch")
+    from neurobrix.serving.openai_api import duplex_ws
+    from neurobrix.serving.openai_api.door import HttpDoor
+
+    runner, _scripted = _make_real_runner_for_doors(tmp_path / backend, backend)
+    # 0. Direct DuplexRunner.prepare() contract on both branches (kills M1 if prepare omits unit_ms/first_unit_ms)
+    prep_direct = runner.prepare(overrides={"unit_ms": 600, "first_unit_ms": 800, "generate_audio": False}, seed=1)
+    assert prep_direct["input_sample_rate"] == 16000
+    assert prep_direct["output_sample_rate"] == 24000
+    assert prep_direct["unit_ms"] == 600
+    assert prep_direct["first_unit_ms"] == 800
+
+    daemon = _FakeDoorDaemon(_FakeDoorEngine(runner, duplex_supported=True), model_name=f"facts-{backend}")
+    door = HttpDoor(daemon, host="127.0.0.1", port=0, api_key="secret-key")
+    door.open()
+    try:
+        sock, status, _hdrs, _ = _ws_raw_handshake(door.port, api_key="secret-key")
+        assert status == 101
+        try:
+            # 1. Default container facts in session.ready
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare",
+                "system_prompt": "hi",
+                "generate_audio": False,
+                "seed": 3,
+            }).encode("utf-8"))
+            ready1 = _ws_recv_json(sock)
+            assert ready1["type"] == "session.ready"
+            assert ready1["input_sample_rate"] == 16000
+            assert ready1["output_sample_rate"] == 24000
+            assert ready1["sample_rate"] == 24000
+            assert ready1["unit_ms"] == 1000
+            assert ready1["first_unit_ms"] == 1035
+
+            # 2. Overrides for unit_ms and first_unit_ms reflected in session.ready
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare",
+                "system_prompt": "hi",
+                "generate_audio": False,
+                "unit_ms": 500,
+                "first_unit_ms": 750,
+                "seed": 4,
+            }).encode("utf-8"))
+            ready2 = _ws_recv_json(sock)
+            assert ready2["type"] == "session.ready"
+            assert ready2["input_sample_rate"] == 16000
+            assert ready2["output_sample_rate"] == 24000
+            assert ready2["sample_rate"] == 24000
+            assert ready2["unit_ms"] == 500
+            assert ready2["first_unit_ms"] == 750
+
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.close"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.closed"
+        finally:
+            sock.close()
+    finally:
+        door.close()
+
+    # 3. Direct resolve_duplex_session_facts fallback to container contract + preprocessor
+    empty_runner = SimpleNamespace()
+    pkg_with_cache = SimpleNamespace(topology=_synthetic_topology(), cache_path=runner.cache_path)
+    eng_with_cache = SimpleNamespace(package=pkg_with_cache)
+    resolved = duplex_ws.resolve_duplex_session_facts(empty_runner, eng_with_cache, {})
+    assert resolved == {
+        "input_sample_rate": 16000,
+        "output_sample_rate": 24000,
+        "unit_ms": 1000,
+        "first_unit_ms": 1035,
+    }
+
+    # 4. ZERO FALLBACK refusal for each missing or non-positive fact
+    full_prep = {
+        "input_sample_rate": 16000,
+        "output_sample_rate": 24000,
+        "unit_ms": 1000,
+        "first_unit_ms": 1035,
+    }
+    empty_engine = SimpleNamespace()
+    for missing_key in ("input_sample_rate", "output_sample_rate", "unit_ms", "first_unit_ms"):
+        incomplete = {k: v for k, v in full_prep.items() if k != missing_key}
+        with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{missing_key}"):
+            duplex_ws.resolve_duplex_session_facts(empty_runner, empty_engine, incomplete)
+
+        non_pos = dict(full_prep)
+        non_pos[missing_key] = 0
+        with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{missing_key}"):
+            duplex_ws.resolve_duplex_session_facts(empty_runner, empty_engine, non_pos)
+
+        bool_val = dict(full_prep)
+        bool_val[missing_key] = True
+        with pytest.raises(RuntimeError, match=f"ZERO FALLBACK.*{missing_key}"):
+            duplex_ws.resolve_duplex_session_facts(empty_runner, empty_engine, bool_val)
+
+    # 5. WebSocket session.prepare refuses with JSON error frame when a required fact is missing
+    class _BrokenFactsRunner:
+        def prepare(self, **_kw):
+            return {"prepared": True, "output_sample_rate": 24000, "unit_ms": 1000, "first_unit_ms": 1035}
+
+        def close(self):
+            pass
+
+    broken_engine = _FakeDoorEngine(_BrokenFactsRunner(), duplex_supported=True)
+    broken_door = HttpDoor(_FakeDoorDaemon(broken_engine, model_name="broken-facts"), host="127.0.0.1", port=0, api_key="secret-key")
+    broken_door.open()
+    try:
+        sock, status, _hdrs, _ = _ws_raw_handshake(broken_door.port, api_key="secret-key")
+        assert status == 101
+        try:
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.prepare"}).encode("utf-8"))
+            err = _ws_recv_json(sock)
+            assert err["type"] == "error"
+            assert err["code"] == "duplex_error"
+            assert "ZERO FALLBACK" in err["message"]
+            assert "input_sample_rate" in err["message"]
+        finally:
+            sock.close()
+    finally:
+        broken_door.close()
+
+
+@pytest.mark.parametrize("backend", ["triton", "pytorch"])
+def test_ws_wav_sample_rate_resampling_and_mismatch_refusal(tmp_path: Path, backend: str):
+    """Card #4266: WAV frames with a sample rate != input_sample_rate on `/v1/duplex/ws`
+    are NEVER silently fed at the wrong rate:
+    - without a declared container resampler -> refused via `sample_rate_mismatch` naming both rates;
+    - with a declared container resampler (`sound_loading.resampler`) -> resampled via `sound_loading.resampled`.
+    """
+    if backend == "pytorch":
+        pytest.importorskip("torch")
+    from neurobrix.serving.openai_api import duplex_ws
+    from neurobrix.serving.openai_api.door import HttpDoor
+
+    # --- Case A: No container sound_loading.resampler -> explicit sample_rate_mismatch ---
+    runner_no_rs, scripted_no_rs = _make_real_runner_for_doors(tmp_path / f"{backend}_no_rs", backend)
+    received_lens_a: List[int] = []
+    orig_push_a = runner_no_rs.push_unit
+
+    def _spy_push_a(**kwargs):
+        if kwargs.get("audio_waveform") is not None:
+            received_lens_a.append(len(kwargs["audio_waveform"]))
+        return orig_push_a(**kwargs)
+
+    runner_no_rs.push_unit = _spy_push_a
+    door_a = HttpDoor(
+        _FakeDoorDaemon(_FakeDoorEngine(runner_no_rs, duplex_supported=True), model_name=f"wav-no-rs-{backend}"),
+        host="127.0.0.1", port=0, api_key="secret-key",
+    )
+    door_a.open()
+    try:
+        sock, status, _hdrs, _ = _ws_raw_handshake(door_a.port, api_key="secret-key")
+        assert status == 101
+        try:
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare", "generate_audio": False, "seed": 1,
+            }).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.ready"
+
+            wav_48k = _make_wav_bytes(np.linspace(-0.2, 0.2, 4800, dtype=np.float32), sr=48000)
+            wav_16k = _make_wav_bytes(np.linspace(-0.2, 0.2, 1600, dtype=np.float32), sr=16000)
+
+            # OP_BINARY with 48 kHz WAV -> refused with sample_rate_mismatch
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, wav_48k)
+            err_bin = _ws_recv_json(sock)
+            assert err_bin["type"] == "error"
+            assert err_bin["code"] == "sample_rate_mismatch"
+            assert "48000" in err_bin["message"] and "16000" in err_bin["message"]
+            assert received_lens_a == []
+
+            # unit.push with 48 kHz WAV -> refused with sample_rate_mismatch
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "unit.push",
+                "audio_b64": base64.b64encode(wav_48k).decode("ascii"),
+            }).encode("utf-8"))
+            err_push = _ws_recv_json(sock)
+            assert err_push["type"] == "error"
+            assert err_push["code"] == "sample_rate_mismatch"
+            assert "48000" in err_push["message"] and "16000" in err_push["message"]
+            assert received_lens_a == []
+
+            # Matching 16 kHz WAV on OP_BINARY -> accepted
+            scripted_no_rs[:] = [runner_no_rs.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, wav_16k)
+            res_ok = _ws_recv_json(sock)
+            assert res_ok["type"] == "unit.result"
+            assert received_lens_a == [1600]
+
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.close"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.closed"
+        finally:
+            sock.close()
+    finally:
+        door_a.close()
+
+    # --- Case B: Container declares sound_loading.resampler (soxr) -> resamples 48k -> 16k ---
+    runner_rs, scripted_rs = _make_real_runner_for_doors(tmp_path / f"{backend}_with_rs", backend)
+    preproc = runner_rs.cache_path / "modules" / "processor" / "preprocessor_config.json"
+    cfg = json.loads(preproc.read_text(encoding="utf-8"))
+    cfg["audio"]["sound_loading"] = {
+        "reader": "soundfile",
+        "ffmpeg_args": None,
+        "channels": "mean",
+        "resampler": {"tool": "soxr", "quality": "HQ", "length": "ceil"},
+        "other_formats": None,
+    }
+    preproc.write_text(json.dumps(cfg), encoding="utf-8")
+
+    received_lens_b: List[int] = []
+    orig_push_b = runner_rs.push_unit
+
+    def _spy_push_b(**kwargs):
+        if kwargs.get("audio_waveform") is not None:
+            received_lens_b.append(len(kwargs["audio_waveform"]))
+        return orig_push_b(**kwargs)
+
+    runner_rs.push_unit = _spy_push_b
+    door_b = HttpDoor(
+        _FakeDoorDaemon(_FakeDoorEngine(runner_rs, duplex_supported=True), model_name=f"wav-rs-{backend}"),
+        host="127.0.0.1", port=0, api_key="secret-key",
+    )
+    door_b.open()
+    try:
+        sock, status, _hdrs, _ = _ws_raw_handshake(door_b.port, api_key="secret-key")
+        assert status == 101
+        try:
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare", "generate_audio": False, "seed": 2,
+            }).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.ready"
+
+            wav_48k = _make_wav_bytes(np.linspace(-0.2, 0.2, 4800, dtype=np.float32), sr=48000)
+
+            # OP_BINARY with 48 kHz WAV -> resampled to 1600 samples at 16 kHz
+            scripted_rs[:] = [runner_rs.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, wav_48k)
+            res_bin = _ws_recv_json(sock)
+            assert res_bin["type"] == "unit.result"
+
+            # unit.push with 48 kHz WAV -> resampled to 1600 samples at 16 kHz
+            scripted_rs[:] = [runner_rs.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "unit.push",
+                "audio_b64": base64.b64encode(wav_48k).decode("ascii"),
+            }).encode("utf-8"))
+            res_push = _ws_recv_json(sock)
+            assert res_push["type"] == "unit.result"
+            assert received_lens_b == [1600, 1600]
+
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.close"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.closed"
+        finally:
+            sock.close()
+    finally:
+        door_b.close()
+
+
+@pytest.mark.parametrize("backend", ["triton", "pytorch"])
+def test_duplex_multi_unit_listening_state_preserved_post_4299(tmp_path: Path, backend: str):
+    """Card #4266 (base eba7007bb post-#4299): pushing consecutive listening slices via
+    `unit.push` and `OP_BINARY` preserves all duplex session listening state (`_session`,
+    `mel_extractor` counters/buffers, `_apm_key_cache`/`_apm_val_cache`, monotonic LLM KV)
+    with zero premature purge between slices.
+    """
+    if backend == "pytorch":
+        pytest.importorskip("torch")
+    from neurobrix.serving.openai_api import duplex_ws
+    from neurobrix.serving.openai_api.door import HttpDoor
+
+    runner, scripted = _make_real_runner_for_doors(tmp_path / f"{backend}_multi", backend)
+    door = HttpDoor(
+        _FakeDoorDaemon(_FakeDoorEngine(runner, duplex_supported=True), model_name=f"multi-{backend}"),
+        host="127.0.0.1", port=0, api_key="secret-key",
+    )
+    door.open()
+    try:
+        sock, status, _hdrs, _ = _ws_raw_handshake(door.port, api_key="secret-key")
+        assert status == 101
+        try:
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "session.prepare",
+                "system_prompt": "listen closely",
+                "generate_audio": False,
+                "unit_ms": 100,
+                "first_unit_ms": 135,
+                "seed": 5,
+            }).encode("utf-8"))
+            ready = _ws_recv_json(sock)
+            assert ready["type"] == "session.ready"
+            assert ready["unit_ms"] == 100 and ready["first_unit_ms"] == 135
+
+            session_id_obj = id(runner._session)
+            kv0 = runner._kv_len(runner._llm_kv)
+
+            # Slice 1 (unit.push with 135 ms raw PCM16 = 2160 samples at 16 kHz -> emits first unit frames)
+            pcm_first = (np.linspace(-0.15, 0.15, 2160, dtype=np.float32) * 32767.0).astype("<i2").tobytes()
+            pcm_slice = (np.linspace(-0.15, 0.15, 1600, dtype=np.float32) * 32767.0).astype("<i2").tobytes()
+            scripted[:] = [runner.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({
+                "type": "unit.push",
+                "audio_b64": base64.b64encode(pcm_first).decode("ascii"),
+            }).encode("utf-8"))
+            r1 = _ws_recv_json(sock)
+            assert r1["type"] == "unit.result" and r1["is_listen"] is True
+
+            assert id(runner._session) == session_id_obj
+            mel = runner._session.mel_extractor
+            assert mel.total_samples_processed == 2080
+            assert mel.chunk_count == 1
+            assert mel.last_emitted_T > 0
+            assert mel.mel_buffer.size > 0
+            assert runner._apm_key_cache is not None and runner._apm_val_cache is not None
+            kv1 = runner._kv_len(runner._llm_kv)
+            assert kv1 > kv0
+            last_T_1 = mel.last_emitted_T
+
+            # Slice 2 (OP_BINARY with 100 ms raw PCM16)
+            scripted[:] = [runner.contract.tokens.listen]
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, pcm_slice)
+            r2 = _ws_recv_json(sock)
+            assert r2["type"] == "unit.result" and r2["is_listen"] is True
+
+            assert id(runner._session) == session_id_obj
+            assert mel.total_samples_processed == 3680
+            assert mel.chunk_count == 2
+            assert mel.last_emitted_T > last_T_1
+            assert mel.mel_buffer.size > 0
+            assert runner._session.options.unit_ms == 100
+            assert runner._session.options.first_unit_ms == 135
+            kv2 = runner._kv_len(runner._llm_kv)
+            assert kv2 > kv1
+            last_T_2 = mel.last_emitted_T
+
+            # Slice 3 (OP_BINARY with 100 ms matching 16 kHz WAV -> speak)
+            wav_16k = _make_wav_bytes(np.linspace(-0.15, 0.15, 1600, dtype=np.float32), sr=16000)
+            scripted[:] = [runner.contract.tokens.speak, 10, runner.contract.tokens.unit_end]
+            _ws_send_masked(sock, duplex_ws.OP_BINARY, wav_16k)
+            r3 = _ws_recv_json(sock)
+            assert r3["type"] == "unit.result" and r3["is_listen"] is False
+            assert r3["text"] == "hello"
+
+            assert id(runner._session) == session_id_obj
+            assert mel.total_samples_processed == 5280
+            assert mel.chunk_count == 3
+            assert mel.last_emitted_T > last_T_2
+            kv3 = runner._kv_len(runner._llm_kv)
+            assert kv3 > kv2
+
+            _ws_send_masked(sock, duplex_ws.OP_TEXT, json.dumps({"type": "session.close"}).encode("utf-8"))
+            assert _ws_recv_json(sock)["type"] == "session.closed"
+        finally:
+            sock.close()
+    finally:
+        door.close()

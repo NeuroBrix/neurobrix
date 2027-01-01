@@ -625,8 +625,10 @@ class DuplexRunner:
             "prepared": True,
             "system_preserve_length": self._session.window.system_preserve_length,
             "token2wav_ready": self._token2wav_ready,
-            "input_sample_rate": self.input_sample_rate,
-            "output_sample_rate": self.output_sample_rate,
+            "input_sample_rate": int(self.input_sample_rate),
+            "output_sample_rate": int(self.output_sample_rate),
+            "unit_ms": int(opts.unit_ms),
+            "first_unit_ms": int(opts.first_unit_ms),
         }
 
     def _execute_prefill_ops(
