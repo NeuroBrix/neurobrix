@@ -1173,8 +1173,8 @@ class RuntimeExecutor(RunReplanSteps):
         return demand_mb, max(0, requested) / (1024 * 1024), cap_mb
 
     def _observed_demand_mb(self, comp_name: str, exc: BaseException) -> Optional[float]:
-        """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the device and the ask
-        that failed (torch's out-of-memory message and allocator, `device_utils.oom_figures`), less the weights the
+        """What `comp_name` was seen to need where it ran out of device memory: the bytes live on the device, the
+        unallocatable allocator reserve and the ask that failed (`device_utils.oom_figures`), less the weights the
         other components loaded on that device hold now. Read at the failure, never from a baseline taken at the
         component's load: a warm daemon reuses an early-loaded component after later ones loaded beside it, and their
         weights are not its demand; nor is the KV cache another component holds on that device, its weights loaded or

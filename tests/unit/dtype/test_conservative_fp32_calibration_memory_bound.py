@@ -195,7 +195,7 @@ def test_oom_figures_preserves_torch_reported_allocated_and_capacity(monkeypatch
     exc = RuntimeError(msg)
     dev, live, req = oom_figures(exc, "cuda:0")
     assert dev == "cuda:0"
-    assert live == int(14.91 * (1024 ** 3))
+    assert live == int(14.91 * (1024 ** 3) + 82.90 * (1024 ** 2))
     assert req == int(560.0 * (1024 ** 2))
     assert oom_total_capacity_bytes(exc) == int(15.77 * (1024 ** 3))
 

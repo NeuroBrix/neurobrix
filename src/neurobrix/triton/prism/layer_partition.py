@@ -401,7 +401,10 @@ class LayerPartitioner:
             held = int(float(one["activation_mb"]) * _MB / scale)
             if one.get("slice") is None:
                 priced = self._parked_piece_bytes(first, last) if self._swap else max(self.op_peak_curve()[first:last + 1])
-                whole.append((first, last, held - priced))
+                over = held - priced
+                if over > 0:
+                    whole.append((first, last, over))
+                    refuted.append((first, last, over))
                 continue
             ax = self._axis(one["symbol"], int(one["unit"]))
             plan, _why = plan_region(ax, first, last, protected=self.protected, carriers=region_carriers(

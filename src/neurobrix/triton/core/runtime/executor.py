@@ -1166,7 +1166,8 @@ class RuntimeExecutor(RunReplanSteps):
         beside += [kv_on_card(e, card) for e in others]                                        # outlives its weights
         beside += [streamed_on_card(s, card)
                    for s in streaming_states_beside(getattr(self, "strategy", None), comp_name)]
-        return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
+        pool_cached = max(0, int(getattr(oom, "pool_cached", 0) or 0))
+        return max(0, int(oom.live) + pool_cached + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
         """Prism's plan for the run after `comp_name`'s device out-of-memory, or the run's named refusal: Prism refuses,
