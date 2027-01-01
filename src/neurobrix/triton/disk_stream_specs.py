@@ -113,6 +113,10 @@ def attach_disk_stream_to_plan(
         name: [[seg.first_op, seg.last_op] for seg in part.segments]
         for name, part in parts.items()
     }
+    plan.layer_stream_segment_weights = {
+        name: [int(seg.weight_bytes) for seg in part.segments]
+        for name, part in parts.items()
+    }
     plan.layer_stream_graph = dict(graphs or {})
     plan.layer_stream_moe = dict(moe or {})
     plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks] for name, part in parts.items() if part.chunks}

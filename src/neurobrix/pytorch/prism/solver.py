@@ -552,6 +552,7 @@ class ExecutionPlan:
     # boundary recomputed on a different graph is not the boundary the budget
     # was accepted under.
     layer_stream_plan: Dict[str, List[List[str]]] = field(default_factory=dict)
+    layer_stream_segment_weights: Dict[str, List[int]] = field(default_factory=dict)
     # Triton engine: the deferred-drain cliff each accelerator drains at, in bytes, which the Triton
     # Prism plans; empty in a plan of this Prism (the record keeps the field, `plan_record`).
     deferred_drain_cliffs: Dict[str, int] = field(default_factory=dict)
@@ -8742,9 +8743,8 @@ def plan_record(plan: "ExecutionPlan") -> dict:
         rec["cfg_split_components"] = list(plan.cfg_split_components)
     if getattr(plan, "batch_split_components", None):
         rec["batch_split_components"] = {k: dict(v) for k, v in plan.batch_split_components.items()}
-    for _key in ("layer_stream_chunks", "layer_stream_swapped", "layer_stream_host_staged", "layer_stream_swapped_pinned", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "layer_stream_limits", "layer_stream_prefetch"):
-        if getattr(plan, _key, None):
-            rec[_key] = copy.deepcopy(getattr(plan, _key))
+    for _key in ("layer_stream_segment_weights", "layer_stream_chunks", "layer_stream_swapped", "layer_stream_host_staged", "layer_stream_swapped_pinned", "layer_stream_resident", "layer_stream_host_held", "layer_stream_sizes", "layer_stream_limits", "layer_stream_prefetch"):
+        if (val := getattr(plan, _key, None)): rec[_key] = copy.deepcopy(val)
     if plan.host_footprint:
         rec["host_footprint"] = dict(plan.host_footprint)
     if getattr(plan, "refused_devices", None):

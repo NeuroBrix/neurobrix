@@ -252,8 +252,8 @@ def record_partitions(plan, partitions: Dict[str, Partition]) -> None:
     (`layer_stream_plan`), the stretches run in slices (`layer_stream_chunks`), whether its values between pieces wait
     on the host (`layer_stream_swapped`), the pieces held between runs (`layer_stream_resident`) and how many pieces it
     holds at once when more than one (`layer_stream_prefetch`), said in the plan's reason."""
-    plan.layer_stream_plan = {name: [[seg.first_op, seg.last_op] for seg in part.segments]
-                              for name, part in partitions.items()}
+    plan.layer_stream_plan = {name: [[seg.first_op, seg.last_op] for seg in part.segments] for name, part in partitions.items()}
+    plan.layer_stream_segment_weights = {name: [int(seg.weight_bytes) for seg in part.segments] for name, part in partitions.items()}
     plan.layer_stream_chunks = {name: [dict(c) for c in part.chunks] for name, part in partitions.items() if part.chunks}
     # the request each cut was priced at and the budget it was made under, what a piece that runs out is recorded with
     # (`observed_demand.failed_stretch`)

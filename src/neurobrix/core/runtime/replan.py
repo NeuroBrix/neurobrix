@@ -24,7 +24,7 @@ _ALLOCATION = ("devices", "dtype", "sharded", "shard_map", "strategy", "resident
                "expert_host_pinned_mb", "expert_host_homes", "expert_frequency",
                "expert_decode_on_host", "expert_decode_on_host_reason")
 _PER_COMPONENT = ("component_tiling", "component_stream", "operation_split", "batch_split_components",
-                  "layer_stream_plan", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
+                  "layer_stream_plan", "layer_stream_segment_weights", "layer_stream_graph", "layer_stream_moe", "layer_stream_chunks",
                   "layer_stream_resident", "layer_stream_host_held", "layer_stream_prefetch", "layer_stream_host_staged",
                   "layer_stream_swapped_pinned")
 _MEMBERSHIP = ("transient_components", "layer_stream_swapped", "cfg_split_components")

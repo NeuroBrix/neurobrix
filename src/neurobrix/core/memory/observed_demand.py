@@ -145,12 +145,21 @@ def _unsliced_not_finer(piece: Any, plan: Any, new_plan: Any, name: str) -> Opti
     new_staged = (getattr(new_plan, "layer_stream_host_staged", None) or {}).get(name) or ()
     if any(_overlap(c, piece, order) for c in new_staged):
         return None
-    for one in (getattr(new_plan, "layer_stream_chunks", None) or {}).get(name) or ():
+    new_chunks = (getattr(new_plan, "layer_stream_chunks", None) or {}).get(name) or ()
+    for one in new_chunks:
         if one.get("symbol") is None and _overlap(one, piece, order):
             new_w = int(one.get("weight_bytes", 0) or 0)
             if new_w >= old_w:
                 return (f"the unsliced segment {one['first_op']!r}..{one['last_op']!r} holding "
                         f"{new_w / MB:.0f} MB of weights, no lighter than the {old_w / MB:.0f} MB it ran out in")
+    sliced = [c for c in new_chunks if c.get("symbol") is not None]
+    segs = (getattr(new_plan, "layer_stream_plan", None) or {}).get(name) or ()
+    seg_weights = (getattr(new_plan, "layer_stream_segment_weights", None) or {}).get(name) or ()
+    for bounds, w in zip(segs, seg_weights):
+        cand = {"first_op": bounds[0], "last_op": bounds[1]}
+        if _overlap(cand, piece, order) and not any(_overlap(c, cand, order) for c in sliced) and int(w) >= old_w:
+            return (f"the unsliced segment {bounds[0]!r}..{bounds[1]!r} holding "
+                    f"{int(w) / MB:.0f} MB of weights, no lighter than the {old_w / MB:.0f} MB it ran out in")
     return None
 
 

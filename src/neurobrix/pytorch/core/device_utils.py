@@ -221,7 +221,7 @@ def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int
     if alloc_m is not None and unalloc_m is not None:
         reported = _parse_bytes(alloc_m.group(1), alloc_m.group(2)) + _parse_bytes(unalloc_m.group(1), unalloc_m.group(2))
         live = max(figs.get("reserved_mb", figs.get("allocated_mb", 0.0)) * 1024 * 1024, reported)
-        pool = graph_pool_reserved_bytes(device)
+        pool = graph_pool_bytes(device, reserved=True)
     else:
         live = figs.get("allocated_mb", 0.0) * 1024 * 1024
         if alloc_m is not None:
@@ -244,28 +244,19 @@ def oom_total_capacity_bytes(exc: BaseException) -> Optional[int]:
     return int(float(m.group(1)) * (1024 ** " KMGT".index(m.group(2) or " ")))
 
 
-def _graph_pool_size(device: str, key: str) -> int:
+def graph_pool_bytes(device: str, *, reserved: bool = False) -> int:
+    """The bytes held on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
+    a segment of a pool other than the default one, (0, 0)): `allocated_size` by default, or `total_size` when
+    `reserved=True` (subtracted when `oom_figures` counts reserved unallocated bytes so captured pools are neither
+    double-counted nor leaked into a component's demand). 0 elsewhere."""
     import torch
     if not device.startswith("cuda") or not torch.cuda.is_available():
         return 0
     idx = torch.device(device).index
     idx = torch.cuda.current_device() if idx is None else idx
+    key = "total_size" if reserved else "allocated_size"
     return sum(int(s.get(key, s.get("allocated_size", 0))) for s in torch.cuda.memory_snapshot()
                if s.get("device") == idx and tuple(s.get("segment_pool_id") or (0, 0)) != (0, 0))
-
-
-def graph_pool_bytes(device: str) -> int:
-    """The bytes allocated on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
-    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured runs'
-    reserve (`ComponentMemory.sequence_graph_bytes`), never as a component's demand. 0 elsewhere."""
-    return _graph_pool_size(device, "allocated_size")
-
-
-def graph_pool_reserved_bytes(device: str) -> int:
-    """The bytes reserved (`total_size`) on a CUDA `device` in the private pools of captured sequence graphs
-    (`segment_pool_id != (0, 0)`): subtracted when `oom_figures` counts reserved unallocated bytes so captured pools
-    are neither double-counted nor leaked into a component's demand. 0 elsewhere."""
-    return _graph_pool_size(device, "total_size")
 
 
 def tensor_bytes_on(tensors: Iterable, device) -> int:
