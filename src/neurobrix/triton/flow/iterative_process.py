@@ -230,6 +230,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             loop_components = loop_def.get("components", [])
 
             if driver_name and loop_components:
+                self._set_resolved_stage("loop_init")
                 if _UNLOAD_DIAG:
                     _vram_probe("before_main_loop_first_call")
                 self._execute_main_loop(driver_name, loop_components, do_cfg, guidance_scale)
@@ -273,8 +274,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
             # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.
             prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
-            hidden_key = next((f"{comp_name}.{name}" for name in ("last_hidden_state", "output_0")
-                               if f"{comp_name}.{name}" in self.ctx.variable_resolver.resolved), None)
+            hidden_key = next((f"{comp_name}.{n}" for n in ("last_hidden_state", "output_0") if f"{comp_name}.{n}" in self.ctx.variable_resolver.resolved), None)
             if prompt_facts is not None and hidden_key is not None:
                 finalized = TextEncoderComponentHandler.finalize_embeddings(
                     hidden_state=_torch_interop.torch_to_nbx(self.ctx.variable_resolver.resolved[hidden_key]),
@@ -313,13 +313,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             # the DiT. If the caller actually wanted to keep the encoder
             # resident across requests, persistent_mode (serve mode)
             # short-circuits this at the top of _unload_component.
-            self._unload_component(comp_name, force=True)
-            self._purge_dead_resolved(
-                "after_pre_loop",
-                stage_label=f"pre_loop:{comp_name}",
-                after_pre_loop_component=comp_name,
-                remaining_pre_loop=pre_loop[pre_idx + 1:],
-            )
+            self._finish_pre_loop_component(comp_name, pre_loop[pre_idx + 1:], check_release=False)
 
 
     def _execute_negative_encoding(self, text_encoder_name: str, pooled_outputs=(), hidden: bool = True) -> None:
@@ -560,7 +554,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
             do_cfg: Whether CFG is enabled
             guidance_scale: CFG guidance scale
         """
-        self._set_resolved_stage("loop_init")
         # Get driver module
         if driver_name not in self.ctx.modules:
             raise RuntimeError(
@@ -623,7 +616,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # the triton CFG engine repeats the control to batch=2 (scale is batch-
         # invariant). Inert without the vace_control_conditioning registry flag (R23).
         self._bind_vace_control(_loop_comp0)
-        self._purge_dead_resolved("after_loop_init", stage_label="loop_init")
 
         # Dual-denoiser (Wan2.2-A14B) boundary switch - one expert per step.
         # R30 mirror of pytorch/core/flow/iterative_process.py.
@@ -650,9 +642,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         if _resume_from:
             current_state = self.ctx.variable_resolver.get(state_key)
         _short_cal_checked = set()
-        _loop_stage = f"loop:{components[0]}" if components else "loop"
         for step_idx, timestep in enumerate(driver.timesteps):
-            self._set_resolved_stage(_loop_stage)
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
             if DEBUG:
@@ -1064,9 +1054,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                     )
                 self.ctx.variable_resolver.set(state_key, current_state)
 
-        self._set_resolved_stage("before_post_loop")
-        self._clear_loop_conditioning_attrs()
-        self._purge_dead_resolved("before_post_loop", stage_label="before_post_loop")
+        self._prepare_post_loop_residency()
 
         # Name-driven latent axis alignment (5D) - R30 mirror of the compiled
         # flow: video models do not share one latent layout (Wan [B,C,T,H,W]
@@ -1110,17 +1098,14 @@ class TritonIterativeProcessHandler(IterativeSteps):
         if state_key and post_loop:
             self._apply_latent_affine(state_key, post_loop[0])
 
+        self._run_and_unload_post_loop(post_loop)
+
+    def _run_and_unload_post_loop(self, post_loop: List[str]) -> None:
         for comp_name in post_loop:
             self._set_resolved_stage(f"post_loop:{comp_name}")
             self._execute_component(comp_name, "post_loop", None)
-            # R30 mirror of the compiled post-loop gate: refuse a decoder
-            # output that is not finite before anything is saved.
-            _gate_component_outputs_finite(
-                self.ctx.variable_resolver.resolved, comp_name)
-
+            _gate_component_outputs_finite(self.ctx.variable_resolver.resolved, comp_name)
         self._restore_requested_resolution(post_loop)
-
-        # Unload post-loop components
         for comp_name in post_loop:
             self._unload_component(comp_name)
 

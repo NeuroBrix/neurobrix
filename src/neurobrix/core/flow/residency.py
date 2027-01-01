@@ -5,9 +5,7 @@ An iterative flow outside serve mode runs its stages in order and releases as it
 released once it has run (forced, even eager: it runs once per request), every loop and pre-loop component is released
 before the post-loop stage, and the post-loop components stay until the request ends. So while a component runs, the
 resident others are: none for a pre-loop one; the other loop components for a loop one; the post-loop components before
-it for a post-loop one. Measured (Allegro, compiled, 2026-10-21): text encoder loaded -> released -> transformer loaded
--> released -> VAE loaded; Prism priced the three as one resident set, and refused Sana 4K's VAE an operation split
-against the room the text encoder's and transformer's weights would have left, which they never take.
+it for a post-loop one.
 
 The same module owns the last-reader release schedule for per-request resolved tensors in `iterative_process`
 (`iterative_live_keys`, `purge_dead_resolved_tensors`, `PurgeGuardedResolved`, `PurgedResolvedValueError`): a tensor in
@@ -115,8 +113,7 @@ class PurgeGuardedResolved(dict):
         super().__setitem__(key, value)
 
     def update(self, *args: Any, **kwargs: Any) -> None:
-        items = dict(*args, **kwargs)
-        for k, v in items.items():
+        for k, v in dict(*args, **kwargs).items():
             self._purged_at.pop(k, None)
             super().__setitem__(k, v)
 
@@ -125,7 +122,6 @@ class PurgeGuardedResolved(dict):
         return super().setdefault(key, default)
 
     def clear(self) -> None:
-        # Preserve _purged_at across temporary save/restore (e.g. short calibration).
         super().clear()
 
     def to_plain_dict(self) -> Dict[Any, Any]:
@@ -186,13 +182,52 @@ def released_before_post_loop(topology: Mapping[str, Any], loop_components: List
     return list(loop_components) + list(pre)
 
 
-def _add_source_refs(target: Set[str], raw: Any) -> None:
+def _add_name(target: Set[str], name: Any) -> None:
+    if isinstance(name, str) and name:
+        target.add(name)
+        if "." not in name:
+            target.add(f"global.{name}")
+
+
+def _add_refs(target: Set[str], raw: Any) -> None:
     if isinstance(raw, str) and raw:
         target.add(raw)
     elif isinstance(raw, (list, tuple)):
         for item in raw:
             if isinstance(item, str) and item:
                 target.add(item)
+
+
+def _reads_from_mapping_or_seq(target: Set[str], entries: Any, *, dotted_values: bool) -> None:
+    if isinstance(entries, Mapping):
+        for name, val in entries.items():
+            _add_name(target, name)
+            if dotted_values:
+                if isinstance(val, str) and "." in val:
+                    target.add(val)
+            else:
+                _add_refs(target, val)
+    elif isinstance(entries, (list, tuple)):
+        for name in entries:
+            _add_name(target, name)
+
+
+def _reads_from_dag(target: Set[str], dag: Optional[Mapping[str, Any]]) -> None:
+    if not isinstance(dag, Mapping):
+        return
+    for inp in dag.get("inputs") or ():
+        name = (inp[7:] if inp.startswith("input::") else inp) if isinstance(inp, str) else (
+            inp.get("input_name") or inp.get("name") if isinstance(inp, Mapping) else None
+        )
+        _add_name(target, name)
+    tensors = dag.get("tensors")
+    if not isinstance(tensors, Mapping):
+        return
+    for tid, meta in tensors.items():
+        name = meta.get("input_name") if isinstance(meta, Mapping) else None
+        if not isinstance(name, str) and isinstance(tid, str) and tid.startswith("input::"):
+            name = tid[7:]
+        _add_name(target, name)
 
 
 def component_declared_reads(
@@ -202,72 +237,112 @@ def component_declared_reads(
 ) -> Set[str]:
     """Return all resolved variable names declared as inputs of `comp_name` in topology and its DAG."""
     reads: Set[str] = set()
-    comp_spec = ((topology or {}).get("components") or {}).get(comp_name) or {}
-    if isinstance(comp_spec, Mapping):
-        inputs = comp_spec.get("inputs")
-        if isinstance(inputs, Mapping):
-            for in_name, src in inputs.items():
-                _add_source_refs(reads, src)
-                if isinstance(in_name, str) and in_name:
-                    reads.add(in_name)
-                    if "." not in in_name:
-                        reads.add(f"global.{in_name}")
-        elif isinstance(inputs, (list, tuple)):
-            for in_name in inputs:
-                if isinstance(in_name, str) and in_name:
-                    reads.add(in_name)
-                    if "." not in in_name:
-                        reads.add(f"global.{in_name}")
-        iface = comp_spec.get("interface")
+    spec = ((topology or {}).get("components") or {}).get(comp_name)
+    if isinstance(spec, Mapping):
+        _reads_from_mapping_or_seq(reads, spec.get("inputs"), dotted_values=False)
+        iface = spec.get("interface")
         if isinstance(iface, Mapping):
-            iface_inputs = iface.get("inputs")
-            if isinstance(iface_inputs, Mapping):
-                for in_name, meta in iface_inputs.items():
-                    if isinstance(in_name, str) and in_name:
-                        reads.add(in_name)
-                        if "." not in in_name:
-                            reads.add(f"global.{in_name}")
-                    if isinstance(meta, str) and "." in meta:
-                        reads.add(meta)
-            elif isinstance(iface_inputs, (list, tuple)):
-                for in_name in iface_inputs:
-                    if isinstance(in_name, str) and in_name:
-                        reads.add(in_name)
-                        if "." not in in_name:
-                            reads.add(f"global.{in_name}")
-
+            _reads_from_mapping_or_seq(reads, iface.get("inputs"), dotted_values=True)
     prefix = f"{comp_name}."
     for conn in (topology or {}).get("connections") or ():
-        if not isinstance(conn, Mapping):
-            continue
-        to = str(conn.get("to") or "")
-        if to == comp_name or to.startswith(prefix):
-            _add_source_refs(reads, conn.get("from"))
-
-    if isinstance(dag, Mapping):
-        for inp in dag.get("inputs") or ():
-            in_name = None
-            if isinstance(inp, str):
-                in_name = inp[7:] if inp.startswith("input::") else inp
-            elif isinstance(inp, Mapping):
-                in_name = inp.get("input_name") or inp.get("name")
-            if isinstance(in_name, str) and in_name:
-                reads.add(in_name)
-                if "." not in in_name:
-                    reads.add(f"global.{in_name}")
-        tensors = dag.get("tensors")
-        if isinstance(tensors, Mapping):
-            for tid, meta in tensors.items():
-                in_name = None
-                if isinstance(meta, Mapping) and isinstance(meta.get("input_name"), str):
-                    in_name = meta["input_name"]
-                elif isinstance(tid, str) and tid.startswith("input::"):
-                    in_name = tid[7:]
-                if in_name:
-                    reads.add(in_name)
-                    if "." not in in_name:
-                        reads.add(f"global.{in_name}")
+        if isinstance(conn, Mapping):
+            to = str(conn.get("to") or "")
+            if to == comp_name or to.startswith(prefix):
+                _add_refs(reads, conn.get("from"))
+    _reads_from_dag(reads, dag)
     return reads
+
+
+def _dag_of(executors: Mapping[str, Any], comp: str) -> Optional[Mapping[str, Any]]:
+    ex = executors.get(comp)
+    dag = getattr(ex, "_dag", None) if ex is not None else None
+    return dag if isinstance(dag, Mapping) else None
+
+
+def _add_text_encoder_loop_reads(
+    exact: Set[str], prefixes: Set[str], txt_vars: Mapping[str, Tuple[str, ...]]
+) -> None:
+    for enc, vars_tuple in txt_vars.items():
+        prefixes.add(f"{enc}.")
+        exact.update(v for v in vars_tuple if "attention_mask" in v)
+
+
+def _add_referenced_pre_prefixes(exact: Set[str], prefixes: Set[str], pre: List[str]) -> None:
+    for enc in pre:
+        p = f"{enc}."
+        if any(k.startswith(p) for k in exact):
+            prefixes.add(p)
+
+
+def _live_after_pre_loop(
+    topology: Mapping[str, Any],
+    pre: List[str],
+    loop: List[str],
+    post: List[str],
+    exact: Set[str],
+    exec_map: Mapping[str, Any],
+    txt_vars: Mapping[str, Tuple[str, ...]],
+    cond_comps: Set[str],
+    told_image_vars: Iterable[str],
+    after_comp: Optional[str],
+    remaining_pre: Optional[Iterable[str]],
+) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+    if remaining_pre is not None:
+        rem_pre = list(remaining_pre)
+    elif after_comp in pre:
+        rem_pre = pre[pre.index(after_comp) + 1:]
+    else:
+        rem_pre = list(pre)
+    prefixes: Set[str] = set()
+    exact.add("global.latents")
+    for c in rem_pre + loop + post:
+        exact.update(component_declared_reads(topology, c, _dag_of(exec_map, c)))
+    for c in rem_pre:
+        exact.update(txt_vars.get(c, ()))
+    if any(c in cond_comps for c in rem_pre):
+        exact.update(v for v in (told_image_vars or ()) if isinstance(v, str))
+    if loop:
+        exact.update(_LOOP_INIT_EXTRA_KEYS)
+        prefixes.update(f"{cc}." for cc in cond_comps)
+        _add_text_encoder_loop_reads(exact, prefixes, txt_vars)
+    _add_referenced_pre_prefixes(exact, prefixes, pre)
+    return frozenset(exact), frozenset(prefixes)
+
+
+def _live_after_loop_init(
+    topology: Mapping[str, Any],
+    pre: List[str],
+    loop: List[str],
+    post: List[str],
+    exact: Set[str],
+    exec_map: Mapping[str, Any],
+    txt_vars: Mapping[str, Tuple[str, ...]],
+) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+    prefixes: Set[str] = set()
+    exact.add("global.latents")
+    for c in loop + post:
+        exact.update(component_declared_reads(topology, c, _dag_of(exec_map, c)))
+    if loop:
+        exact.update(_LOOP_CONDITIONING_KEYS)
+        _add_text_encoder_loop_reads(exact, prefixes, txt_vars)
+    _add_referenced_pre_prefixes(exact, prefixes, pre)
+    return frozenset(exact), frozenset(prefixes)
+
+
+def _live_before_post_loop(
+    topology: Mapping[str, Any],
+    post: List[str],
+    state_var: Any,
+    exact: Set[str],
+    exec_map: Mapping[str, Any],
+) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+    prefixes: Set[str] = set()
+    if not state_var:
+        exact.add("global.latents")
+    for c in post:
+        exact.update(component_declared_reads(topology, c, _dag_of(exec_map, c)))
+        prefixes.add(f"{c}.")
+    return frozenset(exact), frozenset(prefixes)
 
 
 def iterative_live_keys(
@@ -291,78 +366,20 @@ def iterative_live_keys(
     pre, loop, post = stages
     exec_map = executors or {}
     txt_vars = {k: tuple(v) for k, v in (text_encoder_vars or {}).items()}
-    cond_comps = set(conditioning_components or ())
-
-    def _dag_of(comp: str) -> Optional[Mapping[str, Any]]:
-        ex = exec_map.get(comp)
-        dag = getattr(ex, "_dag", None) if ex is not None else None
-        return dag if isinstance(dag, Mapping) else None
-
-    exact: Set[str] = {
-        k for k in (contract or ())
-        if isinstance(k, str) and not k.startswith("_")
-    }
-    prefixes: Set[str] = set()
+    exact: Set[str] = {k for k in (contract or ()) if isinstance(k, str) and not k.startswith("_")}
     state_var = (((topology or {}).get("flow") or {}).get("loop") or {}).get("state_variable")
     if isinstance(state_var, str) and state_var:
         exact.add(state_var)
-
     if stage == "after_pre_loop":
-        if remaining_pre_loop is not None:
-            rem_pre = list(remaining_pre_loop)
-        elif after_pre_loop_component in pre:
-            rem_pre = pre[pre.index(after_pre_loop_component) + 1:]
-        else:
-            rem_pre = list(pre)
-        rem_all = rem_pre + loop + post
-        exact.add("global.latents")
-        for c in rem_all:
-            exact.update(component_declared_reads(topology, c, _dag_of(c)))
-        for c in rem_pre:
-            exact.update(txt_vars.get(c, ()))
-        if any(c in cond_comps for c in rem_pre):
-            exact.update(v for v in (told_image_vars or ()) if isinstance(v, str))
-        if loop:
-            exact.update(_LOOP_INIT_EXTRA_KEYS)
-            for cc in cond_comps:
-                prefixes.add(f"{cc}.")
-            for enc, vars_tuple in txt_vars.items():
-                prefixes.add(f"{enc}.")
-                for v in vars_tuple:
-                    if "attention_mask" in v:
-                        exact.add(v)
-        for enc in pre:
-            p = f"{enc}."
-            if any(k.startswith(p) for k in exact):
-                prefixes.add(p)
-        return frozenset(exact), frozenset(prefixes)
-
+        return _live_after_pre_loop(
+            topology, pre, loop, post, exact, exec_map, txt_vars,
+            set(conditioning_components or ()), told_image_vars,
+            after_pre_loop_component, remaining_pre_loop,
+        )
     if stage == "after_loop_init":
-        rem_all = loop + post
-        exact.add("global.latents")
-        for c in rem_all:
-            exact.update(component_declared_reads(topology, c, _dag_of(c)))
-        if loop:
-            exact.update(_LOOP_CONDITIONING_KEYS)
-            for enc, vars_tuple in txt_vars.items():
-                prefixes.add(f"{enc}.")
-                for v in vars_tuple:
-                    if "attention_mask" in v:
-                        exact.add(v)
-        for enc in pre:
-            p = f"{enc}."
-            if any(k.startswith(p) for k in exact):
-                prefixes.add(p)
-        return frozenset(exact), frozenset(prefixes)
-
+        return _live_after_loop_init(topology, pre, loop, post, exact, exec_map, txt_vars)
     if stage == "before_post_loop":
-        if not state_var:
-            exact.add("global.latents")
-        for c in post:
-            exact.update(component_declared_reads(topology, c, _dag_of(c)))
-            prefixes.add(f"{c}.")
-        return frozenset(exact), frozenset(prefixes)
-
+        return _live_before_post_loop(topology, post, state_var, exact, exec_map)
     raise ValueError(f"Unknown iterative_live_keys stage: {stage!r}")
 
 

@@ -181,6 +181,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             loop_components = loop_def.get("components", [])
 
             if driver_name and loop_components:
+                self._set_resolved_stage("loop_init")
                 self._execute_main_loop(driver_name, loop_components, do_cfg, guidance_scale)
 
             # 3. Post-loop execution
@@ -216,8 +217,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
             # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.
             prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
-            hidden_key = next((f"{comp_name}.{name}" for name in ("last_hidden_state", "output_0")
-                               if f"{comp_name}.{name}" in self.ctx.variable_resolver.resolved), None)
+            hidden_key = next((f"{comp_name}.{n}" for n in ("last_hidden_state", "output_0") if f"{comp_name}.{n}" in self.ctx.variable_resolver.resolved), None)
             if prompt_facts is not None and hidden_key is not None:
                 finalized = TextEncoderComponentHandler.finalize_embeddings(
                     hidden_state=self.ctx.variable_resolver.resolved[hidden_key],
@@ -262,15 +262,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # per request, so force-unload even in eager mode to free
             # VRAM for the main loop. Matches the triton path. The schedule is
             # `core/flow/residency`'s - the one Prism prices each component's room by.
-            from neurobrix.core.flow.residency import released_after_run
-            if released_after_run(self.ctx.pkg.topology, comp_name):
-                self._unload_component(comp_name, force=True)
-            self._purge_dead_resolved(
-                "after_pre_loop",
-                stage_label=f"pre_loop:{comp_name}",
-                after_pre_loop_component=comp_name,
-                remaining_pre_loop=pre_loop[pre_idx + 1:],
-            )
+            self._finish_pre_loop_component(comp_name, pre_loop[pre_idx + 1:], check_release=True)
 
 
     def _execute_negative_encoding(self, text_encoder_name: str, pooled_outputs=(), hidden: bool = True) -> None:
@@ -506,7 +498,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             do_cfg: Whether CFG is enabled
             guidance_scale: CFG guidance scale
         """
-        self._set_resolved_stage("loop_init")
         # Get driver module
         if driver_name not in self.ctx.modules:
             raise RuntimeError(
@@ -580,7 +571,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                        f"(std={current_state.float().std().item():.4f})")
 
         current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
-        self._purge_dead_resolved("after_loop_init", stage_label="loop_init")
 
         # Dual-denoiser (Wan2.2-A14B) boundary switch - one expert per step.
         dual = self._setup_dual_denoiser(components, driver)
@@ -605,9 +595,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if _resume_from:
             current_state = self.ctx.variable_resolver.get(state_key)
         _short_cal_checked = set()
-        _loop_stage = f"loop:{components[0]}" if components else "loop"
         for step_idx, timestep in enumerate(driver.timesteps):
-            self._set_resolved_stage(_loop_stage)
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
             if DEBUG:
@@ -1040,9 +1028,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     )
                 self.ctx.variable_resolver.set(state_key, current_state)
 
-        self._set_resolved_stage("before_post_loop")
-        self._clear_loop_conditioning_attrs()
-        self._purge_dead_resolved("before_post_loop", stage_label="before_post_loop")
+        self._prepare_post_loop_residency()
 
         # Name-driven latent axis alignment (5D): video models do not share
         # one latent layout - Wan is [B,C,T,H,W] end-to-end while CogVideoX
@@ -1093,20 +1079,14 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if state_key and post_loop:
             self._apply_latent_affine(state_key, post_loop[0])
 
-        # Execute post-loop components
+        self._run_and_unload_post_loop(post_loop)
+
+    def _run_and_unload_post_loop(self, post_loop: List[str]) -> None:
         for comp_name in post_loop:
             self._set_resolved_stage(f"post_loop:{comp_name}")
             self._execute_component(comp_name, "post_loop", None)
-            # The loop gate proves the LATENT finite; the decoder can still
-            # overflow on its own (a DC-AE decoded in fp16 wrote an all-black
-            # PNG, 2026-09-04) - refuse a corrupt image at the same
-            # boundary, before anything is saved.
-            _gate_component_outputs_finite(
-                self.ctx.variable_resolver.resolved, comp_name)
-
+            _gate_component_outputs_finite(self.ctx.variable_resolver.resolved, comp_name)
         self._restore_requested_resolution(post_loop)
-
-        # Unload post-loop components
         for comp_name in post_loop:
             self._unload_component(comp_name)
 

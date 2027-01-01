@@ -313,6 +313,7 @@ class IterativeSteps:
     def _setup_dual_denoiser(self, components: List[str], driver: Any) -> Optional[dict]:
         """{high, low, boundary} of a model that switches denoiser along its schedule, None for a model of one denoiser
         (`request_runs.denoiser_experts`): `high` runs the timesteps from `boundary` up, `low` the ones below."""
+        self._purge_dead_resolved("after_loop_init", stage_label="loop_init")
         from neurobrix.core.runtime.request_runs import denoiser_experts
         experts = denoiser_experts(self.ctx.pkg.topology, self.ctx.pkg.defaults,
                                    [comp for comp in components if self._is_loop_component(comp)])
@@ -673,6 +674,22 @@ class IterativeSteps:
         self._masked_start_init_latents = None
         self._masked_start_noise = None
         self._masked_start_unguided_state = None
+
+    def _finish_pre_loop_component(self, comp_name: str, remaining_pre: List[str], *, check_release: bool) -> None:
+        from neurobrix.core.flow.residency import released_after_run
+        if not check_release or released_after_run(self.ctx.pkg.topology, comp_name):
+            self._unload_component(comp_name, force=True)
+        self._purge_dead_resolved(
+            "after_pre_loop",
+            stage_label=f"pre_loop:{comp_name}",
+            after_pre_loop_component=comp_name,
+            remaining_pre_loop=remaining_pre,
+        )
+
+    def _prepare_post_loop_residency(self) -> None:
+        self._set_resolved_stage("before_post_loop")
+        self._clear_loop_conditioning_attrs()
+        self._purge_dead_resolved("before_post_loop", stage_label="before_post_loop")
 
     def _finish_main_loop(self, progress, ckpt, sc) -> None:
         progress.done()
@@ -1221,6 +1238,7 @@ class IterativeSteps:
         i2v_apply_fn: Any,
     ):
         """Scale state, build step timestep, and run one loop component (shared across both branches)."""
+        self._set_resolved_stage(f"loop:{comp_name}")
         sc_state = driver.scale_model_input(state_in)
         self.ctx.variable_resolver.set(state_key, sc_state)
         (_t, _t_dtype), _ls, _fc = self._step_timestep_and_convention(comp_name, timestep)
