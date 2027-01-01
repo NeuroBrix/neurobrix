@@ -184,7 +184,7 @@ def test_oom_figures_preserves_torch_reported_allocated_and_capacity(monkeypatch
     from neurobrix.pytorch.core import device_utils as du
 
     monkeypatch.setattr(du, "allocator_figures", lambda _dev, _kind: {"allocated_mb": 11900.0})
-    monkeypatch.setattr(du, "graph_pool_bytes", lambda _dev: 0)
+    monkeypatch.setattr(du, "graph_pool_bytes", lambda _dev, **_kw: 0)
 
     msg = (
         "CUDA out of memory. Tried to allocate 560.00 MiB. GPU 0 has a total capacity of "
@@ -195,7 +195,7 @@ def test_oom_figures_preserves_torch_reported_allocated_and_capacity(monkeypatch
     exc = RuntimeError(msg)
     dev, live, req = oom_figures(exc, "cuda:0")
     assert dev == "cuda:0"
-    assert live == int(14.91 * (1024 ** 3))
+    assert live == int(14.91 * (1024 ** 3) + 82.90 * (1024 ** 2))
     assert req == int(560.0 * (1024 ** 2))
     assert oom_total_capacity_bytes(exc) == int(15.77 * (1024 ** 3))
 

@@ -188,33 +188,46 @@ def sampled_device_peak() -> Optional[SampledDevicePeak]:
 #: torch's out-of-memory message: the failed ask ("Tried to allocate 4.00 GiB", MPS "... 1.00 GB on private pool") and,
 #: on CUDA, the card it failed on ("GPU 0 has a total capacity ..."); the sizes are binary multiples whatever the label
 _ALLOCATED = re.compile(r"Of the allocated memory ([0-9.]+)\s*([KMGT])?i?B is allocated by PyTorch")
+_UNALLOCATED_RESERVED = re.compile(r"and ([0-9.]+)\s*([KMGT])?i?B is reserved by PyTorch but unallocated")
 _CAPACITY = re.compile(r"has a total capacity of ([0-9.]+)\s*([KMGT])?i?B")
 _ASK = re.compile(r"Tried to allocate ([0-9.]+) ?([KMGT]?)i?B")
 _CARD = re.compile(r"\bGPU (\d+)\b")
 
 
+def _parse_bytes(value: str, unit: Optional[str]) -> float:
+    return float(value) * (1024 ** " KMGT".index(unit or " "))
+
+
 def oom_figures(exc: BaseException, device=None) -> Optional[Tuple[str, int, int]]:
-    """(device, bytes live on it, bytes the failed allocation asked) at a device out-of-memory: the ask and the CUDA card
-    read from torch's message in `exc`'s chain (`device` where the message names no card), the live bytes from the
-    device's allocator now (`allocator_figures`), the failed call's tensors still held by its frames, less the captured
-    sequence graphs' private pools (`graph_pool_bytes`). None where no
-    message of the chain states its ask, or no device is known."""
+    """(device, bytes held on it, bytes the failed allocation asked) at a device out-of-memory: the ask, the CUDA
+    card, the allocated bytes and the unallocatable reserved bytes read from torch's message in `exc`'s chain (`device`
+    where the message names no card), compared homogeneously with `allocator_figures`, less the captured sequence
+    graphs' private pools (`graph_pool_reserved_bytes` when reserved bytes are counted, else `graph_pool_bytes`).
+    None where no message of the chain states its ask, or no device is known."""
     from neurobrix.core.runtime.replan import first_in_chain
     said = first_in_chain(exc, lambda e: _ASK.search(str(e)) is not None)
     if said is None:
         return None
-    ask, card = _ASK.search(str(said)), _CARD.search(str(said))
+    text = str(said)
+    ask, card = _ASK.search(text), _CARD.search(text)
     device = f"cuda:{card.group(1)}" if card else (None if device is None else str(device))
     if device is None:
         return None
-    live = allocator_figures(device, device.split(":")[0]).get("allocated_mb", 0.0) * 1024 * 1024
+    figs = allocator_figures(device, device.split(":")[0])
     # Unwinding frames to the OOM handler frees local temporaries before allocator_figures runs;
-    # torch's own OOM message records the exact allocated bytes at the instant of failure.
-    alloc_m = _ALLOCATED.search(str(said))
-    if alloc_m is not None:
-        reported = float(alloc_m.group(1)) * (1024 ** " KMGT".index(alloc_m.group(2) or " "))
-        live = max(live, reported)
-    return device, max(0, int(live) - graph_pool_bytes(device)), int(float(ask.group(1)) * 1024 ** " KMGT".index(ask.group(2) or " "))
+    # torch's own OOM message records the exact allocated and unallocatable reserved bytes at the instant of failure.
+    alloc_m = _ALLOCATED.search(text)
+    unalloc_m = _UNALLOCATED_RESERVED.search(text)
+    if alloc_m is not None and unalloc_m is not None:
+        reported = _parse_bytes(alloc_m.group(1), alloc_m.group(2)) + _parse_bytes(unalloc_m.group(1), unalloc_m.group(2))
+        live = max(figs.get("reserved_mb", figs.get("allocated_mb", 0.0)) * 1024 * 1024, reported)
+        pool = graph_pool_bytes(device, reserved=True)
+    else:
+        live = figs.get("allocated_mb", 0.0) * 1024 * 1024
+        if alloc_m is not None:
+            live = max(live, _parse_bytes(alloc_m.group(1), alloc_m.group(2)))
+        pool = graph_pool_bytes(device)
+    return device, max(0, int(live) - pool), int(_parse_bytes(ask.group(1), ask.group(2)))
 
 
 
@@ -231,16 +244,18 @@ def oom_total_capacity_bytes(exc: BaseException) -> Optional[int]:
     return int(float(m.group(1)) * (1024 ** " KMGT".index(m.group(2) or " ")))
 
 
-def graph_pool_bytes(device: str) -> int:
-    """The bytes allocated on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
-    a segment of a pool other than the default one, (0, 0)): Prism prices them apart, as the captured runs'
-    reserve (`ComponentMemory.sequence_graph_bytes`), never as a component's demand. 0 elsewhere."""
+def graph_pool_bytes(device: str, *, reserved: bool = False) -> int:
+    """The bytes held on a CUDA `device` in the private pools of captured sequence graphs (torch's memory snapshot:
+    a segment of a pool other than the default one, (0, 0)): `allocated_size` by default, or `total_size` when
+    `reserved=True` (subtracted when `oom_figures` counts reserved unallocated bytes so captured pools are neither
+    double-counted nor leaked into a component's demand). 0 elsewhere."""
     import torch
     if not device.startswith("cuda") or not torch.cuda.is_available():
         return 0
     idx = torch.device(device).index
     idx = torch.cuda.current_device() if idx is None else idx
-    return sum(int(s.get("allocated_size", 0)) for s in torch.cuda.memory_snapshot()
+    key = "total_size" if reserved else "allocated_size"
+    return sum(int(s.get(key, s.get("allocated_size", 0))) for s in torch.cuda.memory_snapshot()
                if s.get("device") == idx and tuple(s.get("segment_pool_id") or (0, 0)) != (0, 0))
 
 

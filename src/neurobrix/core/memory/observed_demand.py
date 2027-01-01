@@ -126,6 +126,43 @@ def _chain_not_finer(piece: Any, plan: Any, new_plan: Any, name: str) -> Optiona
     return None
 
 
+def _unsliced_not_finer(piece: Any, plan: Any, new_plan: Any, name: str) -> Optional[str]:
+    """`not_finer` for an unsliced `layer_streaming` segment (`symbol is None`, not a host-staged chain):
+    refuse any overlapping unsliced chunk in `new_plan` whose weights are not strictly smaller."""
+    if piece.get("symbol") is not None or not piece.get("first_op"):
+        return None
+    old_w = int(piece.get("weight_bytes", 0) or 0)
+    if old_w <= 0:
+        return None
+    old_staged = (getattr(plan, "layer_stream_host_staged", None) or {}).get(name) or ()
+    if any((c["first_op"], c["last_op"]) == (piece.get("first_op"), piece.get("last_op")) for c in old_staged):
+        return None
+    new_alloc = (getattr(new_plan, "components", None) or {}).get(name)
+    new_strat = getattr(new_alloc, "strategy", None) or getattr(new_plan, "strategy", None)
+    if new_strat != "layer_streaming":
+        return None
+    order = piece.get("order") or ()
+    new_staged = (getattr(new_plan, "layer_stream_host_staged", None) or {}).get(name) or ()
+    if any(_overlap(c, piece, order) for c in new_staged):
+        return None
+    new_chunks = (getattr(new_plan, "layer_stream_chunks", None) or {}).get(name) or ()
+    for one in new_chunks:
+        if one.get("symbol") is None and _overlap(one, piece, order):
+            new_w = int(one.get("weight_bytes", 0) or 0)
+            if new_w >= old_w:
+                return (f"the unsliced segment {one['first_op']!r}..{one['last_op']!r} holding "
+                        f"{new_w / MB:.0f} MB of weights, no lighter than the {old_w / MB:.0f} MB it ran out in")
+    sliced = [c for c in new_chunks if c.get("symbol") is not None]
+    segs = (getattr(new_plan, "layer_stream_plan", None) or {}).get(name) or ()
+    seg_weights = (getattr(new_plan, "layer_stream_segment_weights", None) or {}).get(name) or ()
+    for bounds, w in zip(segs, seg_weights):
+        cand = {"first_op": bounds[0], "last_op": bounds[1]}
+        if _overlap(cand, piece, order) and not any(_overlap(c, cand, order) for c in sliced) and int(w) >= old_w:
+            return (f"the unsliced segment {bounds[0]!r}..{bounds[1]!r} holding "
+                    f"{int(w) / MB:.0f} MB of weights, no lighter than the {old_w / MB:.0f} MB it ran out in")
+    return None
+
+
 def not_finer(strategy: Any, plan: Any, new_plan: Any, name: str) -> Optional[str]:
     """What `new_plan` asks again of the card that refused `name`'s piece (`failed_piece`), named; None where every
     stretch it runs over those ops takes fewer rows of the axis at once. Compared at the same request sizes and the
@@ -139,7 +176,7 @@ def not_finer(strategy: Any, plan: Any, new_plan: Any, name: str) -> Optional[st
     if sizes[0] != sizes[1] or split[0] != split[1]:
         return None
     if piece.get("slice") is None or symbol not in sizes[0]:
-        return _chain_not_finer(piece, plan, new_plan, name)
+        return _chain_not_finer(piece, plan, new_plan, name) or _unsliced_not_finer(piece, plan, new_plan, name)
     order = piece.get("order") or ()
 
     def rows(one) -> int:

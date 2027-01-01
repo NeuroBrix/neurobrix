@@ -347,7 +347,7 @@ def test_a_failed_sliced_piece_is_kept_for_the_re_plan_and_a_whole_one_is_not(mo
         return strategy.failed_pieces
     chunk = {"first_op": "a::0", "last_op": "b::4", "symbol": "s1", "slice": 8, "host_outputs": True}
     assert failed(chunk) == {COMPONENT: {**chunk, "unit": 1, "host_reads": False, "weight_bytes": 0}}
-    assert failed(None) == {}
+    assert failed(None) == {COMPONENT: {"weight_bytes": 0}}
 
 
 # ---- where the solver asks for it ---------------------------------------------------------------------------------------

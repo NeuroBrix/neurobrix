@@ -1166,6 +1166,7 @@ class RuntimeExecutor(RunReplanSteps):
         beside += [kv_on_card(e, card) for e in others]                                        # outlives its weights
         beside += [streamed_on_card(s, card)
                    for s in streaming_states_beside(getattr(self, "strategy", None), comp_name)]
+        # oom.live (nbxtensor bytes_in_use) already includes pool_cached: parity with PyTorch allocated + unallocated reserved.
         return max(0, int(oom.live) + int(oom.requested) - int(nbx_memory.weight_bytes(*beside))) / (1024 * 1024)
 
     def _replanned_plan(self, comp_name: str, said: str, held: dict, again: bool = False):
