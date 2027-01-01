@@ -30,6 +30,10 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+def _checkpoint_image_as_numpy(image):
+    return torch.as_tensor(image).detach().to("cpu", torch.float32).numpy()
+
+
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
     """ZERO FALLBACK: a post-loop component (VAE / decoder) whose output
     holds NaN/Inf cannot produce a valid image - refuse before saving.
@@ -803,7 +807,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         try:
             asked = getattr(self, "_request_asked", None)
             if asked is None:
-                asked = asked_of(self.ctx.variable_resolver, IterativeProcessHandler._checkpoint_image_as_numpy)
+                asked = asked_of(self.ctx.variable_resolver, _checkpoint_image_as_numpy)
             return RenderCheckpoint.from_env(
                 model=self._progress_label(), num_steps=num_steps, extra={
                     **asked,
@@ -944,7 +948,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
     @staticmethod
     def _checkpoint_image_as_numpy(image):
-        return torch.as_tensor(image).detach().to("cpu", torch.float32).numpy()
+        return _checkpoint_image_as_numpy(image)
 
     def _release_flow_memory(self) -> None:
         dev = getattr(self.ctx, "primary_device", None)

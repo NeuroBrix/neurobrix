@@ -39,6 +39,10 @@ _FLOAT_NBX_DTYPES = (DType.float16, DType.bfloat16,
                      DType.float32, DType.float64)
 
 
+def _checkpoint_image_as_numpy(image):
+    return image if isinstance(image, np.ndarray) else image.float().numpy()
+
+
 def _gate_component_outputs_finite(resolved: Any, comp_name: str) -> None:
     """R30 mirror of pytorch/core/flow/iterative_process._gate_component_outputs_finite
     (R33: Tensor + nbxtensor.isfinite/all, no torch)."""
@@ -809,7 +813,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         try:
             asked = getattr(self, "_request_asked", None)
             if asked is None:
-                asked = asked_of(self.ctx.variable_resolver, TritonIterativeProcessHandler._checkpoint_image_as_numpy)
+                asked = asked_of(self.ctx.variable_resolver, _checkpoint_image_as_numpy)
             return RenderCheckpoint.from_env(
                 model=self._progress_label(), num_steps=num_steps, extra={
                     **asked,
@@ -962,7 +966,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
     @staticmethod
     def _checkpoint_image_as_numpy(image):
-        return image if isinstance(image, np.ndarray) else image.float().numpy()
+        return _checkpoint_image_as_numpy(image)
 
     def _release_flow_memory(self) -> None:
         dev = getattr(self.ctx, "primary_device", None)
