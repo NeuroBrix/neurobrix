@@ -404,7 +404,6 @@ class LayerPartitioner:
                 over = held - priced
                 if over > 0:
                     whole.append((first, last, over))
-                    refuted.append((first, last, over))
                 continue
             ax = self._axis(one["symbol"], int(one["unit"]))
             plan, _why = plan_region(ax, first, last, protected=self.protected, carriers=region_carriers(

@@ -143,7 +143,7 @@
     7
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_pre_loop": [
-    41,
+    39,
     6
    ],
    "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_kv": [
@@ -469,10 +469,6 @@
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_main_loop": [
     143,
     7
-   ],
-   "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_post_loop": [
-    64,
-    4
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_pre_loop": [
     36,

@@ -219,7 +219,10 @@ class IterativeSteps:
             # Video encoders return [B, F, C, H, W] (frames first); keep [1, C, n, H, W] as its own contiguous copy
             # because the encoder's next image overwrites its output buffer.
             self._image_latents[place] = encoded.permute(0, 2, 1, 3, 4).contiguous().clone()
-        resolver.resolved.pop(fed, None)
+        if hasattr(resolver.resolved, "pop_temporary"):
+            resolver.resolved.pop_temporary(fed, None)
+        else:
+            resolver.resolved.pop(fed, None)
         if first is not None:
             resolver.set(fed, first)
         return True
@@ -310,6 +313,7 @@ class IterativeSteps:
     def _setup_dual_denoiser(self, components: List[str], driver: Any) -> Optional[dict]:
         """{high, low, boundary} of a model that switches denoiser along its schedule, None for a model of one denoiser
         (`request_runs.denoiser_experts`): `high` runs the timesteps from `boundary` up, `low` the ones below."""
+        self._purge_dead_resolved("after_loop_init", stage_label="loop_init")
         from neurobrix.core.runtime.request_runs import denoiser_experts
         experts = denoiser_experts(self.ctx.pkg.topology, self.ctx.pkg.defaults,
                                    [comp for comp in components if self._is_loop_component(comp)])
@@ -543,6 +547,165 @@ class IterativeSteps:
                 if getattr(self, "_cfg_engine", None) is not None and g_spec.get("guidance_scale") is not None:
                     self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", g_spec["guidance_scale"]))
         self._init_masked_start()
+        self._request_has_image = vr.resolved.get("global.image") is not None
+        if hasattr(vr, "get"):
+            from neurobrix.core.runtime.render_checkpoint import asked_of
+            self._request_asked = asked_of(vr, self._checkpoint_image_as_numpy)
+        else:
+            self._request_asked = None
+
+    def _checkpoint_image_as_numpy(self, image):
+        import numpy as np
+        if isinstance(image, np.ndarray):
+            return image
+        if hasattr(self, "_to_numpy_f32"):
+            return self._to_numpy_f32(image)
+        return np.asarray(image)
+
+    def _has_request_image(self) -> bool:
+        if "_request_has_image" in self.__dict__:
+            return bool(self._request_has_image)
+        vr = getattr(self.ctx, "variable_resolver", None)
+        res = getattr(vr, "resolved", None)
+        if res is None:
+            return False
+        if hasattr(res, "has_live"):
+            return res.has_live("global.image") and res["global.image"] is not None
+        return ("global.image" in res) and (res["global.image"] is not None)
+
+    def _release_flow_memory(self) -> None:
+        return None
+
+    def _install_resolved_guard(self, stage: str = "init") -> None:
+        from neurobrix.core.flow.residency import PurgeGuardedResolved
+        vr = self.ctx.variable_resolver
+        plain = vr.resolved.to_plain_dict() if isinstance(vr.resolved, PurgeGuardedResolved) else dict(vr.resolved)
+        vr.resolved = PurgeGuardedResolved(plain, stage=stage)
+
+    def _uninstall_resolved_guard(self):
+        from neurobrix.core.flow.residency import PurgeGuardedResolved
+        vr = self.ctx.variable_resolver
+        if isinstance(vr.resolved, PurgeGuardedResolved):
+            vr.resolved = vr.resolved.to_plain_dict()
+        return vr.resolved
+
+    def _set_resolved_stage(self, stage: str) -> None:
+        from neurobrix.core.flow.residency import PurgeGuardedResolved
+        res = self.ctx.variable_resolver.resolved
+        if isinstance(res, PurgeGuardedResolved):
+            res.set_stage(stage)
+
+    def _collect_retention_facts(self):
+        from neurobrix.core.flow.residency import component_declared_reads
+        from neurobrix.core.flow.video_start import frame_start_spec
+        from neurobrix.core.module.tokenizer.contract import tokenizer_of_text_encoder
+        from neurobrix.core.runtime.resolution import i2v_spec, vace_spec
+
+        topo = self.ctx.pkg.topology or {}
+        flow = topo.get("flow") or {}
+        pre_loop = list(flow.get("pre_loop") or ())
+        loop_comps = list((flow.get("loop") or {}).get("components") or ())
+        cache_path = getattr(self.ctx.pkg, "cache_path", None)
+
+        text_encoder_vars = {}
+        for comp in pre_loop:
+            tok = tokenizer_of_text_encoder(comp)
+            if tok is not None:
+                suffix = tok[len("tokenizer"):]
+                text_encoder_vars[comp] = (
+                    f"global.input_ids{suffix}",
+                    f"global.attention_mask{suffix}",
+                    f"global.negative_input_ids{suffix}",
+                    f"global.negative_attention_mask{suffix}",
+                    "global.encoder_attention_mask",
+                )
+
+        cond_comps = set()
+        if cache_path is not None:
+            fs = frame_start_spec(cache_path, topo)
+            if fs is not None:
+                cond_comps.add(fs.condition_component)
+            for lc in loop_comps:
+                ispec = i2v_spec.conditioning_spec(self.ctx, lc)
+                if ispec and ispec.get("condition_component"):
+                    cond_comps.add(ispec["condition_component"])
+                vspec = vace_spec.conditioning_spec(self.ctx, lc)
+                if vspec and vspec.get("condition_component"):
+                    cond_comps.add(vspec["condition_component"])
+        for comp in pre_loop:
+            if comp in text_encoder_vars:
+                continue
+            reads = component_declared_reads(topo, comp)
+            if comp == "vae_encoder" or bool(reads & {"global.image", "global.last_image", "global.video"}):
+                cond_comps.add(comp)
+
+        told_vars = ()
+        tspec = self._told_by_images()
+        if tspec is not None:
+            cond_comps.add(tspec["condition_component"])
+            told_vars = tuple(i2v_spec.PLACES[p] for p in tspec["cond_frame_indices"])
+        return text_encoder_vars, cond_comps, told_vars
+
+    def _purge_dead_resolved(
+        self,
+        stage: str,
+        *,
+        stage_label: str,
+        after_pre_loop_component: Optional[str] = None,
+        remaining_pre_loop: Optional[List[str]] = None,
+    ) -> List[str]:
+        from neurobrix.core.flow.residency import iterative_live_keys, purge_dead_resolved_tensors
+        vr = getattr(self.ctx, "variable_resolver", None)
+        if vr is None:
+            return []
+        text_encoder_vars, cond_comps, told_vars = self._collect_retention_facts()
+        live = iterative_live_keys(
+            self.ctx.pkg.topology,
+            stage=stage,
+            executors=getattr(self.ctx, "executors", None),
+            contract=getattr(vr, "contract", None),
+            after_pre_loop_component=after_pre_loop_component,
+            remaining_pre_loop=remaining_pre_loop,
+            text_encoder_vars=text_encoder_vars,
+            conditioning_components=cond_comps,
+            told_image_vars=told_vars,
+        )
+        if live is None:
+            return []
+        exact_live, live_prefixes = live
+        purged = purge_dead_resolved_tensors(
+            vr.resolved,
+            exact_live=exact_live,
+            live_prefixes=live_prefixes,
+            stage_label=stage_label,
+        )
+        if purged:
+            self._release_flow_memory()
+        return purged
+
+    def _clear_loop_conditioning_attrs(self) -> None:
+        self._i2v_condition = None
+        self._image_latents = None
+        self._frame_start_clean = None
+        self._masked_start_init_latents = None
+        self._masked_start_noise = None
+        self._masked_start_unguided_state = None
+
+    def _finish_pre_loop_component(self, comp_name: str, remaining_pre: List[str], *, check_release: bool) -> None:
+        from neurobrix.core.flow.residency import released_after_run
+        if not check_release or released_after_run(self.ctx.pkg.topology, comp_name):
+            self._unload_component(comp_name, force=True)
+        self._purge_dead_resolved(
+            "after_pre_loop",
+            stage_label=f"pre_loop:{comp_name}",
+            after_pre_loop_component=comp_name,
+            remaining_pre_loop=remaining_pre,
+        )
+
+    def _prepare_post_loop_residency(self) -> None:
+        self._set_resolved_stage("before_post_loop")
+        self._clear_loop_conditioning_attrs()
+        self._purge_dead_resolved("before_post_loop", stage_label="before_post_loop")
 
     def _finish_main_loop(self, progress, ckpt, sc) -> None:
         progress.done()
@@ -564,6 +727,26 @@ class IterativeSteps:
         self._override_do_cfg = None
         self._apg_state = None
         self._frame_start_clean = None
+
+    def _reset_request_state(self) -> None:
+        """End-of-request cleanup (called ONLY in `execute()` finally, AFTER `_execute_post_loop`) so
+        fields still needed by post_loop (`_packing_info`, `_image_latents`, `_masked_start_mode`, ...)
+        survive `_finish_main_loop` while warm requests stay strictly isolated."""
+        self._restore_run_overrides()
+        self._request_has_image = False
+        self._request_asked = None
+        self._i2v_condition = None
+        self._image_latents = None
+        self._clip_facts = None
+        self.__dict__.pop("_image_guidance", None)
+        self._packing_info = None
+        self._masked_start_mode = None
+        self._masked_start_unguided_state = None
+        self._masked_start_mask = None
+        self._masked_start_init_latents = None
+        self._masked_start_noise = None
+        self._masked_start_req_hw = None
+        self._masked_start_canvas = None
 
     def _find_masked_start(self):
         """Return `(masked_start_dict, where)` from the first loop component declaring it, else `(None, "")`."""
@@ -769,7 +952,7 @@ class IterativeSteps:
         self._logged_video_guidance_info = True
         vg = resolve_video_guidance(
             defaults, vr.resolved, scheduler_name=sched_name,
-            is_i2v=(vr.resolved.get("global.image") is not None), num_layers=num_layers, emit_info=emit_info,
+            is_i2v=bool(getattr(self, "_request_has_image", False)), num_layers=num_layers, emit_info=emit_info,
         )
         if vg["type"] == "adaptive_projected":
             if float(guidance_scale) == 1.0:
@@ -1077,6 +1260,7 @@ class IterativeSteps:
         i2v_apply_fn: Any,
     ):
         """Scale state, build step timestep, and run one loop component (shared across both branches)."""
+        self._set_resolved_stage(f"loop:{comp_name}")
         sc_state = driver.scale_model_input(state_in)
         self.ctx.variable_resolver.set(state_key, sc_state)
         (_t, _t_dtype), _ls, _fc = self._step_timestep_and_convention(comp_name, timestep)

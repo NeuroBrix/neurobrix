@@ -774,9 +774,15 @@ class LayerStreamingStrategy(TritonStrategy):
     def _keep_failed(self, component_name: str, base: Any, pieces: List[Any], seg_exec: Any, dag: Dict[str, Any]) -> None:
         """Record what failed while the piece still holds its weights."""
         on_card = [p for p in pieces if p is seg_exec or getattr(p, "_weights_loaded", False)]
-        self.failed_pieces[component_name] = {
-            **_stretch_ran(base, seg_exec, dag), "weight_bytes": _weights_bytes(base) + sum(
-            _weights_bytes(p) for p in on_card)}
+        stretch = _stretch_ran(base, seg_exec, dag)
+        entry = {
+            **stretch,
+            "weight_bytes": _weights_bytes(base) + sum(_weights_bytes(p) for p in on_card),
+        }
+        if (stretch.get("slice") is None and stretch.get("first_op") and not stretch.get("priced_bytes")
+                and any(p is not seg_exec and getattr(p, "_weights_loaded", False) for p in pieces)):
+            entry["segment_weight_bytes"] = _weights_bytes(seg_exec)
+        self.failed_pieces[component_name] = entry
 
     def _parking(self, component_name: str) -> Dict[str, bool]:
         """What `_place_values` does with the component's values between its pieces, as the plan says: `swapped`, parked
