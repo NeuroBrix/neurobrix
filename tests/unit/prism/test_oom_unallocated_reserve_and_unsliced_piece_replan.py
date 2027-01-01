@@ -107,21 +107,13 @@ def test_pytorch_oom_excludes_captured_graph_pool_reserved_once_without_double_s
 
 
 # ---------------------------------------------------------------------------
-# 2. Triton OOM demand: pool_cached included in both methods
+# 2. Triton OOM demand: real OutOfDeviceMemory, live already includes pool_cached
 # ---------------------------------------------------------------------------
 
-def test_triton_oom_demand_includes_pool_cached(monkeypatch):
+def test_triton_oom_demand_does_not_double_count_pool_cached(monkeypatch):
     from nbxtensor import memory as nbx_memory
+    from nbxtensor.errors import OutOfDeviceMemory
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
-
-    class _TritonOOM(RuntimeError):
-        def __init__(self, live: int, requested: int, pool_cached: int = 0, device_idx: int = 0):
-            super().__init__("out of device memory")
-            self.live = live
-            self.requested = requested
-            self.pool_cached = pool_cached
-            self.device_idx = device_idx
-            self.driver_total = 16 * GIB
 
     held = lambda card, mb: SimpleNamespace(device=SimpleNamespace(kind="cuda", index=card), bytes=int(mb * MB))
     monkeypatch.setattr(nbx_memory, "weight_bytes", lambda *tables: sum(t.bytes for tbl in tables for t in tbl.values()))
@@ -133,19 +125,35 @@ def test_triton_oom_demand_includes_pool_cached(monkeypatch):
         "text_encoder": SimpleNamespace(_weights_loaded=True, _weights={"t": held(0, 500)}),
     }
 
-    oom_with_cache = _TritonOOM(live=int(5.16 * GIB) + 500 * MB, requested=int(2.72 * GIB), pool_cached=int(144 * MB))
-    oom_no_cache = _TritonOOM(live=int(5.16 * GIB) + 500 * MB, requested=int(2.72 * GIB), pool_cached=0)
+    # Real journal figures (refused.16g.jsonl: live=15682 MB already includes pool_cached=14070 MB)
+    oom_real = OutOfDeviceMemory(
+        "CUDA out of memory",
+        live=15682 * MB,
+        pool_cached=14070 * MB,
+        requested=1000 * MB,
+        device_idx=0,
+        driver_total=16151 * MB,
+    )
+    demand_mb = ex._observed_demand_mb("transformer", oom_real)
+    fig_demand, tried_mb, cap_mb = ex._observed_oom_figures_mb("transformer", oom_real)
+    assert demand_mb == pytest.approx(15682.0 + 1000.0 - 500.0, abs=1e-6)
+    assert fig_demand == pytest.approx(demand_mb, abs=1e-6)
+    assert demand_mb <= (oom_real.driver_total + oom_real.requested) / MB
+    assert tried_mb == pytest.approx(1000.0, abs=1e-6)
+    assert cap_mb == pytest.approx(16151.0, abs=1e-6)
 
-    demand_cached = ex._observed_demand_mb("transformer", oom_with_cache)
-    fig_demand, tried_mb, cap_mb = ex._observed_oom_figures_mb("transformer", oom_with_cache)
-    demand_plain = ex._observed_demand_mb("transformer", oom_no_cache)
-
-    assert demand_cached == pytest.approx(fig_demand, abs=1e-6)
-    assert demand_cached - demand_plain == pytest.approx(144.0, abs=0.1)
-    assert demand_cached > 8192.0
-    assert demand_plain < 8192.0
-    assert tried_mb == pytest.approx(2.72 * 1024, abs=0.5)
-    assert cap_mb == pytest.approx(16 * 1024, abs=0.5)
+    # 8 GB budget case: live=6000 MB (incl. 3000 MB pool_cached) + requested=2785 MB - 500 MB beside = 8285 MB (never +3000)
+    oom_8g = OutOfDeviceMemory(
+        "CUDA out of memory",
+        live=6000 * MB,
+        pool_cached=3000 * MB,
+        requested=2785 * MB,
+        device_idx=0,
+        driver_total=8192 * MB,
+    )
+    demand_8g = ex._observed_demand_mb("transformer", oom_8g)
+    assert demand_8g == pytest.approx(6000.0 + 2785.0 - 500.0, abs=1e-6)
+    assert demand_8g <= (oom_8g.driver_total + oom_8g.requested) / MB
 
 
 # ---------------------------------------------------------------------------
@@ -488,3 +496,90 @@ def test_end_to_end_unsliced_oom_chain_records_piece_replans_exports_and_guards(
     )
     refused = od.not_finer(strat, old_plan, bad_plan, comp)
     assert refused is not None and "1711" in refused and "1680" in refused
+
+
+# ---------------------------------------------------------------------------
+# 6. QA mutant-killing tests: replan signature, _unsliced_not_finer edge cases,
+#    _parked_piece_bytes run_peak, and _parked_walk _held_beside
+# ---------------------------------------------------------------------------
+
+def test_replan_signature_tracks_layer_stream_segment_weights():
+    from neurobrix.core.runtime.replan import signature
+
+    base_plan = SimpleNamespace(
+        strategy="layer_streaming",
+        components={"transformer": SimpleNamespace(strategy="layer_streaming", devices=["cuda:0"], dtype="float16")},
+        layer_stream_plan={"transformer": [["op::0", "op::5"]]},
+        layer_stream_segment_weights={"transformer": [1680 * MB]},
+    )
+    finer_weights_plan = SimpleNamespace(
+        strategy="layer_streaming",
+        components={"transformer": SimpleNamespace(strategy="layer_streaming", devices=["cuda:0"], dtype="float16")},
+        layer_stream_plan={"transformer": [["op::0", "op::5"]]},
+        layer_stream_segment_weights={"transformer": [1100 * MB]},
+    )
+    assert signature(base_plan, "transformer") != signature(finer_weights_plan, "transformer")
+
+
+def test_unsliced_not_finer_segment_loop_rejects_equal_and_accepts_sliced_coverage():
+    order = [f"op::{i}" for i in range(6)]
+    comp = "transformer"
+    failed_w = 1680 * MB
+    strat = SimpleNamespace(failed_pieces={
+        comp: {"first_op": "op::0", "last_op": "op::5", "order": order, "weight_bytes": failed_w}
+    })
+    old_plan = SimpleNamespace(
+        strategy="layer_streaming",
+        cfg_split_components=(),
+        components={comp: SimpleNamespace(strategy="layer_streaming")},
+        layer_stream_sizes={comp: {"s0": 4096}},
+        layer_stream_plan={comp: [["op::0", "op::5"]]},
+        layer_stream_segment_weights={comp: [failed_w]},
+        layer_stream_chunks={},
+        layer_stream_host_staged={},
+    )
+    # Exact equality (== failed_w) in layer_stream_segment_weights must be refused (kills >= -> > mutant)
+    equal_plan = SimpleNamespace(
+        strategy="layer_streaming",
+        cfg_split_components=(),
+        components={comp: SimpleNamespace(strategy="layer_streaming")},
+        layer_stream_sizes={comp: {"s0": 4096}},
+        layer_stream_plan={comp: [["op::0", "op::5"]]},
+        layer_stream_segment_weights={comp: [failed_w]},
+        layer_stream_chunks={},
+        layer_stream_host_staged={},
+    )
+    assert od.not_finer(strat, old_plan, equal_plan, comp) is not None
+
+    # Heavier segment covered by a token-sliced chunk must be accepted (kills missing sliced-coverage guard mutant)
+    sliced_covered_plan = SimpleNamespace(
+        strategy="layer_streaming",
+        cfg_split_components=(),
+        components={comp: SimpleNamespace(strategy="layer_streaming")},
+        layer_stream_sizes={comp: {"s0": 4096}},
+        layer_stream_plan={comp: [["op::0", "op::5"]]},
+        layer_stream_segment_weights={comp: [1711 * MB]},
+        layer_stream_chunks={comp: [{"first_op": "op::0", "last_op": "op::5", "symbol": "s0", "slice": 1024}]},
+        layer_stream_host_staged={},
+    )
+    assert od.not_finer(strat, old_plan, sliced_covered_plan, comp) is None
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_parked_piece_bytes_includes_run_peak_and_held_beside(branch):
+    LP = _partitioner_cls(branch)
+    s0 = 4096
+    dag, w_sizes = _multi_block_gelu_graph(n_blocks=2, s0=s0, hidden=2048, ffn=8192, block_weight_mb=200)
+    extra_uid = dag["execution_order"][1]
+    extra_bytes = 200 * MB
+
+    plain = LP(dag, w_sizes, symbol_map={"s0": s0}, compute_dtype_bytes=2, swap_values=True)
+    with_extra = LP(dag, w_sizes, symbol_map={"s0": s0}, compute_dtype_bytes=2, swap_values=True,
+                    op_extra={extra_uid: extra_bytes})
+
+    # For ops 0..2, in_bytes is 0 (x_in is a graph input not produced by an earlier op), while run_peak > 0
+    plain_bytes = plain._parked_piece_bytes(0, 2)
+    extra_piece_bytes = with_extra._parked_piece_bytes(0, 2)
+    assert plain_bytes > 0
+    # _parked_walk must add _held_beside (op_extra) to run_peak
+    assert extra_piece_bytes == plain_bytes + extra_bytes
