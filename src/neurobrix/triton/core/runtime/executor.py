@@ -515,10 +515,7 @@ class RuntimeExecutor(RunReplanSteps):
             inputs = rebind_request_size(inputs, self._binned_request)
         self._init_variable_resolver(inputs, merged_defaults)
         self._set_runtime_resolution_on_executors(merged_defaults)
-        for _ex in (self.executors or {}).values():
-            _gate = getattr(getattr(getattr(_ex, '_expert_store', None), 'residency', None), 'gate', None)
-            if _gate is not None:
-                _gate.reset_request()
+        from neurobrix.core.runtime.expert_residency import reset_lookahead_gates; reset_lookahead_gates(self.executors)
 
         # 3. Initialize helper modules
         self._init_helpers()
