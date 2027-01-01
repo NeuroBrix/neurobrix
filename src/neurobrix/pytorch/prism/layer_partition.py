@@ -436,8 +436,8 @@ class LayerPartitioner:
     def _refuted_prices(self, seen: Iterable[Dict[str, Any]]) -> List[Tuple[int, int, int]]:
         """What each stretch that ran out of device memory at this request (`observed_demand.stretches_of`) held over
         the price this partitioner gives that same stretch: for a sliced stretch, in its same slice; for a piece run
-        whole (`slice is None`), over its static peak, lifting `op_peak_curve` on `first..last` and keeping the excess
-        in `self._refuted` for any sliced region that encloses an op of `first..last`. Nothing once the price covers
+        whole (`slice is None`), over its static peak, lifting `op_peak_curve` on `first..last` without adding the
+        whole-pass excess to `self._refuted` (so `_chunk_regions` can still slice a hot op). Nothing once the price covers
         the measure; a measure made at other sizes, or on ops this graph no longer has, says nothing here."""
         from neurobrix.pytorch.prism.chunked_region import plan_region, region_carriers
         index = {uid: i for i, uid in enumerate(self.order)}
@@ -457,7 +457,6 @@ class LayerPartitioner:
                 over = int(float(one["activation_mb"]) * _MB) - static_peak
                 if over > 0:
                     whole.append((first, last, over))
-                    refuted.append((first, last, over))
                 continue
             ax = self._axis(one["symbol"], int(one["unit"]))
             plan, _why = plan_region(ax, first, last, protected=self.protected, carriers=region_carriers(
@@ -469,7 +468,7 @@ class LayerPartitioner:
         for i, over in {i: max(o for f, l, o in whole if f <= i <= l) for f, l, _ in whole for i in range(f, l + 1)}.items():
             self._op_extra[self.order[i]] = self._op_extra.get(self.order[i], 0) + over
         if whole:
-            self._curve_memo = self._op_peak_memo = self._beside_memo = None
+            self._curve_memo = self._op_peak_memo = self._beside_memo = self._parked_curve_memo = None
         return refuted
 
     def _activation_bytes(self, tid: str, t: Dict[str, Any]) -> int:

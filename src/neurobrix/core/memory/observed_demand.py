@@ -131,7 +131,7 @@ def _unsliced_not_finer(piece: Any, plan: Any, new_plan: Any, name: str) -> Opti
     refuse any overlapping unsliced chunk in `new_plan` whose weights are not strictly smaller."""
     if piece.get("symbol") is not None or not piece.get("first_op"):
         return None
-    old_w = int(piece.get("weight_bytes", 0) or 0)
+    old_w = int(piece.get("segment_weight_bytes") or piece.get("weight_bytes", 0) or 0)
     if old_w <= 0:
         return None
     old_staged = (getattr(plan, "layer_stream_host_staged", None) or {}).get(name) or ()

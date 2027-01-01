@@ -265,8 +265,8 @@ def test_unsliced_oom_lifts_peak_curve_and_produces_strictly_lighter_segments(br
 
     lifted_peaks = replanned.op_peak_curve()
     assert max(lifted_peaks[:8 * 3]) >= int(6563.0 * MB) - 1024
-    # Excess is also recorded in _refuted for any subsequent sliced region
-    assert any(f == 0 and l == 8 * 3 - 1 and o > 0 for f, l, o in replanned._refuted)
+    # Whole-pass OOM lifts op_peak_curve without injecting a constant floor into _refuted (#4299 Point A)
+    assert replanned._refuted == []
 
     part = replanned.partition(budget)
     assert part.fits, part.refusal
@@ -583,3 +583,105 @@ def test_parked_piece_bytes_includes_run_peak_and_held_beside(branch):
     assert plain_bytes > 0
     # _parked_walk must add _held_beside (op_extra) to run_peak
     assert extra_piece_bytes == plain_bytes + extra_bytes
+
+
+# ---------------------------------------------------------------------------
+# 6. #4299 Point A: whole-pass OOM (slice is None, 2500 MB under 1000 MB budget)
+#    must NOT inject constant whole-pass floor into self._refuted, so _chunk_regions
+#    slices the hot op instead of refusing "activations alone peak at 2500.0 MB"
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("swap_values", [False, True])
+def test_whole_oom_2500mb_under_1000mb_budget_slices_single_block_without_refuted_floor(branch, swap_values):
+    LP = _partitioner_cls(branch)
+    s0 = 8192
+    dag, w_sizes = _multi_block_gelu_graph(n_blocks=1, s0=s0, hidden=2048, ffn=16384, block_weight_mb=200)
+    sym_map = {"s0": s0}
+    budget = 1000 * MB
+    seen = [{
+        "first_op": dag["execution_order"][0],
+        "last_op": dag["execution_order"][-1],
+        "sizes": {"s0": s0},
+        "split": False,
+        "activation_mb": 2500.0,
+        "budget_mb": 1000.0,
+    }]
+    lp = LP(dag, w_sizes, symbol_map=sym_map, compute_dtype_bytes=2,
+            token_split=True, swap_values=swap_values, seen=seen)
+    assert lp._refuted == [], "whole-pass OOM (slice is None) must not inject a constant floor into self._refuted"
+    part = lp.partition(budget)
+    assert part.fits, f"expected sliced partition, got refusal: {part.refusal}"
+    assert part.chunks, "expected at least one sliced _Region in part.chunks"
+    assert any(c.get("symbol") == "s0" and c.get("slice") is not None for c in part.chunks)
+
+
+# ---------------------------------------------------------------------------
+# 7. #4299 Point B: _keep_failed with a resident piece beside the failing segment
+#    keeps weight_bytes = base + on_card AND records segment_weight_bytes = seg_exec own weights;
+#    not_finer compares against segment_weight_bytes (refuses 700 MB when 600 <= 700 < 1000)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_keep_failed_records_segment_weight_bytes_beside_resident_piece_and_not_finer_uses_it(branch):
+    comp = "transformer"
+    order = [f"op::{i}" for i in range(6)]
+    base_dag = {"execution_order": order, "ops": {u: {} for u in order}, "tensors": {}}
+    sub_dag = {"execution_order": order[:3], "ops": {u: {} for u in order[:3]}, "tensors": {}}
+    res_w_bytes = 400 * MB
+    seg_w_bytes = 600 * MB
+
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        pytest.importorskip("neurobrix.pytorch")
+        from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
+
+        dev = torch.device("cpu")
+        base = SimpleNamespace(_dag=base_dag, _weights={}, device=dev)
+        res_t = torch.empty((res_w_bytes,), dtype=torch.uint8, device=dev)
+        seg_t = torch.empty((seg_w_bytes,), dtype=torch.uint8, device=dev)
+        resident_piece = SimpleNamespace(_weights={"r": res_t}, _weights_loaded=True, device=dev)
+        failing_piece = SimpleNamespace(_weights={"s": seg_t}, _weights_loaded=True, device=dev)
+        strat = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
+        strat.failed_pieces = {}
+        strat._keep_failed(comp, base, [resident_piece, failing_piece], failing_piece, sub_dag)
+    else:
+        from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+
+        class _FakeNbxTensor:
+            def __init__(self, size: int):
+                self._size = size
+            def nbytes(self):
+                return self._size
+
+        base = SimpleNamespace(_dag=base_dag, _weights={})
+        resident_piece = SimpleNamespace(_weights={"r": _FakeNbxTensor(res_w_bytes)}, _weights_loaded=True)
+        failing_piece = SimpleNamespace(_weights={"s": _FakeNbxTensor(seg_w_bytes)}, _weights_loaded=True)
+        strat = LayerStreamingStrategy.__new__(LayerStreamingStrategy)
+        strat.failed_pieces = {}
+        strat._keep_failed(comp, base, [resident_piece, failing_piece], failing_piece, sub_dag)
+
+    piece = strat.failed_pieces[comp]
+    assert piece["weight_bytes"] == res_w_bytes + seg_w_bytes == 1000 * MB
+    assert piece["segment_weight_bytes"] == seg_w_bytes == 600 * MB
+
+    def _plan(seg_w: int):
+        return SimpleNamespace(
+            strategy="layer_streaming",
+            cfg_split_components=(),
+            components={comp: SimpleNamespace(strategy="layer_streaming")},
+            layer_stream_sizes={comp: {"s0": 4096}},
+            layer_stream_plan={comp: [[order[0], order[2]]]},
+            layer_stream_segment_weights={comp: [seg_w]},
+            layer_stream_chunks={},
+            layer_stream_host_staged={},
+        )
+
+    old_plan = _plan(600 * MB)
+    # 700 MB is strictly below total weight_bytes (1000 MB) but >= segment_weight_bytes (600 MB) -> REFUSED
+    refused = od.not_finer(strat, old_plan, _plan(700 * MB), comp)
+    assert refused is not None, "not_finer must refuse 700 MB >= segment_weight_bytes (600 MB) even below 1000 MB total"
+    assert "700" in refused and "600" in refused
+
+    # 500 MB < segment_weight_bytes (600 MB) -> ACCEPTED
+    assert od.not_finer(strat, old_plan, _plan(500 * MB), comp) is None

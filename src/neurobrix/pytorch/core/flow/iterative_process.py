@@ -155,6 +155,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         try:
             # 0. Preprocess inputs (prompt style + tokenization)
             self._preprocess_inputs()
+            self._install_resolved_guard("prepare")
 
             flow = self.ctx.pkg.topology.get("flow", {})
             self._prepare_run_overrides()
@@ -187,8 +188,11 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             self._execute_post_loop(post_loop, loop_components)
 
             # 4. Return resolved outputs
-            return self.ctx.variable_resolver.resolve_all()
+            self._set_resolved_stage("resolve_all")
+            self.ctx.variable_resolver.resolve_all()
+            return self._uninstall_resolved_guard()
         finally:
+            self._uninstall_resolved_guard()
             self._restore_run_overrides()
 
     def _execute_pre_loop(self, pre_loop: List[str], do_cfg: bool) -> None:
@@ -205,7 +209,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             pre_loop: List of pre-loop component names
             do_cfg: Whether CFG is enabled
         """
-        for comp_name in pre_loop:
+        for pre_idx, comp_name in enumerate(pre_loop):
+            self._set_resolved_stage(f"pre_loop:{comp_name}")
             if not self._encode_told_images(comp_name) and not self._skips_absent_optional_media(comp_name):
                 self._execute_component(comp_name, "pre_loop", None)
 
@@ -260,6 +265,12 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             from neurobrix.core.flow.residency import released_after_run
             if released_after_run(self.ctx.pkg.topology, comp_name):
                 self._unload_component(comp_name, force=True)
+            self._purge_dead_resolved(
+                "after_pre_loop",
+                stage_label=f"pre_loop:{comp_name}",
+                after_pre_loop_component=comp_name,
+                remaining_pre_loop=pre_loop[pre_idx + 1:],
+            )
 
 
     def _execute_negative_encoding(self, text_encoder_name: str, pooled_outputs=(), hidden: bool = True) -> None:
@@ -362,7 +373,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
         from neurobrix.core.flow.video_start import frame_start_spec
         fs = frame_start_spec(self.ctx.pkg.cache_path, self.ctx.pkg.topology)
-        if fs is not None and self.ctx.variable_resolver.resolved.get("global.image") is not None:
+        if fs is not None and bool(getattr(self, "_request_has_image", False)):
             vae_lat = self.ctx.variable_resolver.resolved.get(f"{fs.condition_component}.output_0")
             if not isinstance(vae_lat, torch.Tensor):
                 raise RuntimeError(f"ZERO FALLBACK: frame_start requires resolved {fs.condition_component}.output_0 when global.image is provided.")
@@ -412,15 +423,26 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             return
         def _encode_ref(comp_name: str, ref_arr):
             vr = self.ctx.variable_resolver
-            prev_img = vr.resolved.get("global.image")
-            prev_out = vr.resolved.get(f"{comp_name}.output_0")
+            res = vr.resolved
+            has_live = res.has_live if hasattr(res, "has_live") else (lambda k: k in res)
+            was_purged_img = res.is_purged("global.image") if hasattr(res, "is_purged") else False
+            purged_img_stage = res.purged_stage_of("global.image") if hasattr(res, "purged_stage_of") else None
+            prev_img = res["global.image"] if has_live("global.image") else None
+            prev_out = res[f"{comp_name}.output_0"] if has_live(f"{comp_name}.output_0") else None
             try:
                 vr.set("global.image", torch.from_numpy(ref_arr).to(device=self.ctx.primary_device))
                 self._execute_component(comp_name)
-                return vr.resolved.get(f"{comp_name}.output_0")
+                return res[f"{comp_name}.output_0"] if has_live(f"{comp_name}.output_0") else None
             finally:
                 if prev_img is not None:
                     vr.set("global.image", prev_img)
+                else:
+                    if hasattr(res, "pop_temporary"):
+                        res.pop_temporary("global.image", None)
+                    else:
+                        res.pop("global.image", None)
+                    if was_purged_img and hasattr(res, "purge"):
+                        res.purge("global.image", purged_img_stage)
                 if prev_out is not None:
                     vr.set(f"{comp_name}.output_0", prev_out)
         ctrl = vace_control_conditioning.build_control(self.ctx, spec, encode_ref_fn=_encode_ref)
@@ -484,6 +506,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             do_cfg: Whether CFG is enabled
             guidance_scale: CFG guidance scale
         """
+        self._set_resolved_stage("loop_init")
         # Get driver module
         if driver_name not in self.ctx.modules:
             raise RuntimeError(
@@ -557,6 +580,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                        f"(std={current_state.float().std().item():.4f})")
 
         current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
+        self._purge_dead_resolved("after_loop_init", stage_label="loop_init")
 
         # Dual-denoiser (Wan2.2-A14B) boundary switch - one expert per step.
         dual = self._setup_dual_denoiser(components, driver)
@@ -581,7 +605,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if _resume_from:
             current_state = self.ctx.variable_resolver.get(state_key)
         _short_cal_checked = set()
+        _loop_stage = f"loop:{components[0]}" if components else "loop"
         for step_idx, timestep in enumerate(driver.timesteps):
+            self._set_resolved_stage(_loop_stage)
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
             if DEBUG:
@@ -782,14 +808,19 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         into a different render would produce an output matching neither, so
         anything that changes the result must be in it.
         """
+        from neurobrix.core.flow.residency import PurgedResolvedValueError
         from neurobrix.core.runtime.render_checkpoint import RenderCheckpoint, asked_of
 
         try:
+            asked = getattr(self, "_request_asked", None)
+            if asked is None:
+                asked = asked_of(self.ctx.variable_resolver, self._checkpoint_image_as_numpy)
             return RenderCheckpoint.from_env(
                 model=self._progress_label(), num_steps=num_steps, extra={
-                    **asked_of(self.ctx.variable_resolver,
-                               lambda image: torch.as_tensor(image).detach().to("cpu", torch.float32).numpy()),
+                    **asked,
                     "engine": "compiled"})
+        except PurgedResolvedValueError:
+            raise
         except Exception as exc:                       # noqa: BLE001
             _log.warning(f"   [checkpoint] unavailable ({exc}); render continues")
             return None
@@ -922,6 +953,15 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
     def _to_numpy_f32(t):
         return t.detach().float().cpu().numpy()
 
+    @staticmethod
+    def _checkpoint_image_as_numpy(image):
+        return torch.as_tensor(image).detach().to("cpu", torch.float32).numpy()
+
+    def _release_flow_memory(self) -> None:
+        dev = getattr(self.ctx, "primary_device", None)
+        if dev is not None:
+            release_flow_memory(dev)
+
     def _build_step_timestep(self, comp_name, scaled_state, state_key, driver, _t, _t_dtype, timestep):
         from neurobrix.core.flow.video_start import timestep_axes_of
         if timestep_axes_of(self.ctx.pkg.cache_path, comp_name) != ("batch", "time") or scaled_state.dim() != 5:
@@ -1000,6 +1040,10 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     )
                 self.ctx.variable_resolver.set(state_key, current_state)
 
+        self._set_resolved_stage("before_post_loop")
+        self._clear_loop_conditioning_attrs()
+        self._purge_dead_resolved("before_post_loop", stage_label="before_post_loop")
+
         # Name-driven latent axis alignment (5D): video models do not share
         # one latent layout - Wan is [B,C,T,H,W] end-to-end while CogVideoX
         # denoises in [B,T,C,H,W] and decodes in [B,C,T,H,W]; the vendor
@@ -1051,6 +1095,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         # Execute post-loop components
         for comp_name in post_loop:
+            self._set_resolved_stage(f"post_loop:{comp_name}")
             self._execute_component(comp_name, "post_loop", None)
             # The loop gate proves the LATENT finite; the decoder can still
             # overflow on its own (a DC-AE decoded in fp16 wrote an all-black
