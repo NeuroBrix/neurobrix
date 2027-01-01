@@ -228,3 +228,137 @@ def test_a_tie_to_nothing_is_refused_by_both_names():
 
 def test_the_helper_writes_the_table_every_cell_names():
     assert lm_facts.token_table(decoding("vlm", "lm"), "lm") == ("lm", TABLE, 1.0)
+
+
+def _write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    import json
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _streamed_tie_topology():
+    topo = decoding("autoregressive_generation", "model", head="lm_head", rows=table("model", "token_embed.weight"))
+    topo["components"]["lm_head"]["tied_weights"] = [
+        {"param": "weight", "source_component": "model", "source_weight": "token_embed.weight"},
+    ]
+    return topo
+
+
+def test_a_streamed_reader_that_stores_its_own_copy_is_not_bound_from_source(tmp_path):
+    topo = _streamed_tie_topology()
+    _write_json(tmp_path / "components" / "model" / "weights_index.json", {"tensors": {"token_embed.weight": {"shape": [4, 2]}}})
+    _write_json(tmp_path / "components" / "lm_head" / "weights_index.json", {"tensors": {"weight": {"shape": [4, 2]}}})
+    executors, loaded = _executors(model={}, lm_head={}), []
+    bind_ties_across(topo, "lm_head", executors, loaded.append, stored=index_of(tmp_path))
+    assert loaded == [], "the reader stores its own copy and must not force a resident load of source"
+    assert executors["lm_head"]._weights == {}
+
+
+def test_a_streamed_reader_without_its_own_copy_binds_from_source_and_refuses_if_absent(tmp_path):
+    topo = _streamed_tie_topology()
+    _write_json(tmp_path / "components" / "model" / "weights_index.json", {"tensors": {"token_embed.weight": {"shape": [4, 2]}}})
+    _write_json(tmp_path / "components" / "lm_head" / "weights_index.json", {"tensors": {}})
+    stored = index_of(tmp_path)
+    assert "model" in components_read_by_the_flow(topo, stored)
+    executors, tokens, loaded = _executors(model={}, lm_head={}), object(), []
+
+    def load(name):
+        loaded.append(name)
+        executors[name]._weights["token_embed.weight"] = tokens
+
+    bind_ties_across(topo, "lm_head", executors, load, stored=stored)
+    assert loaded == ["model"]
+    assert executors["lm_head"]._weights["weight"] is tokens
+
+    with pytest.raises(TiedWeightsError, match="'model' does not hold once loaded"):
+        bind_ties_across(topo, "lm_head", _executors(model={}, lm_head={}), lambda name: None, stored=stored)
+
+
+def test_bind_ties_across_propagates_contract_refusal_for_invalid_or_missing_index(tmp_path):
+    topo = _streamed_tie_topology()
+    bad_dir = tmp_path / "bad_json"
+    bad_idx = bad_dir / "components" / "lm_head" / "weights_index.json"
+    bad_idx.parent.mkdir(parents=True, exist_ok=True)
+    bad_idx.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ContractRefusal, match="weights_index.json"):
+        bind_ties_across(topo, "lm_head", _executors(model={}, lm_head={}), lambda name: None, stored=index_of(bad_dir))
+
+    no_tensors_dir = tmp_path / "no_tensors"
+    _write_json(no_tensors_dir / "components" / "lm_head" / "weights_index.json", {"shards": []})
+    with pytest.raises(ContractRefusal, match="tensors"):
+        bind_ties_across(topo, "lm_head", _executors(model={}, lm_head={}), lambda name: None, stored=index_of(no_tensors_dir))
+
+    missing_dir = tmp_path / "missing_idx"
+    _write_json(missing_dir / "topology.json", topo)
+    _write_json(missing_dir / "components" / "lm_head" / "graph.json", {
+        "tensors": {"param::bias": {"is_parameter": True, "name": "bias"}},
+    })
+    with pytest.raises(ContractRefusal, match="weights_index.json"):
+        bind_ties_across(topo, "lm_head", _executors(model={}, lm_head={}), lambda name: None, stored=index_of(missing_dir))
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_ensure_weights_loaded_passes_stored_index_to_bind_ties_across(branch, tmp_path):
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        ex_mod = pytest.importorskip("neurobrix.pytorch.core.runtime.executor")
+    else:
+        from neurobrix.triton.core.runtime import executor as ex_mod
+
+    RuntimeExecutor = ex_mod.RuntimeExecutor
+    topo = _streamed_tie_topology()
+
+    def _make_runtime(cache_root, on_install):
+        class _StreamStrategy:
+            manages_weight_residency = True
+            loads_own_weights = True
+
+            def install_for_executor(self, comp_name, executor):
+                on_install(comp_name, executor)
+                return True
+
+        execs = {
+            name: SimpleNamespace(
+                _weights={},
+                _weights_loaded=False,
+                _weight_loading_params={"nbx_path": str(cache_root), "component": name, "shard_map": {}},
+            )
+            for name in ("model", "lm_head")
+        }
+        rt = RuntimeExecutor.__new__(RuntimeExecutor)
+        rt.executors = execs
+        rt.strategy = _StreamStrategy()
+        rt.plan = None
+        rt.pkg = SimpleNamespace(topology=topo, cache_path=cache_root)
+        return rt, execs
+
+    # Case 1: lm_head stores its own copy of weight under layer_streaming -> no TiedWeightsError, model untouched.
+    own_root = tmp_path / f"{branch}_own"
+    _write_json(own_root / "components" / "model" / "weights_index.json", {"tensors": {"token_embed.weight": {"shape": [4, 2]}}})
+    _write_json(own_root / "components" / "lm_head" / "weights_index.json", {"tensors": {"weight": {"shape": [4, 2]}}})
+    installed = []
+    rt, execs = _make_runtime(own_root, lambda name, _ex: installed.append(name))
+    rt._ensure_weights_loaded("lm_head")
+    assert installed == ["lm_head"]
+    assert not execs["model"]._weights_loaded
+    assert execs["lm_head"]._weights == {}
+
+    # Case 2: lm_head does NOT store weight -> model is loaded and its flow-read weight is bound.
+    tied_root = tmp_path / f"{branch}_tied"
+    _write_json(tied_root / "components" / "model" / "weights_index.json", {"tensors": {"token_embed.weight": {"shape": [4, 2]}}})
+    _write_json(tied_root / "components" / "lm_head" / "weights_index.json", {"tensors": {}})
+    tokens = object()
+
+    def _install_with_flow_read(name, ex):
+        if name == "model":
+            ex._weights["token_embed.weight"] = tokens
+
+    rt2, execs2 = _make_runtime(tied_root, _install_with_flow_read)
+    rt2._ensure_weights_loaded("lm_head")
+    assert execs2["model"]._weights_loaded
+    assert execs2["lm_head"]._weights["weight"] is tokens
+
+    # Case 3: lm_head does NOT store weight and model does not hold it once loaded -> TiedWeightsError.
+    rt3, _ = _make_runtime(tied_root, lambda _name, _ex: None)
+    with pytest.raises(TiedWeightsError, match="'model' does not hold once loaded"):
+        rt3._ensure_weights_loaded("lm_head")
