@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Tuple
 
 
 class TiedWeightsError(ValueError):
@@ -59,13 +59,20 @@ def weight_files_of(root: Path, component: str) -> List[Path]:
 
 
 def bind_ties_across(topology: Mapping[str, Any], component: str, executors: Mapping[str, Any],
-                     ensure_loaded: Callable[[str], None]) -> None:
+                     ensure_loaded: Callable[[str], None],
+                     stored: Optional[Callable[[str], Collection[str]]] = None) -> None:
     """Hold in `component`'s weights, by reference and under its graph's names, the weights it reads from other
-    components. A parameter the component stores itself is left as loaded."""
+    components. A parameter the component holds already, or stores in its own index (`stored`), is left alone."""
     held = executors[component]._weights
+    own: Optional[Collection[str]] = None
     for param, (source, weight) in ties_across(topology, component).items():
         if param in held:
             continue
+        if stored is not None:
+            if own is None:
+                own = stored(component)
+            if param in own:
+                continue
         if source not in executors:
             raise TiedWeightsError(f"topology.json components.{component}.tied_weights: '{param}' reads "
                                    f"'{weight}' of '{source}', which is no component of this container")

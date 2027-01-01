@@ -23,6 +23,7 @@ from neurobrix.core.runtime.lm_facts import (
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.memory.observed_demand import failed_piece, failed_stretch, not_finer, record_runtime_observed
 from neurobrix.core.runtime.loader import RuntimePackage
+from neurobrix.core.runtime.flow_reads import index_of
 from neurobrix.core.runtime.tied_weights import bind_ties_across, is_purely_tied
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
@@ -1797,7 +1798,9 @@ class RuntimeExecutor(RunReplanSteps):
         # time, never in its time to first output (core/runtime/run_timings.py).
         with load_span():
             self._load_component_weights_now(comp_name, executor)
-            bind_ties_across(self.pkg.topology, comp_name, self.executors, self._ensure_weights_loaded)
+            cache_path = getattr(self.pkg, "cache_path", None)
+            stored = index_of(cache_path) if cache_path else None
+            bind_ties_across(self.pkg.topology, comp_name, self.executors, self._ensure_weights_loaded, stored=stored)
             self._apply_user_lora_to_component(comp_name, executor)
 
     def _load_component_weights_now(self, comp_name: str, executor) -> None:
