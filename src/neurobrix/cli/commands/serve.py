@@ -74,7 +74,7 @@ def _shutdown_ack_timeout_s(settings: dict) -> float:
     return 2.0 * float(settings["cancel_ack_timeout_s"]) + float(settings["drain_timeout_s"])
 
 
-def _wait_daemon_files_removed(timeout_s: float, poll_s: float = _STOP_POLL_S) -> bool:
+def _wait_daemon_files_removed(timeout_s: float) -> bool:
     """Poll until the daemon has removed its instance files (`not DaemonClient.is_running()`)
     or `timeout_s` elapses."""
     import time
@@ -86,7 +86,7 @@ def _wait_daemon_files_removed(timeout_s: float, poll_s: float = _STOP_POLL_S) -
             return True
         if time.monotonic() >= deadline:
             return False
-        time.sleep(poll_s)
+        time.sleep(_STOP_POLL_S)
 
 
 def _wait_process_reaped(
@@ -95,8 +95,6 @@ def _wait_process_reaped(
     *,
     quiet: bool = False,
     killed: bool = False,
-    poll_s: float = _STOP_POLL_S,
-    report_interval_s: float = _REAP_REPORT_INTERVAL_S,
 ) -> bool:
     """Wait without a fixed cap for process `pid` to exit after the daemon closed its endpoint
     (or after SIGKILL). Emits periodic status lines while waiting and handles Ctrl-C honestly
@@ -107,7 +105,7 @@ def _wait_process_reaped(
     if pid is None:
         return True
     start = time.monotonic()
-    next_report = start + report_interval_s
+    next_report = start + _REAP_REPORT_INTERVAL_S
     try:
         while DaemonClient.process_alive(pid, started):
             now = time.monotonic()
@@ -125,8 +123,8 @@ def _wait_process_reaped(
                         flush=True,
                     )
                 while next_report <= now:
-                    next_report += report_interval_s
-            time.sleep(poll_s)
+                    next_report += _REAP_REPORT_INTERVAL_S
+            time.sleep(_STOP_POLL_S)
     except KeyboardInterrupt:
         if not quiet:
             if killed:
@@ -144,13 +142,12 @@ def _wait_process_reaped(
     return True
 
 
-def _send_socket_shutdown(ack_timeout_s: float | None = None) -> bool:
+def _send_socket_shutdown() -> bool:
     """Request a clean socket shutdown from the running daemon."""
     from neurobrix.serving.client import DaemonClient
     from neurobrix.serving.operations import serving_settings
 
-    if ack_timeout_s is None:
-        ack_timeout_s = _shutdown_ack_timeout_s(serving_settings())
+    ack_timeout_s = _shutdown_ack_timeout_s(serving_settings())
     client = DaemonClient()
     try:
         client.connect()
