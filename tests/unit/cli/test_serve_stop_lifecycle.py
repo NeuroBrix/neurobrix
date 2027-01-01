@@ -416,3 +416,272 @@ def test_daemon_already_removed_files_when_socket_shutdown_fails_gets_zero_signa
     assert kills == []
     assert "Waiting for the serving daemon (PID 9595) to release its memory (5 s)..." in out
     assert "Stopped the serving daemon." in out
+
+
+def test_drain_timeout_comes_from_serving_settings_after_socket_and_sigterm(monkeypatch):
+    """`stop_daemon` reads `drain_timeout_s` from `serving_settings()` for both the post-socket
+    and post-SIGTERM file-removal waits (never a hardcoded 5.0 s or 3.0 s)."""
+    # Subcase A: after socket ack, files take 12 s (> 5 s, < 17 s) to disappear -> 0 signals.
+    clock = _FakeClock(start=0.0)
+    _patch_clock(monkeypatch, clock)
+    kills: list[tuple[int, int]] = []
+
+    monkeypatch.setattr(
+        ops_mod,
+        "serving_settings",
+        lambda: {"cancel_ack_timeout_s": 120, "drain_timeout_s": 17},
+    )
+    monkeypatch.setattr(DaemonClient, "get_pid", staticmethod(lambda: 4141))
+    monkeypatch.setattr(DaemonClient, "process_started", staticmethod(lambda pid: "start-4141"))
+    monkeypatch.setattr(DaemonClient, "is_running", staticmethod(lambda: clock.now < 12.0))
+    monkeypatch.setattr(DaemonClient, "process_alive", staticmethod(lambda pid, started=None: clock.now < 14.0))
+    monkeypatch.setattr(serve_cmd, "_send_socket_shutdown", lambda: True)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: kills.append((pid, sig)))
+    monkeypatch.setattr(serve_cmd, "_cleanup_daemon_files", lambda s, p: None)
+
+    assert serve_cmd.stop_daemon(quiet=True) is True
+    assert kills == [], f"hardcoded drain_timeout_s < 12 s would have signalled: {kills}"
+
+    # Subcase B: after SIGTERM, files take 12 s (> 5 s, < 17 s) to disappear -> no SIGKILL.
+    clock = _FakeClock(start=0.0)
+    _patch_clock(monkeypatch, clock)
+    kills = []
+    term_at: list[float] = []
+
+    def _kill_b(pid: int, sig: int) -> None:
+        kills.append((pid, sig))
+        if sig == signal.SIGTERM:
+            term_at.append(clock.now)
+
+    monkeypatch.setattr(
+        DaemonClient,
+        "is_running",
+        staticmethod(lambda: True if not term_at else (clock.now - term_at[0]) < 12.0),
+    )
+    monkeypatch.setattr(
+        DaemonClient,
+        "process_alive",
+        staticmethod(lambda pid, started=None: True if not term_at else (clock.now - term_at[0]) < 14.0),
+    )
+    monkeypatch.setattr(serve_cmd, "_send_socket_shutdown", lambda: False)
+    monkeypatch.setattr(os, "kill", _kill_b)
+
+    assert serve_cmd.stop_daemon(quiet=True) is True
+    assert kills == [(4141, signal.SIGTERM)], f"hardcoded drain_timeout_s < 12 s would have sent SIGKILL: {kills}"
+
+    # Subcase C: unresponsive daemon never removes files -> SIGTERM at ~17 s, SIGKILL at ~34 s.
+    clock = _FakeClock(start=0.0)
+    _patch_clock(monkeypatch, clock)
+    signal_times: list[tuple[int, float]] = []
+
+    def _kill_c(pid: int, sig: int) -> None:
+        signal_times.append((sig, clock.now))
+
+    monkeypatch.setattr(DaemonClient, "is_running", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        DaemonClient,
+        "process_alive",
+        staticmethod(lambda pid, started=None: not any(s == signal.SIGKILL for s, _ in signal_times)),
+    )
+    monkeypatch.setattr(serve_cmd, "_send_socket_shutdown", lambda: True)
+    monkeypatch.setattr(os, "kill", _kill_c)
+
+    assert serve_cmd.stop_daemon(quiet=True) is True
+    assert [s for s, _ in signal_times] == [signal.SIGTERM, signal.SIGKILL]
+    assert 17.0 <= signal_times[0][1] < 18.0, f"SIGTERM at {signal_times[0][1]}, expected ~17 s"
+    assert 34.0 <= signal_times[1][1] < 35.0, f"SIGKILL at {signal_times[1][1]}, expected ~34 s"
+
+
+def test_ctrl_c_during_socket_shutdown_returns_false_cleanly_without_signal(monkeypatch, capsys):
+    """Ctrl-C while waiting on the socket shutdown prints an honest line, sends 0 signals, returns False."""
+    kills: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        ops_mod,
+        "serving_settings",
+        lambda: {"cancel_ack_timeout_s": 120, "drain_timeout_s": 30},
+    )
+    monkeypatch.setattr(DaemonClient, "is_running", staticmethod(lambda: True))
+    monkeypatch.setattr(DaemonClient, "get_pid", staticmethod(lambda: 5353))
+    monkeypatch.setattr(DaemonClient, "process_started", staticmethod(lambda pid: "start-5353"))
+
+    def _interrupt():
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(serve_cmd, "_send_socket_shutdown", _interrupt)
+    monkeypatch.setattr(os, "kill", lambda pid, sig: kills.append((pid, sig)))
+
+    assert serve_cmd.stop_daemon(quiet=False) is False
+    out = capsys.readouterr().out
+    assert kills == []
+    assert "Interrupted while waiting for the serving daemon (PID 5353) to shut down." in out
+
+
+_SRC_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(serve_cmd.__file__)))))
+
+_LOADING_DAEMON_SCRIPT = """
+import functools, sys, time
+from types import SimpleNamespace
+import neurobrix.cli.commands.serve as serve_cmd
+from neurobrix.serving import server
+
+class SlowLoad:
+    model_name, hardware_id, mode, max_context, is_loaded = "fake", "none", "triton", None, False
+    family, _warm_serving = "fake", True
+    def load(self):
+        time.sleep(600)
+    def sync_devices(self): pass
+    def get_status(self): return {"loaded": False}
+    def one_name(self): return "fake"
+    def context_line(self): return ""
+    def close(self): pass
+    def unload(self): pass
+
+server.ServingDaemon = functools.partial(server.ServingDaemon, engine=SlowLoad())
+server.ServingDaemon.func._resolve_hardware = lambda self: None
+serve_cmd._resolve_serve_mode = lambda args: "triton"
+import neurobrix.cli.utils as utils
+utils.resolve_model_arg = lambda m: m
+serve_cmd.cmd_serve(SimpleNamespace(model="fake", hardware=None, timeout=600, foreground=True, ready_file=sys.argv[1]))
+"""
+
+
+@pytest.mark.skipif(
+    not (os.name == "posix" and os.path.isdir("/proc/self")),
+    reason="loading-daemon PID identity uses POSIX signals and Linux procfs start time",
+)
+def test_real_loading_daemon_is_stopped_via_sigterm_not_waited_forever(tmp_path):
+    """Against the real ServingDaemon and real DaemonClient (no mocks): `neurobrix stop` while the
+    daemon is still loading its model (daemon.pid exists, daemon.sock does not) stops it via SIGTERM
+    (`StoppedWhileLoading`), removes instance files, and never lies about closing an endpoint."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    home = tempfile.mkdtemp(prefix="nbxload")
+    ready = tmp_path / "ready"
+    env = {**os.environ, "NEUROBRIX_HOME": home, "PYTHONPATH": _SRC_DIR + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    log_f = open(tmp_path / "daemon.log", "wb+")
+    daemon = subprocess.Popen(
+        [sys.executable, "-c", _LOADING_DAEMON_SCRIPT, str(ready)],
+        env=env, stdout=log_f, stderr=log_f,
+    )
+    try:
+        pid_file = os.path.join(home, "daemon.pid")
+        sock_file = os.path.join(home, "daemon.sock")
+        deadline = time.monotonic() + 30.0
+        while not os.path.exists(pid_file):
+            assert daemon.poll() is None and time.monotonic() < deadline, (tmp_path / "daemon.log").read_text()
+            time.sleep(0.05)
+        assert not os.path.exists(sock_file), "daemon should still be loading without a bound socket"
+
+        stop = subprocess.run(
+            [sys.executable, "-c", "import sys; from neurobrix.cli.commands.serve import stop_daemon; sys.exit(0 if stop_daemon() else 1)"],
+            env=env, capture_output=True, text=True, timeout=20,
+        )
+        said = stop.stdout + stop.stderr
+        assert stop.returncode == 0, said
+        assert "Stopped the serving daemon." in said, said
+        assert "has closed its endpoint" not in said, said
+        assert "release its memory" not in said, said
+        rc = daemon.wait(timeout=10)
+        assert rc != 0
+        assert not os.path.exists(pid_file)
+        assert not os.path.exists(sock_file)
+    finally:
+        if daemon.poll() is None:
+            daemon.kill()
+            daemon.wait()
+        log_f.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+@pytest.mark.skipif(
+    not (os.name == "posix" and os.path.isdir("/proc/self")),
+    reason="reused-PID stale pid file test uses Linux procfs start time",
+)
+@pytest.mark.parametrize("with_wrong_started", [True, False])
+def test_real_stale_pid_file_reused_by_unrelated_process_is_not_waited_or_signalled(tmp_path, with_wrong_started):
+    """Against the real DaemonClient and real stop_daemon (no mocks): a stale daemon.pid pointing
+    to an unrelated live process (either with a mismatched start time or with no start time at all)
+    is never waited on or signalled; stop reports the killed daemon, cleans the file, and returns 0."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    home = tempfile.mkdtemp(prefix="nbxstale")
+    env = {**os.environ, "NEUROBRIX_HOME": home, "PYTHONPATH": _SRC_DIR + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        pid_file = os.path.join(home, "daemon.pid")
+        started_file = os.path.join(home, "daemon.started")
+        with open(pid_file, "w", encoding="utf-8") as f:
+            f.write(str(unrelated.pid))
+        if with_wrong_started:
+            real_started = DaemonClient.process_started(unrelated.pid)
+            assert real_started is not None
+            with open(started_file, "w", encoding="utf-8") as f:
+                f.write(f"{real_started}0")
+
+        stop = subprocess.run(
+            [sys.executable, "-c", "import sys; from neurobrix.cli.commands.serve import stop_daemon; sys.exit(0 if stop_daemon() else 1)"],
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        said = stop.stdout + stop.stderr
+        assert stop.returncode == 0, said
+        assert "ended without its shutdown - it was killed" in said, said
+        assert "Waiting for" not in said, said
+        assert "has closed its endpoint" not in said, said
+        assert not os.path.exists(pid_file), "stale daemon.pid should be cleaned up"
+        assert not os.path.exists(started_file), "stale daemon.started should be cleaned up"
+        assert unrelated.poll() is None, "unrelated process must never be signalled or killed"
+    finally:
+        unrelated.kill()
+        unrelated.wait()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_loading_daemon_drain_timeout_comes_from_serving_settings(monkeypatch, tmp_path):
+    """`_stop_loading_daemon` waits `drain_timeout_s` from `serving_settings()` for PID file cleanup
+    after SIGTERM (never a hardcoded 5.0 s)."""
+    clock = _FakeClock(start=0.0)
+    _patch_clock(monkeypatch, clock)
+
+    pid_file = tmp_path / "daemon.pid"
+    sock_file = tmp_path / "daemon.sock"
+    pid_file.write_text("7171\nstart-7171\n", encoding="utf-8")
+    kills: list[tuple[int, int]] = []
+    term_at: list[float] = []
+
+    def _on_sleep(now: float) -> None:
+        if term_at and (now - term_at[0]) >= 12.0 and pid_file.exists():
+            pid_file.unlink()
+
+    clock._on_sleep = _on_sleep
+
+    def _fake_kill(pid: int, sig: int) -> None:
+        kills.append((pid, sig))
+        if sig == signal.SIGTERM:
+            term_at.append(clock.now)
+
+    monkeypatch.setattr(
+        ops_mod,
+        "serving_settings",
+        lambda: {"cancel_ack_timeout_s": 120, "drain_timeout_s": 17},
+    )
+    monkeypatch.setattr(
+        DaemonClient,
+        "process_alive",
+        staticmethod(lambda pid, started=None: True if not term_at else (clock.now - term_at[0]) < 14.0),
+    )
+    monkeypatch.setattr(os, "kill", _fake_kill)
+    monkeypatch.setattr(serve_cmd, "_cleanup_daemon_files", lambda s, p: None)
+
+    assert (
+        serve_cmd._stop_loading_daemon(
+            7171, "start-7171", quiet=True, socket_path=sock_file, pid_path=pid_file, is_windows=False
+        )
+        is True
+    )
+    assert kills == [(7171, signal.SIGTERM)], f"hardcoded drain_timeout_s < 12 s would have sent SIGKILL: {kills}"

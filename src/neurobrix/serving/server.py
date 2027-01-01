@@ -673,8 +673,17 @@ class ServingDaemon:
         if SOCKET_PATH is not None and SOCKET_PATH.exists():
             SOCKET_PATH.unlink()
 
-        # Write PID
-        PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
+        # Write PID (and its kernel start time beside it, before PID_PATH appears, so `stop` can prove
+        # a loading daemon before its socket exists without ever waiting on or signalling a reused PID).
+        from neurobrix.serving.client import DaemonClient
+        my_pid = os.getpid()
+        started_path = PID_PATH.with_suffix(".started")
+        my_started = DaemonClient.process_started(my_pid)
+        if my_started is not None:
+            started_path.write_text(my_started, encoding="utf-8")
+        elif started_path.exists():
+            started_path.unlink()
+        PID_PATH.write_text(str(my_pid), encoding="utf-8")
 
         stopped: Optional[StoppedWhileLoading] = None
         try:
@@ -1237,7 +1246,7 @@ class ServingDaemon:
 
     def _cleanup_files_for_abort(self) -> None:
         """Best-effort removal of daemon IPC/PID/ready files prior to watchdog os._exit(1)."""
-        paths = list(INSTANCE.instance_files())
+        paths = list(INSTANCE.instance_files()) + [PID_PATH.with_suffix(".started")]
         if self._ready_file is not None:
             paths.append(Path(self._ready_file))
         for f in paths:
@@ -1264,7 +1273,7 @@ class ServingDaemon:
                 _log.debug(f"[Daemon] Listener close: {e}")
 
         # The instance's files: socket (Unix), pid, port (named Windows instance)
-        for f in INSTANCE.instance_files():
+        for f in list(INSTANCE.instance_files()) + [PID_PATH.with_suffix(".started")]:
             if f.exists():
                 try:
                     f.unlink()
