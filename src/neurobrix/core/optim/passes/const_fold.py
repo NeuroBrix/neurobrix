@@ -159,8 +159,30 @@ def keep_requested(plan: dict, tids) -> List[str]:
 def outside_inputs(plan: dict) -> List[str]:
     """The tensors the partition reads and does not compute, in order of first use."""
     produced = {t for op in plan["ops"].values() for t in op.get("output_tensor_ids") or []}
-    return list(dict.fromkeys(t for u in plan["op_uids"] for t in plan["ops"][u].get("input_tensor_ids") or []
-                              if t not in produced))
+    tids: List[str] = []
+    for u in plan["op_uids"]:
+        op = plan["ops"][u]
+        tids.extend(op.get("input_tensor_ids") or [])
+        tids.extend(sorted(attribute_tensor_ids(op.get("attributes", {}))))
+    return list(dict.fromkeys(t for t in tids if t not in produced))
+
+
+def consumed_tensor_ids(dag: dict) -> Optional[List[str]]:
+    """Every tensor id read by `dag` across `execution_order` and its `const_fold` partition, or None if unreadable."""
+    ops = dag.get("ops")
+    order = dag.get("execution_order")
+    plan = dag.get(PLAN_KEY)
+    has_fold = isinstance(plan, dict) and isinstance(plan.get("ops"), dict) and bool(plan.get("op_uids"))
+    if not isinstance(ops, dict) or not isinstance(order, list) or (not order and not has_fold):
+        return None
+    tids: List[str] = []
+    for op_uid in order:
+        op = ops.get(op_uid) or {}
+        tids.extend(op.get("input_tensor_ids") or ())
+        tids.extend(sorted(attribute_tensor_ids(op.get("attributes", {}))))
+    if has_fold:
+        tids.extend(outside_inputs(plan))
+    return tids
 
 
 def partition_dag(dag: dict, plan: dict) -> dict:

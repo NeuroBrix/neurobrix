@@ -1426,8 +1426,10 @@ class GraphExecutor(_GraphReloadMixin):
         """The weight names some op in THIS graph actually reads.
 
         A BLOCK parameter that no op consumes cannot be read during execution
-        - the engine replays `execution_order` and nothing else - so loading
-        it is pure cost. (A non-block one can: the flow handler reads the
+        - the engine replays `execution_order` and, at `bind_weights` time,
+        the `const_fold` partition in `dag[const_fold.PLAN_KEY]`
+        (`const_fold.outside_inputs(plan)`) - so loading an unconsumed block
+        parameter is pure cost. (A non-block one can: the flow handler reads the
         token embedding, the head and the norms by name, outside the graph;
         `consumed_in_loader_space` keeps those whatever this set says, for a
         component the flow reads - `flow_reads.reads_beside_the_graph`.) Measured 2026-09-09 on DeepSeek-Coder-V2-Lite: 2169 of
@@ -1457,22 +1459,19 @@ class GraphExecutor(_GraphReloadMixin):
             # anyone a way to avoid the question.
             return None
         dag = getattr(self, "_dag", None)
-        if not isinstance(dag, dict):
+        if not isinstance(dag, dict) or not isinstance(dag.get("tensors"), dict):
             return None
-        tensors = dag.get("tensors")
-        ops = dag.get("ops")
-        order = dag.get("execution_order")
-        if not isinstance(tensors, dict) or not isinstance(ops, dict) or not order:
-            return None
-
+        from neurobrix.core.optim.passes.const_fold import consumed_tensor_ids
         from neurobrix.core.runtime.flow_reads import param_weight_name
-        consumed = set()
-        for op_uid in order:
-            for tid in ((ops.get(op_uid) or {}).get("input_tensor_ids") or []):
-                if (name := param_weight_name(tid, tensors.get(tid))) is not None:
-                    if not name:
-                        return None      # a parameter the graph does not name: the loader's keys cannot be joined
-                    consumed.add(name)
+        tids = consumed_tensor_ids(dag)
+        if tids is None:
+            return None
+        tensors, consumed = dag["tensors"], set()
+        for tid in tids:
+            if (name := param_weight_name(tid, tensors.get(tid))) is not None:
+                if not name:
+                    return None      # a parameter the graph does not name: the loader's keys cannot be joined
+                consumed.add(name)
         return consumed
 
     @staticmethod
