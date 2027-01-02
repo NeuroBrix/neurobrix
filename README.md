@@ -361,7 +361,7 @@ component needed, re-plans it and goes on, once, keeping the components already 
 - A daemon holds one model; a conversation past the card's cache spills to host memory one sequence at a time
   (batch 1).
 - The Apple GPU (Metal) wheels, for Apple-silicon Macs on macOS 14 or later under CPython 3.10 to 3.15, are published at
-  [apple-v0.1.0+triton3.8.0-macos14](https://github.com/NeuroBrix/triton-ext/releases/tag/apple-v0.1.0%2Btriton3.8.0-macos14)
+  [apple-v0.1.1+triton3.8.0-macos14](https://github.com/NeuroBrix/triton-ext/releases/tag/apple-v0.1.1%2Btriton3.8.0-macos14)
   and `python -m nbxtensor install-metal` selects them (since nbxtensor 0.0.9).
 
 The [release notes](https://github.com/NeuroBrix/neurobrix/releases) say more. Read them
