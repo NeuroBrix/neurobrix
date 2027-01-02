@@ -15,8 +15,8 @@
 * **The denoiser's text axis** - a pre-loop encoder's hidden state is FINALIZED before the loop
   (`text_encoder_handler.finalized_text_length`: Wan pads to 512, Sana slices to 300).
 * **A FLUX denoiser's packed inputs** - the flow packs the latent (`packed_4d_shape` /
-  `packed_5d_shape`) and synthesizes its positional ids and cond (`conditioning_shapes`); its image
-  tokens are that packing, not the build's.
+  `packed_5d_shape`) and synthesizes its positional ids and cond (`conditioning_shapes` for a video,
+  `packed_position_ids_shapes` for an image); its image tokens are that packing, not the build's.
 * **An image encoder's view** - the request's image reaches `global.pixel_values` as the CLIP view
   of the build's own processor (`input_processor.prepare_image_inputs`, `image_dsp.clip_view_shape`),
   whatever the request's height and width: Wan2.1-I2V's image encoder runs at 224x224. Its height and
@@ -374,6 +374,9 @@ class FlowBindings:
         loop = self.flow.get("loop") or {}
         if comp not in (loop.get("components") or []):
             return None
+        from neurobrix.core.runtime.resolution.guidance_conditioning_spec import (
+            TEXT_STATES_INPUT, packed_position_ids_shapes,
+        )
         from neurobrix.core.runtime.resolution.packed_latent_spec import (
             conditioning_shapes, latent_packing_spec, packed_4d_shape, packed_5d_shape,
         )
@@ -410,10 +413,15 @@ class FlowBindings:
             out = {"img": packed, "img_ids": cs["img_ids"], "txt_ids": cs["txt_ids"],
                    "cond": cs["cond"], "txt": [1, txt_seq, ins["txt"]["shape"][-1]]}
         elif len(latent) == 4:
-            out[loop.get("state_input", "hidden_states")] = packed_4d_shape(latent, patch_size)
+            packed = packed_4d_shape(latent, patch_size)
+            out[loop.get("state_input", "hidden_states")] = packed
             for (lc, inp), n in text_axes.items():
                 if lc == comp and inp in ins:
                     out[inp] = [1, n, ins[inp]["shape"][-1]]
+            # the ids the run synthesizes, by the run's own rule: left at the build's length, a request of another
+            # size or text mixed two sequences in one graph (4 608 tokens against 4 999) and had no plan
+            out.update(packed_position_ids_shapes({name: sp["shape"] for name, sp in ins.items()}, packed[1],
+                                                  out.get(TEXT_STATES_INPUT), packing))
         else:
             return None
         for name, sp in ins.items():
