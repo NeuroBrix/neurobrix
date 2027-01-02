@@ -108,6 +108,38 @@ def text_position_ids(topology: Dict[str, Any], packing: Optional[Dict[str, Any]
     return build_txt_ids_array(shape, packing)
 
 
+def img_ids_shape(declared_shape: Sequence[int], tokens: int) -> Tuple[int, ...]:
+    """The img_ids shape for `tokens` packed image tokens: [tokens, n] at rank 2, [1, tokens, n] at rank 3.
+
+    Rank and width n are the denoiser input's own; the length is the request's, never the build's. The run builds its
+    ids with it (`build_img_ids_array`) and the plan binds the graph with it (`FlowBindings.packed_denoiser_inputs`)."""
+    if len(declared_shape) == 3:
+        return (1, int(tokens), int(declared_shape[2]))
+    return (int(tokens), int(declared_shape[1]) if len(declared_shape) > 1 else 3)
+
+
+def packed_position_ids_shapes(
+    declared: Dict[str, Sequence[int]],
+    tokens: int,
+    states_shape: Optional[Sequence[int]],
+    packing: Optional[Dict[str, Any]],
+) -> Dict[str, List[int]]:
+    """{`img_ids` / `txt_ids`: shape} of the position ids the run synthesizes for a denoiser of a packed 4D latent,
+    among its `declared` inputs {name: build shape}: one image id per packed token, one text id per token of the text
+    states `states_shape` ([B, L, H]). A denoiser that takes neither gets none."""
+    out: Dict[str, List[int]] = {}
+    if "img_ids" in declared:
+        out["img_ids"] = list(img_ids_shape(declared["img_ids"], tokens))
+    if "txt_ids" in declared:
+        if states_shape is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: the denoiser takes txt_ids and no pre-loop text encoder gives the length of its "
+                f"{TEXT_STATES_INPUT!r}: the text position ids are sized on the text states, never on the build's."
+            )
+        out["txt_ids"] = list(txt_ids_shape(len(declared["txt_ids"]), states_shape, packing))
+    return out
+
+
 def build_img_ids_array(
     img_shape: Any,
     packing: Optional[Dict[str, Any]],
@@ -115,11 +147,6 @@ def build_img_ids_array(
     latent_w_rt: Any,
 ) -> np.ndarray:
     """Build the float32 img_ids coordinate grid matching the request latent patch grid."""
-    if len(img_shape) == 3:
-        n_dims = int(img_shape[2])
-    else:
-        n_dims = int(img_shape[1]) if len(img_shape) > 1 else 3
-
     is_packed = isinstance(packing, dict) and bool(packing.get("packed"))
     if latent_h_rt is None or latent_w_rt is None or not is_packed:
         raise RuntimeError(
@@ -131,6 +158,8 @@ def build_img_ids_array(
     patch_size = int(packing["patch_size"])
     latent_h = int(latent_h_rt) // patch_size
     latent_w = int(latent_w_rt) // patch_size
+    shape = img_ids_shape(img_shape, latent_h * latent_w)
+    n_dims = shape[-1]
 
     ids = np.zeros((latent_h, latent_w, n_dims), dtype=np.float32)
     for row in range(latent_h):
@@ -139,6 +168,4 @@ def build_img_ids_array(
         for col in range(latent_w):
             ids[:, col, 2] = col
 
-    if len(img_shape) == 3:
-        return ids.reshape(1, -1, n_dims)
-    return ids.reshape(-1, n_dims)
+    return ids.reshape(shape)
