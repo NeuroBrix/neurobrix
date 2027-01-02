@@ -36,7 +36,7 @@ def prism(request):
 
 
 def _graph(name, inputs, ops=(), made=(), outputs=()):
-    """A graph of `inputs` {name: [(extent, symbol name or None)]}: one symbol per open axis, as the tracer writes them."""
+    """A graph of `inputs` {name: [(extent, symbol name or None)]}: one symbol per open axis, as a container records them."""
     symbols, tensors = {}, {}
     for inp, axes in inputs.items():
         dims = []
